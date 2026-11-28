@@ -92,13 +92,15 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
      * WHAT THIS TEST ACTUALLY EXERCISES (OBSERVED by reading the store): both writers hit the
      * INITIAL live-session guard, `PatientSessionProofStore::get_live_session()`, which returns
      * null for a missing token — `record_mobile_proof()` at :77-80 and `record_binding_proof()`
-     * at :128-131. The SECOND, pre-mutation re-read (:92-95 / :146-148) is NOT reached here and
+     * at :128-131. The SECOND, pre-mutation re-read (:93-95 / :146-148) is NOT reached here and
      * is not deterministically testable without an injection seam, so this test makes no claim
      * about it. The design's "re-reads before writing" sentence describes that second branch,
      * not this one.
      *
      * The `level()` call at the end uses a fixture with an ACTIVE account and an ACTIVE durable
-     * binding, so it reaches the proof store (:443) and returns LEVEL_NONE at :458.
+     * binding, so `level()` calls `has_valid_binding_proof()` (`PatientAccess.php:443`), which
+     * returns false at `get_live_session()` (`PatientSessionProofStore.php:216-219`), and `level()`
+     * returns LEVEL_NONE at `PatientAccess.php:458`.
      */
     public function testProofWriteFailsClosedOnceTheSessionTokenIsGone(): void {
         $store = new PatientSessionProofStore();
@@ -129,7 +131,7 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
         // (`array_values`, :233-235), not token-keyed.
         $liveSessionBefore = WP_Session_Tokens::get_instance( $this->patientUserA )->get( $liveToken );
         self::assertIsArray( $liveSessionBefore, 'precondition: the live token resolves to a session before destruction' );
-        // Expiry in the future (`is_still_valid()`, :203-205), so it is live, not merely present.
+        // Expiry strictly in the future (WP 7.1.3 class-wp-session-tokens.php:202-204 `is_still_valid()` checks `>= time()`).
         self::assertGreaterThan(
             time(),
             (int) $liveSessionBefore['expiration'],
@@ -170,7 +172,7 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
             'after destroy_all_sessions and two refused writes, get_all() returns []'
         );
 
-        // ... and the gate gives that session nothing.
+        // ... and `level()` returns LEVEL_NONE for that destroyed token.
         self::assertSame(
             PatientAccess::LEVEL_NONE,
             App::patient_access()->level( $this->patientUserA, $this->patientA, $this->clinicA, $now + 2, $deadToken ),
@@ -180,8 +182,9 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
 
     /**
      * T-L31 (the leg the shallow version could not reach): `level()` on a LIVE session with
-     * NO proofs written on it is LEVEL_NONE, and the SAME fixture becomes LEVEL_FULL once the
-     * real store writes both proofs on that same token.
+     * zero `cpms_mobile_proofs` and `cpms_proofs` entries (`proofCount() === 0`;
+     * `cpms_reg_proofs` is not inspected) returns LEVEL_NONE, and the SAME fixture returns
+     * LEVEL_FULL once the real store writes both mobile and binding proofs on that same token.
      *
      * This is the leg that actually exercises the proof store through the gate: the fixture has
      * an ACTIVE account and an ACTIVE two_factor binding, so `level()` passes the early
@@ -195,7 +198,7 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
         $now    = time();
         $seeded = $this->seedActiveAccountAndBinding();
 
-        // A brand-new live session: durable binding exists, but no proof has been written.
+        // A brand-new live session: durable binding exists, while `proofCount()` counts zero mobile-proof and binding-proof entries.
         $token = $store->issue_non_persistent_auth_cookie( $this->patientUserA );
         self::assertNotSame( '', $token, 'a live session token was issued' );
         self::assertSame(
@@ -233,8 +236,9 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
     }
 
     /**
-     * T-L29 at the gate: record B of the SAME clinic shares record A's Organization identity
-     * but has no binding of its own. The assertions read what the gate and resolver return for B.
+     * T-L29 at the gate: record B of the SAME clinic shares record A's Organization identity,
+     * while the fixture creates no binding row for B before the final promotion control.
+     * Assertions check `level()`, `proved_patient_ids()`, and `find_active_linked_patient_by_link()` for B.
      */
     public function testSharedIdentityGrantsNoAccessToTheOtherRecord(): void {
         $db  = App::db();
@@ -264,7 +268,7 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
             'control: exactly the bound record is proved'
         );
 
-        // T-L29: the shared identity grants nothing on record B.
+        // T-L29: for record B on this token, `level()` returns LEVEL_NONE and `proved_patient_ids()` excludes B.
         self::assertSame(
             PatientAccess::LEVEL_NONE,
             App::patient_access()->level( $this->patientUserA, $this->patientShared1, $this->clinicA, time(), $token ),
@@ -321,24 +325,23 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
 
     /**
      * T-L29 at the `authorize_two_proof_request()` gate method; no route is dispatched. TWO
-     * sub-cases: both gates return the same decision status and code, and only its reason
-     * field distinguishes them:
+     * sub-cases: on the asserted keys (`allowed === false`, `http_status === 403`,
+     * `code === PROOF_FAILED_CODE`), both decisions match while their `reason` string differs
+     * (unasserted keys in the decision and observer payloads are not compared here):
      *
-     *   CASE R - the link RESOLVES through the P3 predicate, but the session holds no proof
-     *            for that record, so the LEVEL check reports 'two_proof_required'
+     *   CASE R - `find_active_linked_patient_by_link()` returns a non-null row for the link,
+     *            while the session holds record A's proofs rather than record B's, so
+     *            `authorize_two_proof_request()` returns reason 'two_proof_required'
      *            (PatientAccess.php:696).
-     *   CASE U - the shared-identity record has a link row but NO binding row, so the P3
-     *            predicate's binding term (PatientRepository.php:422-438) leaves the link
-     *            unresolvable and the LINK RESOLVER reports 'link_not_found'
-     *            (PatientAccess.php:629). Note the identity term is USER-scoped
-     *            (PatientRepository.php:453: `pil.wp_user_id = l.wp_user_id`), so record B
-     *            INHERITS A's identity link - which is precisely the safeguard under test:
-     *            sharing identity_id still makes a record unreachable until that record has its
-     *            own verification.
+     *   CASE U - the shared-identity record has a `cpms_patient_user_links` row and no binding
+     *            row seeded for it, so `find_active_linked_patient_by_link()` returns null
+     *            (binding term in PatientRepository.php:422-438; user-scoped identity term in
+     *            PatientRepository.php:453) and `authorize_two_proof_request()` returns reason
+     *            'link_not_found' (PatientAccess.php:629).
      *
-     * The reason is captured through the `decision_observer` constructor seam of
-     * `PatientAccess` (:159, consumed by `observe_decision()`), and each sub-case first
-     * asserts the precondition on `find_active_linked_patient_by_link()` directly.
+     * The reason is also recorded through the `decision_observer` constructor seam of
+     * `PatientAccess` (:159, consumed by `observe_decision()`), and both sub-cases first
+     * assert the precondition on `find_active_linked_patient_by_link()` directly.
      */
     public function testGateRefusalNamesTheGateForResolvableAndUnresolvableRecords(): void {
         $db  = App::db();
@@ -349,10 +352,10 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
 
         $repo = new PatientRepository( $db );
 
-        // ---- CASE R: resolvable link, refusal must come from the LEVEL check ----
-        // Give record B the two durable edges the P3 predicate needs (identity-user link +
-        // active binding) but NOT a session proof, so resolution succeeds and the gate can
-        // only refuse at the level check.
+        // ---- CASE R: resolvable link, refusal reason 'two_proof_required' ----
+        // Seed an active binding, active Organization identity + user link, and
+        // `cpms_patient_user_links` row for record B without writing a session proof for B,
+        // so `find_active_linked_patient_by_link()` returns non-null and the gate reaches the level check.
         $this->makeRecordResolvableWithoutSessionProof( $this->patientShared1, self::MOBILE_SH1 );
 
         $linkR = (int) $db->fetchValue(
@@ -554,8 +557,9 @@ final class PatientTwoProofGapsTest extends WP_UnitTestCase {
     }
 
     /**
-     * Gives record B the durable edges the P3 predicate needs, WITHOUT a session proof, so a
-     * decision for it reaches the LEVEL check (Case R).
+     * Upserts an active `cpms_patient_logins` binding, activates/links an Organization identity
+     * via `activate_for_new_patient()` and `link_user()`, and ensures a `cpms_patient_user_links`
+     * row for `$patientId`, without writing any session proof (Case R; name kept for stability).
      */
     private function makeRecordResolvableWithoutSessionProof( int $patientId, string $mobile ): void {
         $db  = App::db();
