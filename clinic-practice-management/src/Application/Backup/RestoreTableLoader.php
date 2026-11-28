@@ -256,8 +256,8 @@ final class RestoreTableLoader {
     /** بستنِ همهٔ bindingها با حفظ account و hash (`patient-identity-login-design.md:65-66,79`). */
     private function close_bindings(): int {
         return $this->db->execute(
-            'UPDATE %i SET state = %s, live_key = NULL, account_key = CASE WHEN kind = %s THEN wp_user_id ELSE NULL END',
-            [ $this->db->table( 'patient_logins' ), 'closed', 'account' ]
+            'UPDATE %i SET state = %s, live_key = NULL WHERE kind = %s',
+            [ $this->db->table( 'patient_logins' ), 'closed', 'binding' ]
         );
     }
 
