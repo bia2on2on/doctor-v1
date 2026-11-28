@@ -452,6 +452,7 @@ final class RestoreAccountPreservationTest extends WP_UnitTestCase {
         $userId    = $this->makeUser( 'rap_a3_' . $this->nextUniqueToken(), RolesAndCapabilities::ROLE_PATIENT );
         $patientId = $this->insertPatient( $this->clinicId, 'MR-RAP-A3-' . $this->nextUniqueToken(), 'Reza', 'Moradi', $mob, $nid );
         $linkId    = $this->insertLegacyUserLink( $this->clinicId, $patientId, $userId, $mob );
+        $this->insertIdentityEdges( $this->orgId, $patientId, $userId, $mob );
 
         $acctId = $logins->insert_pending_account( $userId, $mob, 'Reza', 'Moradi' );
         self::assertGreaterThan( 0, $acctId );
@@ -681,6 +682,49 @@ final class RestoreAccountPreservationTest extends WP_UnitTestCase {
         self::assertGreaterThan( 0, $linkId );
 
         return $linkId;
+    }
+
+    private function insertIdentityEdges( int $orgId, int $patientId, int $userId, string $mobile ): int {
+        $db  = App::db();
+        $now = $db->nowUtcSql();
+        self::assertTrue(
+            $db->insert(
+                'cpms_patient_identities',
+                [
+                    'organization_id'   => $orgId,
+                    'internal_ref'      => 'RAP-ID-' . $this->nextUniqueToken(),
+                    'normalized_mobile' => $mobile,
+                    'created_at'        => $now,
+                    'updated_at'        => $now,
+                ]
+            )
+        );
+        $identityId = $db->wpdb_last_insert_id();
+        self::assertGreaterThan( 0, $identityId );
+
+        self::assertSame(
+            1,
+            $db->execute(
+                'UPDATE ' . $db->table( 'cpms_patients' ) . ' SET identity_id = %d WHERE id = %d',
+                [ $identityId, $patientId ]
+            )
+        );
+
+        self::assertTrue(
+            $db->insert(
+                'cpms_patient_identity_links',
+                [
+                    'organization_id' => $orgId,
+                    'identity_id'     => $identityId,
+                    'wp_user_id'      => $userId,
+                    'mobile_at_link'  => $mobile,
+                    'is_primary'      => 1,
+                    'linked_at'       => $now,
+                ]
+            )
+        );
+
+        return $identityId;
     }
 
     private function seedOtp( int $clinicId, string $mobile, string $code, string $purpose ): void {
