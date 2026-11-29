@@ -44,31 +44,44 @@ classify_release_key() {
   echo 'valid'
 }
 
+# الگویِ خطِ DECLARATION: از ابتدای خط شروع می‌شود، پس کامنت‌های `//` و ` * `
+# هرگز تطابق نمی‌دهند.
+RELEASE_KEY_DECL_RE='^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*='
+
 release_key_gate() {
-  local status=0 spec file label value kind
+  local status=0 spec file label value kind decls detail
   for spec in \
     'src/Domain/Licensing/LicenseKeys.php:LicenseKeys' \
     'src/Domain/Update/ReleaseKeys.php:ReleaseKeys'; do
     file="${spec%%:*}"
     label="${spec##*:}"
-    # فقط خطِ DECLARATION واقعی (با `public const` و خطِ کد، نه کامنت). الگوی
-    # بدونِ anchorِ قبلی اولین تطابق را از هر جای فایل — از جمله کامنتِ بالای
-    # ثابت — برمی‌داشت، پس یک کامنت با کلیدِ خوش‌شکل می‌توانست Placeholderِ
-    # واقعی را پنهان کند.
-    value="$(grep -E "^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*=" "$file" 2>/dev/null \
-      | head -n 1 | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
-    kind="$(classify_release_key "$value")"
+    # قاعدهٔ «دقیقاً یک اعلان»: اگر تعداد خطوطِ اعلان‌مانند ۰ یا بیشتر از ۱ باشد،
+    # مقدار قابلِ اتکا نیست و کلید `invalid` شمرده می‌شود (fail-closed): در حالت
+    # strict می‌شکند و در حالت پیش‌فرض هشدار می‌دهد، هیچ‌وقت بی‌صدا سبز نمی‌شود.
+    # دلیل: استخراج grep خط‌محور است و PHP را parse نمی‌کند، پس تنها راهِ ایمن
+    # این است که یک اعلانِ بی‌ابهام وجود داشته باشد.
+    decls="$(grep -cE "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null || true)"
+    if [ "$decls" = '1' ]; then
+      value="$(grep -E "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null \
+        | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
+      kind="$(classify_release_key "$value")"
+      detail=''
+    else
+      value=''
+      kind='invalid'
+      detail=" (${decls:-0} declaration lines; exactly one is required)"
+    fi
     case "$kind" in
       valid)
         echo "RELEASE KEY: $label ${value:0:8}… (32-byte base64 public key)"
         ;;
       placeholder|invalid)
         if [ "${CPMS_RELEASE_STRICT:-0}" = '1' ]; then
-          echo "RELEASE KEY GATE FAILED: $label PRODUCTION_PUBLIC_B64 is $kind — a release ZIP cannot carry it (CPMS_RELEASE_STRICT=1)." >&2
+          echo "RELEASE KEY GATE FAILED: $label PRODUCTION_PUBLIC_B64 is $kind$detail — a release ZIP cannot carry it (CPMS_RELEASE_STRICT=1)." >&2
           status=1
         else
           echo '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' >&2
-          echo "!! WARNING: $label PRODUCTION_PUBLIC_B64 is $kind." >&2
+          echo "!! WARNING: $label PRODUCTION_PUBLIC_B64 is $kind$detail." >&2
           echo '!! This ZIP is NOT commercially shippable: license/update verification' >&2
           echo '!! cannot trust its own key. Internal noncommercial test builds only.' >&2
           echo '!! (license-activation-design.md: Release criterion 6, internal TEST ZIP)' >&2

@@ -140,7 +140,11 @@ final class BackupSqlDumper
         $tables = [];
         foreach ( (array) $rows as $r ) {
             $name = (string) $r[0];
-            if ( $exact && ! str_starts_with( $name, $stem ) ) {
+            // مقایسه بی‌توجه به بزرگی/کوچکی: `$table_prefix` می‌تواند حرف بزرگ داشته
+            // باشد (WordPress آن را با `|[^a-z0-9_]|i` می‌پذیرد) و روی هاستی با
+            // `lower_case_table_names=1` نام‌های برگشتی `SHOW TABLES` کوچک‌شده‌اند؛
+            // در آن حالت مقایسهٔ حساس به حرف، همهٔ جدول‌های افزونه را می‌انداخت.
+            if ( $exact && 0 !== stripos( $name, $stem ) ) {
                 continue;
             }
             $tables[] = $name;

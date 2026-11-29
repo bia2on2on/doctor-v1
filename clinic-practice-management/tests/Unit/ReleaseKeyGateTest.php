@@ -110,16 +110,19 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T1(i) — کامنتِ بالای ثابت نباید جای مقدارِ ثابت را بگیرد.
      *
-     * اگر anchor برداشته شود (همان الگوی قبلیِ `grep -oE ... | head -n 1`)، این
-     * تست قرمز می‌شود: اولین تطابق، کلیدِ خوش‌شکلِ داخلِ کامنت است، پس
-     * Placeholderِ واقعی «valid» گزارش می‌شود و گیت با exit 0 رد می‌شود.
+     * خطِ کامنت شکلِ کاملِ اعلان را دارد (`const PRODUCTION_PUBLIC_B64 =`)، پس
+     * الگویِ پیش از اصلاح (`grep -oE "PRODUCTION_PUBLIC_B64 = '[^']*'" | head -n 1`)
+     * مقدارِ کامنت را برمی‌داشت و Placeholderِ واقعی «valid» گزارش می‌شد: با آن
+     * الگو این تست قرمز است (اندازه‌گیری‌شده در shell: exit 0 به‌جای 1). برداشتنِ
+     * فقط بخشِ anchor از الگویِ فعلی این تست را قرمز نمی‌کند، چون الگو باز هم
+     * `const` را می‌خواهد و خطِ `//` آن را ندارد (اندازه‌گیری‌شده: همان exit 1).
      */
     public function testPlaceholderStaysVisibleWhenACommentCarriesAValidLookingKey(): void
     {
         $this->writeKeys(
             self::PLACEHOLDER,
             self::VALID_KEY,
-            "// PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "'\n"
+            "// public const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n"
         );
 
         $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
@@ -131,15 +134,17 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T2(ii)-symmetric — ثابتِ واقعیِ معتبر با کامنتِ Placeholder باید سبز شود.
      *
-     * اگر anchor برداشته شود، اولین تطابق رشتهٔ Placeholderِ کامنت است و گیت
-     * با exit 1 خطا می‌دهد؛ یعنی این تست هم به همان حذفِ anchor حساس است.
+     * این تست به هر دو جهت حساس است (اندازه‌گیری‌شده در shell): با الگویِ پیش از
+     * اصلاح exit 1 می‌شود، و با الگویِ فعلی که فقط بخشِ anchor از آن برداشته شده
+     * هم exit 1 می‌شود — چون آن الگو هر خطی با `const PRODUCTION_PUBLIC_B64 =`
+     * را می‌پذیرد و خطِ کامنتِ این fixture شکلِ کاملِ اعلان را دارد.
      */
     public function testValidConstantPassesWhenACommentCarriesAPlaceholderLookingValue(): void
     {
         $this->writeKeys(
             self::VALID_KEY,
             self::VALID_KEY,
-            "// PRODUCTION_PUBLIC_B64 = '" . self::PLACEHOLDER . "'\n"
+            "// public const PRODUCTION_PUBLIC_B64 = '" . self::PLACEHOLDER . "';\n"
         );
 
         $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
@@ -151,8 +156,12 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T2 — هر کلاسِ «invalid» در حالت strict باید ZIP را بشکند.
      *
-     * هر ردیف یک شرطِ متفاوت از `classify_release_key()` را می‌پوشاند؛ شرطی که
-     * در پرانتز آمده همان خطی از اسکریپت است که ردیف از آن محافظت می‌کند.
+     * همهٔ پنج ردیف exit 1 می‌دهند. برچسبِ هر ردیف شرطی است که آن مقدار را
+     * رد می‌کند، نه یکتاییِ آن شرط: حذفِ یک گاردِ ابتدایی به‌تنهایی هنوز توسط
+     * یک بررسیِ بعدی گرفته می‌شود (اندازه‌گیری‌شده در shell: با حذفِ گاردِ
+     * مقدارِ خالی، مقدارِ خالی همچنان exit 1 می‌دهد). تنها ردیفی که حذفِ
+     * بررسیِ متناظرش را می‌گیرد ردیفِ طولِ decode است: با حذفِ آن بررسی،
+     * مقدارِ ۴۴ نویسه‌ای با decode ۳۱ بایتی exit 0 می‌شود.
      * خروجی دقیقاً 1 است چون `release_key_gate` مقدارِ status=1 می‌گذارد و
      * شاخهٔ `--check-only` با `release_key_gate || exit 1` همان را برمی‌گرداند.
      *
@@ -193,11 +202,63 @@ final class ReleaseKeyGateTest extends TestCase
         ];
     }
 
-    private function writeKeys(string $license, string $release, string $license_preamble = ''): void
+    /**
+     * T1 — کامنتِ بلوکیِ بدونِ ستاره نباید اعلانِ جعلی بسازد.
+     *
+     * mutation note: اگر قاعدهٔ «دقیقاً یک اعلان» (شاخهٔ `else` که `kind='invalid'`
+     * می‌گذارد) برداشته شود، این تست قرمز می‌شود — با شمارشِ ۲ خطِ اعلان‌نما،
+     * مقدارِ کلیدِ کامنت برنده می‌شود و گیت exit 0 می‌دهد. اندازه‌گیری‌شده در
+     * shell: با اسکریپتِ پیش از این اصلاح exit 0، با اسکریپتِ فعلی exit 1.
+     */
+    public function testUnstarredBlockCommentCannotHideTheRealPlaceholder(): void
     {
+        $this->writeKeys(
+            self::PLACEHOLDER,
+            self::VALID_KEY,
+            "/*\npublic const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n*/\n"
+        );
+
+        $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+
+        self::assertSame(1, $run['exit'], 'two declaration-looking lines must fail closed: ' . $run['stderr']);
+        self::assertStringContainsString('is invalid (2 declaration lines; exactly one is required)', $run['stderr']);
+    }
+
+    /**
+     * T1 — دو اعلان در یک فایل باید fail-closed باشد، در هر دو ترتیب.
+     *
+     * mutation note: همان شاخهٔ `else` (kind='invalid' برای شمارشِ غیرِ ۱) را
+     * می‌پوشاند؛ بدونِ آن `head -n 1` بی‌صدا یکی از دو مقدار را انتخاب می‌کند و
+     * این تست قرمز می‌شود. اندازه‌گیری‌شده در shell: هر دو ترتیب با اسکریپتِ
+     * پیش از این اصلاح exit 0 (وقتی مقدارِ اول معتبر باشد)، با اسکریپتِ فعلی exit 1.
+     */
+    public function testTwoDeclarationsFailClosedInEitherOrder(): void
+    {
+        $decl = static fn ( string $key ): string => "    public const PRODUCTION_PUBLIC_B64 = '" . $key . "';\n";
+
+        foreach ( [ self::VALID_KEY, self::PLACEHOLDER ] as $first ) {
+            $second = $first === self::VALID_KEY ? self::PLACEHOLDER : self::VALID_KEY;
+            $this->writeKeys($first, self::VALID_KEY, '', $decl($first) . $decl($second));
+
+            $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+
+            self::assertSame(1, $run['exit'], 'two declarations must fail closed: ' . $run['stderr']);
+            self::assertStringContainsString('2 declaration lines; exactly one is required', $run['stderr']);
+        }
+    }
+
+    private function writeKeys(
+        string $license,
+        string $release,
+        string $license_preamble = '',
+        string $license_body = ''
+    ): void {
+        if ( $license_body === '' ) {
+            $license_body = "    public const PRODUCTION_PUBLIC_B64 = '" . $license . "';\n";
+        }
         self::assertNotFalse(file_put_contents(
             $this->root . '/plugin/src/Domain/Licensing/LicenseKeys.php',
-            "<?php\n" . $license_preamble . "final class LicenseKeys\n{\n    public const PRODUCTION_PUBLIC_B64 = '" . $license . "';\n}\n"
+            "<?php\n" . $license_preamble . "final class LicenseKeys\n{\n" . $license_body . "}\n"
         ));
         self::assertNotFalse(file_put_contents(
             $this->root . '/plugin/src/Domain/Update/ReleaseKeys.php',
