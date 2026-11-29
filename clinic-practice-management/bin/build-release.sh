@@ -51,8 +51,12 @@ release_key_gate() {
     'src/Domain/Update/ReleaseKeys.php:ReleaseKeys'; do
     file="${spec%%:*}"
     label="${spec##*:}"
-    value="$(grep -oE "PRODUCTION_PUBLIC_B64 = '[^']*'" "$file" 2>/dev/null | head -n 1 \
-      | sed -E "s/.*= '(.*)'/\1/")" || value=''
+    # فقط خطِ DECLARATION واقعی (با `public const` و خطِ کد، نه کامنت). الگوی
+    # بدونِ anchorِ قبلی اولین تطابق را از هر جای فایل — از جمله کامنتِ بالای
+    # ثابت — برمی‌داشت، پس یک کامنت با کلیدِ خوش‌شکل می‌توانست Placeholderِ
+    # واقعی را پنهان کند.
+    value="$(grep -E "^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*=" "$file" 2>/dev/null \
+      | head -n 1 | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
     kind="$(classify_release_key "$value")"
     case "$kind" in
       valid)

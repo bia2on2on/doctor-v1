@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Unit;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -20,7 +21,11 @@ use PHPUnit\Framework\TestCase;
  */
 final class ReleaseKeyGateTest extends TestCase
 {
-    /** Placeholder واقعی کد (byte-for-byte از `LicenseKeys.php`/`ReleaseKeys.php`). */
+    /**
+     * Placeholder هم‌شکلِ `LicenseKeys::PRODUCTION_PUBLIC_B64`؛ فایلِ `ReleaseKeys.php`
+     * مقدارِ بلندترِ خودش را دارد، پس این رشته با هیچ‌کدام byte-for-byte یکی نیست —
+     * فقط همان الگوی `REPLACE_AT_RELEASE` را دارد که گیت تشخیص می‌دهد.
+     */
     private const PLACEHOLDER = 'REPLACE_AT_RELEASE_WITH_ED25519_PUBLIC_B64';
 
     /** 32 بایتِ بامعنا، base64 → طول 44، پایان '=' (شکل کلید عمومی Ed25519). */
@@ -102,11 +107,97 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('WARNING:', $run['stderr']);
     }
 
-    private function writeKeys(string $license, string $release): void
+    /**
+     * T1(i) — کامنتِ بالای ثابت نباید جای مقدارِ ثابت را بگیرد.
+     *
+     * اگر anchor برداشته شود (همان الگوی قبلیِ `grep -oE ... | head -n 1`)، این
+     * تست قرمز می‌شود: اولین تطابق، کلیدِ خوش‌شکلِ داخلِ کامنت است، پس
+     * Placeholderِ واقعی «valid» گزارش می‌شود و گیت با exit 0 رد می‌شود.
+     */
+    public function testPlaceholderStaysVisibleWhenACommentCarriesAValidLookingKey(): void
+    {
+        $this->writeKeys(
+            self::PLACEHOLDER,
+            self::VALID_KEY,
+            "// PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "'\n"
+        );
+
+        $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+
+        self::assertSame(1, $run['exit'], 'the real placeholder must still fail strict mode: ' . $run['stderr']);
+        self::assertStringContainsString('RELEASE KEY GATE FAILED: LicenseKeys', $run['stderr']);
+    }
+
+    /**
+     * T2(ii)-symmetric — ثابتِ واقعیِ معتبر با کامنتِ Placeholder باید سبز شود.
+     *
+     * اگر anchor برداشته شود، اولین تطابق رشتهٔ Placeholderِ کامنت است و گیت
+     * با exit 1 خطا می‌دهد؛ یعنی این تست هم به همان حذفِ anchor حساس است.
+     */
+    public function testValidConstantPassesWhenACommentCarriesAPlaceholderLookingValue(): void
+    {
+        $this->writeKeys(
+            self::VALID_KEY,
+            self::VALID_KEY,
+            "// PRODUCTION_PUBLIC_B64 = '" . self::PLACEHOLDER . "'\n"
+        );
+
+        $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+
+        self::assertSame(0, $run['exit'], 'a valid constant must pass even with a noisy comment: ' . $run['stderr']);
+        self::assertStringContainsString('RELEASE KEY: LicenseKeys', $run['stdout']);
+    }
+
+    /**
+     * T2 — هر کلاسِ «invalid» در حالت strict باید ZIP را بشکند.
+     *
+     * هر ردیف یک شرطِ متفاوت از `classify_release_key()` را می‌پوشاند؛ شرطی که
+     * در پرانتز آمده همان خطی از اسکریپت است که ردیف از آن محافظت می‌کند.
+     * خروجی دقیقاً 1 است چون `release_key_gate` مقدارِ status=1 می‌گذارد و
+     * شاخهٔ `--check-only` با `release_key_gate || exit 1` همان را برمی‌گرداند.
+     *
+     */
+    #[DataProvider('invalidKeyProvider')]
+    public function testInvalidKeysFailTheStrictGate(string $key, string $protected_rule): void
+    {
+        $this->writeKeys($key, self::VALID_KEY);
+
+        $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+
+        self::assertSame(1, $run['exit'], 'invalid key must fail strict mode (' . $protected_rule . '): ' . $run['stderr']);
+        self::assertStringContainsString('RELEASE KEY GATE FAILED: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $run['stderr']);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function invalidKeyProvider(): array
+    {
+        // decodeٔ طول‌ها با `base64 -d | wc -c` در shell اندازه‌گیری شد:
+        // 44 نویسه با پایان '==' → 31 بایت.
+        return [
+            'empty value' => ['', 'classify_release_key: empty value -> invalid'],
+            'wrong length (4 chars)' => ['AAAA', 'classify_release_key: length not 44 -> invalid'],
+            'no trailing equals (44 chars)' => [
+                str_repeat('A', 44),
+                'classify_release_key: last char not "=" -> invalid',
+            ],
+            'character outside the base64 alphabet' => [
+                str_repeat('A', 42) . '-=',
+                'classify_release_key: alphabet case -> invalid',
+            ],
+            'decodes to 31 bytes, not 32' => [
+                str_repeat('A', 42) . '==',
+                'classify_release_key: decoded length not 32 -> invalid',
+            ],
+        ];
+    }
+
+    private function writeKeys(string $license, string $release, string $license_preamble = ''): void
     {
         self::assertNotFalse(file_put_contents(
             $this->root . '/plugin/src/Domain/Licensing/LicenseKeys.php',
-            "<?php\nfinal class LicenseKeys\n{\n    public const PRODUCTION_PUBLIC_B64 = '" . $license . "';\n}\n"
+            "<?php\n" . $license_preamble . "final class LicenseKeys\n{\n    public const PRODUCTION_PUBLIC_B64 = '" . $license . "';\n}\n"
         ));
         self::assertNotFalse(file_put_contents(
             $this->root . '/plugin/src/Domain/Update/ReleaseKeys.php',

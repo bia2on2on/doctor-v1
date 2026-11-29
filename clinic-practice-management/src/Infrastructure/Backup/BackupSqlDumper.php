@@ -129,8 +129,10 @@ final class BackupSqlDumper
         $prefix  = $this->db->dbPrefix();
         $pattern = ($tableLike ?? $prefix . 'cpms_%');
         $stem    = $prefix . 'cpms_';
-        $default = $prefix . 'cpms_%';
-        $exact   = $pattern === $default;
+        // فقط null (پیش‌فرض) فیلتر strict را روشن می‌کند؛ یک pattern صریح — حتی
+        // اگر متنش با پیش‌فرض یکی باشد — رفتار قبلی خودش را byte-for-byte
+        // نگه می‌دارد.
+        $exact = null === $tableLike;
         if ( $exact ) {
             $pattern = $this->db->esc_like( $stem ) . '%';
         }
