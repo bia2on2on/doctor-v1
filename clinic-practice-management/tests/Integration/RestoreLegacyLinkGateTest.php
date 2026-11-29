@@ -164,7 +164,7 @@ final class RestoreLegacyLinkGateTest extends WP_UnitTestCase {
 
         $this->assertNoPatientAccess( $access, $userB, $this->clinicA, $patientB, $linkB, $this->clinicB, $now, $tokenB );
 
-        // Case 1c: Previously active user revoked by RestoreIdentityCleanup::revoke() (src/Application/Backup/RestoreIdentityCleanup.php:21-28 updates patient_logins rows to state='closed', live_key=NULL and destroys WP sessions); this test asserts only WP_Session_Tokens::verify(...) === false and assertNoPatientAccess().
+        // Case 1c: Previously active user revoked by RestoreIdentityCleanup::revoke() (RestoreIdentityCleanup.php:23-29 updates patient_logins rows to state='closed', live_key=NULL and :31 calls destroy_all_for_all_users()); this test asserts only WP_Session_Tokens::verify(...) === false and assertNoPatientAccess().
         $mobC     = $this->nextUniqueMobile();
         $nidC     = $this->nextUniqueValidNationalId();
         $patientC = $this->insertPatient( $this->clinicA, 'MR-RLG-T1C-' . $this->nextUniqueToken(), 'Restored', 'PatientC', $mobC, $nidC, '1992-03-03' );
@@ -1121,7 +1121,7 @@ final class RestoreLegacyLinkGateTest extends WP_UnitTestCase {
         $meAfterStep1 = $this->dispatchRestWithSessionToken( 'GET', self::NS . '/patient/me', [], $step1UserId, $step1Token );
         $this->assertProofFailedResponse( $meAfterStep1, 'GET /patient/me after Step 1 only' );
 
-        // 3) Step 2 with wrong national_id -> 403 + CLINIC_PATIENT_PROOF_FAILED with assertNoNationalIdLeak(), find_active_bindings_for_user returns an empty array, and post-request fetchRow returns null for birth_date and identity_id.
+        // 3) Step 2 with wrong national_id -> 403 + CLINIC_PATIENT_PROOF_FAILED with assertNoNationalIdLeak(), find_active_bindings_for_user returns an empty array, and post-request fetchRow returns a row whose birth_date and identity_id fields are null.
         $wrongNidReg = $this->dispatchRestWithSessionToken(
             'POST',
             self::NS . '/patient/register',
