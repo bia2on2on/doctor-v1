@@ -132,7 +132,7 @@ final class BackupSqlDumper
         // فقط null (پیش‌فرض) فیلتر strict را روشن می‌کند؛ یک pattern صریح — حتی
         // اگر متنش با پیش‌فرض یکی باشد — رفتار قبلی خودش را byte-for-byte
         // نگه می‌دارد.
-        $exact = null === $tableLike;
+        $exact = null === $tableLike; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- نام پارامتر عمومیِ موجود (امضای dumpToFile) عوض نمی‌شود.
         if ( $exact ) {
             $pattern = $this->db->esc_like( $stem ) . '%';
         }
