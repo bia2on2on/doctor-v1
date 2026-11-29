@@ -116,29 +116,34 @@ final class BackupSqlDumper
      * فیلتر prefix روی نتیجه، همان تضمین را در PHP تکرار می‌کند و مسیر pattern
      * database — که خودش underscore را wildcard تفسیر می‌کند — بسته می‌شود.
      *
-     * آرگومان explicit، pattern کاملِ caller است (بدون escape و بدون فیلتر
-     * prefix) — عمداً دست‌نخورده تا callerهای فعلی تغییر نکنند؛ امروز هیچ
-     * callerی مقدار غیر-null پاس نمی‌دهد.
+     * آرگومان صریح، pattern کاملِ caller است (بدون escape و بدون فیلتر prefix) —
+     * عمداً دست‌نخورده تا callerهای فعلی تغییر نکنند؛ امروز هیچ callerی مقدار
+     * غیر null پاس نمی‌دهد. مقایسه با pattern پیش‌فرض فقط برای تشخیص همین حالت
+     * است، پس نام متغیر پارامتر عوض نمی‌شود.
      *
      * @return list<string>
      */
     private function tables(?string $tableLike): array
     {
-        $wpdb = $this->db->wpdb();
-        $prefix = $this->db->dbPrefix();
-        $stem = $prefix . 'cpms_';
-        $exact = $tableLike === null;
-        $pattern = $exact ? $this->db->esc_like($stem) . '%' : $tableLike;
-        $rows = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
+        $wpdb    = $this->db->wpdb();
+        $prefix  = $this->db->dbPrefix();
+        $pattern = ($tableLike ?? $prefix . 'cpms_%');
+        $stem    = $prefix . 'cpms_';
+        $default = $prefix . 'cpms_%';
+        $exact   = $pattern === $default;
+        if ( $exact ) {
+            $pattern = $this->db->esc_like( $stem ) . '%';
+        }
+        $rows   = $wpdb->get_results( $wpdb->prepare( 'SHOW TABLES LIKE %s', [ $pattern ] ), ARRAY_N );
         $tables = [];
-        foreach ((array) $rows as $r) {
+        foreach ( (array) $rows as $r ) {
             $name = (string) $r[0];
-            if ($exact && !str_starts_with($name, $stem)) {
+            if ( $exact && ! str_starts_with( $name, $stem ) ) {
                 continue;
             }
             $tables[] = $name;
         }
-        sort($tables);
+        sort( $tables );
 
         return $tables;
     }
