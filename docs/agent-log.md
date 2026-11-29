@@ -9475,3 +9475,15 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
   - `T-A2`: Protects `WHERE kind = %s` (`'binding'`) in `RestoreTableLoader` `close_bindings`; removing it causes `self::assertSame( 1, $result['bindings_closed'],` and `self::assertSame(` on `$acctsBefore` to fail; class (a) target gate; verdict (B) would fail.
   - `T-A3`: Protects account preservation (`kind = 'binding'` closure + session revocation without closing `kind='account'`) in `RestoreIdentityCleanup` `revoke`; closing accounts breaks `(ii)` `promote` (`403` instead of `LEVEL_FULL`), while omitting binding/session revocation breaks `(i)` `LEVEL_NONE` / `verify` returning `false`; class (a) target gate; verdict (B) would fail.
 - **Criterion scope & execution note (W3):** This PR closes ONLY the SQL-level behaviour "bindings close, accounts stay" in `RestoreIdentityCleanup` `revoke` and `RestoreTableLoader` `close_bindings` (library level, not reachable in production because restore is hard-closed); release criteria 2, 4, and 5 stay open (barrier clearing, cleanup wiring, host fence, Application Passwords revocation, and user-id mapping are out of scope). No local PHP/PHPUnit runtime is executed in this sandbox; runtime outcomes come from GitHub Actions check runs after push.
+
+### [2026-11-29 UTC] — TWO-PROOF-ROUTES-1 — REST response-object two-proof tests
+
+- Scope: tests-only; adds PatientTwoProofRouteTest.php and this entry.
+- testPatientMeRouteNeedsBothSessionProofs checks GET /patient/me with an active binding in a fresh unproved session, then mobile proof only, then matching-NID promotion and a successful read of the fixture ID/name.
+- testRegisterRouteRefusalsPreservePendingAccountAndRecord and testLinkRecordRouteRefusalsPreservePendingAccountAndRecord compare wrong NID, missing NID and absent mobile-proof refusals with successful completion controls.
+- assertRefusedWithoutSessionIssue compares login, patient and user-link rows before/after, session records and captured logged-in cookie issuance; assertFixtures establishes the account and patient before refusals.
+- dispatch checks synthetic NID values against response data/error text, headers and request route/query; anonymous known-mobile requests cover the three patient routes without session issuance.
+- stampMobile uses production proof-store APIs; OTP REST dispatch and SMS delivery are outside this coverage. Denial class is (a); mutation notes target composite proof protections and are not runtime mutation results.
+- Time sweep: no sleeps, expiry-edge comparisons or fixed current date in the test; session cookies and production proof TTLs still use the runtime clock with fresh fixtures, so immunity to clock jumps is unasserted.
+- T-L26, T-L28, T-L31 race and T-L32 final-serving matrix are not covered here. Release criterion 2 stays open, including untested patient routes and OTP REST endpoints.
+- Local validation excludes PHP execution; GitHub Actions supplies runtime evidence after push.
