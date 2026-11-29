@@ -111,13 +111,12 @@ final class BackupSqlDumper
      * جدول‌های dump. پیش‌فرض: دقیقاً `<prefix>cpms_*` — نه هر چیزی که با `_`
      * به‌عنوان wildcard مطابقت کند.
      *
-     * stem خام (`$prefix . 'cpms_'`) با `esc_like` فرار می‌گیرد **پیش از** افزودن
-     * `%`؛ مقدار خام فرار‌داده‌شده دوباره فرار داده نمی‌شود، و چون کوئری از
-     * `$wpdb->prepare()` می‌گذرد یک بار bind می‌شود. فیلتر `str_starts_with` روی
-     * نتیجه، همان تضمین را در PHP تکرار می‌کند (بستن مسیر روی pattern database
-     * که خودش underscore را wildcard تفسیر می‌کند).
+     * متن خامِ stem پیش از افزودن `%` فرار می‌گیرد؛ مقدار فرار‌داده‌شده دوباره
+     * فرار داده نمی‌شود، و چون کوئری از prepare می‌گذرد یک بار bind می‌شود.
+     * فیلتر prefix روی نتیجه، همان تضمین را در PHP تکرار می‌کند و مسیر pattern
+     * database — که خودش underscore را wildcard تفسیر می‌کند — بسته می‌شود.
      *
-     * `$tableLike` صریح، pattern کاملِ caller است (بدون escape و بدون فیلتر
+     * آرگومان explicit، pattern کاملِ caller است (بدون escape و بدون فیلتر
      * prefix) — عمداً دست‌نخورده تا callerهای فعلی تغییر نکنند؛ امروز هیچ
      * callerی مقدار غیر-null پاس نمی‌دهد.
      *
