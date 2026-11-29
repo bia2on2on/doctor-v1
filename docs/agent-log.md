@@ -9479,8 +9479,8 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 ### [2026-11-29 UTC] — ROLE-MATRIX-1 — Add representative REST role access cells
 
 - OBSERVED: `routeRoleCases` creates 36 route/method/role datasets across patient portal, reception, scheduling, finance, reports, and system; `testDocumentedRouteAccessCell` checks positive responses avoid 401/403 and negative cells return 401/403 (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
-- OBSERVED: fixture assertions require organization, Clinic, patient, clinician, patient-user link, patient session scope, and staff membership before calls (`RoleRouteAccessMatrixTest::setUp`, `RoleRouteAccessMatrixTest::testDocumentedRouteAccessCell`).
-- OBSERVED: REST dispatch uses `rest_do_request` with the route-family method and valid endpoint parameters (`RoleRouteAccessMatrixTest::dispatch`).
+- OBSERVED: fixture assertions require organization, Clinic, patient, clinician, patient-user link, patient session scope, and staff membership before calls (`RoleRouteAccessMatrixTest::setUp()`, `RoleRouteAccessMatrixTest::testDocumentedRouteAccessCell()`).
+- OBSERVED: REST dispatch uses `rest_do_request` with the route-family method and valid endpoint parameters (`RoleRouteAccessMatrixTest::dispatch()`).
 - OBSERVED: route expectations reference contract sections C1, D3, D9, D18, E7, and G1 in docs/api/api-contract.md and capability presets in src/Auth/RolesAndCapabilities.php; sampled role labels are defined at lines 19–25.
 - OBSERVED: the contract documents unauthorized and insufficient-capability statuses at docs/api/error-codes.md:10,28-34.
 - OBSERVED: 13 allowed and 23 denied cells are encoded by the provider's allow sets and exercised by its data-provider test.
