@@ -16,6 +16,9 @@ use WP_UnitTestCase;
  * Representative REST access cells sourced from the API contract and role presets.
  * Expected cells follow docs/api/api-contract.md:87, 102, 108, 121, 195,
  * 225, 230, and RolesAndCapabilities.php:19-25, 123-180.
+ *
+ * Actor table: anonymous = no user/membership; patient = patient role + linked record;
+ * staff roles = matching WP role + active clinic membership. Requests send X-CPMS-Clinic-Id.
  */
 final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
 {
@@ -25,40 +28,6 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
     private int $clinicianId = 0;
     private int $patientUserId = 0;
     private int $actorId = 0;
-
-    /** @return array<string, array{string, string, string, string}> */
-    public static function routeRoleCases(): array
-    {
-        $routes = [
-            'patient-portal' => ['GET', '/patient/me'],
-            'reception' => ['GET', '/patients/{id}'],
-            'scheduling' => ['GET', '/appointments'],
-            'finance' => ['GET', '/finance/summary'],
-            'reports' => ['GET', '/reports'],
-            'system' => ['GET', '/config/schedules'],
-        ];
-        $roles = [
-            'anonymous', 'patient', RolesAndCapabilities::ROLE_SECRETARY,
-            RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT,
-            RolesAndCapabilities::ROLE_MANAGER,
-        ];
-        $allow = [
-            'patient-portal' => ['patient'],
-            'reception' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_MANAGER],
-            'scheduling' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR],
-            'finance' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT],
-            'reports' => [RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT, RolesAndCapabilities::ROLE_MANAGER],
-            'system' => [RolesAndCapabilities::ROLE_MANAGER],
-        ];
-        $cases = [];
-        foreach ($routes as $family => [$method, $path]) {
-            foreach ($roles as $role) {
-                $expected = in_array($role, $allow[$family], true) ? 'allowed' : 'denied';
-                $cases[$family . '-' . $role] = [$path, $method, $role, $expected];
-            }
-        }
-        return $cases;
-    }
 
     protected function setUp(): void
     {
@@ -132,8 +101,157 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
-    /** @dataProvider routeRoleCases */
-    public function testDocumentedRouteAccessCell(string $route, string $method, string $role, string $expected): void
+    public function testPatientPortal_patient_Allowed(): void
+    {
+        $this->assertCell('/patient/me', 'GET', 'patient', 'allowed');
+    }
+    public function testPatientPortal_anonymous_Denied(): void
+    {
+        $this->assertCell('/patient/me', 'GET', 'anonymous', 'denied');
+    }
+    public function testPatientPortal_secretary_Denied(): void
+    {
+        $this->assertCell('/patient/me', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'denied');
+    }
+    public function testPatientPortal_doctor_Denied(): void
+    {
+        $this->assertCell('/patient/me', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'denied');
+    }
+    public function testPatientPortal_accountant_Denied(): void
+    {
+        $this->assertCell('/patient/me', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'denied');
+    }
+    public function testPatientPortal_manager_Denied(): void
+    {
+        $this->assertCell('/patient/me', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'denied');
+    }
+
+    public function testReception_anonymous_Denied(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', 'anonymous', 'denied');
+    }
+    public function testReception_patient_Denied(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', 'patient', 'denied');
+    }
+    public function testReception_secretary_Allowed(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'allowed');
+    }
+    public function testReception_doctor_Allowed(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'allowed');
+    }
+    public function testReception_accountant_Denied(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'denied');
+    }
+    public function testReception_manager_Allowed(): void
+    {
+        $this->assertCell('/patients/{id}', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'allowed');
+    }
+
+    public function testScheduling_anonymous_Denied(): void
+    {
+        $this->assertCell('/appointments', 'GET', 'anonymous', 'denied');
+    }
+    public function testScheduling_patient_Denied(): void
+    {
+        $this->assertCell('/appointments', 'GET', 'patient', 'denied');
+    }
+    public function testScheduling_secretary_Allowed(): void
+    {
+        $this->assertCell('/appointments', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'allowed');
+    }
+    public function testScheduling_doctor_Allowed(): void
+    {
+        $this->assertCell('/appointments', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'allowed');
+    }
+    public function testScheduling_accountant_Denied(): void
+    {
+        $this->assertCell('/appointments', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'denied');
+    }
+    public function testScheduling_manager_Denied(): void
+    {
+        $this->assertCell('/appointments', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'denied');
+    }
+
+    public function testFinance_anonymous_Denied(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', 'anonymous', 'denied');
+    }
+    public function testFinance_patient_Denied(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', 'patient', 'denied');
+    }
+    public function testFinance_secretary_Allowed(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'allowed');
+    }
+    public function testFinance_doctor_Allowed(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'allowed');
+    }
+    public function testFinance_accountant_Allowed(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'allowed');
+    }
+    public function testFinance_manager_Denied(): void
+    {
+        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'denied');
+    }
+
+    public function testReports_anonymous_Denied(): void
+    {
+        $this->assertCell('/reports', 'GET', 'anonymous', 'denied');
+    }
+    public function testReports_patient_Denied(): void
+    {
+        $this->assertCell('/reports', 'GET', 'patient', 'denied');
+    }
+    public function testReports_secretary_Denied(): void
+    {
+        $this->assertCell('/reports', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'denied');
+    }
+    public function testReports_doctor_Allowed(): void
+    {
+        $this->assertCell('/reports', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'allowed');
+    }
+    public function testReports_accountant_Allowed(): void
+    {
+        $this->assertCell('/reports', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'allowed');
+    }
+    public function testReports_manager_Allowed(): void
+    {
+        $this->assertCell('/reports', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'allowed');
+    }
+
+    public function testSystem_anonymous_Denied(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', 'anonymous', 'denied');
+    }
+    public function testSystem_patient_Denied(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', 'patient', 'denied');
+    }
+    public function testSystem_secretary_Denied(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', RolesAndCapabilities::ROLE_SECRETARY, 'denied');
+    }
+    public function testSystem_doctor_Denied(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', RolesAndCapabilities::ROLE_DOCTOR, 'denied');
+    }
+    public function testSystem_accountant_Denied(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'denied');
+    }
+    public function testSystem_manager_Allowed(): void
+    {
+        $this->assertCell('/config/schedules', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'allowed');
+    }
+
+    private function assertCell(string $route, string $method, string $role, string $expected): void
     {
         $actorId = 0;
         if ($role !== 'anonymous') {
@@ -141,27 +259,39 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             if ($role !== 'patient') {
                 $this->actorId = $actorId;
                 $membershipId = App::membership_service()->create_membership($this->clinicId, $actorId, $role);
-                self::assertGreaterThan(0, (int) $membershipId, 'fixture: active staff membership exists');
+                self::assertGreaterThan(
+                    0,
+                    (int) $membershipId,
+                    sprintf('role=%s route=%s method=%s expected membership fixture', $role, $route, $method)
+                );
             }
         }
         $response = $this->dispatch($route, $method, $actorId);
         $status = $response->get_status();
+        $context = sprintf(
+            'role=%s route=%s method=%s expected=%s actual=%d',
+            $role,
+            $route,
+            $method,
+            $expected,
+            $status
+        );
         if ($expected === 'allowed') {
             self::assertNotContains(
                 $status,
                 [401, 403],
-                sprintf('Allowed cell %s %s for %s returned %d', $method, $route, $role, $status)
+                $context
             );
             self::assertContains(
                 $status,
                 [200, 201, 202, 204, 400, 409, 422, 503],
-                sprintf('Allowed cell %s %s for %s returned %d', $method, $route, $role, $status)
+                $context
             );
         } else {
             self::assertContains(
                 $status,
                 [401, 403],
-                sprintf('Denied cell %s %s for %s returned %d', $method, $route, $role, $status)
+                $context
             );
         }
     }

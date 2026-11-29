@@ -9478,12 +9478,11 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 ### [2026-11-29 UTC] — ROLE-MATRIX-1 — Add representative REST role access cells
 
-- OBSERVED: `routeRoleCases` creates 36 route/method/role datasets across patient portal, reception, scheduling, finance, reports, and system; `testDocumentedRouteAccessCell` checks positive responses avoid 401/403 and negative cells return 401/403 (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
-- OBSERVED: fixture assertions require organization, Clinic, patient, clinician, patient-user link, patient session scope, and staff membership before calls (`RoleRouteAccessMatrixTest::setUp()`, `RoleRouteAccessMatrixTest::testDocumentedRouteAccessCell()`).
-- OBSERVED: REST dispatch uses `rest_do_request` with the route-family method and valid endpoint parameters (`RoleRouteAccessMatrixTest::dispatch()`).
-- OBSERVED: route expectations reference contract sections C1, D3, D9, D18, E7, and G1 in docs/api/api-contract.md and capability presets in src/Auth/RolesAndCapabilities.php; sampled role labels are defined at lines 19–25.
+- OBSERVED: 36 individually named REST test methods cover the same route/method/role cells across patient portal, reception, scheduling, finance, reports, and system; `assertCell()` retains the prior allowed and denied HTTP status assertions (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
+- OBSERVED: fixture assertions require organization, Clinic, patient, clinician, patient-user link, patient session scope, and staff membership before calls (`RoleRouteAccessMatrixTest::setUp()`, `assertCell()`).
+- OBSERVED: requests dispatch through `rest_do_request` with the family method, clinic header, and configured endpoint parameters (`dispatch()`).
+- OBSERVED: expected cells reference contract sections C1, D3, D9, D18, E7, and G1 in docs/api/api-contract.md and capability presets in src/Auth/RolesAndCapabilities.php.
 - OBSERVED: the contract documents unauthorized and insufficient-capability statuses at docs/api/error-codes.md:10,28-34.
-- OBSERVED: 13 allowed and 23 denied cells are encoded by the provider's allow sets and exercised by its data-provider test.
-- OBSERVED: clinical doctor/visit/prescription routes are not covered because their object fixture graph is not seeded in this representative matrix (`routeRoleCases`).
-- OBSERVED: role override and custom-role lifecycle cases are not represented by the six built-in role fixtures (`routeRoleCases`).
-- INFERENCE: this representative matrix does not close release criterion 3 because the clinical family and custom-role lifecycle remain outside the data provider.
+- OBSERVED: CI before method split reported one failure in the former data-provider method; available evidence did not identify its cell or actual status.
+- OBSERVED: clinical doctor/visit/prescription routes and custom-role lifecycle remain outside these six sample families.
+- INFERENCE: this representative matrix does not close release criterion 3; clinical coverage and custom-role lifecycle remain open.
