@@ -7,6 +7,7 @@ namespace ClinicCore\Tests\Integration;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Tests\Support\PatientTwoProofTestHelper;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_UnitTestCase;
@@ -94,11 +95,18 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             'linked_at' => $now,
         ]);
         self::assertGreaterThan(0, (int) $wpdb->insert_id, 'fixture: patient-to-user link exists');
-        self::assertNotSame('', cpms_test_seed_patient_session($this->patientUserId, $this->clinicId), 'fixture: patient session scope exists');
+        $proof = PatientTwoProofTestHelper::seed_patient_proof(
+            $this->patientUserId,
+            $this->clinicId,
+            $this->patientId,
+            ['full_identity' => false, 'seed_session_scope' => true, 'set_current_user' => false]
+        );
+        self::assertNotEmpty($proof['token'] ?? '', 'fixture: patient session proof exists');
     }
 
     protected function tearDown(): void
     {
+        PatientTwoProofTestHelper::reset();
         wp_set_current_user(0);
         App::resetScope();
         ScopeContext::clear();
@@ -106,6 +114,7 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             global $wpdb;
             $wpdb->delete($wpdb->prefix . 'cpms_audit_logs', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_patient_user_links', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_patient_logins', ['wp_user_id' => $this->patientUserId]);
             $wpdb->delete($wpdb->prefix . 'cpms_appointments', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_clinicians', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_patients', ['clinic_id' => $this->clinicId]);
@@ -136,10 +145,22 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         $response = $this->dispatch($route, $method, $actorId);
         $status = $response->get_status();
         if ($expected === 'allowed') {
-            self::assertNotContains($status, [401, 403], 'documented positive cell must pass REST authorization');
-            self::assertContains($status, [200, 201, 202, 204, 400, 409, 422, 503], 'allowed route returns success or a documented business response');
+            self::assertNotContains(
+                $status,
+                [401, 403],
+                sprintf('Allowed cell %s %s for %s returned %d', $method, $route, $role, $status)
+            );
+            self::assertContains(
+                $status,
+                [200, 201, 202, 204, 400, 409, 422, 503],
+                sprintf('Allowed cell %s %s for %s returned %d', $method, $route, $role, $status)
+            );
         } else {
-            self::assertContains($status, [401, 403], 'documented negative cell is rejected by REST authorization');
+            self::assertContains(
+                $status,
+                [401, 403],
+                sprintf('Denied cell %s %s for %s returned %d', $method, $route, $role, $status)
+            );
         }
     }
 
