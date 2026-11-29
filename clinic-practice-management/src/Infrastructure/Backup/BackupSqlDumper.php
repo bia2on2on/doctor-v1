@@ -108,17 +108,36 @@ final class BackupSqlDumper
     }
 
     /**
+     * جدول‌های dump. پیش‌فرض: دقیقاً `<prefix>cpms_*` — نه هر چیزی که با `_`
+     * به‌عنوان wildcard مطابقت کند.
+     *
+     * stem خام (`$prefix . 'cpms_'`) با `esc_like` فرار می‌گیرد **پیش از** افزودن
+     * `%`؛ مقدار خام فرار‌داده‌شده دوباره فرار داده نمی‌شود، و چون کوئری از
+     * `$wpdb->prepare()` می‌گذرد یک بار bind می‌شود. فیلتر `str_starts_with` روی
+     * نتیجه، همان تضمین را در PHP تکرار می‌کند (بستن مسیر روی pattern database
+     * که خودش underscore را wildcard تفسیر می‌کند).
+     *
+     * `$tableLike` صریح، pattern کاملِ caller است (بدون escape و بدون فیلتر
+     * prefix) — عمداً دست‌نخورده تا callerهای فعلی تغییر نکنند؛ امروز هیچ
+     * callerی مقدار غیر-null پاس نمی‌دهد.
+     *
      * @return list<string>
      */
     private function tables(?string $tableLike): array
     {
         $wpdb = $this->db->wpdb();
         $prefix = $this->db->dbPrefix();
-        $pattern = ($tableLike ?? $prefix . 'cpms_%');
+        $stem = $prefix . 'cpms_';
+        $exact = $tableLike === null;
+        $pattern = $exact ? $this->db->esc_like($stem) . '%' : $tableLike;
         $rows = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
         $tables = [];
         foreach ((array) $rows as $r) {
-            $tables[] = (string) $r[0];
+            $name = (string) $r[0];
+            if ($exact && !str_starts_with($name, $stem)) {
+                continue;
+            }
+            $tables[] = $name;
         }
         sort($tables);
 

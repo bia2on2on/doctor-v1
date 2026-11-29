@@ -15,8 +15,78 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SOURCE="$PWD"
 
+# --- Release key gate -------------------------------------------------------
+# منبع حقیقت از کد: `LicenseKeys::PRODUCTION_PUBLIC_B64` و
+# `ReleaseKeys::PRODUCTION_PUBLIC_B64`. مقدار Placeholderِ کد =
+# «REPLACE_AT_RELEASE...»؛ کلید «معتبر» = base64 استاندارد که دقیقاً 32 بایت
+# (طول کلید عمومی Ed25519) decode می‌کند. هر چیز دیگر (خالی، کوتاه/بلند،
+# نویسه‌ی بیرون از الفبای base64، padding غلط) «نامعتبر» است.
+#
+# ci.yml و closure-gate.yml این اسکریپت را صدا می‌زنند، پس پیش‌فرض عوض نمی‌شود:
+# پیش‌فرض فقط هشدار بلند می‌دهد و ZIP را نمی‌شکند؛ `CPMS_RELEASE_STRICT=1` گیت را
+# به حالت شکست می‌برد. شکستنِ ZIPی که این keyها را دارد، تغییرِ workflow و
+# تأیید مالک لازم دارد (این PR آن را انجام نمی‌دهد).
+classify_release_key() {
+  local value="$1"
+  if [ -z "$value" ]; then echo 'invalid'; return; fi
+  case "$value" in
+    *REPLACE_AT_RELEASE*) echo 'placeholder'; return ;;
+  esac
+  # base64 یک کلید عمومی 32 بایتی: 44 نویسه، پایان '='، دقیقاً 32 بایت decode.
+  if [ "${#value}" -ne 44 ] || [ "${value: -1}" != '=' ]; then echo 'invalid'; return; fi
+  case "$value" in
+    *[!A-Za-z0-9+/=]*) echo 'invalid'; return ;;
+  esac
+  if [ "$(printf '%s' "$value" | base64 -d 2>/dev/null | wc -c)" -ne 32 ]; then
+    echo 'invalid'
+    return
+  fi
+  echo 'valid'
+}
+
+release_key_gate() {
+  local status=0 spec file label value kind
+  for spec in \
+    'src/Domain/Licensing/LicenseKeys.php:LicenseKeys' \
+    'src/Domain/Update/ReleaseKeys.php:ReleaseKeys'; do
+    file="${spec%%:*}"
+    label="${spec##*:}"
+    value="$(grep -oE "PRODUCTION_PUBLIC_B64 = '[^']*'" "$file" 2>/dev/null | head -n 1 \
+      | sed -E "s/.*= '(.*)'/\1/")" || value=''
+    kind="$(classify_release_key "$value")"
+    case "$kind" in
+      valid)
+        echo "RELEASE KEY: $label ${value:0:8}… (32-byte base64 public key)"
+        ;;
+      placeholder|invalid)
+        if [ "${CPMS_RELEASE_STRICT:-0}" = '1' ]; then
+          echo "RELEASE KEY GATE FAILED: $label PRODUCTION_PUBLIC_B64 is $kind — a release ZIP cannot carry it (CPMS_RELEASE_STRICT=1)." >&2
+          status=1
+        else
+          echo '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' >&2
+          echo "!! WARNING: $label PRODUCTION_PUBLIC_B64 is $kind." >&2
+          echo '!! This ZIP is NOT commercially shippable: license/update verification' >&2
+          echo '!! cannot trust its own key. Internal noncommercial test builds only.' >&2
+          echo '!! (license-activation-design.md: Release criterion 6, internal TEST ZIP)' >&2
+          echo '!! Re-run with CPMS_RELEASE_STRICT=1 to make this a build failure.' >&2
+          echo '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!' >&2
+        fi
+        ;;
+    esac
+  done
+  return "$status"
+}
+
+# حالت check-only: فقط گیت کلید؛ هیچ artifact ساخته نمی‌شود (برای تست).
+if [ "${1:-}" = '--check-only' ]; then
+  release_key_gate || exit 1
+  echo 'CHECK-ONLY: release key gate finished; no artifact was built'
+  exit 0
+fi
+
 # Never let Composer install solve a new tree because the release lock is absent.
 [ -f composer.lock ] || { echo 'BUILD FAILED: committed composer.lock is required' >&2; exit 1; }
+release_key_gate || exit 1
 composer validate --strict --no-check-publish
 
 MAIN='clinic-practice-management.php'
