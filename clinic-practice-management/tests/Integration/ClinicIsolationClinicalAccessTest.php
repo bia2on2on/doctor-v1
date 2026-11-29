@@ -318,7 +318,7 @@ final class ClinicIsolationClinicalAccessTest extends WP_UnitTestCase
         $rec_payload = [
             'items' => [
                 [
-                    'type'               => 'lifestyle',
+                    'type'               => 'diet',
                     'text'               => 'Hydration and light exercise',
                     'is_patient_visible' => true,
                 ],
