@@ -99,7 +99,7 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             $this->patientUserId,
             $this->clinicId,
             $this->patientId,
-            ['full_identity' => false, 'seed_session_scope' => true, 'set_current_user' => false]
+            ['full_identity' => true, 'seed_session_scope' => true, 'set_current_user' => false]
         );
         self::assertNotEmpty($proof['token'] ?? '', 'fixture: patient session proof exists');
     }
@@ -115,6 +115,8 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             $wpdb->delete($wpdb->prefix . 'cpms_audit_logs', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_patient_user_links', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_patient_logins', ['wp_user_id' => $this->patientUserId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_patient_identity_links', ['organization_id' => $this->organizationId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_patient_identities', ['organization_id' => $this->organizationId]);
             $wpdb->delete($wpdb->prefix . 'cpms_appointments', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_clinicians', ['clinic_id' => $this->clinicId]);
             $wpdb->delete($wpdb->prefix . 'cpms_patients', ['clinic_id' => $this->clinicId]);
