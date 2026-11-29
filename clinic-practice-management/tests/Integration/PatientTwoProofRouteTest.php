@@ -50,7 +50,7 @@ final class PatientTwoProofRouteTest extends WP_UnitTestCase {
                 'cpms_patients',
                 [
                     'clinic_id' => $this->clinicId,
-                    'mrn' => 'TWO-PROOF-ROUTE-' . wp_generate_uuid4(),
+                    'mrn' => 'TPR-' . substr( wp_generate_uuid4(), 0, 24 ),
                     'first_name' => 'Synthetic',
                     'last_name' => 'RouteFixture',
                     'mobile' => $this->mobile,
