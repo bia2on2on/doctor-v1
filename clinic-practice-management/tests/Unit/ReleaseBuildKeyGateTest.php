@@ -248,7 +248,7 @@ PHP_FIXTURE
                 , $releaseKey));
 
             [$status, $output] = $this->runCheck($root, $licenseFile, $releaseFile);
-            self::assertSame(0, $status);
+            self::assertSame(0, $status, $output);
             self::assertStringContainsString('Production key formats passed', $output);
         } finally {
             @unlink($licenseFile);

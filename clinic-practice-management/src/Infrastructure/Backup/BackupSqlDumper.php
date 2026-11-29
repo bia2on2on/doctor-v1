@@ -110,17 +110,17 @@ final class BackupSqlDumper
     /**
      * @return list<string>
      */
-    private function tables(?string $tableLike): array
+    private function tables(?string $table_like): array
     {
-        $wpdb = $this->db->wpdb();
-        $prefix = $this->db->dbPrefix();
-        $expectedPrefix = $prefix . 'cpms_';
-        $pattern = ($tableLike ?? $wpdb->esc_like($expectedPrefix) . '%');
-        $rows = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
-        $tables = [];
+        $wpdb            = $this->db->wpdb();
+        $prefix          = $this->db->dbPrefix();
+        $expected_prefix = $prefix . 'cpms_';
+        $pattern         = ( $table_like ?? $wpdb->esc_like( $expected_prefix ) . '%' );
+        $rows            = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
+        $tables          = [];
         foreach ((array) $rows as $r) {
             $table = (string) $r[0];
-            if (!str_starts_with($table, $expectedPrefix)) {
+            if ( ! str_starts_with( $table, $expected_prefix ) ) {
                 continue;
             }
             $tables[] = $table;

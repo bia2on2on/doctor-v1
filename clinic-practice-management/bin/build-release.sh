@@ -20,10 +20,10 @@ SOURCE="$PWD"
 LICENSE_KEYS_FILE="${CPMS_LICENSE_KEYS_FILE:-$SOURCE/src/Domain/Licensing/LicenseKeys.php}"
 RELEASE_KEYS_FILE="${CPMS_RELEASE_KEYS_FILE:-$SOURCE/src/Domain/Update/ReleaseKeys.php}"
 RELEASE_KEYS_VALID=1
-if ! php - "$LICENSE_KEYS_FILE" "$RELEASE_KEYS_FILE" <<'PHP'
+if ! CPMS_LICENSE_KEYS_FILE="$LICENSE_KEYS_FILE" CPMS_RELEASE_KEYS_FILE="$RELEASE_KEYS_FILE" php - <<'PHP'
 <?php
-$licenseFile = $argv[1] ?? '';
-$releaseFile = $argv[2] ?? '';
+$licenseFile = getenv('CPMS_LICENSE_KEYS_FILE') ?: '';
+$releaseFile = getenv('CPMS_RELEASE_KEYS_FILE') ?: '';
 if (!is_file($licenseFile) || !is_file($releaseFile)) {
     fwrite(STDERR, "Key source file missing\n");
     exit(1);
