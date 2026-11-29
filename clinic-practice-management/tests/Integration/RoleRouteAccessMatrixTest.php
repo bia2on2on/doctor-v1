@@ -176,7 +176,7 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             '/reports' => ['/clinic/v1/reports', []],
             '/config/schedules' => ['/clinic/v1/config/schedules', ['clinician_id' => $this->clinicianId]],
         ];
-        wp_set_current_user($actorId);
+        PatientTwoProofTestHelper::acting_as($actorId);
         $request = new WP_REST_Request($method, $routes[$route][0]);
         foreach ($routes[$route][1] as $key => $value) {
             $request->set_param($key, $value);
