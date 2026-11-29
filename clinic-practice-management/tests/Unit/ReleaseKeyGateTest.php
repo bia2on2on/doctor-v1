@@ -114,8 +114,9 @@ final class ReleaseKeyGateTest extends TestCase
      * الگویِ پیش از اصلاح (`grep -oE "PRODUCTION_PUBLIC_B64 = '[^']*'" | head -n 1`)
      * مقدارِ کامنت را برمی‌داشت و Placeholderِ واقعی «valid» گزارش می‌شد: با آن
      * الگو این تست قرمز است (اندازه‌گیری‌شده در shell: exit 0 به‌جای 1). برداشتنِ
-     * فقط بخشِ anchor از الگویِ فعلی این تست را قرمز نمی‌کند، چون الگو باز هم
-     * `const` را می‌خواهد و خطِ `//` آن را ندارد (اندازه‌گیری‌شده: همان exit 1).
+     * فقط بخشِ anchor از الگویِ فعلی این تست را قرمز نمی‌کند، چون الگویِ بدونِ
+     * anchor هم از ابتدای خط `const` می‌خواهد و خطِ `//` با `//` شروع می‌شود،
+     * پس تطابق نمی‌دهد (اندازه‌گیری‌شده: همان exit 1).
      */
     public function testPlaceholderStaysVisibleWhenACommentCarriesAValidLookingKey(): void
     {
@@ -227,10 +228,11 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T1 — دو اعلان در یک فایل باید fail-closed باشد، در هر دو ترتیب.
      *
-     * mutation note: همان شاخهٔ `else` (kind='invalid' برای شمارشِ غیرِ ۱) را
-     * می‌پوشاند؛ بدونِ آن `head -n 1` بی‌صدا یکی از دو مقدار را انتخاب می‌کند و
-     * این تست قرمز می‌شود. اندازه‌گیری‌شده در shell: هر دو ترتیب با اسکریپتِ
-     * پیش از این اصلاح exit 0 (وقتی مقدارِ اول معتبر باشد)، با اسکریپتِ فعلی exit 1.
+     * mutation note: این تست شاخه‌ای را می‌پوشاند که شمارشِ غیرِ یک را `invalid`
+     * می‌کند. بدونِ آن شاخه، `head -n 1` یکی از دو خط را انتخاب می‌کند: ترتیبی که
+     * خطِ اولش معتبر است exit 0 می‌دهد و ترتیبی که خطِ اولش placeholder است exit 1،
+     * پس assertionِ exit 1 روی هر دو ترتیب قرمز می‌شود (اندازه‌گیری‌شده در shell:
+     * با اسکریپتِ پیش از این اصلاح 0 و 1، با اسکریپتِ فعلی 1 و 1).
      */
     public function testTwoDeclarationsFailClosedInEitherOrder(): void
     {
@@ -245,6 +247,57 @@ final class ReleaseKeyGateTest extends TestCase
             self::assertSame(1, $run['exit'], 'two declarations must fail closed: ' . $run['stderr']);
             self::assertStringContainsString('2 declaration lines; exactly one is required', $run['stderr']);
         }
+    }
+
+    /**
+     * Concatenation attack: a valid literal first, a placeholder second.
+     *
+     * mutation note: this goes green if either the single-line form check or the
+     * declaration-name count is removed, because the first literal is then taken
+     * as the value. Measured in shell: with the check present exit 1, with the
+     * form check bypassed exit 0.
+     */
+    public function testConcatenatedKeyLiteralFailsClosed(): void
+    {
+        $this->writeKeys(
+            '',
+            self::VALID_KEY,
+            '',
+            "    public const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "' . '" . self::PLACEHOLDER . "';\n"
+        );
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a concatenated declaration must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
+    }
+
+    /**
+     * Heredoc attack: a declaration-shaped line inside a heredoc plus a real
+     * multi-line declaration. The single real declaration is the only one with
+     * `=` on its own line, so the name count is what catches this.
+     *
+     * mutation note: goes green if the declaration-name count rule is removed.
+     * Measured in shell: with the rule exit 1, without it exit 0.
+     */
+    public function testFakeDeclarationLineBesideAMultiLineDeclarationFailsClosed(): void
+    {
+        $body = "\$note = <<<TXT\n"
+            . "public const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n"
+            . "TXT;\n"
+            . "    public const PRODUCTION_PUBLIC_B64\n"
+            . "        = '" . self::PLACEHOLDER . "';\n";
+
+        $this->writeKeys('', self::VALID_KEY, '', $body);
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a fake declaration line must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
     }
 
     private function writeKeys(

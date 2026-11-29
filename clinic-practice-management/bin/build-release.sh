@@ -45,11 +45,22 @@ classify_release_key() {
 }
 
 # الگویِ خطِ DECLARATION: از ابتدای خط شروع می‌شود، پس کامنت‌های `//` و ` * `
-# هرگز تطابق نمی‌دهند.
+# تطابق نمی‌دهند.
 RELEASE_KEY_DECL_RE='^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*='
 
+# شکلِ مجازِ همان یک خط: یک اعلانِ تک‌خطی با یک رشتهٔ quoted و بدونِ الحاق، متغیر
+# یا interpolation، سپس `;` و حداکثر یک کامنتِ پایانی. اعلانِ چندخطی و عبارت‌های
+# ترکیبی عمداً رد می‌شوند: استخراجِ grep خط‌محور است و PHP را parse نمی‌کند، پس
+# تنها شکلِ قابلِ تأییدِ تک‌خطی پذیرفته می‌شود و بقیه fail-closed است. تطبیق با
+# `grep -x` روی کلِ خط انجام می‌شود، پس دُمِ خط هم بخشی از همان شکل است.
+RELEASE_KEY_LINE_RE="^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*=[[:space:]]*'[^']*'[[:space:]]*;[[:space:]]*(//.*)?"
+
+# هر خطی که نامِ ثابت را در یک اعلان‌مانند می‌آورد — با یا بدونِ `=` در همان خط.
+# این شمارش، اعلانِ چندخطی و خطِ جعلیِ داخلِ heredoc یا کامنت را هم می‌بیند.
+RELEASE_KEY_NAME_RE='^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64([[:space:]]*=|$)'
+
 release_key_gate() {
-  local status=0 spec file label value kind decls detail
+  local status=0 spec file label value kind decls names detail decl_line
   for spec in \
     'src/Domain/Licensing/LicenseKeys.php:LicenseKeys' \
     'src/Domain/Update/ReleaseKeys.php:ReleaseKeys'; do
@@ -61,15 +72,22 @@ release_key_gate() {
     # دلیل: استخراج grep خط‌محور است و PHP را parse نمی‌کند، پس تنها راهِ ایمن
     # این است که یک اعلانِ بی‌ابهام وجود داشته باشد.
     decls="$(grep -cE "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null || true)"
-    if [ "$decls" = '1' ]; then
-      value="$(grep -E "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null \
-        | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
-      kind="$(classify_release_key "$value")"
-      detail=''
+    names="$(grep -cE "$RELEASE_KEY_NAME_RE" "$file" 2>/dev/null || true)"
+    if [ "$decls" = '1' ] && [ "$names" = '1' ]; then
+      decl_line="$(grep -E "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null | head -n 1)"
+      if printf '%s\n' "$decl_line" | grep -qEx "$RELEASE_KEY_LINE_RE"; then
+        value="$(printf '%s\n' "$decl_line" | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
+        kind="$(classify_release_key "$value")"
+        detail=''
+      else
+        value=''
+        kind='invalid'
+        detail=' (declaration is not one single-line quoted constant)'
+      fi
     else
       value=''
       kind='invalid'
-      detail=" (${decls:-0} declaration lines; exactly one is required)"
+      detail=" (${decls:-0} declaration lines and ${names:-0} declaration-name lines; exactly one of each is required)"
     fi
     case "$kind" in
       valid)
