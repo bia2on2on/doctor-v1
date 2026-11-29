@@ -114,11 +114,16 @@ final class BackupSqlDumper
     {
         $wpdb = $this->db->wpdb();
         $prefix = $this->db->dbPrefix();
-        $pattern = ($tableLike ?? $prefix . 'cpms_%');
+        $expectedPrefix = $prefix . 'cpms_';
+        $pattern = ($tableLike ?? $wpdb->esc_like($expectedPrefix) . '%');
         $rows = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
         $tables = [];
         foreach ((array) $rows as $r) {
-            $tables[] = (string) $r[0];
+            $table = (string) $r[0];
+            if (!str_starts_with($table, $expectedPrefix)) {
+                continue;
+            }
+            $tables[] = $table;
         }
         sort($tables);
 

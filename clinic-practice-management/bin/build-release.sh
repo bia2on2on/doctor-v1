@@ -15,6 +15,65 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SOURCE="$PWD"
 
+# Release workflows call this script, so strict enforcement is opt-in until
+# those workflows are approved to supply real public verification keys.
+LICENSE_KEYS_FILE="${CPMS_LICENSE_KEYS_FILE:-$SOURCE/src/Domain/Licensing/LicenseKeys.php}"
+RELEASE_KEYS_FILE="${CPMS_RELEASE_KEYS_FILE:-$SOURCE/src/Domain/Update/ReleaseKeys.php}"
+RELEASE_KEYS_VALID=1
+if ! php - "$LICENSE_KEYS_FILE" "$RELEASE_KEYS_FILE" <<'PHP'
+<?php
+$licenseFile = $argv[1] ?? '';
+$releaseFile = $argv[2] ?? '';
+if (!is_file($licenseFile) || !is_file($releaseFile)) {
+    fwrite(STDERR, "Key source file missing\n");
+    exit(1);
+}
+require $licenseFile;
+require $releaseFile;
+$licenseKey = \ClinicCore\Domain\Licensing\LicenseKeys::PRODUCTION_PUBLIC_B64;
+$trustedKeys = \ClinicCore\Domain\Licensing\LicenseKeys::TRUSTED_PUBLIC_KEYS_B64;
+$releaseKey = \ClinicCore\Domain\Update\ReleaseKeys::PRODUCTION_PUBLIC_B64;
+$validKey = static function ($value): bool {
+    if (!is_string($value) || $value === '' || str_contains($value, 'REPLACE_AT_RELEASE')) {
+        return false;
+    }
+    $decoded = base64_decode($value, true);
+    return is_string($decoded) && strlen($decoded) === 32;
+};
+$invalid = !$validKey($licenseKey) || !$validKey($releaseKey) || !is_array($trustedKeys) || $trustedKeys === [];
+if (is_array($trustedKeys)) {
+    foreach ($trustedKeys as $keyId => $key) {
+        if (!is_string($keyId) || $keyId === '' || !$validKey($key)) {
+            $invalid = true;
+        }
+    }
+}
+if ($invalid) {
+    fwrite(STDERR, "Placeholder or invalid production licence keys detected\n");
+    exit(1);
+}
+echo "Production key formats passed\n";
+PHP
+then
+  if [ "${CPMS_RELEASE_STRICT:-0}" = '1' ]; then
+    echo 'BUILD FAILED: placeholder/invalid production licence keys detected; supply reviewed public keys before release' >&2
+    exit 1
+  fi
+  cat >&2 <<'WARNING'
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+WARNING: production licence keys are placeholders or invalid. This default
+mode is only for an internal, noncommercial TEST ZIP; do not sell or publish it.
+Set CPMS_RELEASE_STRICT=1 to make this condition fail the build.
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+WARNING
+  RELEASE_KEYS_VALID=0
+fi
+
+if [ "${CPMS_RELEASE_CHECK_ONLY:-0}" = '1' ]; then
+  [ "$RELEASE_KEYS_VALID" = '1' ] || [ "${CPMS_RELEASE_STRICT:-0}" != '1' ]
+  exit $?
+fi
+
 # Never let Composer install solve a new tree because the release lock is absent.
 [ -f composer.lock ] || { echo 'BUILD FAILED: committed composer.lock is required' >&2; exit 1; }
 composer validate --strict --no-check-publish
