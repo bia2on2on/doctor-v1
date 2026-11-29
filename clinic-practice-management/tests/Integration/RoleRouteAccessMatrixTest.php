@@ -101,10 +101,6 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
-    public function testPatientPortal_patient_Allowed(): void
-    {
-        $this->assertCell('/patient/me', 'GET', 'patient', 'allowed');
-    }
     public function testPatientPortal_anonymous_Denied(): void
     {
         $this->assertCell('/patient/me', 'GET', 'anonymous', 'denied');

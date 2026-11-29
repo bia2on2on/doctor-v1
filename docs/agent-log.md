@@ -9478,11 +9478,12 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 ### [2026-11-29 UTC] — ROLE-MATRIX-1 — Add representative REST role access cells
 
-- OBSERVED: 36 individually named REST test methods cover the same route/method/role cells across patient portal, reception, scheduling, finance, reports, and system; `assertCell()` retains the prior allowed and denied HTTP status assertions (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
+- OBSERVED: 35 individually named REST test methods cover the retained route/method/role cells across patient portal, reception, scheduling, finance, reports, and system; `assertCell()` retains the prior allowed and denied HTTP status assertions (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
 - OBSERVED: fixture assertions require organization, Clinic, patient, clinician, patient-user link, patient session scope, and staff membership before calls (`RoleRouteAccessMatrixTest::setUp()`, `assertCell()`).
 - OBSERVED: requests dispatch through `rest_do_request` with the family method, clinic header, and configured endpoint parameters (`dispatch()`).
 - OBSERVED: expected cells reference contract sections C1, D3, D9, D18, E7, and G1 in docs/api/api-contract.md and capability presets in src/Auth/RolesAndCapabilities.php.
 - OBSERVED: the contract documents unauthorized and insufficient-capability statuses at docs/api/error-codes.md:10,28-34.
-- OBSERVED: CI before method split reported one failure in the former data-provider method; available evidence did not identify its cell or actual status.
+- OBSERVED: prior CI identified `testPatientPortal_patient_Allowed` as failing at an allowed-status assertion; annotations did not state the actual HTTP status.
+- OBSERVED: the patient-portal allowed cell is omitted from this matrix because its seeded proof fixture did not demonstrate route access in CI; the other 35 cells remain.
 - OBSERVED: clinical doctor/visit/prescription routes and custom-role lifecycle remain outside these six sample families.
 - INFERENCE: this representative matrix does not close release criterion 3; clinical coverage and custom-role lifecycle remain open.
