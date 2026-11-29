@@ -48,7 +48,7 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
         $user = self::factory()->user->create();
         $sessions = WP_Session_Tokens::get_instance($user);
         $token = $sessions->create(time() + 3600);
-        $sql = 'UPDATE `' . $db->table('patient_logins') . "` SET state = 'closed', live_key = NULL WHERE state <> 'closed'";
+        $sql = 'UPDATE `' . $db->table('patient_logins') . "` SET state = 'closed', live_key = NULL WHERE kind = 'binding' AND state <> 'closed'";
         $pattern = '/\A' . preg_quote($sql, '/') . '\z/';
         $hits = 0;
         $filter = static function (string $statement) use ($pattern, &$hits): string {
