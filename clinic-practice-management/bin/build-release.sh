@@ -20,10 +20,12 @@ SOURCE="$PWD"
 LICENSE_KEYS_FILE="${CPMS_LICENSE_KEYS_FILE:-$SOURCE/src/Domain/Licensing/LicenseKeys.php}"
 RELEASE_KEYS_FILE="${CPMS_RELEASE_KEYS_FILE:-$SOURCE/src/Domain/Update/ReleaseKeys.php}"
 RELEASE_KEYS_VALID=1
-if ! CPMS_LICENSE_KEYS_FILE="$LICENSE_KEYS_FILE" CPMS_RELEASE_KEYS_FILE="$RELEASE_KEYS_FILE" php - <<'PHP'
+KEY_CHECK_SCRIPT="$(mktemp)"
+trap 'rm -f "$KEY_CHECK_SCRIPT"' EXIT
+cat > "$KEY_CHECK_SCRIPT" <<'PHP'
 <?php
-$licenseFile = getenv('CPMS_LICENSE_KEYS_FILE') ?: '';
-$releaseFile = getenv('CPMS_RELEASE_KEYS_FILE') ?: '';
+$licenseFile = $argv[1] ?? '';
+$releaseFile = $argv[2] ?? '';
 if (!is_file($licenseFile) || !is_file($releaseFile)) {
     fwrite(STDERR, "Key source file missing\n");
     exit(1);
@@ -54,7 +56,7 @@ if ($invalid) {
 }
 echo "Production key formats passed\n";
 PHP
-then
+if ! php "$KEY_CHECK_SCRIPT" "$LICENSE_KEYS_FILE" "$RELEASE_KEYS_FILE"; then
   if [ "${CPMS_RELEASE_STRICT:-0}" = '1' ]; then
     echo 'BUILD FAILED: placeholder/invalid production licence keys detected; supply reviewed public keys before release' >&2
     exit 1
@@ -83,7 +85,7 @@ VERSION="${1:-$(grep -oE "CPMS_VERSION',\s*'[^']+'" "$MAIN" | grep -oE "[0-9]+\.
 NAME='clinic-practice-management'
 OUT='dist'
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+trap 'rm -f "$KEY_CHECK_SCRIPT"; rm -rf "$STAGE"' EXIT
 
 # --- Whitelist copy ---
 mkdir -p "$STAGE/$NAME/src" "$STAGE/$NAME/bin" "$STAGE/$NAME/assets" "$STAGE/$NAME/templates"
