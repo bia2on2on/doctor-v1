@@ -106,6 +106,38 @@ final class PatientTwoProofRouteTest extends WP_UnitTestCase {
     }
 
     /**
+     * Denial (a). Mutation: removing the mobile-entry requirement from
+     * PatientSessionProofStore::has_valid_binding_proof permits the final GET.
+     */
+    public function testPatientMeRouteRefusesBindingProofWithoutMobileProof(): void {
+        $this->assertFixtures();
+        $this->stampMobile();
+        self::assertSame( 200, $this->dispatch( 'POST', '/patient/link-record', $this->payload(), true )->get_status() );
+        $control = $this->dispatch( 'GET', '/patient/me', [], true );
+        self::assertSame( 200, $control->get_status() );
+        self::assertSame( $this->patientId, (int) $control->get_data()['data']['id'] );
+
+        $manager = WP_Session_Tokens::get_instance( $this->userId );
+        $session = $manager->get( $this->token );
+        self::assertIsArray( $session );
+        self::assertNotEmpty( $session[ PatientSessionProofStore::KEY_MOBILE_PROOFS ][ $this->mobile ] );
+        self::assertNotEmpty( $session[ PatientSessionProofStore::KEY_BINDING_PROOFS ] );
+        $bindings = $session[ PatientSessionProofStore::KEY_BINDING_PROOFS ];
+
+        // Keep the actor, token, binding proof and durable rows; remove one mobile entry.
+        unset( $session[ PatientSessionProofStore::KEY_MOBILE_PROOFS ][ $this->mobile ] );
+        $manager->update( $this->token, $session );
+        $after = $manager->get( $this->token );
+        self::assertIsArray( $after );
+        self::assertArrayNotHasKey( $this->mobile, $after[ PatientSessionProofStore::KEY_MOBILE_PROOFS ] );
+        self::assertSame( $bindings, $after[ PatientSessionProofStore::KEY_BINDING_PROOFS ] );
+        self::assertSame( $session, $after, 'the stored session differs only by the removed mobile entry' );
+        $this->assertFixtures();
+        $this->assertRefusedWithoutSessionIssue( 'GET', '/patient/me', [] );
+        self::assertSame( $bindings, $manager->get( $this->token )[ PatientSessionProofStore::KEY_BINDING_PROOFS ] );
+    }
+
+    /**
      * T2/T3/T4, denial (a). Mutation: bypassing registration's NID input/comparison
      * protection or its registration-mobile-proof gates breaks the refusal matrix.
      */
@@ -189,7 +221,7 @@ final class PatientTwoProofRouteTest extends WP_UnitTestCase {
         } finally {
             remove_action( 'set_logged_in_cookie', $capture, 10 );
         }
-        self::assertSame( 403, $response->get_status(), 'denial class (a): auth/proof refusal, not argument validation' );
+        self::assertSame( 403, $response->get_status(), 'denial class (a): HTTP 403 and CLINIC_PATIENT_PROOF_FAILED' );
         self::assertSame( 'CLINIC_PATIENT_PROOF_FAILED', $response->get_data()['code'] );
         self::assertSame( $before, $this->durableState(), 'account/binding rows and record activation unchanged' );
         self::assertSame( $sessions, WP_Session_Tokens::get_instance( $this->userId )->get_all() );

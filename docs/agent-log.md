@@ -9480,6 +9480,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 - Scope: tests-only; adds PatientTwoProofRouteTest.php and this entry.
 - testPatientMeRouteNeedsBothSessionProofs checks GET /patient/me with an active binding in a fresh unproved session, then mobile proof only, then matching-NID promotion and a successful read of the fixture ID/name.
+- testPatientMeRouteRefusesBindingProofWithoutMobileProof first reads the fixture with both proofs, removes its mobile entry, checks the binding proof/session remainder is unchanged, then checks 403 CLINIC_PATIENT_PROOF_FAILED with unchanged durable snapshots.
 - testRegisterRouteRefusalsPreservePendingAccountAndRecord and testLinkRecordRouteRefusalsPreservePendingAccountAndRecord compare wrong NID, missing NID and absent mobile-proof refusals with successful completion controls.
 - assertRefusedWithoutSessionIssue compares login, patient and user-link rows before/after, session records and captured logged-in cookie issuance; assertFixtures establishes the account and patient before refusals.
 - dispatch checks synthetic NID values against response data/error text, headers and request route/query; anonymous known-mobile requests cover the three patient routes without session issuance.
