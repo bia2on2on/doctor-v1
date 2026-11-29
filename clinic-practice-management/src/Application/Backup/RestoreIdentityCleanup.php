@@ -22,8 +22,8 @@ final class RestoreIdentityCleanup {
 
         $table = $this->db->table( 'patient_logins' );
         if ( ! $this->db->query(
-            'UPDATE %i SET state = %s, live_key = NULL WHERE state <> %s',
-            [ $table, 'closed', 'closed' ]
+            'UPDATE %i SET state = %s, live_key = NULL WHERE kind = %s AND state <> %s',
+            [ $table, 'closed', 'binding', 'closed' ]
         ) ) {
             throw BackupException::of( 'RESTORE_BINDING_CLOSURE_FAILED', 'Patient login closure failed.' );
         }

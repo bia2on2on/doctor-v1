@@ -111,7 +111,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $updates        = 0;
         $seen           = 0;
         $insert_pattern = '/\AINSERT INTO `([A-Za-z0-9_]+)` \(/';
-        $update_pattern = '/\AUPDATE `' . preg_quote($logins, '/') . '` SET state = \'closed\', live_key = NULL, account_key = CASE WHEN kind = \'account\' THEN wp_user_id ELSE NULL END\z/';
+        $update_pattern = '/\AUPDATE `' . preg_quote($logins, '/') . '` SET state = \'closed\', live_key = NULL WHERE kind = \'binding\'\z/';
         $filter         = static function (string $statement) use (&$ddl, &$order, &$updates, &$seen, $insert_pattern, $update_pattern): string {
             ++$seen;
             if (preg_match('/\A\s*(CREATE|DROP|ALTER|TRUNCATE|RENAME)\b/i', $statement) === 1) {
@@ -141,7 +141,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         self::assertGreaterThan(3, $seen, 'the query spy must observe the loader queries');
         self::assertSame([], $ddl, 'the loader must never issue DDL');
         self::assertSame(1, $updates, 'bindings are closed exactly once');
-        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 2], $result);
+        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 1], $result);
 
         // Insert order is the real statement order the spy observed.
         $attempted = array_values(array_unique($order));
@@ -156,10 +156,10 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         self::assertSame(
             [
                 ['kind' => 'binding', 'state' => 'closed', 'live_key' => null, 'account_key' => null],
-                ['kind' => 'account', 'state' => 'closed', 'live_key' => null, 'account_key' => (string) $this->user_id],
+                ['kind' => 'account', 'state' => 'active', 'live_key' => null, 'account_key' => (string) $this->user_id],
             ],
             $db->fetchAll('SELECT kind, state, live_key, account_key FROM %i ORDER BY id', [$logins]),
-            'every restored binding is closed and account keys are recomputed'
+            'the restored binding is closed and the account keeps its state and keys'
         );
         self::assertSame(
             [['id' => '7', 'first_name' => "O'Brien", 'national_id' => '0012345678']],
@@ -253,7 +253,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $loader = new RestoreTableLoader($db);
         $plan   = $loader->preflight(new RestoreDumpReader($this->dump_file), $version);
         $result = $loader->load($plan, new RestoreDumpReader($this->dump_file));
-        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 2], $result);
+        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 1], $result);
         self::assertSame(2, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [$db->table('cpms_clinics')]));
     }
 
@@ -567,7 +567,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         self::assertSame(0, RestoreDumpTamperingStream::$tampered, 'the clean policy tampers nothing');
         self::assertSame(0, RestoreDumpTamperingStream::$unclassified, 'the clean control was fully classifiable');
         self::assertGreaterThanOrEqual(1, RestoreDumpTamperingStream::$parses, 'the clean control really parsed');
-        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 2], $result);
+        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 1], $result);
     }
 
     /**
@@ -665,7 +665,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
                 stream_wrapper_unregister('cpmsshort');
             }
         }
-        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 2], $result);
+        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 1], $result);
 
         // Real-file control kept: the same plan and fixture load with no wrapper at all.
         foreach (['cpms_clinics', 'cpms_organizations', 'cpms_patients', 'cpms_patient_logins'] as $short) {
@@ -847,7 +847,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $rollbacks = 0;
         $injected  = 0;
         // The exact statement the loader issues, anchored: one injection, counted once below.
-        $close     = 'UPDATE `' . $logins . '` SET state = \'closed\', live_key = NULL, account_key = CASE WHEN kind = \'account\' THEN wp_user_id ELSE NULL END';
+        $close     = 'UPDATE `' . $logins . '` SET state = \'closed\', live_key = NULL WHERE kind = \'binding\'';
         $filter    = static function (string $statement) use (&$rollbacks, &$injected, $close, $logins): string {
             // The load must actually fail for the rollback path to be reached at all.
             if ($close === $statement) {
@@ -979,7 +979,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $seen     = 0;
         $injected = 0;
         $strict   = $db->is_strict();
-        $close    = 'UPDATE `' . $logins . '` SET state = \'closed\', live_key = NULL, account_key = CASE WHEN kind = \'account\' THEN wp_user_id ELSE NULL END';
+        $close    = 'UPDATE `' . $logins . '` SET state = \'closed\', live_key = NULL WHERE kind = \'binding\'';
         $filter   = static function (string $statement) use (&$ddl, &$seen, &$injected, $logins, $close): string {
             ++$seen;
             if (preg_match('/\A\s*(CREATE|DROP|ALTER|TRUNCATE|RENAME)\b/i', $statement) === 1) {
@@ -1030,7 +1030,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $plan    = $loader->preflight(new RestoreDumpReader($this->dump_file), $version);
         $result  = $loader->load($plan, new RestoreDumpReader($this->dump_file));
 
-        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 2], $result);
+        self::assertSame(['tables' => $this->loaded_tables, 'rows' => $this->loaded_rows, 'bindings_closed' => 1], $result);
         self::assertSame(
             [
                 ['id' => '7', 'clinic_id' => '1'],
