@@ -1,0 +1,197 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ClinicCore\Tests\Integration;
+
+use ClinicCore\Application\Scope\ScopeContext;
+use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Bootstrap\App;
+use WP_REST_Request;
+use WP_REST_Response;
+use WP_UnitTestCase;
+
+/**
+ * Representative REST access cells sourced from the API contract and role presets.
+ * Expected cells follow docs/api/api-contract.md:87, 102, 108, 121, 195,
+ * 225, 230, and RolesAndCapabilities.php:19-25, 123-180.
+ */
+final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
+{
+    private int $organizationId = 0;
+    private int $clinicId = 0;
+    private int $patientId = 0;
+    private int $clinicianId = 0;
+    private int $patientUserId = 0;
+    private int $actorId = 0;
+
+    /** @return array<string, array{string, string, string, string}> */
+    public static function routeRoleCases(): array
+    {
+        $routes = [
+            'patient-portal' => ['GET', '/patient/me'],
+            'reception' => ['GET', '/patients/{id}'],
+            'scheduling' => ['GET', '/appointments'],
+            'finance' => ['GET', '/finance/summary'],
+            'reports' => ['GET', '/reports'],
+            'system' => ['GET', '/config/schedules'],
+        ];
+        $roles = [
+            'anonymous', 'patient', RolesAndCapabilities::ROLE_SECRETARY,
+            RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT,
+            RolesAndCapabilities::ROLE_MANAGER,
+        ];
+        $allow = [
+            'patient-portal' => ['patient'],
+            'reception' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_MANAGER],
+            'scheduling' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR],
+            'finance' => [RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT],
+            'reports' => [RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_ACCOUNTANT, RolesAndCapabilities::ROLE_MANAGER],
+            'system' => [RolesAndCapabilities::ROLE_MANAGER],
+        ];
+        $cases = [];
+        foreach ($routes as $family => [$method, $path]) {
+            foreach ($roles as $role) {
+                $expected = in_array($role, $allow[$family], true) ? 'allowed' : 'denied';
+                $cases[$family . '-' . $role] = [$path, $method, $role, $expected];
+            }
+        }
+        return $cases;
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        App::migrations()->migrate();
+        App::resetScope();
+        RolesAndCapabilities::register();
+
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $tag = bin2hex(random_bytes(5));
+        $wpdb->insert($wpdb->prefix . 'cpms_organizations', [
+            'name' => 'Role matrix ' . $tag, 'slug' => 'role-matrix-' . $tag, 'status' => 'active',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $this->organizationId = (int) $wpdb->insert_id;
+        self::assertGreaterThan(0, $this->organizationId, 'fixture: organization exists');
+        $wpdb->insert($wpdb->prefix . 'cpms_clinics', [
+            'organization_id' => $this->organizationId, 'name' => 'Role matrix', 'slug' => 'role-matrix-' . $tag,
+            'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $this->clinicId = (int) $wpdb->insert_id;
+        self::assertGreaterThan(0, $this->clinicId, 'fixture: Clinic exists');
+
+        $this->patientId = $this->insertPatient($now, $tag);
+        $this->clinicianId = $this->insertClinician($now, $tag);
+        self::assertGreaterThan(0, $this->patientId, 'fixture: patient exists');
+        self::assertGreaterThan(0, $this->clinicianId, 'fixture: clinician exists');
+
+        $this->patientUserId = $this->makeUser('cpms_patient');
+        $wpdb->insert($wpdb->prefix . 'cpms_patient_user_links', [
+            'clinic_id' => $this->clinicId, 'patient_id' => $this->patientId,
+            'wp_user_id' => $this->patientUserId, 'mobile_at_link' => '09120000000', 'is_primary' => 1,
+            'linked_at' => $now,
+        ]);
+        self::assertGreaterThan(0, (int) $wpdb->insert_id, 'fixture: patient-to-user link exists');
+        self::assertNotSame('', cpms_test_seed_patient_session($this->patientUserId, $this->clinicId), 'fixture: patient session scope exists');
+    }
+
+    protected function tearDown(): void
+    {
+        wp_set_current_user(0);
+        App::resetScope();
+        ScopeContext::clear();
+        if ($this->organizationId > 0) {
+            global $wpdb;
+            $wpdb->delete($wpdb->prefix . 'cpms_audit_logs', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_patient_user_links', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_appointments', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_clinicians', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_patients', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_clinic_memberships', ['clinic_id' => $this->clinicId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_clinics', ['organization_id' => $this->organizationId]);
+            $wpdb->delete($wpdb->prefix . 'cpms_organizations', ['id' => $this->organizationId]);
+        }
+        foreach ([$this->patientUserId, $this->actorId] as $userId) {
+            if ($userId > 0) {
+                wp_delete_user($userId);
+            }
+        }
+        parent::tearDown();
+    }
+
+    /** @dataProvider routeRoleCases */
+    public function testDocumentedRouteAccessCell(string $route, string $method, string $role, string $expected): void
+    {
+        $actorId = 0;
+        if ($role !== 'anonymous') {
+            $actorId = $role === 'patient' ? $this->patientUserId : $this->makeUser($role);
+            if ($role !== 'patient') {
+                $this->actorId = $actorId;
+                $membershipId = App::membership_service()->create_membership($this->clinicId, $actorId, $role);
+                self::assertGreaterThan(0, (int) $membershipId, 'fixture: active staff membership exists');
+            }
+        }
+        $response = $this->dispatch($route, $method, $actorId);
+        $status = $response->get_status();
+        if ($expected === 'allowed') {
+            self::assertNotContains($status, [401, 403], 'documented positive cell must pass REST authorization');
+            self::assertContains($status, [200, 201, 202, 204, 400, 409, 422, 503], 'allowed route returns success or a documented business response');
+        } else {
+            self::assertContains($status, [401, 403], 'documented negative cell is rejected by REST authorization');
+        }
+    }
+
+    private function dispatch(string $route, string $method, int $actorId): WP_REST_Response
+    {
+        $routes = [
+            '/patient/me' => ['/clinic/v1/patient/me', []],
+            '/patients/{id}' => ['/clinic/v1/patients/' . $this->patientId, []],
+            '/appointments' => ['/clinic/v1/appointments', ['date' => '2026-01-15', 'clinician_id' => $this->clinicianId]],
+            '/finance/summary' => ['/clinic/v1/finance/summary', ['from' => '2026-01-15', 'to' => '2026-01-15']],
+            '/reports' => ['/clinic/v1/reports', []],
+            '/config/schedules' => ['/clinic/v1/config/schedules', ['clinician_id' => $this->clinicianId]],
+        ];
+        wp_set_current_user($actorId);
+        $request = new WP_REST_Request($method, $routes[$route][0]);
+        foreach ($routes[$route][1] as $key => $value) {
+            $request->set_param($key, $value);
+        }
+        $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+        $request->set_header('X-CPMS-Clinic-Id', (string) $this->clinicId);
+        return rest_do_request($request);
+    }
+
+    private function makeUser(string $role): int
+    {
+        $login = 'role_matrix_' . $role . '_' . bin2hex(random_bytes(4));
+        $userId = (int) wp_create_user($login, wp_generate_password(24), $login . '@example.test');
+        self::assertGreaterThan(0, $userId, 'fixture: WordPress user exists');
+        $user = get_userdata($userId);
+        self::assertNotFalse($user);
+        $user->set_role($role);
+        return $userId;
+    }
+
+    private function insertPatient(string $now, string $tag): int
+    {
+        global $wpdb;
+        $wpdb->insert($wpdb->prefix . 'cpms_patients', [
+            'clinic_id' => $this->clinicId, 'mrn' => 'RM-' . strtoupper($tag), 'first_name' => 'Matrix',
+            'last_name' => 'Patient', 'mobile' => '0912' . (string) random_int(10000000, 99999999),
+            'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        return (int) $wpdb->insert_id;
+    }
+
+    private function insertClinician(string $now, string $tag): int
+    {
+        global $wpdb;
+        $wpdb->insert($wpdb->prefix . 'cpms_clinicians', [
+            'clinic_id' => $this->clinicId, 'full_name' => 'Matrix Doctor ' . $tag, 'wp_user_id' => 0,
+            'is_active' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        return (int) $wpdb->insert_id;
+    }
+}
