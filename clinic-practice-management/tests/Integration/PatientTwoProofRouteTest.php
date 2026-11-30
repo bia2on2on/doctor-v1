@@ -229,7 +229,9 @@ final class PatientTwoProofRouteTest extends WP_UnitTestCase {
     }
 
     private function assertAnonymousMobileRefused( string $route, string $method ): void {
-        // Denial (a); mutation: bypassing pure-patient authentication permits this caller.
+        // Denial (a): anonymous known-mobile request returns 403 CLINIC_PATIENT_PROOF_FAILED.
+        // Durable rows and session records are unchanged; no logged-in cookie is issued.
+        // Authentication or proof checks may cause refusal; this case does not isolate either.
         $this->assertFixtures();
         $this->assertRefusedWithoutSessionIssue( $method, $route, [ 'mobile' => $this->mobile, 'clinic_id' => $this->clinicId ], false );
     }
