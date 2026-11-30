@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Auth\PatientSessionProofStore;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Validators\MobileValidator;
+use ClinicCore\Domain\Validators\NationalIdValidator;
+use ClinicCore\Infrastructure\Repository\PatientLoginRepository;
 use ClinicCore\Tests\Support\PatientTwoProofTestHelper;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -14,20 +18,27 @@ use WP_UnitTestCase;
 
 /**
  * Representative REST access cells sourced from the API contract and role presets.
- * Expected cells follow docs/api/api-contract.md:87, 102, 108, 121, 195,
- * 225, 230, and RolesAndCapabilities.php:19-25, 123-180.
+ * Expected cells follow docs/api/api-contract.md:87, 102, 108, 121;
+ * G1 system at :225 and G5 reports at :230; role presets are in RolesAndCapabilities.php:19-25, 123-180.
  *
- * Actor table: anonymous = no user/membership; patient = patient role + linked record;
+ * Actor table: anonymous = no user/membership; patient = cpms_patient + linked record;
  * staff roles = matching WP role + active clinic membership. Requests send X-CPMS-Clinic-Id.
+ * Four staff denials at /patient/me establish refusal for an unspecified reason, not role separation.
  */
 final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
 {
+    private static string $mobilePrefix = '';
+    private static int $mobileSequence = 0;
+
     private int $organizationId = 0;
     private int $clinicId = 0;
     private int $patientId = 0;
     private int $clinicianId = 0;
     private int $patientUserId = 0;
     private int $actorId = 0;
+    private string $patientMobile = '';
+    private string $patientNationalId = '';
+    private string $patientSessionToken = '';
 
     protected function setUp(): void
     {
@@ -39,6 +50,12 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         global $wpdb;
         $now = App::db()->nowUtcSql();
         $tag = bin2hex(random_bytes(5));
+        if ( '' === self::$mobilePrefix ) {
+            self::$mobilePrefix = sprintf( '%05d', random_int( 0, 99999 ) );
+        }
+        ++self::$mobileSequence;
+        $this->patientMobile = '09' . self::$mobilePrefix . sprintf( '%04d', self::$mobileSequence );
+        $this->patientNationalId = PatientTwoProofTestHelper::next_valid_national_id();
         $wpdb->insert($wpdb->prefix . 'cpms_organizations', [
             'name' => 'Role matrix ' . $tag, 'slug' => 'role-matrix-' . $tag, 'status' => 'active',
             'created_at' => $now, 'updated_at' => $now,
@@ -47,7 +64,7 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         self::assertGreaterThan(0, $this->organizationId, 'fixture: organization exists');
         $wpdb->insert($wpdb->prefix . 'cpms_clinics', [
             'organization_id' => $this->organizationId, 'name' => 'Role matrix', 'slug' => 'role-matrix-' . $tag,
-            'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now,
+            'timezone' => 'UTC', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
         ]);
         $this->clinicId = (int) $wpdb->insert_id;
         self::assertGreaterThan(0, $this->clinicId, 'fixture: Clinic exists');
@@ -60,17 +77,10 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         $this->patientUserId = $this->makeUser('cpms_patient');
         $wpdb->insert($wpdb->prefix . 'cpms_patient_user_links', [
             'clinic_id' => $this->clinicId, 'patient_id' => $this->patientId,
-            'wp_user_id' => $this->patientUserId, 'mobile_at_link' => '09120000000', 'is_primary' => 1,
+            'wp_user_id' => $this->patientUserId, 'mobile_at_link' => $this->patientMobile, 'is_primary' => 1,
             'linked_at' => $now,
         ]);
         self::assertGreaterThan(0, (int) $wpdb->insert_id, 'fixture: patient-to-user link exists');
-        $proof = PatientTwoProofTestHelper::seed_patient_proof(
-            $this->patientUserId,
-            $this->clinicId,
-            $this->patientId,
-            ['full_identity' => true, 'seed_session_scope' => true, 'set_current_user' => false]
-        );
-        self::assertNotEmpty($proof['token'] ?? '', 'fixture: patient session proof exists');
     }
 
     protected function tearDown(): void
@@ -99,6 +109,28 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             }
         }
         parent::tearDown();
+    }
+
+    /** Positive control uses the production proof-store-backed fixture helper. */
+    public function testPatientPortal_patient_Allowed(): void
+    {
+        $proof = PatientTwoProofTestHelper::seed_patient_proof(
+            $this->patientUserId,
+            $this->clinicId,
+            $this->patientId,
+            [ 'mobile' => $this->patientMobile, 'full_identity' => true, 'seed_session_scope' => true, 'set_current_user' => false ]
+        );
+        $this->patientSessionToken = (string) ( $proof['token'] ?? '' );
+        $this->assertPatientPortalFixture();
+        $response = $this->dispatch( '/patient/me', 'GET', $this->patientUserId );
+        $data     = $response->get_data();
+        $message  = sprintf(
+            'role=cpms_patient route=/patient/me method=GET expected_status=200 actual_status=%d error_code=%s',
+            $response->get_status(),
+            is_array( $data ) ? (string) ( $data['code'] ?? 'none' ) : 'none'
+        );
+        self::assertSame( 200, $response->get_status(), $message );
+        self::assertSame( $this->patientId, (int) ( $data['data']['id'] ?? 0 ), $message );
     }
 
     public function testPatientPortal_anonymous_Denied(): void
@@ -247,6 +279,56 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         $this->assertCell('/config/schedules', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'allowed');
     }
 
+    private function assertPatientPortalFixture(): void
+    {
+        $db = App::db();
+        $patient = $db->fetchRow(
+            'SELECT id, clinic_id, mobile, national_id, status FROM ' . $db->table( 'cpms_patients' ) . ' WHERE id = %d',
+            [ $this->patientId ]
+        );
+        $repository = new PatientLoginRepository( $db );
+        $account = $repository->find_account_by_user_id( $this->patientUserId );
+        $binding = $repository->find_binding( $this->patientUserId, $this->clinicId, $this->patientId, true );
+        $user = get_userdata( $this->patientUserId );
+        $link = $db->fetchValue(
+            'SELECT id FROM ' . $db->table( 'cpms_patient_user_links' )
+            . ' WHERE clinic_id = %d AND patient_id = %d AND wp_user_id = %d LIMIT 1',
+            [ $this->clinicId, $this->patientId, $this->patientUserId ]
+        );
+        $proofs = new PatientSessionProofStore();
+
+        self::assertSame( 11, strlen( $this->patientMobile ), 'fixture: patient mobile has 11 digits' );
+        self::assertSame( $this->patientMobile, MobileValidator::normalize( $this->patientMobile ), 'fixture: patient mobile is normalized' );
+        self::assertTrue( NationalIdValidator::isValid( $this->patientNationalId ), 'fixture: national ID checksum valid' );
+        self::assertIsArray( $patient, 'fixture: patient row exists' );
+        self::assertSame( $this->patientMobile, $patient['mobile'] ?? null, 'fixture: patient row uses proof mobile' );
+        self::assertSame( $this->patientNationalId, $patient['national_id'] ?? null, 'fixture: patient row NID exists' );
+        self::assertSame( 'active', $patient['status'] ?? null, 'fixture: active patient row' );
+        self::assertSame( 'cpms_patient', $user instanceof \WP_User ? (string) ( $user->roles[0] ?? '' ) : '', 'fixture: patient role' );
+        self::assertNotNull( $link, 'fixture: patient-user link exists' );
+        self::assertIsArray( $account, 'fixture: patient account exists' );
+        self::assertSame( PatientLoginRepository::STATE_ACTIVE, $account['state'] ?? null, 'fixture: active patient account' );
+        self::assertIsArray( $binding, 'fixture: active two-factor binding exists' );
+        self::assertNotSame( '', $this->patientSessionToken, 'fixture: session token exists' );
+        self::assertTrue(
+            $proofs->has_valid_mobile_proof( $this->patientUserId, $this->patientMobile, null, $this->patientSessionToken ),
+            'fixture: mobile proof recorded for the patient-row mobile'
+        );
+        self::assertTrue(
+            $proofs->has_valid_binding_proof(
+                $this->patientUserId,
+                $this->clinicId,
+                $this->patientId,
+                (int) $binding['id'],
+                (string) $binding['verified_at'],
+                $this->patientMobile,
+                null,
+                $this->patientSessionToken
+            ),
+            'fixture: binding proof recorded for this patient and session'
+        );
+    }
+
     private function assertCell(string $route, string $method, string $role, string $expected): void
     {
         $actorId = 0;
@@ -264,13 +346,20 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         }
         $response = $this->dispatch($route, $method, $actorId);
         $status = $response->get_status();
+        $data = $response->get_data();
+        $errorCode = is_array( $data ) ? (string) ( $data['code'] ?? 'none' ) : 'none';
+        $reasonNote = '/patient/me' === $route && 'patient' !== $role && 'anonymous' !== $role
+            ? '; refused (reason unspecified), does not isolate role separation'
+            : '';
         $context = sprintf(
-            'role=%s route=%s method=%s expected=%s actual=%d',
+            'role=%s route=%s method=%s expected=%s actual_status=%d error_code=%s%s',
             $role,
             $route,
             $method,
             $expected,
-            $status
+            $status,
+            $errorCode,
+            $reasonNote
         );
         if ($expected === 'allowed') {
             self::assertNotContains(
@@ -328,7 +417,7 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
         global $wpdb;
         $wpdb->insert($wpdb->prefix . 'cpms_patients', [
             'clinic_id' => $this->clinicId, 'mrn' => 'RM-' . strtoupper($tag), 'first_name' => 'Matrix',
-            'last_name' => 'Patient', 'mobile' => '0912' . (string) random_int(10000000, 99999999),
+            'last_name' => 'Patient', 'mobile' => $this->patientMobile, 'national_id' => $this->patientNationalId,
             'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
         ]);
         return (int) $wpdb->insert_id;
