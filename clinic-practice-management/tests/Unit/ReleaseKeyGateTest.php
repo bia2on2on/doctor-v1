@@ -222,7 +222,7 @@ final class ReleaseKeyGateTest extends TestCase
         $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
 
         self::assertSame(1, $run['exit'], 'two declaration-looking lines must fail closed: ' . $run['stderr']);
-        self::assertStringContainsString('is invalid (2 declaration lines; exactly one is required)', $run['stderr']);
+        self::assertStringContainsString('is invalid (2 declaration lines and 2 declaration-name lines; exactly one of each is required)', $run['stderr']);
     }
 
     /**
@@ -245,7 +245,7 @@ final class ReleaseKeyGateTest extends TestCase
             $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
 
             self::assertSame(1, $run['exit'], 'two declarations must fail closed: ' . $run['stderr']);
-            self::assertStringContainsString('2 declaration lines; exactly one is required', $run['stderr']);
+            self::assertStringContainsString('2 declaration lines and 2 declaration-name lines; exactly one of each is required', $run['stderr']);
         }
     }
 
