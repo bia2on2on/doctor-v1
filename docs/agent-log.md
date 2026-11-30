@@ -9488,6 +9488,16 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - **Security finding (`FOUND`, static reading, src/ untouched):** OBSERVED: `ClinicalService::createPrescription()` (ClinicalService.php:466-481), `ClinicalService::addRecommendations()` (ClinicalService.php:718-731), and `ClinicalService::addFollowUp()` (ClinicalService.php:799-812) omit `ClinicalService::assertVisitInActiveClinic()` (ClinicalService.php:1677-1682) and have no downstream `ScopeContext` check (`ClinicalService::requireOwnVisit()` at ClinicalService.php:470,1767-1782 checks clinician ownership only); a doctor without target-clinic membership is rejected by `ClinicalService::authorizeScoped()` (ClinicalService.php:2076-2085). INFERENCE (static reading, not executed; no test uses a dual-clinic doctor): a doctor holding active memberships in both Clinic A and Clinic B is not blocked by active `X-CPMS-Clinic-Id` scope on shared `/visits/{id}/recommendations` or `/visits/{id}/follow-ups`, nor on `/visits/{id}/prescriptions` when owning the visit. OBSERVED: `ClinicalService::completeConsultation()` (ClinicalService.php:886-937) and `ClinicalService::reopenConsultation()` (ClinicalService.php:947-995) omit `ClinicalService::assertVisitInActiveClinic()` at entry but call `VisitService::transition()` (ClinicalService.php:921,978), whose `VisitService::guardVisitWithinExplicitScope()` (VisitService.php:327,336,1322-1333) rejects any `clinic_id` mismatch against `ScopeContext::tryGet()` with `404` `CLINIC_NOT_FOUND`.
 - **Criterion 4 non-closure:** Tests-only PR; Criterion 4 is NOT fully closed: fractional-second capacity release, DB unique key, and concurrent second `BookingController::confirm()` are not covered. No local PHP runtime executed here; CI check-runs supply runtime proof.
 
+### [2026-11-29 UTC] — ROLE-MATRIX-1 — Add representative REST role access cells
+
+- OBSERVED: 36 named REST tests include the restored `testPatientPortal_patient_Allowed`, asserting HTTP 200 and the fixture patient id through `rest_do_request` (clinic-practice-management/tests/Integration/RoleRouteAccessMatrixTest.php).
+- OBSERVED: the patient row, linked user and proof calls use the same run-unique normalized 11-digit mobile; national ID is checksum-valid. Proof seeding now runs inside the positive case, not in `setUp()`.
+- OBSERVED: fixture assertions verify patient role, active account, patient row, user link, mobile proof, and binding proof before the GET.
+- OBSERVED: patient response assertions report status and error code. Four staff-on-patient-route cells report refusal with unspecified reason; these do not isolate role separation because response data omits the decision reason.
+- OBSERVED: contract references include D18 finance at docs/api/api-contract.md:121 and G5 reports at :230; scheduling remains sampled and clinical routes have 0 cells.
+- OBSERVED: expected access methods still use active clinic memberships and X-CPMS-Clinic-Id; REST calls use configured family parameters.
+- INFERENCE: this matrix covers selected REST role-access cells only; clinical family, unsampled registrations, and custom-role lifecycle remain outside criterion 3.
+
 ### [2026-11-29 UTC] — TWO-PROOF-ROUTES-1 — REST response-object two-proof tests
 
 - Scope: tests-only; adds PatientTwoProofRouteTest.php and this entry.
