@@ -44,50 +44,96 @@ classify_release_key() {
   echo 'valid'
 }
 
-# الگویِ خطِ DECLARATION: از ابتدای خط شروع می‌شود، پس کامنت‌های `//` و ` * `
-# تطابق نمی‌دهند.
+# — سنجهٔ خط‌محور (tripwire)، نه parserِ PHP. سه شمارشِ کل‌فایل پیش از هر استخراج:
+# ۱) خطوطِ «توکن‌دار»: هر خطی که توکنِ PRODUCTION_PUBLIC_B64 را به‌صورتِ whole word
+#    دارد (کد، کامنت، رشته یا heredoc — تفاوتی نمی‌کند)، مگر خطی که ارجاع است، یعنی
+#    توکنش با `self::` یا `static::` می‌آید، یا خطی که با `//`، `*`، `/*` یا `#`
+#    شروع می‌شود. شکلِ (a): خطِ جعلیِ کامنت + اعلانِ شکسته، دو خطِ توکن‌دار می‌دهد.
+# ۲) خطوطِ اعلان‌نما (DECL)، و ۳) خطِ اعلانِ کلاس با نامش. هر سه باید دقیقاً ۱
+#    باشند و آن یک خطِ اعلان باید شکلِ تک‌خطیِ پذیرفته‌شده را کامل تطبیق دهد و پس از
+#    خطِ کلاس بیاید؛ وگرنه کلید `invalid` است.
+# هر چیزی که این سه شرط اثباتش نکنند در حالتِ strict می‌شکند و در حالتِ پیش‌فرض
+# فقط هشدار می‌دهد. این سنجه همان شکل‌هایی را رد می‌کند که در تست‌ها آزموده شده‌اند؛
+# parser نیست، پس شکلی که این شمارش‌ها را هم‌زمان گمراه کند در دامنهٔ اثباتِ آن نیست.
+RELEASE_KEY_TOKEN_RE='(^|[^A-Za-z0-9_])PRODUCTION_PUBLIC_B64([^A-Za-z0-9_]|$)'
 RELEASE_KEY_DECL_RE='^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*='
 
 # شکلِ مجازِ همان یک خط: یک اعلانِ تک‌خطی با یک رشتهٔ quoted و بدونِ الحاق، متغیر
-# یا interpolation، سپس `;` و حداکثر یک کامنتِ پایانی. اعلانِ چندخطی و عبارت‌های
-# ترکیبی عمداً رد می‌شوند: استخراجِ grep خط‌محور است و PHP را parse نمی‌کند، پس
-# تنها شکلِ قابلِ تأییدِ تک‌خطی پذیرفته می‌شود و بقیه fail-closed است. تطبیق با
+# یا interpolation، سپس `;` و حداکثر یک کامنتِ پایانی (`//`). اعلانِ چندخطی،
+# کامنت میانِ نام و `=`، `#` یا کامنتِ بلوکی در دُمِ خط عمداً رد می‌شوند: تطبیق با
 # `grep -x` روی کلِ خط انجام می‌شود، پس دُمِ خط هم بخشی از همان شکل است.
 RELEASE_KEY_LINE_RE="^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64[[:space:]]*=[[:space:]]*'[^']*'[[:space:]]*;[[:space:]]*(//.*)?"
 
-# هر خطی که نامِ ثابت را در یک اعلان‌مانند می‌آورد — با یا بدونِ `=` در همان خط.
-# این شمارش، اعلانِ چندخطی و خطِ جعلیِ داخلِ heredoc یا کامنت را هم می‌بیند.
-RELEASE_KEY_NAME_RE='^[[:space:]]*(public|protected|private|final)?[[:space:]]*const[[:space:]]+PRODUCTION_PUBLIC_B64([[:space:]]*=|$)'
+# خطِ اعلانِ کلاس: حداکثر یک خط، با اختیاری final/abstract/readonly و نامِ کلاس.
+RELEASE_KEY_CLASS_RE='^[[:space:]]*(final[[:space:]]+|abstract[[:space:]]+|readonly[[:space:]]+)*class[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)'
 
 release_key_gate() {
-  local status=0 spec file label value kind decls names detail decl_line
+  local status=0 spec file label value kind detail decl_line decl_body decl_no class_line class_no
+  local refs cands decls classes class_name
   for spec in \
     'src/Domain/Licensing/LicenseKeys.php:LicenseKeys' \
     'src/Domain/Update/ReleaseKeys.php:ReleaseKeys'; do
     file="${spec%%:*}"
     label="${spec##*:}"
-    # قاعدهٔ «دقیقاً یک اعلان»: اگر تعداد خطوطِ اعلان‌مانند ۰ یا بیشتر از ۱ باشد،
-    # مقدار قابلِ اتکا نیست و کلید `invalid` شمرده می‌شود (fail-closed): در حالت
-    # strict می‌شکند و در حالت پیش‌فرض هشدار می‌دهد، هیچ‌وقت بی‌صدا سبز نمی‌شود.
-    # دلیل: استخراج grep خط‌محور است و PHP را parse نمی‌کند، پس تنها راهِ ایمن
-    # این است که یک اعلانِ بی‌ابهام وجود داشته باشد.
+    # قاعدهٔ خط‌محور (tripwire): شمارشِ همهٔ خطوطِ فایل، پیش از هر استخراج.
+    # خطوطِ ارجاع (هر توکن با `self::`/`static::`) و خطوطِ کامنت کنار گذاشته
+    # می‌شوند؛ باقی خطوطِ توکن‌دار باید دقیقاً یکی باشند و همان یک خط باید همان
+    # خطِ اعلان باشد.
+    refs="$(grep -E "$RELEASE_KEY_TOKEN_RE" "$file" 2>/dev/null \
+      | grep -cE '^[[:space:]]*[^#]*[^A-Za-z0-9_](self|static)::PRODUCTION_PUBLIC_B64([^A-Za-z0-9_]|$).*' || true)"
+    cands="$(grep -nE "$RELEASE_KEY_TOKEN_RE" "$file" 2>/dev/null \
+      | grep -vE '^[0-9]+:[[:space:]]*[^#]*[^A-Za-z0-9_](self|static)::PRODUCTION_PUBLIC_B64([^A-Za-z0-9_]|$).*' \
+      | grep -vE '^[0-9]+:[[:space:]]*(//|\*|/\*|#)' || true)"
+    token_lines="$(printf '%s' "$cands" | grep -cE '^[0-9]+:' || true)"
     decls="$(grep -cE "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null || true)"
-    names="$(grep -cE "$RELEASE_KEY_NAME_RE" "$file" 2>/dev/null || true)"
-    if [ "$decls" = '1' ] && [ "$names" = '1' ]; then
-      decl_line="$(grep -E "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null | head -n 1)"
-      if printf '%s\n' "$decl_line" | grep -qEx "$RELEASE_KEY_LINE_RE"; then
-        value="$(printf '%s\n' "$decl_line" | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
+    classes="$(grep -cE "$RELEASE_KEY_CLASS_RE" "$file" 2>/dev/null || true)"
+    class_name=''
+    class_no=0
+    if [ "${classes:-0}" = '1' ]; then
+      class_line="$(grep -nE "$RELEASE_KEY_CLASS_RE" "$file" 2>/dev/null | head -n 1)"
+      class_no="${class_line%%:*}"
+      class_name="$(printf '%s\n' "$class_line" \
+        | sed -E 's/^[0-9]+:[[:space:]]*(final[[:space:]]+|abstract[[:space:]]+|readonly[[:space:]]+)*class[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/')"
+    fi
+    decl_no=0
+    if [ "${decls:-0}" = '1' ]; then
+      decl_line="$(grep -nE "$RELEASE_KEY_DECL_RE" "$file" 2>/dev/null | head -n 1)"
+      decl_no="${decl_line%%:*}"
+    fi
+    if [ "${token_lines:-0}" = '1' ] && [ "${decls:-0}" = '1' ] \
+       && [ "${classes:-0}" = '1' ] && [ "$class_name" = "$label" ] \
+       && [ "$decl_no" -gt "$class_no" ]; then
+      decl_body="$(printf '%s\n' "$decl_line" | sed -E 's/^[0-9]+://')"
+      if printf '%s\n' "$decl_body" | grep -qEx "$RELEASE_KEY_LINE_RE"; then
+        value="$(printf '%s\n' "$decl_body" | sed -E "s/^[^']*'([^']*)'.*/\1/")" || value=''
         kind="$(classify_release_key "$value")"
         detail=''
       else
         value=''
         kind='invalid'
-        detail=' (declaration is not one single-line quoted constant)'
+        detail=' (the single declaration line is not the accepted single-line quoted form)'
       fi
     else
       value=''
       kind='invalid'
-      detail=" (${decls:-0} declaration lines and ${names:-0} declaration-name lines; exactly one of each is required)"
+      detail=''
+      if [ "${token_lines:-0}" != '1' ]; then
+        detail="$detail ${token_lines:-0} non-comment token lines;"
+      fi
+      if [ "${refs:-0}" != '0' ]; then
+        detail="$detail ${refs:-0} self-references;"
+      fi
+      if [ "${decls:-0}" != '1' ]; then
+        detail="$detail ${decls:-0} declaration lines;"
+      fi
+      if [ "${classes:-0}" != '1' ]; then
+        detail="$detail ${classes:-0} class lines;"
+      elif [ "$class_name" != "$label" ]; then
+        detail="$detail class is named ${class_name}, not ${label};"
+      elif [ "${decls:-0}" = '1' ] && [ "$decl_no" -le "$class_no" ]; then
+        detail="$detail the declaration is not after the class line;"
+      fi
+      detail=" ($(printf '%s' "$detail" | sed -E 's/^ +//') the tripwire needs one non-comment token line, one declaration line, one class line, the class name ${label}, and the declaration line after the class line)"
     fi
     case "$kind" in
       valid)

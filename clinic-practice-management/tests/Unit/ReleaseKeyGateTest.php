@@ -57,6 +57,11 @@ final class ReleaseKeyGateTest extends TestCase
         parent::tearDown();
     }
 
+    /**
+     * Removing the placeholder classification alone leaves this strict test green,
+     * because the later format validation also calls the value invalid; only the
+     * default-mode test below sees the difference between placeholder and invalid.
+     */
     public function testPlaceholderKeysFailTheStrictGate(): void
     {
         $this->writeKeys(self::PLACEHOLDER, self::PLACEHOLDER);
@@ -206,12 +211,11 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T1 — کامنتِ بلوکیِ بدونِ ستاره نباید اعلانِ جعلی بسازد.
      *
-     * mutation note: اگر قاعدهٔ «دقیقاً یک اعلان» (شاخهٔ `else` که `kind='invalid'`
-     * می‌گذارد) برداشته شود، این تست قرمز می‌شود — با شمارشِ ۲ خطِ اعلان‌نما،
-     * مقدارِ کلیدِ کامنت برنده می‌شود و گیت exit 0 می‌دهد. اندازه‌گیری‌شده در
-     * shell: با اسکریپتِ پیش از این اصلاح exit 0، با اسکریپتِ فعلی exit 1.
+     * mutation note: اندازه‌گیری‌شده در shell — این شکل با شمارشِ خطوطِ
+     * توکن‌دار (۲ خط) رد می‌شود؛ برداشتنِ همان شمارش این fixture را به exit 0
+     * می‌برد. این تست فقط همین شکل را می‌پوشاند و ادعای بیشتری ندارد.
      */
-    public function testUnstarredBlockCommentCannotHideTheRealPlaceholder(): void
+    public function testUnstarredBlockCommentLineIsNotAcceptedAsTheDeclaration(): void
     {
         $this->writeKeys(
             self::PLACEHOLDER,
@@ -222,7 +226,7 @@ final class ReleaseKeyGateTest extends TestCase
         $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
 
         self::assertSame(1, $run['exit'], 'two declaration-looking lines must fail closed: ' . $run['stderr']);
-        self::assertStringContainsString('is invalid (2 declaration lines and 2 declaration-name lines; exactly one of each is required)', $run['stderr']);
+        self::assertStringContainsString('is invalid (2 non-comment token lines; 2 declaration lines;', $run['stderr']);
     }
 
     /**
@@ -245,17 +249,17 @@ final class ReleaseKeyGateTest extends TestCase
             $run = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
 
             self::assertSame(1, $run['exit'], 'two declarations must fail closed: ' . $run['stderr']);
-            self::assertStringContainsString('2 declaration lines and 2 declaration-name lines; exactly one of each is required', $run['stderr']);
+            self::assertStringContainsString('is invalid (2 non-comment token lines; 2 declaration lines;', $run['stderr']);
         }
     }
 
     /**
      * Concatenation attack: a valid literal first, a placeholder second.
      *
-     * mutation note: this goes green if either the single-line form check or the
-     * declaration-name count is removed, because the first literal is then taken
-     * as the value. Measured in shell: with the check present exit 1, with the
-     * form check bypassed exit 0.
+     * mutation note: measured in shell — removing the whole-line form check alone
+     * turns this fixture green (exit 1 -> exit 0), because the first literal is
+     * then taken as the value. Removing the token-line count alone leaves it at
+     * exit 1: the concatenated line still carries two tokens.
      */
     public function testConcatenatedKeyLiteralFailsClosed(): void
     {
@@ -294,6 +298,106 @@ final class ReleaseKeyGateTest extends TestCase
 
         $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
         self::assertSame(1, $strict['exit'], 'a fake declaration line must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
+    }
+
+    /**
+     * A fake unstarred block-comment declaration plus a real declaration split so
+     * that `const` and the constant name sit on different lines.
+     *
+     * mutation note: measured in shell — with the token-line count removed this
+     * fixture exits 0 (the comment line supplies a well-shaped value); with the
+     * count present it exits 1. Nothing else in the gate sees this shape.
+     */
+    public function testFakeBlockCommentPlusSplitDeclarationFailsClosed(): void
+    {
+        $this->writeKeys(
+            '',
+            self::VALID_KEY,
+            '',
+            "/*\npublic const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n*/\n"
+            . "    public const\n"
+            . "        PRODUCTION_PUBLIC_B64 = '" . self::PLACEHOLDER . "';\n"
+        );
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a block-comment decoy must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
+    }
+
+    /**
+     * A fake heredoc declaration line plus a real declaration carrying a comment
+     * between the constant name and `=`.
+     *
+     * mutation note: measured in shell — with the token-line count removed this
+     * fixture exits 0; with the count present it exits 1.
+     */
+    public function testFakeHeredocLineAndInterleavedCommentFailClosed(): void
+    {
+        $this->writeKeys(
+            '',
+            self::VALID_KEY,
+            '',
+            "\$note = <<<TXT\npublic const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\nTXT;\n"
+            . "    public const PRODUCTION_PUBLIC_B64 /* legacy */ = '" . self::PLACEHOLDER . "';\n"
+        );
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a heredoc decoy must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
+    }
+
+    /**
+     * A decoy class holding a valid declaration plus the real class's placeholder
+     * declaration on the same line as its own class keyword.
+     *
+     * mutation note: measured in shell — with the class-line rule removed this
+     * fixture exits 0; with the rule present it exits 1, because the declaration
+     * does not occupy a line of its own.
+     */
+    public function testDecoyClassAndClassLineDeclarationFailClosed(): void
+    {
+        $this->writeKeys(
+            '',
+            self::VALID_KEY,
+            "final class Decoy\n{\n    public const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n}\n",
+            "final class LicenseKeys { public const PRODUCTION_PUBLIC_B64 = '" . self::PLACEHOLDER . "';\n}\n"
+        );
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a class-line declaration must fail closed: ' . $strict['stderr']);
+
+        $default = $this->runGate([]);
+        self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
+        self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
+    }
+
+    /**
+     * A decoy class alone with a valid declaration; the real class holds none.
+     *
+     * mutation note: measured in shell — with the class-line rule removed this
+     * fixture exits 0; with the rule present it exits 1 on the class-name check.
+     */
+    public function testDecoyClassWithoutRealDeclarationFailsClosed(): void
+    {
+        $this->writeKeys(
+            '',
+            self::VALID_KEY,
+            "final class Decoy\n{\n    public const PRODUCTION_PUBLIC_B64 = '" . self::VALID_KEY . "';\n}\n",
+            "    private const UNRELATED = 1;\n"
+        );
+
+        $strict = $this->runGate(['CPMS_RELEASE_STRICT' => '1']);
+        self::assertSame(1, $strict['exit'], 'a decoy class alone must fail closed: ' . $strict['stderr']);
 
         $default = $this->runGate([]);
         self::assertSame(0, $default['exit'], 'default mode must only warn: ' . $default['stderr']);
