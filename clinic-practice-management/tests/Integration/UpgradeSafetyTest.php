@@ -446,16 +446,19 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertOrganization(\ClinicCore\Infrastructure\Db\CpmsDb $db, string $name, string $slug, string $now): int
     {
-        $id = $db->insert(
-            'cpms_organizations',
-            [
-                'name'       => $name,
-                'slug'       => $slug,
-                'status'     => 'active',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_organizations',
+                [
+                    'name'       => $name,
+                    'slug'       => $slug,
+                    'status'     => 'active',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['organization'][] = $id;
 
@@ -464,17 +467,20 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertClinic(\ClinicCore\Infrastructure\Db\CpmsDb $db, int $orgId, string $name, string $slug, string $now): int
     {
-        $id = $db->insert(
-            'cpms_clinics',
-            [
-                'name'            => $name,
-                'slug'            => $slug,
-                'timezone'        => 'Asia/Tehran',
-                'organization_id' => $orgId,
-                'created_at'      => $now,
-                'updated_at'      => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_clinics',
+                [
+                    'name'            => $name,
+                    'slug'            => $slug,
+                    'timezone'        => 'Asia/Tehran',
+                    'organization_id' => $orgId,
+                    'created_at'      => $now,
+                    'updated_at'      => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['clinic'][] = $id;
 
@@ -483,19 +489,22 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertLocation(\ClinicCore\Infrastructure\Db\CpmsDb $db, int $clinicId, string $name, string $slug, string $now): int
     {
-        $id = $db->insert(
-            'cpms_locations',
-            [
-                'clinic_id'  => $clinicId,
-                'name'       => $name,
-                'slug'       => $slug,
-                'timezone'   => 'Asia/Tehran',
-                'is_primary' => 1,
-                'is_active'  => 1,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_locations',
+                [
+                    'clinic_id'  => $clinicId,
+                    'name'       => $name,
+                    'slug'       => $slug,
+                    'timezone'   => 'Asia/Tehran',
+                    'is_primary' => 1,
+                    'is_active'  => 1,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['location'][] = $id;
 
@@ -504,16 +513,19 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertClinician(\ClinicCore\Infrastructure\Db\CpmsDb $db, int $clinicId, string $fullName, string $now): int
     {
-        $id = $db->insert(
-            'cpms_clinicians',
-            [
-                'clinic_id'  => $clinicId,
-                'full_name'  => $fullName,
-                'is_active'  => 1,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_clinicians',
+                [
+                    'clinic_id'  => $clinicId,
+                    'full_name'  => $fullName,
+                    'is_active'  => 1,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['clinician'][] = $id;
 
@@ -522,19 +534,22 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertPatient(\ClinicCore\Infrastructure\Db\CpmsDb $db, int $clinicId, string $mrn, string $mobile, string $now): int
     {
-        $id = $db->insert(
-            'cpms_patients',
-            [
-                'clinic_id'  => $clinicId,
-                'mrn'        => $mrn,
-                'first_name' => 'Upgrade',
-                'last_name'  => 'Patient',
-                'mobile'     => $mobile,
-                'status'     => 'active',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_patients',
+                [
+                    'clinic_id'  => $clinicId,
+                    'mrn'        => $mrn,
+                    'first_name' => 'Upgrade',
+                    'last_name'  => 'Patient',
+                    'mobile'     => $mobile,
+                    'status'     => 'active',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['patient'][] = $id;
 
@@ -543,24 +558,27 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
 
     private function insertSlot(\ClinicCore\Infrastructure\Db\CpmsDb $db, int $clinicId, int $locationId, int $clinicianId, string $now): int
     {
-        $id = $db->insert(
-            'cpms_schedule_slots',
-            [
-                'clinic_id'      => $clinicId,
-                'location_id'    => $locationId,
-                'clinician_id'   => $clinicianId,
-                'slot_date'      => '2026-12-01',
-                'slot_time'      => '09:00:00',
-                'duration_min'   => 30,
-                'capacity'       => 1,
-                'booked_count'   => 1,
-                'held_count'     => 0,
-                'is_open'        => 1,
-                'generated_from' => 'manual',
-                'created_at'     => $now,
-                'updated_at'     => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_schedule_slots',
+                [
+                    'clinic_id'      => $clinicId,
+                    'location_id'    => $locationId,
+                    'clinician_id'   => $clinicianId,
+                    'slot_date'      => '2026-12-01',
+                    'slot_time'      => '09:00:00',
+                    'duration_min'   => 30,
+                    'capacity'       => 1,
+                    'booked_count'   => 1,
+                    'held_count'     => 0,
+                    'is_open'        => 1,
+                    'generated_from' => 'manual',
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['slot'][] = $id;
 
@@ -577,22 +595,25 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
         string $refCode,
         string $now
     ): int {
-        $id = $db->insert(
-            'cpms_appointments',
-            [
-                'clinic_id'      => $clinicId,
-                'location_id'    => $locationId,
-                'reference_code' => $refCode,
-                'clinician_id'   => $clinicianId,
-                'patient_id'     => $patientId,
-                'slot_id'        => $slotId,
-                'slot_date'      => '2026-12-01',
-                'slot_time'      => '09:00:00',
-                'status'         => 'confirmed',
-                'created_at'     => $now,
-                'updated_at'     => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_appointments',
+                [
+                    'clinic_id'      => $clinicId,
+                    'location_id'    => $locationId,
+                    'reference_code' => $refCode,
+                    'clinician_id'   => $clinicianId,
+                    'patient_id'     => $patientId,
+                    'slot_id'        => $slotId,
+                    'slot_date'      => '2026-12-01',
+                    'slot_time'      => '09:00:00',
+                    'status'         => 'confirmed',
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['appointment'][] = $id;
 
@@ -608,23 +629,26 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
         int $apptId,
         string $now
     ): int {
-        $id = $db->insert(
-            'cpms_visits',
-            [
-                'clinic_id'      => $clinicId,
-                'location_id'    => $locationId,
-                'clinician_id'   => $clinicianId,
-                'patient_id'     => $patientId,
-                'appointment_id' => $apptId,
-                'source'         => 'scheduled',
-                'status'         => 'checked_in',
-                'visit_date'     => '2026-12-01',
-                'check_in_at'    => $now,
-                'active'         => 1,
-                'created_at'     => $now,
-                'updated_at'     => $now,
-            ]
+        self::assertTrue(
+            $db->insert(
+                'cpms_visits',
+                [
+                    'clinic_id'      => $clinicId,
+                    'location_id'    => $locationId,
+                    'clinician_id'   => $clinicianId,
+                    'patient_id'     => $patientId,
+                    'appointment_id' => $apptId,
+                    'source'         => 'scheduled',
+                    'status'         => 'checked_in',
+                    'visit_date'     => '2026-12-01',
+                    'check_in_at'    => $now,
+                    'active'         => 1,
+                    'created_at'     => $now,
+                    'updated_at'     => $now,
+                ]
+            )
         );
+        $id = $db->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
         $this->cleanupIds['visit'][] = $id;
 
