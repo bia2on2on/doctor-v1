@@ -9510,3 +9510,12 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - Time sweep: no sleeps, expiry-edge comparisons or fixed current date in the test; session cookies and production proof TTLs still use the runtime clock with fresh fixtures, so immunity to clock jumps is unasserted.
 - T-L26, T-L28, T-L31 race and T-L32 final-serving matrix are not covered here. Release criterion 2 stays open, including untested patient routes and OTP REST endpoints.
 - Local validation excludes PHP execution; GitHub Actions supplies runtime evidence after push.
+
+### [2026-11-30 UTC] — SMS-LOG-PRIVACY-1 — sampled SMS and REST privacy tests
+
+- OBSERVED: tests-only; adds SmsDeliveredPrivacyTest.php, SmsRestLogPrivacyTest.php and SensitiveUrlArgumentsTest.php.
+- OBSERVED: service assertions sample eight text events with expected content, recipient and synthetic-secret checks.
+- OBSERVED: the REST scenario captures response data, PHP error-log output, audit/operational rows and rate keys for six flows.
+- OBSERVED: registered GET/HEAD/DELETE argument names are checked for NID, OTP and password naming patterns.
+- UNKNOWN: free-form staff SMS input, upstream templates, arbitrary provider error strings and web-server/proxy logs remain outside the assertions.
+- UNKNOWN: runtime results require CI; PHP was not executed locally.
