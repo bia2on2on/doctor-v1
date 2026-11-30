@@ -9497,3 +9497,16 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - OBSERVED: contract references include D18 finance at docs/api/api-contract.md:121 and G5 reports at :230; scheduling remains sampled and clinical routes have 0 cells.
 - OBSERVED: expected access methods still use active clinic memberships and X-CPMS-Clinic-Id; REST calls use configured family parameters.
 - INFERENCE: this matrix covers selected REST role-access cells only; clinical family, unsampled registrations, and custom-role lifecycle remain outside criterion 3.
+
+### [2026-11-29 UTC] — TWO-PROOF-ROUTES-1 — REST response-object two-proof tests
+
+- Scope: tests-only; adds PatientTwoProofRouteTest.php and this entry.
+- testPatientMeRouteNeedsBothSessionProofs checks GET /patient/me with an active binding in a fresh unproved session, then mobile proof only, then matching-NID promotion and a successful read of the fixture ID/name.
+- testPatientMeRouteRefusesBindingProofWithoutMobileProof first reads the fixture with both proofs, removes its mobile entry, checks the binding proof/session remainder is unchanged, then checks 403 CLINIC_PATIENT_PROOF_FAILED with unchanged durable snapshots.
+- testRegisterRouteRefusalsPreservePendingAccountAndRecord and testLinkRecordRouteRefusalsPreservePendingAccountAndRecord compare wrong NID, missing NID and absent mobile-proof refusals with successful completion controls.
+- assertRefusedWithoutSessionIssue compares login, patient and user-link rows before/after, session records and captured logged-in cookie issuance; assertFixtures establishes the account and patient before refusals.
+- dispatch checks synthetic NID values against response data/error text, headers and request route/query; anonymous known-mobile requests cover the three patient routes without session issuance.
+- stampMobile uses production proof-store APIs; OTP REST dispatch and SMS delivery are outside this coverage. Denial class is (a); mutation notes target composite proof protections and are not runtime mutation results.
+- Time sweep: no sleeps, expiry-edge comparisons or fixed current date in the test; session cookies and production proof TTLs still use the runtime clock with fresh fixtures, so immunity to clock jumps is unasserted.
+- T-L26, T-L28, T-L31 race and T-L32 final-serving matrix are not covered here. Release criterion 2 stays open, including untested patient routes and OTP REST endpoints.
+- Local validation excludes PHP execution; GitHub Actions supplies runtime evidence after push.
