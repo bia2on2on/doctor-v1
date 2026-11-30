@@ -212,9 +212,8 @@ final class ReleaseKeyGateTest extends TestCase
      * T1 — کامنتِ بلوکیِ بدونِ ستاره نباید اعلانِ جعلی بسازد.
      *
      * mutation note: اندازه‌گیری‌شده در shell — این fixture با اسکریپتِ فعلی
-     * strict exit 1 است و با برداشتنِ شمارشِ خطوطِ توکن‌دار هم exit 1 می‌ماند،
-     * چون شمارشِ اعلان همچنان آن را رد می‌کند (1 -> 1). این تست فقط همین شکل را
-     * می‌پوشاند و ادعای بیشتری ندارد.
+     * strict exit 1 است و با برداشتنِ شمارشِ خطوطِ توکن‌دار هم exit 1 می‌ماند
+     * (1 -> 1). این تست فقط همین شکل را می‌پوشاند و ادعای بیشتری ندارد.
      */
     public function testUnstarredBlockCommentLineIsNotAcceptedAsTheDeclaration(): void
     {
@@ -286,8 +285,8 @@ final class ReleaseKeyGateTest extends TestCase
      * `=` on its own line, so the name count is what catches this.
      *
      * mutation note: measured in shell — removing the token-line count alone turns
-     * this fixture green (1 -> 0); removing the class-line rule or the declaration
-     * count leaves it at exit 1.
+     * this fixture green (1 -> 0); removing the class-line rule, the declaration
+     * count or the whole-line form check alone leaves it at exit 1.
      */
     public function testFakeDeclarationLineBesideAMultiLineDeclarationFailsClosed(): void
     {
@@ -313,8 +312,8 @@ final class ReleaseKeyGateTest extends TestCase
      *
      * mutation note: measured in shell — with the token-line count removed this
      * fixture exits 0 (the comment line supplies a well-shaped value); with the
-     * count present it exits 1. Removing the class-line rule on its own leaves it
-     * at exit 1, so the token count and the declaration count both reject it.
+     * count present it exits 1. Removing the class-line rule, the declaration
+     * count or the whole-line form check alone leaves it at exit 1.
      */
     public function testFakeBlockCommentPlusSplitDeclarationFailsClosed(): void
     {
@@ -340,7 +339,9 @@ final class ReleaseKeyGateTest extends TestCase
      * between the constant name and `=`.
      *
      * mutation note: measured in shell — with the token-line count removed this
-     * fixture exits 0; with the count present it exits 1.
+     * fixture exits 0; with the count present it exits 1. Removing the class-line
+     * rule, the declaration count or the whole-line form check alone leaves it at
+     * exit 1.
      */
     public function testFakeHeredocLineAndInterleavedCommentFailClosed(): void
     {
@@ -364,13 +365,14 @@ final class ReleaseKeyGateTest extends TestCase
      * A decoy class holding a valid declaration plus the real class's placeholder
      * declaration on the same line as its own class keyword.
      *
-     * mutation note: measured in shell — with the class-line rule removed this
-     * fixture stays at strict exit 1, because the token-line count also rejects
-     * it; removing the token-line count as well is what turns it green (1 -> 0).
+     * fixture note: the helper wraps the body in the target class, so the
+     * generated file holds a decoy class (one declaration on its own line) nested
+     * inside `LicenseKeys`, and a second class line that carries `const` and the
+     * placeholder value on the class keyword's own line.
      *
-     * fixture note: the helper wraps the body in the target class, so the decoy
-     * class ends up nested inside `LicenseKeys` in the generated file; the shape
-     * asserted here is that no declaration occupies a line of its own.
+     * mutation note: measured in shell — baseline strict exit 1; class-line rule
+     * removed alone 1; token-line count removed alone 1; declaration count removed
+     * alone 1; class-line rule and token-line count removed together 0.
      */
     public function testDecoyClassAndClassLineDeclarationFailClosed(): void
     {
@@ -392,9 +394,9 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * A decoy class alone with a valid declaration; the real class holds none.
      *
-     * mutation note: measured in shell — with the class-line rule removed this
-     * fixture exits 0; with the rule present it exits 1, and the counters it
-     * reports are the class lines (two, one of them the decoy).
+     * mutation note: measured in shell — baseline strict exit 1; class-line rule
+     * removed alone 0; token-line count removed alone 1 (the two class lines are
+     * what the gate reports for this fixture).
      */
     public function testDecoyClassWithoutRealDeclarationFailsClosed(): void
     {
