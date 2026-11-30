@@ -8,24 +8,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * RELEASE-KEY-GATE — `bin/build-release.sh` باید ZIPی بسازد که کلید عمومی
- * Placeholder داخلش نباشد.
+ * RELEASE-KEY-GATE — tests for `bin/build-release.sh`.
  *
- * تست خودِ اسکریپت را در درختِ fixture اجرا می‌کند (proc_open) با دو فایل کلید
- * مصنوعی، پس نه به network نه به composer نیاز دارد: حالت check-only پیش از
- * `composer validate` برمی‌گردد. مقدار Placeholder و قاعدهٔ اعتبار از کدِ واقعی
- * گرفته شده است: `LicenseKeys::PRODUCTION_PUBLIC_B64` (Placeholder base64-نامعتبر)
- * و `ReleaseKeys::PRODUCTION_PUBLIC_B64`.
+ * The test runs the script in a fixture tree (proc_open) with two synthetic key
+ * files, so it needs neither network nor composer.
  *
  * PHPUnit 10.5 (Unit) — تست case از `PHPUnit\Framework\TestCase` ارث می‌برد.
  */
 final class ReleaseKeyGateTest extends TestCase
 {
-    /**
-     * Placeholder هم‌شکلِ `LicenseKeys::PRODUCTION_PUBLIC_B64`؛ فایلِ `ReleaseKeys.php`
-     * مقدارِ بلندترِ خودش را دارد، پس این رشته با هیچ‌کدام byte-for-byte یکی نیست —
-     * فقط همان الگوی `REPLACE_AT_RELEASE` را دارد که گیت تشخیص می‌دهد.
-     */
     private const PLACEHOLDER = 'REPLACE_AT_RELEASE_WITH_ED25519_PUBLIC_B64';
 
     /** 32 بایتِ بامعنا، base64 → طول 44، پایان '=' (شکل کلید عمومی Ed25519). */
@@ -44,8 +35,6 @@ final class ReleaseKeyGateTest extends TestCase
         $script = dirname(__DIR__, 2) . '/bin/build-release.sh';
         self::assertFileExists($script, 'the release build script must exist');
         self::assertTrue(copy($script, $this->root . '/plugin/bin/build-release.sh'));
-        // check-only پیش از خواندن composer.lock برمی‌گردد؛ این فایل فقط برای
-        // اینکه نبودش در حالت strict به خطای گمراه‌کننده تبدیل نشود.
         self::assertTrue(touch($this->root . '/plugin/composer.lock'));
     }
 
@@ -84,21 +73,17 @@ final class ReleaseKeyGateTest extends TestCase
     {
         $this->writeKeys(self::PLACEHOLDER, self::VALID_KEY);
 
-        // پیش‌فرض: CI این اسکریپت را صدا می‌زند، پس پیش‌فرض نباید بشکند.
         $run = $this->runGate([]);
 
         self::assertSame(0, $run['exit'], 'default mode must not break the CI build: ' . $run['stderr']);
         self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is placeholder', $run['stderr']);
         self::assertStringContainsString('NOT commercially shippable', $run['stderr']);
-        // کلید معتبر هم در همین اجرا بی‌هشدار رد می‌شود.
         self::assertStringContainsString('RELEASE KEY: ReleaseKeys', $run['stdout']);
         self::assertStringNotContainsString('WARNING: ReleaseKeys', $run['stderr']);
     }
 
     public function testOptInIsNotTriggeredByTheStrictSwitchName(): void
     {
-        // گارد نام: کلیدِ opt-in باید دقیقاً CPMS_RELEASE_STRICT باشد؛ یک نام
-        // غلط نباید بی‌صدا حالت strict را روشن کند.
         $this->writeKeys(self::PLACEHOLDER, self::PLACEHOLDER);
 
         $run = $this->runGate(['CPMS_ALLOW_PLACEHOLDER_KEYS' => '1']);
@@ -107,17 +92,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('WARNING:', $run['stderr']);
     }
 
-    /**
-     * T1(i) — کامنتِ بالای ثابت نباید جای مقدارِ ثابت را بگیرد.
-     *
-     * خطِ کامنت شکلِ کاملِ اعلان را دارد (`const PRODUCTION_PUBLIC_B64 =`)، پس
-     * الگویِ پیش از اصلاح (`grep -oE "PRODUCTION_PUBLIC_B64 = '[^']*'" | head -n 1`)
-     * مقدارِ کامنت را برمی‌داشت و Placeholderِ واقعی «valid» گزارش می‌شد: با آن
-     * الگو این تست قرمز است (اندازه‌گیری‌شده در shell: exit 0 به‌جای 1). برداشتنِ
-     * فقط بخشِ anchor از الگویِ فعلی این تست را قرمز نمی‌کند، چون الگویِ بدونِ
-     * anchor هم از ابتدای خط `const` می‌خواهد و خطِ `//` با `//` شروع می‌شود،
-     * پس تطابق نمی‌دهد (اندازه‌گیری‌شده: همان exit 1).
-     */
     public function testPlaceholderStaysVisibleWhenACommentCarriesAValidLookingKey(): void
     {
         $this->writeKeys(
@@ -132,14 +106,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('RELEASE KEY GATE FAILED: LicenseKeys', $run['stderr']);
     }
 
-    /**
-     * T2(ii)-symmetric — ثابتِ واقعیِ معتبر با کامنتِ Placeholder باید سبز شود.
-     *
-     * این تست به هر دو جهت حساس است (اندازه‌گیری‌شده در shell): با الگویِ پیش از
-     * اصلاح exit 1 می‌شود، و با الگویِ فعلی که فقط بخشِ anchor از آن برداشته شده
-     * هم exit 1 می‌شود — چون آن الگو هر خطی با `const PRODUCTION_PUBLIC_B64 =`
-     * را می‌پذیرد و خطِ کامنتِ این fixture شکلِ کاملِ اعلان را دارد.
-     */
     public function testValidConstantPassesWhenACommentCarriesAPlaceholderLookingValue(): void
     {
         $this->writeKeys(
@@ -154,19 +120,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('RELEASE KEY: LicenseKeys', $run['stdout']);
     }
 
-    /**
-     * T2 — هر کلاسِ «invalid» در حالت strict باید ZIP را بشکند.
-     *
-     * همهٔ پنج ردیف exit 1 می‌دهند. برچسبِ هر ردیف شرطی است که آن مقدار را
-     * رد می‌کند، نه یکتاییِ آن شرط: حذفِ یک گاردِ ابتدایی به‌تنهایی هنوز توسط
-     * یک بررسیِ بعدی گرفته می‌شود (اندازه‌گیری‌شده در shell: با حذفِ گاردِ
-     * مقدارِ خالی، مقدارِ خالی همچنان exit 1 می‌دهد). تنها ردیفی که حذفِ
-     * بررسیِ متناظرش را می‌گیرد ردیفِ طولِ decode است: با حذفِ آن بررسی،
-     * مقدارِ ۴۴ نویسه‌ای با decode ۳۱ بایتی exit 0 می‌شود.
-     * خروجی دقیقاً 1 است چون `release_key_gate` مقدارِ status=1 می‌گذارد و
-     * شاخهٔ `--check-only` با `release_key_gate || exit 1` همان را برمی‌گرداند.
-     *
-     */
     #[DataProvider('invalidKeyProvider')]
     public function testInvalidKeysFailTheStrictGate(string $key, string $protected_rule): void
     {
@@ -203,13 +156,6 @@ final class ReleaseKeyGateTest extends TestCase
         ];
     }
 
-    /**
-     * T1 — کامنتِ بلوکیِ بدونِ ستاره نباید اعلانِ جعلی بسازد.
-     *
-     * mutation note: اندازه‌گیری‌شده در shell — این fixture با اسکریپتِ فعلی
-     * strict exit 1 است و با برداشتنِ شمارشِ خطوطِ توکن‌دار هم exit 1 می‌ماند
-     * (1 -> 1). این تست فقط همین شکل را می‌پوشاند و ادعای بیشتری ندارد.
-     */
     public function testUnstarredBlockCommentLineIsNotAcceptedAsTheDeclaration(): void
     {
         $this->writeKeys(
@@ -224,9 +170,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('is invalid (2 non-comment token lines; 2 declaration lines;', $run['stderr']);
     }
 
-    /**
-     * T1 — دو اعلان در یک فایل باید fail-closed باشد، در هر دو ترتیب.
-     */
     public function testTwoDeclarationsFailClosedInEitherOrder(): void
     {
         $decl = static fn ( string $key ): string => "    public const PRODUCTION_PUBLIC_B64 = '" . $key . "';\n";
@@ -243,10 +186,8 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * Concatenation attack: a valid literal first, a placeholder second.
-     *
-     * the line the builder writes carries one occurrence of the token and two
-     * quoted literals.
+     * Concatenation: the line the builder writes carries one occurrence of the
+     * token and two quoted literals.
      */
     public function testConcatenatedKeyLiteralFailsClosed(): void
     {
@@ -266,8 +207,9 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * Heredoc attack: a declaration-shaped line inside a heredoc plus a real
-     * multi-line declaration.
+     * Fixture: a heredoc block (`$note = <<<TXT` … `TXT;`) whose body holds a
+     * `public const PRODUCTION_PUBLIC_B64` line, then a declaration written as
+     * `public const PRODUCTION_PUBLIC_B64` followed by `=` on the next line.
      */
     public function testFakeDeclarationLineBesideAMultiLineDeclarationFailsClosed(): void
     {
@@ -287,11 +229,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
     }
 
-    /**
-     * A fake unstarred block-comment declaration plus a real declaration split so
-     * that `const` and the constant name sit on different lines.
-     *
-     */
     public function testFakeBlockCommentPlusSplitDeclarationFailsClosed(): void
     {
         $this->writeKeys(
@@ -311,11 +248,6 @@ final class ReleaseKeyGateTest extends TestCase
         self::assertStringContainsString('WARNING: LicenseKeys PRODUCTION_PUBLIC_B64 is invalid', $default['stderr']);
     }
 
-    /**
-     * A fake heredoc declaration line plus a real declaration carrying a comment
-     * between the constant name and `=`.
-     *
-     */
     public function testFakeHeredocLineAndInterleavedCommentFailClosed(): void
     {
         $this->writeKeys(
@@ -335,8 +267,8 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * A decoy class holding a valid declaration plus a second class line that
-     * carries `const` and the placeholder value on the class keyword's own line.
+     * Fixture: a decoy class with a valid declaration, then a single line that
+     * opens `final class LicenseKeys` and carries the placeholder declaration.
      */
     public function testDecoyClassAndClassLineDeclarationFailClosed(): void
     {
@@ -356,8 +288,8 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * A decoy class holding a valid declaration; the second class carries a
-     * different constant.
+     * Fixture: a decoy class with a valid declaration, then a single line
+     * declaring `private const UNRELATED = 1`.
      */
     public function testDecoyClassWithoutRealDeclarationFailsClosed(): void
     {
@@ -440,7 +372,7 @@ final class ReleaseKeyGateTest extends TestCase
                 rmdir($item->getPathname());
                 continue;
             }
-            // فایلِ کپی‌شده ممکن است exec بیت نداشته باشد؛ unlink هیچ‌وقت اجرا نمی‌کند.
+            // فایلِ کپی‌شده ممکن است exec بیت نداشته باشد، پس با unlink حذف می‌شود.
             unlink($item->getPathname());
         }
         rmdir($path);
