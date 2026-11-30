@@ -24,7 +24,7 @@ final class SmsDeliveredPrivacyTest extends WP_UnitTestCase {
         $recorder = new RecordingSmsProvider();
         App::providers()->register( $recorder );
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
-        self::assertTrue( App::db()->insert( 'cpms_patients', [ 'clinic_id' => 1, 'mrn' => 'DEL-' . wp_generate_uuid4(), 'first_name' => 'Synthetic', 'last_name' => 'Delivery', 'national_id' => $nid, 'mobile' => '09123450001', 'status' => 'active', 'created_at' => App::db()->nowUtcSql(), 'updated_at' => App::db()->nowUtcSql() ] ) );
+        self::assertTrue( App::db()->insert( 'cpms_patients', [ 'clinic_id' => 1, 'mrn' => 'DEL-' . substr( wp_generate_uuid4(), 0, 24 ), 'first_name' => 'Synthetic', 'last_name' => 'Delivery', 'national_id' => $nid, 'mobile' => '09123450001', 'status' => 'active', 'created_at' => App::db()->nowUtcSql(), 'updated_at' => App::db()->nowUtcSql() ] ) );
         $patient = App::db()->wpdb_last_insert_id();
         self::assertSame( $nid, App::db()->fetchValue( 'SELECT national_id FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d', [ $patient ] ) );
         $secret = 'SYNTHETIC-DELIVERY-CREDENTIAL';

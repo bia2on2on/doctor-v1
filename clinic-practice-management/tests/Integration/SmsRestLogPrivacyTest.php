@@ -39,7 +39,7 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
         $uid = self::factory()->user->create( [ 'role' => 'cpms_patient' ] );
         $repo = new PatientLoginRepository( App::db() );
         self::assertGreaterThan( 0, $repo->insert_pending_account( $uid, $mobile ) );
-        self::assertTrue( App::db()->insert( 'cpms_patients', [ 'clinic_id' => 1, 'mrn' => 'SMS-' . wp_generate_uuid4(), 'first_name' => 'Synthetic', 'last_name' => 'Privacy', 'national_id' => $nid, 'mobile' => $mobile, 'status' => 'active', 'created_at' => App::db()->nowUtcSql(), 'updated_at' => App::db()->nowUtcSql() ] ) );
+        self::assertTrue( App::db()->insert( 'cpms_patients', [ 'clinic_id' => 1, 'mrn' => 'SMS-' . substr( wp_generate_uuid4(), 0, 24 ), 'first_name' => 'Synthetic', 'last_name' => 'Privacy', 'national_id' => $nid, 'mobile' => $mobile, 'status' => 'active', 'created_at' => App::db()->nowUtcSql(), 'updated_at' => App::db()->nowUtcSql() ] ) );
         $patient = App::db()->wpdb_last_insert_id();
         self::assertSame( $nid, App::db()->fetchValue( 'SELECT national_id FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d', [ $patient ] ) );
         $auditStart = (int) App::db()->fetchValue( 'SELECT COALESCE(MAX(id), 0) FROM ' . App::db()->table( 'cpms_audit_logs' ) );
