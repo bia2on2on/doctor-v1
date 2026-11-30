@@ -57,11 +57,6 @@ final class ReleaseKeyGateTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * Removing the placeholder classification alone leaves this strict test green,
-     * because the later format validation also calls the value invalid; only the
-     * default-mode test below sees the difference between placeholder and invalid.
-     */
     public function testPlaceholderKeysFailTheStrictGate(): void
     {
         $this->writeKeys(self::PLACEHOLDER, self::PLACEHOLDER);
@@ -231,12 +226,6 @@ final class ReleaseKeyGateTest extends TestCase
 
     /**
      * T1 — دو اعلان در یک فایل باید fail-closed باشد، در هر دو ترتیب.
-     *
-     * mutation note: این تست شاخه‌ای را می‌پوشاند که شمارشِ غیرِ یک را `invalid`
-     * می‌کند. بدونِ آن شاخه، `head -n 1` یکی از دو خط را انتخاب می‌کند: ترتیبی که
-     * خطِ اولش معتبر است exit 0 می‌دهد و ترتیبی که خطِ اولش placeholder است exit 1،
-     * پس assertionِ exit 1 روی هر دو ترتیب قرمز می‌شود (اندازه‌گیری‌شده در shell:
-     * با اسکریپتِ پیش از این اصلاح 0 و 1، با اسکریپتِ فعلی 1 و 1).
      */
     public function testTwoDeclarationsFailClosedInEitherOrder(): void
     {
@@ -256,10 +245,7 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * Concatenation attack: a valid literal first, a placeholder second.
      *
-     * mutation note: measured in shell — removing the whole-line form check alone
-     * turns this fixture green (exit 1 -> exit 0), because the first literal is
-     * then taken as the value. Removing the token-line count alone leaves it at
-     * exit 1, and the line itself carries one occurrence of the token and two
+     * the line the builder writes carries one occurrence of the token and two
      * quoted literals.
      */
     public function testConcatenatedKeyLiteralFailsClosed(): void
@@ -281,12 +267,7 @@ final class ReleaseKeyGateTest extends TestCase
 
     /**
      * Heredoc attack: a declaration-shaped line inside a heredoc plus a real
-     * multi-line declaration. The single real declaration is the only one with
-     * `=` on its own line, so the name count is what catches this.
-     *
-     * mutation note: measured in shell — removing the token-line count alone turns
-     * this fixture green (1 -> 0); removing the class-line rule, the declaration
-     * count or the whole-line form check alone leaves it at exit 1.
+     * multi-line declaration.
      */
     public function testFakeDeclarationLineBesideAMultiLineDeclarationFailsClosed(): void
     {
@@ -310,10 +291,6 @@ final class ReleaseKeyGateTest extends TestCase
      * A fake unstarred block-comment declaration plus a real declaration split so
      * that `const` and the constant name sit on different lines.
      *
-     * mutation note: measured in shell — with the token-line count removed this
-     * fixture exits 0 (the comment line supplies a well-shaped value); with the
-     * count present it exits 1. Removing the class-line rule, the declaration
-     * count or the whole-line form check alone leaves it at exit 1.
      */
     public function testFakeBlockCommentPlusSplitDeclarationFailsClosed(): void
     {
@@ -338,10 +315,6 @@ final class ReleaseKeyGateTest extends TestCase
      * A fake heredoc declaration line plus a real declaration carrying a comment
      * between the constant name and `=`.
      *
-     * mutation note: measured in shell — with the token-line count removed this
-     * fixture exits 0; with the count present it exits 1. Removing the class-line
-     * rule, the declaration count or the whole-line form check alone leaves it at
-     * exit 1.
      */
     public function testFakeHeredocLineAndInterleavedCommentFailClosed(): void
     {
@@ -362,17 +335,8 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * A decoy class holding a valid declaration plus the real class's placeholder
-     * declaration on the same line as its own class keyword.
-     *
-     * fixture note: the helper wraps the body in the target class, so the
-     * generated file holds a decoy class (one declaration on its own line) nested
-     * inside `LicenseKeys`, and a second class line that carries `const` and the
-     * placeholder value on the class keyword's own line.
-     *
-     * mutation note: measured in shell — baseline strict exit 1; class-line rule
-     * removed alone 1; token-line count removed alone 1; declaration count removed
-     * alone 1; class-line rule and token-line count removed together 0.
+     * A decoy class holding a valid declaration plus a second class line that
+     * carries `const` and the placeholder value on the class keyword's own line.
      */
     public function testDecoyClassAndClassLineDeclarationFailClosed(): void
     {
@@ -392,11 +356,8 @@ final class ReleaseKeyGateTest extends TestCase
     }
 
     /**
-     * A decoy class alone with a valid declaration; the real class holds none.
-     *
-     * mutation note: measured in shell — baseline strict exit 1; class-line rule
-     * removed alone 0; token-line count removed alone 1 (the two class lines are
-     * what the gate reports for this fixture).
+     * A decoy class holding a valid declaration; the second class carries a
+     * different constant.
      */
     public function testDecoyClassWithoutRealDeclarationFailsClosed(): void
     {
