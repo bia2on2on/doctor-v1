@@ -211,9 +211,10 @@ final class ReleaseKeyGateTest extends TestCase
     /**
      * T1 — کامنتِ بلوکیِ بدونِ ستاره نباید اعلانِ جعلی بسازد.
      *
-     * mutation note: اندازه‌گیری‌شده در shell — این شکل با شمارشِ خطوطِ
-     * توکن‌دار (۲ خط) رد می‌شود؛ برداشتنِ همان شمارش این fixture را به exit 0
-     * می‌برد. این تست فقط همین شکل را می‌پوشاند و ادعای بیشتری ندارد.
+     * mutation note: اندازه‌گیری‌شده در shell — این fixture با اسکریپتِ فعلی
+     * strict exit 1 است و با برداشتنِ شمارشِ خطوطِ توکن‌دار هم exit 1 می‌ماند،
+     * چون شمارشِ اعلان همچنان آن را رد می‌کند (1 -> 1). این تست فقط همین شکل را
+     * می‌پوشاند و ادعای بیشتری ندارد.
      */
     public function testUnstarredBlockCommentLineIsNotAcceptedAsTheDeclaration(): void
     {
@@ -259,7 +260,8 @@ final class ReleaseKeyGateTest extends TestCase
      * mutation note: measured in shell — removing the whole-line form check alone
      * turns this fixture green (exit 1 -> exit 0), because the first literal is
      * then taken as the value. Removing the token-line count alone leaves it at
-     * exit 1: the concatenated line still carries two tokens.
+     * exit 1, and the line itself carries one occurrence of the token and two
+     * quoted literals.
      */
     public function testConcatenatedKeyLiteralFailsClosed(): void
     {
@@ -283,8 +285,9 @@ final class ReleaseKeyGateTest extends TestCase
      * multi-line declaration. The single real declaration is the only one with
      * `=` on its own line, so the name count is what catches this.
      *
-     * mutation note: goes green if the declaration-name count rule is removed.
-     * Measured in shell: with the rule exit 1, without it exit 0.
+     * mutation note: measured in shell — removing the token-line count alone turns
+     * this fixture green (1 -> 0); removing the class-line rule or the declaration
+     * count leaves it at exit 1.
      */
     public function testFakeDeclarationLineBesideAMultiLineDeclarationFailsClosed(): void
     {
@@ -310,7 +313,8 @@ final class ReleaseKeyGateTest extends TestCase
      *
      * mutation note: measured in shell — with the token-line count removed this
      * fixture exits 0 (the comment line supplies a well-shaped value); with the
-     * count present it exits 1. Nothing else in the gate sees this shape.
+     * count present it exits 1. Removing the class-line rule on its own leaves it
+     * at exit 1, so the token count and the declaration count both reject it.
      */
     public function testFakeBlockCommentPlusSplitDeclarationFailsClosed(): void
     {
@@ -361,8 +365,12 @@ final class ReleaseKeyGateTest extends TestCase
      * declaration on the same line as its own class keyword.
      *
      * mutation note: measured in shell — with the class-line rule removed this
-     * fixture exits 0; with the rule present it exits 1, because the declaration
-     * does not occupy a line of its own.
+     * fixture stays at strict exit 1, because the token-line count also rejects
+     * it; removing the token-line count as well is what turns it green (1 -> 0).
+     *
+     * fixture note: the helper wraps the body in the target class, so the decoy
+     * class ends up nested inside `LicenseKeys` in the generated file; the shape
+     * asserted here is that no declaration occupies a line of its own.
      */
     public function testDecoyClassAndClassLineDeclarationFailClosed(): void
     {
@@ -385,7 +393,8 @@ final class ReleaseKeyGateTest extends TestCase
      * A decoy class alone with a valid declaration; the real class holds none.
      *
      * mutation note: measured in shell — with the class-line rule removed this
-     * fixture exits 0; with the rule present it exits 1 on the class-name check.
+     * fixture exits 0; with the rule present it exits 1, and the counters it
+     * reports are the class lines (two, one of them the decoy).
      */
     public function testDecoyClassWithoutRealDeclarationFailsClosed(): void
     {
