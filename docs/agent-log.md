@@ -9514,8 +9514,9 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 ### [2026-11-30 UTC] — SMS-LOG-PRIVACY-1 — sampled SMS and REST privacy tests
 
 - OBSERVED: tests-only; adds SmsDeliveredPrivacyTest.php, SmsRestLogPrivacyTest.php and SensitiveUrlArgumentsTest.php.
-- OBSERVED: service assertions sample eight text events with expected content, recipient and synthetic-secret checks.
-- OBSERVED: the REST scenario captures response data, PHP error-log output, audit/operational rows and rate keys for six flows.
+- OBSERVED: service assertions sample eight text events with expected content and synthetic-secret checks.
+- OBSERVED: six independent REST methods capture response data, PHP error-log output, audit/operational rows and rate keys.
+- OBSERVED: REST fixtures rebuild the server after registering the recording provider; delivery diagnostics include count, HTTP status and error code.
 - OBSERVED: registered GET/HEAD/DELETE argument names are checked for NID, OTP and password naming patterns.
-- UNKNOWN: free-form staff SMS input, upstream templates, arbitrary provider error strings and web-server/proxy logs remain outside the assertions.
-- UNKNOWN: runtime results require CI; PHP was not executed locally.
+- UNKNOWN: staff-typed SMS text, upstream provider error text, external templates and web-server/proxy logs remain outside this coverage.
+- UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.

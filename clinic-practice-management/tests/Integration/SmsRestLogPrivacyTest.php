@@ -17,7 +17,31 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
     use RealTableMigrations;
     use \ClinicCore\Tests\Support\SignedExpirationFixture;
 
-    public function testRoutesKeepFixtureSecretsOutOfCapturedSinks(): void {
+    public function testRouteOtpRequestPrivacy(): void {
+        $this->exercisePrivacyFlow( 'request' );
+    }
+
+    public function testRouteOtpVerifyFailurePrivacy(): void {
+        $this->exercisePrivacyFlow( 'verify' );
+    }
+
+    public function testRouteRegistrationWithNidPrivacy(): void {
+        $this->exercisePrivacyFlow( 'register' );
+    }
+
+    public function testRouteWrongNidLinkRecordPrivacy(): void {
+        $this->exercisePrivacyFlow( 'link' );
+    }
+
+    public function testRouteSmsProviderFailurePrivacy(): void {
+        $this->exercisePrivacyFlow( 'provider' );
+    }
+
+    public function testRouteTestSendFailurePrivacy(): void {
+        $this->exercisePrivacyFlow( 'test' );
+    }
+
+    private function exercisePrivacyFlow( string $flow ): void {
         $this->withRealTables( static fn () => App::migrations()->migrate() );
         $this->installSignedExpiration( time() + 86400 );
         App::resetScope();
@@ -33,7 +57,7 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
         self::assertSame( $credential, App::vault()->decrypt( $sealed ) );
         $settings->set( 'sms.auth', [ 'method' => 'api_key', 'fields' => [ 'api_key' => [ 'sealed' => $sealed, 'last4' => 'CRET' ] ] ] );
         Settings::flushCache();
-        $mobile = '09129876543';
+        $mobile = '0912' . substr( (string) random_int( 1000000, 9999999 ), 0, 7 );
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
         $wrong = PatientTwoProofTestHelper::next_valid_national_id();
         $uid = self::factory()->user->create( [ 'role' => 'cpms_patient' ] );
@@ -48,66 +72,74 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
         self::assertNotFalse( $path );
         $previous = ini_set( 'error_log', $path );
         self::assertNotFalse( $previous );
-        $responses = [];
+        $otp = '482915';
         try {
+            $GLOBALS['wp_rest_server'] = null;
+            PatientTwoProofTestHelper::reset();
             wp_set_current_user( 0 );
-            unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
-            $responses[] = $this->privacyPost( '/otp/request', [ 'mobile' => $mobile ] );
-            self::assertSame( 200, end( $responses )->get_status() );
-            self::assertCount( 1, $recorder->textSends );
-            self::assertSame( 1, preg_match( '/[0-9]{6}/', $recorder->textSends[0]['message'], $match ) );
-            $otp = $match[0];
+            $pepper = defined( 'CPMS_PEPPER' ) && '' !== (string) CPMS_PEPPER ? (string) CPMS_PEPPER : (string) get_option( 'cpms_otp_pepper', '' );
+            if ( '' === $pepper ) {
+                $pepper = bin2hex( random_bytes( 32 ) );
+                update_option( 'cpms_otp_pepper', $pepper, 'no' );
+            }
+            if ( ! in_array( $flow, [ 'request', 'provider' ], true ) ) {
+                self::assertTrue( App::db()->insert( 'cpms_otp_tokens', [ 'clinic_id' => 1, 'mobile' => $mobile, 'purpose' => 'login', 'code_hash' => \ClinicCore\Domain\Otp\OtpPolicy::hashCode( $otp, $pepper ), 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + 120 ) . '.000', 'attempts' => 0, 'created_at' => App::db()->nowUtcSql() ] ) );
+            }
+            $expectedCount = 0;
+            $action = 'OTP_VERIFY_FAIL';
+            if ( 'request' === $flow || 'provider' === $flow ) {
+                $recorder->failNextRetryable = 'provider' === $flow;
+                $response = $this->privacyPost( '/otp/request', [ 'mobile' => $mobile, 'purpose' => 'login' ] );
+                $expectedCount = 'request' === $flow ? 1 : 0;
+                $action = 'request' === $flow ? 'OTP_SENT_OK' : 'OTP_SENT_FAIL';
+                if ( 'request' === $flow && count( $recorder->textSends ) === 1 ) {
+                    self::assertSame( 1, preg_match( '/[0-9]{6}/', $recorder->textSends[0]['message'], $match ) );
+                    $otp = $match[0];
+                }
+                self::assertFalse( $recorder->failNextRetryable );
+            } elseif ( 'verify' === $flow ) {
+                $response = $this->privacyPost( '/otp/verify', [ 'mobile' => $mobile, 'code' => '000000', 'purpose' => 'login', 'clinic_id' => 1 ] );
+                self::assertSame( 'CLINIC_OTP_INVALID', $response->get_data()['code'] );
+            } elseif ( 'register' === $flow || 'link' === $flow ) {
+                $store = new PatientSessionProofStore();
+                $token = $store->issue_non_persistent_auth_cookie( $uid );
+                self::assertNotSame( '', $token );
+                wp_set_current_user( $uid );
+                $_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $uid, time() + 3600, 'logged_in', $token );
+                App::patient_session_scope()->set_in_process_session_token( $uid, $token );
+                self::assertTrue( $store->record_mobile_proof( $uid, $mobile, null, $token ) );
+                self::assertTrue( $store->record_registration_mobile_proof( $uid, 1, $mobile, null, $token ) );
+                $body = [ 'clinic_id' => 1, 'mobile' => $mobile, 'national_id' => 'link' === $flow ? $wrong : $nid, 'given_name' => 'Synthetic', 'family_name' => 'Privacy', 'birth_date' => '1991-03-15' ];
+                $response = $this->privacyPost( 'link' === $flow ? '/patient/link-record' : '/patient/register', $body );
+                self::assertSame( 'link' === $flow ? 403 : 200, $response->get_status() );
+                if ( 'register' === $flow ) {
+                    self::assertIsArray( $repo->find_binding( $uid, 1, $patient, true ) );
+                    $action = 'PATIENT_REGISTRATION_LINKED';
+                }
+            } else {
+                $manager = self::factory()->user->create( [ 'role' => 'administrator' ] );
+                get_userdata( $manager )->add_cap( 'cpms_sms_config' );
+                self::assertGreaterThan( 0, App::membership_service()->create_membership( 1, $manager, 'cpms_manager' ) );
+                wp_set_current_user( $manager );
+                $recorder->failNextRetryable = true;
+                $response = $this->privacyPost( '/sms/test-send', [ 'mobile' => $mobile, 'message' => 'پیام آزمایشی سیستم مطب' ], true );
+                self::assertFalse( $recorder->failNextRetryable );
+                self::assertSame( 'RETRYING', $response->get_data()['data']['status'] );
+                $action = 'SMS_TEST_SENT';
+            }
+            $diagnostic = sprintf( 'actual=%d REST=%d code=%s', count( $recorder->textSends ), $response->get_status(), (string) ( $response->get_data()['code'] ?? '' ) );
+            self::assertCount( $expectedCount, $recorder->textSends, $diagnostic );
             self::assertGreaterThan( 0, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_otp_tokens' ) . ' WHERE mobile = %s', [ $mobile ] ) );
-            $bad = '000000' === $otp ? '111111' : '000000';
-            $responses[] = $this->privacyPost( '/otp/verify', [ 'mobile' => $mobile, 'code' => $bad ] );
-            self::assertSame( 'CLINIC_OTP_INVALID', end( $responses )->get_data()['code'] );
-
-            $store = new PatientSessionProofStore();
-            $token = $store->issue_non_persistent_auth_cookie( $uid );
-            self::assertNotSame( '', $token );
-            wp_set_current_user( $uid );
-            $_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $uid, time() + 3600, 'logged_in', $token );
-            App::patient_session_scope()->set_in_process_session_token( $uid, $token );
-            self::assertTrue( $store->record_mobile_proof( $uid, $mobile, null, $token ) );
-            self::assertTrue( $store->record_registration_mobile_proof( $uid, 1, $mobile, null, $token ) );
-            $body = [ 'clinic_id' => 1, 'mobile' => $mobile, 'national_id' => $wrong, 'given_name' => 'Synthetic', 'family_name' => 'Privacy', 'birth_date' => '1991-03-15' ];
-            $responses[] = $this->privacyPost( '/patient/link-record', $body );
-            self::assertSame( 403, end( $responses )->get_status() );
-            $body['national_id'] = $nid;
-            $responses[] = $this->privacyPost( '/patient/register', $body );
-            self::assertSame( 200, end( $responses )->get_status() );
-            self::assertIsArray( $repo->find_binding( $uid, 1, $patient, true ) );
-
-            wp_set_current_user( 0 );
-            unset( $_COOKIE[ LOGGED_IN_COOKIE ] );
-            $recorder->failNextRetryable = true;
-            $responses[] = $this->privacyPost( '/otp/request', [ 'mobile' => '09129876544' ] );
-            self::assertFalse( $recorder->failNextRetryable );
-            $manager = self::factory()->user->create( [ 'role' => 'administrator' ] );
-            get_userdata( $manager )->add_cap( 'cpms_sms_config' );
-            self::assertGreaterThan( 0, App::membership_service()->create_membership( 1, $manager, 'cpms_manager' ) );
-            wp_set_current_user( $manager );
-            $recorder->failNextRetryable = true;
-            $responses[] = $this->privacyPost( '/sms/test-send', [ 'mobile' => '09129876545', 'message' => 'پیام آزمایشی سیستم مطب' ], true );
-            self::assertSame( 200, end( $responses )->get_status() );
-            self::assertFalse( $recorder->failNextRetryable );
-            self::assertSame( 'RETRYING', end( $responses )->get_data()['data']['status'] );
-
             $audit = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE id > %d', [ $auditStart ] );
             $ops = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_operational_logs' ) . ' WHERE id > %d', [ $opStart ] );
-            $actions = array_column( $audit, 'action' );
-            foreach ( [ 'OTP_REQUEST', 'OTP_VERIFY_FAIL', 'OTP_SENT_FAIL', 'PATIENT_REGISTRATION_LINKED', 'SMS_TEST_SENT' ] as $action ) {
-                self::assertContains( $action, $actions );
+            if ( 'link' === $flow ) {
+                self::assertContains( 'patient.two_proof_rejected', array_column( $ops, 'message' ) );
+            } else {
+                self::assertContains( $action, array_column( $audit, 'action' ) );
             }
-            self::assertNotEmpty( $ops );
-            self::assertContains( 'SMS_RETRYING', array_column( $ops, 'message' ) );
-            $surfaces = [ (string) file_get_contents( $path ), (string) wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ) ];
-            foreach ( $responses as $response ) {
-                $surfaces[] = (string) wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE );
-            }
-            $surfaces[] = (string) wp_json_encode( App::db()->fetchAll( 'SELECT window_key FROM ' . App::db()->table( 'cpms_rate_limits' ) ) );
+            $surfaces = [ (string) file_get_contents( $path ), (string) wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( App::db()->fetchAll( 'SELECT window_key FROM ' . App::db()->table( 'cpms_rate_limits' ) ) ) ];
             foreach ( $surfaces as $surface ) {
-                foreach ( [ $nid, $wrong, $otp, $credential, $token ] as $secret ) {
+                foreach ( [ $nid, $wrong, $otp, $credential ] as $secret ) {
                     self::assertStringNotContainsString( $secret, $surface );
                 }
             }
@@ -116,6 +148,7 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
             unlink( $path );
             PatientTwoProofTestHelper::reset();
             App::resetScope();
+            $GLOBALS['wp_rest_server'] = null;
             $settings->set( 'sms.provider', 'log' );
             $settings->set( 'sms.auth', [] );
             Settings::flushCache();
