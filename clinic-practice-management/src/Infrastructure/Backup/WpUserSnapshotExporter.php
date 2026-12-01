@@ -79,8 +79,10 @@ final class WpUserSnapshotExporter {
     ];
 
     /**
-     * Every CPMS table and column carrying a WP user ID across migrations 0001-0032
-     * (31 tables, 38 WP-user-ID columns + `cpms_patient_logins.account_key`).
+     * Allowlist of CPMS table/column pairs from a manual inventory of migrations
+     * 0001-0032 (31 tables, 38 WP-user-ID columns + `cpms_patient_logins.account_key`).
+     * A test checks that each listed pair exists in the migrated schema (it does
+     * not detect an unlisted pair).
      *
      * @var array<string, list<string>>
      */

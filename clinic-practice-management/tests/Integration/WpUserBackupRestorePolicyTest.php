@@ -34,15 +34,15 @@ use WP_User;
  * - T5a  | WpUserRestorePolicy                    | ID collision ("old user id now belongs to someone else") fails closed with explicit error code; no partial creation.
  * - T5b  | WpUserRestorePolicy                    | Login/email collisions on different IDs fail closed (`RESTORE_USER_LOGIN_COLLISION`, `RESTORE_USER_EMAIL_COLLISION`).
  * - T5c  | WpUserRestorePolicy                    | Malformed snapshot entry fails closed (`RESTORE_USER_SNAPSHOT_INVALID`); valid entry passes positive control.
- * - T5d  | WpUserRestorePolicy                    | Duplicate snapshot ID/login fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive control.
+ * - T5d  | WpUserRestorePolicy                    | Duplicate snapshot ID, login, email, or case-insensitive login/email fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive controls.
  * - T6   | WpUserRestorePolicy                    | `administrator` and non-`cpms_*` roles are refused (`RESTORE_USER_DISALLOWED_ROLE`); the 5 `cpms_*` roles pass positive control.
  * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
  * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar file passes verification when intact and refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`) when tampered on disk.
  * - T8a  | RestorePatientLoginKeyValidator        | Validator-level `account_key != wp_user_id` and missing WP user refuse (`RESTORE_ACCOUNT_KEY_MISMATCH`, `RESTORE_PATIENT_LOGIN_USER_MISSING`) with unchanged rows.
  * - T8b  | RestorePatientLoginKeyValidator        | Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings.
  * - T8c  | RestorePatientLoginKeyValidator        | Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control.
- * - T8d  | RestorePatientLoginKeyValidator        | `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across users.
- * - T9   | BackupService                          | `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); reflection on `require_restore_host()` and `restore_teardown()` yields `RESTORE_FILE_LOCK_UNSUPPORTED` and `RESTORE_LEGACY_LINK_GATE_REQUIRED`.
+ * - T8d  | RestorePatientLoginKeyValidator        | `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across two seeded users of different roles.
+ * - T9   | BackupService                          | `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); `require_restore_host()` via reflection yields `RESTORE_FILE_LOCK_UNSUPPORTED`, and direct `BackupService::restore_teardown()` yields `RESTORE_LEGACY_LINK_GATE_REQUIRED`.
  */
 final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
 
@@ -208,8 +208,8 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertNotContains( $unrelated_id, $ids, 'unrelated WP user must NOT be exported' );
     }
 
-    /** T1b: `WpUserSnapshotExporter::REFERENCE_COLUMNS` has 31 tables and 38 WP-user-id columns plus `cpms_patient_logins.account_key` present in DB. */
-    public function testT1bReferenceColumnsInventoryMatchesMigratedDatabase(): void {
+    /** T1b: Listed `WpUserSnapshotExporter::REFERENCE_COLUMNS` pairs (31 tables, 38 WP-user-id columns plus `cpms_patient_logins.account_key`) exist in the migrated DB. */
+    public function testT1bReferenceColumnsListedExistInMigratedDatabase(): void {
         $db               = App::db();
         $map              = WpUserSnapshotExporter::REFERENCE_COLUMNS;
         $wp_user_col_cnt  = 0;
@@ -727,12 +727,13 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_plan[0]['decision'] );
     }
 
-    /** T5d: Duplicate snapshot ID or login fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive control. */
+    /** T5d: Duplicate snapshot ID, duplicate login, duplicate email, and case-insensitive duplicate login/email fail closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive controls. */
     public function testT5dDuplicateSnapshotEntryFailsClosed(): void {
         $db     = App::db();
         $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
         $policy = new WpUserRestorePolicy( $db );
 
+        // 1) Duplicate ID (distinct logins and emails).
         $dup_id   = $max_id + 526;
         $dup_code = '';
         try {
@@ -761,11 +762,11 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame(
             'RESTORE_USER_SNAPSHOT_DUPLICATE',
             $dup_code,
-            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE; got errorCode=%s', $dup_code )
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE on duplicate ID; got errorCode=%s', $dup_code )
         );
 
-        // Positive control: distinct ID, login, and email pass `plan()`.
-        $ok_plan = $policy->plan(
+        // Positive control for ID case: distinct IDs, logins, and emails plan as create.
+        $ok_id_plan = $policy->plan(
             [
                 'users' => [
                     [
@@ -783,10 +784,208 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
                 ],
             ]
         );
-        self::assertCount( 2, $ok_plan );
+        self::assertCount( 2, $ok_id_plan );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_id_plan[0]['decision'] );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_id_plan[1]['decision'] );
+
+        // 2) Case (a): Duplicate login (distinct IDs and distinct emails).
+        $shared_login   = 'wb1_t5d_shared_login_' . $this->next_token();
+        $dup_login_code = '';
+        try {
+            $policy->plan(
+                [
+                    'users' => [
+                        [
+                            'ID'         => $max_id + 529,
+                            'user_login' => $shared_login,
+                            'user_email' => 'wb1_t5d_la_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                        ],
+                        [
+                            'ID'         => $max_id + 530,
+                            'user_login' => $shared_login,
+                            'user_email' => 'wb1_t5d_lb_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                        ],
+                    ],
+                ]
+            );
+            self::fail( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE for duplicate snapshot login.' );
+        } catch ( BackupException $e ) {
+            $dup_login_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_USER_SNAPSHOT_DUPLICATE',
+            $dup_login_code,
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE on duplicate login; got errorCode=%s', $dup_login_code )
+        );
+
+        // Positive control for login case: distinct login plans as create.
+        $ok_login_plan = $policy->plan(
+            [
+                'users' => [
+                    [
+                        'ID'         => $max_id + 529,
+                        'user_login' => $shared_login,
+                        'user_email' => 'wb1_t5d_la_' . $this->next_token() . '@example.test',
+                        'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                    ],
+                    [
+                        'ID'         => $max_id + 530,
+                        'user_login' => $shared_login . '_b',
+                        'user_email' => 'wb1_t5d_lb_' . $this->next_token() . '@example.test',
+                        'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                    ],
+                ],
+            ]
+        );
+        self::assertCount( 2, $ok_login_plan );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_login_plan[0]['decision'] );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_login_plan[1]['decision'] );
+
+        // 3) Case (b): Duplicate email (distinct IDs and distinct logins).
+        $shared_email   = 'wb1_t5d_shared_' . $this->next_token() . '@example.test';
+        $dup_email_code = '';
+        try {
+            $policy->plan(
+                [
+                    'users' => [
+                        [
+                            'ID'         => $max_id + 531,
+                            'user_login' => 'wb1_t5d_ea_' . $this->next_token(),
+                            'user_email' => $shared_email,
+                            'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                        ],
+                        [
+                            'ID'         => $max_id + 532,
+                            'user_login' => 'wb1_t5d_eb_' . $this->next_token(),
+                            'user_email' => $shared_email,
+                            'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                        ],
+                    ],
+                ]
+            );
+            self::fail( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE for duplicate snapshot email.' );
+        } catch ( BackupException $e ) {
+            $dup_email_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_USER_SNAPSHOT_DUPLICATE',
+            $dup_email_code,
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE on duplicate email; got errorCode=%s', $dup_email_code )
+        );
+
+        // Positive control for email case: distinct email plans as create.
+        $ok_email_plan = $policy->plan(
+            [
+                'users' => [
+                    [
+                        'ID'         => $max_id + 531,
+                        'user_login' => 'wb1_t5d_ea_' . $this->next_token(),
+                        'user_email' => $shared_email,
+                        'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                    ],
+                    [
+                        'ID'         => $max_id + 532,
+                        'user_login' => 'wb1_t5d_eb_' . $this->next_token(),
+                        'user_email' => 'distinct_' . $shared_email,
+                        'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                    ],
+                ],
+            ]
+        );
+        self::assertCount( 2, $ok_email_plan );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_email_plan[0]['decision'] );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_email_plan[1]['decision'] );
+
+        // 4) Case (c): Case-insensitive duplicate login and email (`strtolower` in WpUserRestorePolicy::plan()).
+        $mixed_login      = 'Wb1_T5d_Case_' . $this->next_token();
+        $mixed_email      = 'Wb1_T5d_Mail_' . $this->next_token() . '@Example.Test';
+        $case_login_code  = '';
+        try {
+            $policy->plan(
+                [
+                    'users' => [
+                        [
+                            'ID'         => $max_id + 533,
+                            'user_login' => $mixed_login,
+                            'user_email' => 'wb1_t5d_ca_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                        ],
+                        [
+                            'ID'         => $max_id + 534,
+                            'user_login' => strtolower( $mixed_login ),
+                            'user_email' => 'wb1_t5d_cb_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                        ],
+                    ],
+                ]
+            );
+            self::fail( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE for case-only login duplicate.' );
+        } catch ( BackupException $e ) {
+            $case_login_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_USER_SNAPSHOT_DUPLICATE',
+            $case_login_code,
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE on case-only login duplicate; got errorCode=%s', $case_login_code )
+        );
+
+        $case_email_code = '';
+        try {
+            $policy->plan(
+                [
+                    'users' => [
+                        [
+                            'ID'         => $max_id + 535,
+                            'user_login' => 'wb1_t5d_ma_' . $this->next_token(),
+                            'user_email' => $mixed_email,
+                            'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                        ],
+                        [
+                            'ID'         => $max_id + 536,
+                            'user_login' => 'wb1_t5d_mb_' . $this->next_token(),
+                            'user_email' => strtolower( $mixed_email ),
+                            'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                        ],
+                    ],
+                ]
+            );
+            self::fail( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE for case-only email duplicate.' );
+        } catch ( BackupException $e ) {
+            $case_email_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_USER_SNAPSHOT_DUPLICATE',
+            $case_email_code,
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE on case-only email duplicate; got errorCode=%s', $case_email_code )
+        );
+
+        // Positive control for case-insensitive duplicates: distinct login and email plan as create.
+        $ok_case_plan = $policy->plan(
+            [
+                'users' => [
+                    [
+                        'ID'         => $max_id + 535,
+                        'user_login' => $mixed_login,
+                        'user_email' => $mixed_email,
+                        'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                    ],
+                    [
+                        'ID'         => $max_id + 536,
+                        'user_login' => $mixed_login . '_other',
+                        'user_email' => 'other_' . $mixed_email,
+                        'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                    ],
+                ],
+            ]
+        );
+        self::assertCount( 2, $ok_case_plan );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_case_plan[0]['decision'] );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_case_plan[1]['decision'] );
     }
 
-    /** T6: Administrator and non-cpms_* roles are refused; all 5 cpms_* roles pass positive control. */
+    /** T6: Administrator and non-cpms_* roles are refused; the 5 cpms_* roles pass positive control. */
     public function testT6PrivilegeEscalationAndNonCpmsRolesAreRefused(): void {
         $db     = App::db();
         $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
@@ -818,7 +1017,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             );
         }
 
-        // Positive control: all 5 allowed cpms_* roles are planned as `create`.
+        // Positive control: the 5 allowed cpms_* roles are planned as `create`.
         $good_users = [];
         foreach ( WpUserRestorePolicy::ALLOWED_CPMS_ROLES as $offset => $allowed_role ) {
             $good_users[] = [
@@ -1133,19 +1332,36 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( [ 'state' => PatientLoginRepository::STATE_CLOSED, 'live_key' => null ], $closed );
     }
 
-    /** T8d: `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across users. */
+    /** T8d: `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta for two different seeded users and empties `WP_User_Meta_Session_Tokens::get_all()` for both. */
     public function testT8dClearAllWpSessionsDestroysPersistedTokens(): void {
-        $db  = App::db();
-        $uid = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_DOCTOR ] );
-        self::assertGreaterThan( 0, $uid, 'fixture precondition: doctor WP user' );
+        $db   = App::db();
+        $uid1 = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_DOCTOR ] );
+        $uid2 = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+        self::assertGreaterThan( 0, $uid1, 'fixture precondition: doctor WP user' );
+        self::assertGreaterThan( 0, $uid2, 'fixture precondition: patient WP user' );
+        self::assertNotSame( $uid1, $uid2, 'fixture precondition: two distinct users required' );
 
-        $token = WP_Session_Tokens::get_instance( $uid )->create( time() + 3600 );
-        self::assertNotSame( '', $token, 'fixture precondition: session token created' );
-        $before_count = (int) $db->fetchValue(
-            'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
-            [ $db->wpdb()->usermeta, 'session_tokens' ]
+        $mgr1   = WP_Session_Tokens::get_instance( $uid1 );
+        $mgr2   = WP_Session_Tokens::get_instance( $uid2 );
+        self::assertInstanceOf( \WP_User_Meta_Session_Tokens::class, $mgr1 );
+        self::assertInstanceOf( \WP_User_Meta_Session_Tokens::class, $mgr2 );
+        $token1 = $mgr1->create( time() + 3600 );
+        $token2 = $mgr2->create( time() + 3600 );
+        self::assertNotSame( '', $token1, 'fixture precondition: user 1 session token created' );
+        self::assertNotSame( '', $token2, 'fixture precondition: user 2 session token created' );
+
+        $before_uid1 = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key = %s',
+            [ $db->wpdb()->usermeta, $uid1, 'session_tokens' ]
         );
-        self::assertGreaterThanOrEqual( 1, $before_count, 'fixture read-back: session_tokens usermeta must exist before clearing' );
+        $before_uid2 = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key = %s',
+            [ $db->wpdb()->usermeta, $uid2, 'session_tokens' ]
+        );
+        self::assertGreaterThanOrEqual( 1, $before_uid1, 'fixture read-back: user 1 session_tokens row must exist before clearing' );
+        self::assertGreaterThanOrEqual( 1, $before_uid2, 'fixture read-back: user 2 session_tokens row must exist before clearing' );
+        self::assertNotEmpty( $mgr1->get_all(), 'fixture read-back: user 1 session manager must hold active token before clearing' );
+        self::assertNotEmpty( $mgr2->get_all(), 'fixture read-back: user 2 session manager must hold active token before clearing' );
 
         ( new RestorePatientLoginKeyValidator( $db ) )->clear_all_wp_sessions();
 
@@ -1153,11 +1369,22 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
             [ $db->wpdb()->usermeta, 'session_tokens' ]
         );
-        self::assertSame( 0, $after_count, 'clear_all_wp_sessions() must remove persisted session_tokens usermeta rows' );
-        self::assertSame( [], WP_Session_Tokens::get_instance( $uid )->get_all() );
+        $after_uid1 = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key = %s',
+            [ $db->wpdb()->usermeta, $uid1, 'session_tokens' ]
+        );
+        $after_uid2 = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key = %s',
+            [ $db->wpdb()->usermeta, $uid2, 'session_tokens' ]
+        );
+        self::assertSame( 0, $after_count, 'clear_all_wp_sessions() must leave zero session_tokens usermeta rows globally' );
+        self::assertSame( 0, $after_uid1, 'clear_all_wp_sessions() must leave zero session_tokens usermeta rows for user 1' );
+        self::assertSame( 0, $after_uid2, 'clear_all_wp_sessions() must leave zero session_tokens usermeta rows for user 2' );
+        self::assertSame( [], WP_Session_Tokens::get_instance( $uid1 )->get_all() );
+        self::assertSame( [], WP_Session_Tokens::get_instance( $uid2 )->get_all() );
     }
 
-    /** T9: `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); reflection on `require_restore_host()` and `restore_teardown()` yields `RESTORE_FILE_LOCK_UNSUPPORTED` and `RESTORE_LEGACY_LINK_GATE_REQUIRED`. */
+    /** T9: `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); `require_restore_host()` via reflection yields `RESTORE_FILE_LOCK_UNSUPPORTED`, and direct `BackupService::restore_teardown()` yields `RESTORE_LEGACY_LINK_GATE_REQUIRED`. */
     public function testT9ExistingRestoreGatesRemainClosed(): void {
         $meta      = $this->backups->createBackup( 'wb1-t9' );
         $backup_id = (string) $meta['backup_id'];
