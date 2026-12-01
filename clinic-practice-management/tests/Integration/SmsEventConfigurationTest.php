@@ -192,6 +192,18 @@ final class SmsEventConfigurationTest extends WP_UnitTestCase {
         self::assertSame( '482915', $this->recorder->templateSends[0]['variables']['otp_code'] );
     }
 
+    public function testServiceDisabledPrecedesProviderPatternAndLocalText(): void {
+        $this->event_fixture();
+        $text = '{{clinic_name}} متن محلی';
+        App::smsService()->saveTemplate( 'patient_binding_verified', 'pattern-one', 0, false, $text );
+        self::assertSame( 'SUPPRESSED', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+        self::assertCount( 0, $this->recorder->textSends );
+        self::assertCount( 0, $this->recorder->templateSends );
+        App::smsService()->saveTemplate( 'patient_binding_verified', 'pattern-one', 0, true, $text );
+        self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+        self::assertCount( 1, $this->recorder->templateSends );
+    }
+
     public function testServiceLocalOverrideRedactsNidDigits(): void {
         App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, 'مرکز {{clinic_name}} 0012345678' );
         self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );

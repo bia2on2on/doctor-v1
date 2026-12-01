@@ -907,8 +907,8 @@ final class SmsService
                 'required' => $info['required'],
                 'variable_labels' => array_intersect_key(SmsEvents::VARIABLES, array_flip($info['variables'])),
                 'default_text' => $info['default_text'],
-                'enabled' => $this->event_enabled( $settings, $id ),
-                'local_text' => (string) ( $stored[$id]['local_text'] ?? '' ),
+                'enabled'                => $this->event_enabled( $settings, $id ),
+                'local_text'             => (string) ( $stored[ $id ]['local_text'] ?? '' ),
                 'template_id' => $templateId,
                 'uses_provider_template' => $supportsTemplate && $templateId !== '',
                 'validation' => $this->validateTemplate($settings, $templateId, $supportsTemplate),
@@ -979,8 +979,8 @@ final class SmsService
         // other events' templates.
         $settings->require_verified_snapshot();
         $stored = (array) $settings->get('sms.templates', []);
-        $previous = (array) ( $stored[$event] ?? [] );
-        $stored[$event] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? true, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
+        $previous       = (array) ( $stored[ $event ] ?? [] );
+        $stored[ $event ] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? true, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
         $settings->set('sms.templates', $stored, $userId);
 
         $this->auditSms('SMS_TEMPLATE_CHANGED', $userId, ['event' => $event, 'has_template' => $templateId !== '']);
@@ -1185,13 +1185,13 @@ final class SmsService
      */
     private function event_enabled( Settings $settings, string $event ): bool {
         $map = (array) $settings->get( 'sms.templates', [] );
-        return SmsEvents::OTP === $event || (bool) ( $map[$event]['enabled'] ?? true );
+        return SmsEvents::OTP === $event || (bool) ( $map[ $event ]['enabled'] ?? true );
     }
 
-    private function event_text( Settings $settings, string $event, string $default ): string {
-        $map = (array) $settings->get( 'sms.templates', [] );
-        $text = (string) ( $map[$event]['local_text'] ?? '' );
-        return '' !== trim( $text ) ? $text : $default;
+    private function event_text( Settings $settings, string $event, string $default_text ): string {
+        $map  = (array) $settings->get( 'sms.templates', [] );
+        $text = (string) ( $map[ $event ]['local_text'] ?? '' );
+        return '' !== trim( $text ) ? $text : $default_text;
     }
 
     public function save_sending_window( string $start, string $end, int $user_id, ?int $lead_hours = null ): array {
@@ -1217,7 +1217,7 @@ final class SmsService
             throw new SmsTemplateException( 'CLINIC_LICENSE_BLOCKED', 'مجوز سامانه اجازهٔ ارسال را نمی‌دهد.' );
         }
         $settings = $this->currentSettings();
-        $patient = $this->db->fetchRow( 'SELECT id, mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d AND status = %s', [ $patient_id, $settings->clinicId(), 'active' ] );
+        $patient  = $this->db->fetchRow( 'SELECT id, mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d AND status = %s', [ $patient_id, $settings->clinicId(), 'active' ] );
         if ( null === $patient ) {
             throw new SmsTemplateException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد.' );
         }

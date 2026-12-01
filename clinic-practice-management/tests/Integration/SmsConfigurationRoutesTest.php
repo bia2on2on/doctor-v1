@@ -258,6 +258,19 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         self::assertCount( 1, $this->recorder->textSends );
     }
 
+    public function testServiceStaffBookingSurvivesSmsEnqueueValidationFailure(): void {
+        $fixture = $this->staff_booking_fixture( '14:00:00' );
+        App::db()->execute( 'UPDATE ' . App::db()->table( 'cpms_patients' ) . ' SET mobile = %s WHERE id = %d', [ 'bad', $this->patient ] );
+        self::assertSame( 'bad', App::db()->fetchValue( 'SELECT mobile FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d', [ $this->patient ] ) );
+        $view = $this->book_staff_fixture( $fixture );
+        self::assertSame( 'confirmed', $view['status'] );
+        self::assertSame( 0, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_id = %d', [ 'appointment_confirmed', $view['id'] ] ) );
+        App::db()->execute( 'UPDATE ' . App::db()->table( 'cpms_patients' ) . ' SET mobile = %s WHERE id = %d', [ $this->mobile, $this->patient ] );
+        $second = $this->book_staff_fixture( $this->staff_booking_fixture( '15:00:00' ) );
+        self::assertSame( 'confirmed', $second['status'] );
+        self::assertSame( 1, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_id = %d', [ 'appointment_confirmed', $second['id'] ] ) );
+    }
+
     public function testServiceStaffBookingDisabledConfirmation(): void {
         $fixture = $this->staff_booking_fixture( '12:00:00' );
         App::smsService()->saveTemplate( 'appointment_confirmed', '', $this->actor, false );

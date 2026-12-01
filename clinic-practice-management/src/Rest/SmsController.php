@@ -30,16 +30,24 @@ final class SmsController extends RestBase
 
     public function register_routes(): void
     {
-        register_rest_route( self::NS, '/sms/send-to-patient', [
-            'methods' => WP_REST_Server::CREATABLE,
-            'callback' => fn ( WP_REST_Request $request ) => $this->send_to_patient( $request ),
-            'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::PATIENT_UPDATE ),
-        ] );
-        register_rest_route( self::NS, '/sms/sending-window', [
-            'methods' => WP_REST_Server::CREATABLE,
-            'callback' => fn ( WP_REST_Request $request ) => $this->save_sending_window( $request ),
-            'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::SMS_CONFIG ),
-        ] );
+        register_rest_route(
+            self::NS,
+            '/sms/send-to-patient',
+            [
+                'methods'             => WP_REST_Server::CREATABLE,
+                'callback'            => fn ( WP_REST_Request $request ) => $this->send_to_patient( $request ),
+                'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::PATIENT_UPDATE ),
+            ]
+        );
+        register_rest_route(
+            self::NS,
+            '/sms/sending-window',
+            [
+                'methods'             => WP_REST_Server::CREATABLE,
+                'callback'            => fn ( WP_REST_Request $request ) => $this->save_sending_window( $request ),
+                'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::SMS_CONFIG ),
+            ]
+        );
         register_rest_route(self::NS, '/sms/status', [
             ['methods' => WP_REST_Server::READABLE, 'callback' => fn (WP_REST_Request $r) => $this->status($r), 'permission_callback' => fn (WP_REST_Request $r) => $this->permCap($r, RolesAndCapabilities::SMS_CONFIG)],
         ]);
@@ -107,7 +115,8 @@ final class SmsController extends RestBase
         if ( is_wp_error( $access ) ) {
             return $access;
         }
-        $body = $request->get_json_params() ?: [];
+        $body = $request->get_json_params();
+        $body = is_array( $body ) ? $body : [];
         if ( ! is_string( $body['start'] ?? null ) || ! is_string( $body['end'] ?? null ) || ( array_key_exists( 'lead_hours', $body ) && ! is_int( $body['lead_hours'] ) ) ) {
             return $this->error( 'CLINIC_SMS_LEAD_INVALID', 400, 'ساعت‌ها و فاصلهٔ صحیح لازم است.' );
         }
@@ -131,7 +140,8 @@ final class SmsController extends RestBase
         if ( is_wp_error( $rate ) ) {
             return $rate;
         }
-        $body = $request->get_json_params() ?: [];
+        $body = $request->get_json_params();
+        $body = is_array( $body ) ? $body : [];
         if ( ! is_int( $body['patient_id'] ?? null ) || ! is_string( $body['message'] ?? null ) ) {
             return $this->error( 'CLINIC_VALIDATION_FAILED', 400, 'شناسهٔ بیمار و متن در بدنه لازم است.' );
         }
