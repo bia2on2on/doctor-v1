@@ -30,59 +30,6 @@ final class SmsSettingsPage
             'cpms-sms',
             [self::class, 'render']
         );
-        add_submenu_page(
-            CpmsAdminMenu::parent_slug(),
-            'پیام به بیمار',
-            'پیام به بیمار',
-            RolesAndCapabilities::PATIENT_UPDATE,
-            'cpms-patient-sms',
-            [ self::class, 'render_patient_message' ]
-        );
-    }
-
-    public static function render_patient_message(): void {
-        if ( ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
-            wp_die( esc_html( 'دسترسی ندارید' ), 403 );
-        }
-        $actor_id  = (int) get_current_user_id();
-        $requested = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read-only selector; trusted membership is checked by establish.
-        $choices   = AdminClinicSelector::choices( $actor_id, RolesAndCapabilities::PATIENT_UPDATE );
-        $scope     = AdminClinicSelector::establish( $actor_id, $requested, RolesAndCapabilities::PATIENT_UPDATE );
-        $clinic_id = null !== $scope ? (int) $scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- published scope API.
-        echo '<div class="wrap" dir="rtl"><h1>پیام به بیمار</h1>';
-        AdminClinicSelector::render_selector( 'cpms-patient-sms', 'cpms_sms_clinic', $choices, $clinic_id, 'درمانگاه' );
-        if ( $clinic_id <= 0 ) {
-            echo '<p>' . esc_html( 'درمانگاه مجاز را انتخاب کنید.' ) . '</p></div>';
-            return;
-        }
-        $config = [
-            'url'       => esc_url_raw( rest_url( 'clinic/v1/sms/send-to-patient' ) ),
-            'nonce'     => wp_create_nonce( 'wp_rest' ),
-            'clinic_id' => $clinic_id,
-        ];
-        ?>
-        <p><label>شناسهٔ بیمار <input type="number" min="1" id="cpms-contact-patient"></label></p>
-        <p><label>متن پیام <textarea id="cpms-contact-message" maxlength="350"></textarea></label></p>
-        <p><button type="button" class="button button-primary" id="cpms-contact-send">ارسال پیام</button></p>
-        <p role="status" id="cpms-contact-status"></p></div>
-        <script>
-        (function () {
-            var config = <?php echo wp_json_encode( $config ); ?>;
-            var button = document.getElementById('cpms-contact-send');
-            var status = document.getElementById('cpms-contact-status');
-            button.onclick = function () {
-                button.disabled = true;
-                fetch(config.url, {
-                    method: 'POST', credentials: 'same-origin',
-                    headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce, 'X-CPMS-Clinic-Id': String(config.clinic_id) },
-                    body: JSON.stringify({ patient_id: Number(document.getElementById('cpms-contact-patient').value), message: document.getElementById('cpms-contact-message').value })
-                }).then(function (response) { return response.json(); }).then(function (body) {
-                    status.textContent = body.code ? body.message : 'پیام ارسال شد.';
-                }).catch(function () { status.textContent = 'ارسال پیام انجام نشد.'; }).then(function () { button.disabled = false; });
-            };
-        }());
-        </script>
-        <?php
     }
 
     public static function render(): void
@@ -127,6 +74,8 @@ final class SmsSettingsPage
 
             return;
         }
+
+        $can_contact = \ClinicCore\Bootstrap\App::authorization_service()->can( $actor_user_id, $selected_clinic_id, RolesAndCapabilities::PATIENT_UPDATE );
 
         $config = [
             'rest_url' => esc_url_raw(rest_url('clinic/v1/sms/')),
@@ -216,7 +165,8 @@ final class SmsSettingsPage
         <p class="description">انتخاب یادآوری فعلاً بر پایهٔ امروز و فردای محل است؛ فاصلهٔ ساعتی قابل تنظیم در این نسخه اعمال نمی‌شود.</p>
         <p>ارسال پیام به یک بیمار: <input type="number" min="1" id="cpms-patient-id" aria-label="شناسهٔ بیمار">
             <textarea id="cpms-patient-message" maxlength="350" aria-label="متن پیام"></textarea>
-            <button type="button" class="button" id="cpms-patient-send">ارسال پیام</button>
+            <button type="button" class="button" id="cpms-patient-send" <?php disabled( ! $can_contact ); ?>>ارسال پیام</button>
+            <span class="description">مجوز ویرایش بیمار در همین درمانگاه لازم است.</span>
             <span id="cpms-patient-result" role="status"></span>
         </p>
     </div>
