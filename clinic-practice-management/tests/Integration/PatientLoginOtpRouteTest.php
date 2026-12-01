@@ -51,7 +51,6 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         $this->originalSmsTemplates = App::settings()->get('sms.templates');
         $registry = App::providers();
         $providerProperty = new \ReflectionProperty($registry, 'providers');
-        $providerProperty->setAccessible(true);
         $this->originalProviders = $providerProperty->getValue($registry);
         $this->mobile = '09' . sprintf('%09d', random_int(0, 999999999));
         $this->recorder = new RecordingSmsProvider();
@@ -66,7 +65,6 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         App::settings()->set('sms.provider', $this->originalSmsProvider);
         App::settings()->set('sms.templates', $this->originalSmsTemplates);
         $providerProperty = new \ReflectionProperty(App::providers(), 'providers');
-        $providerProperty->setAccessible(true);
         $providerProperty->setValue(App::providers(), $this->originalProviders);
         Settings::flushCache();
         if ($this->originalRemoteAddr === null) {
