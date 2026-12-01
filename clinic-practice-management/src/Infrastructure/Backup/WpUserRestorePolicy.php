@@ -1,0 +1,414 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ClinicCore\Infrastructure\Backup;
+
+use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Infrastructure\Db\CpmsDb;
+use WP_Session_Tokens;
+use WP_User;
+
+/**
+ * Restore-side WP user and ID-policy component (M2).
+ *
+ * Guarantees:
+ *  - Decides per user: `create`, `already_same_person`, or `refuse`.
+ *  - Never overwrites, demotes, or re-passwords existing users.
+ *  - Never remaps CPMS user IDs; created users preserve their snapshot ID.
+ *  - Created users receive an unusable password sentinel (`!`), zero
+ *    application passwords, zero sessions, and only the 5 allowed `cpms_*`
+ *    roles (never `administrator` or arbitrary WordPress roles).
+ *  - Fails closed on any ID, login, or email collision, duplicate snapshot
+ *    record, or disallowed role before mutating any target user.
+ */
+final class WpUserRestorePolicy {
+
+    public const DECISION_CREATE              = 'create';
+    public const DECISION_ALREADY_SAME_PERSON = 'already_same_person';
+    public const DECISION_REFUSE              = 'refuse';
+
+    /**
+     * Non-hash password sentinel rejected by WordPress `wp_check_password()`.
+     */
+    public const UNUSABLE_PASSWORD_SENTINEL = '!';
+
+    /**
+     * Closed set of roles permitted for restored CPMS-referenced users.
+     *
+     * @var list<string>
+     */
+    public const ALLOWED_CPMS_ROLES = [
+        RolesAndCapabilities::ROLE_PATIENT,
+        RolesAndCapabilities::ROLE_SECRETARY,
+        RolesAndCapabilities::ROLE_DOCTOR,
+        RolesAndCapabilities::ROLE_ACCOUNTANT,
+        RolesAndCapabilities::ROLE_MANAGER,
+    ];
+
+    public function __construct( private readonly CpmsDb $db ) {
+    }
+
+    /**
+     * Evaluates a single snapshot user record against the current target `wp_users`.
+     *
+     * @param array<string, mixed> $snapshot_user
+     *
+     * @return array{
+     *     decision: string,
+     *     error_code: ?string,
+     *     reason: string,
+     *     user: array<string, mixed>,
+     *     existing_id: ?int
+     * }
+     */
+    public function evaluate_user( array $snapshot_user ): array {
+        $id    = is_int( $snapshot_user['ID'] ?? null ) ? $snapshot_user['ID'] : 0;
+        $login = is_string( $snapshot_user['user_login'] ?? null ) ? trim( $snapshot_user['user_login'] ) : '';
+        $email = is_string( $snapshot_user['user_email'] ?? null ) ? trim( $snapshot_user['user_email'] ) : '';
+        $roles = $this->normalize_roles( $snapshot_user['roles'] ?? null );
+
+        if ( $id <= 0 || '' === $login || '' === $email || null === $roles ) {
+            return [
+                'decision'    => self::DECISION_REFUSE,
+                'error_code'  => 'RESTORE_USER_SNAPSHOT_INVALID',
+                'reason'      => 'Snapshot user entry is missing required ID, login, email, or roles.',
+                'user'        => $snapshot_user,
+                'existing_id' => null,
+            ];
+        }
+
+        $users_table = $this->db->wpdb()->users;
+        $by_id_rows  = $this->db->fetch_all_strict(
+            'SELECT ID, user_login, user_email FROM %i WHERE ID = %d LIMIT 1',
+            [ $users_table, $id ]
+        );
+        $by_login    = $this->db->fetch_all_strict(
+            'SELECT ID, user_login, user_email FROM %i WHERE LOWER(user_login) = LOWER(%s) LIMIT 2',
+            [ $users_table, $login ]
+        );
+        $by_email    = $this->db->fetch_all_strict(
+            'SELECT ID, user_login, user_email FROM %i WHERE LOWER(user_email) = LOWER(%s) LIMIT 2',
+            [ $users_table, $email ]
+        );
+
+        if ( [] !== $by_id_rows ) {
+            $existing       = $by_id_rows[0];
+            $existing_login = trim( (string) ( $existing['user_login'] ?? '' ) );
+            $existing_email = trim( (string) ( $existing['user_email'] ?? '' ) );
+            $same_login     = strtolower( $existing_login ) === strtolower( $login );
+            $same_email     = strtolower( $existing_email ) === strtolower( $email );
+
+            $login_points_elsewhere = false;
+            foreach ( $by_login as $row ) {
+                if ( (int) ( $row['ID'] ?? 0 ) !== $id ) {
+                    $login_points_elsewhere = true;
+                }
+            }
+            $email_points_elsewhere = false;
+            foreach ( $by_email as $row ) {
+                if ( (int) ( $row['ID'] ?? 0 ) !== $id ) {
+                    $email_points_elsewhere = true;
+                }
+            }
+
+            if ( ! $same_login || ! $same_email || $login_points_elsewhere || $email_points_elsewhere ) {
+                return [
+                    'decision'    => self::DECISION_REFUSE,
+                    'error_code'  => 'RESTORE_USER_ID_COLLISION',
+                    'reason'      => 'Target WP user ID already belongs to a different person.',
+                    'user'        => $snapshot_user,
+                    'existing_id' => $id,
+                ];
+            }
+
+            $disallowed = $this->first_disallowed_role( $roles );
+            if ( null !== $disallowed || [] === $roles ) {
+                return [
+                    'decision'    => self::DECISION_REFUSE,
+                    'error_code'  => 'RESTORE_USER_DISALLOWED_ROLE',
+                    'reason'      => 'Snapshot user carries a disallowed role; only the 5 cpms_* roles are allowed.',
+                    'user'        => $snapshot_user,
+                    'existing_id' => $id,
+                ];
+            }
+
+            return [
+                'decision'    => self::DECISION_ALREADY_SAME_PERSON,
+                'error_code'  => null,
+                'reason'      => 'Existing target WP user matches ID, login, and email.',
+                'user'        => $snapshot_user,
+                'existing_id' => $id,
+            ];
+        }
+
+        if ( [] !== $by_login ) {
+            return [
+                'decision'    => self::DECISION_REFUSE,
+                'error_code'  => 'RESTORE_USER_LOGIN_COLLISION',
+                'reason'      => 'Target WP user_login already belongs to a different user ID.',
+                'user'        => $snapshot_user,
+                'existing_id' => (int) ( $by_login[0]['ID'] ?? 0 ),
+            ];
+        }
+
+        if ( [] !== $by_email ) {
+            return [
+                'decision'    => self::DECISION_REFUSE,
+                'error_code'  => 'RESTORE_USER_EMAIL_COLLISION',
+                'reason'      => 'Target WP user_email already belongs to a different user ID.',
+                'user'        => $snapshot_user,
+                'existing_id' => (int) ( $by_email[0]['ID'] ?? 0 ),
+            ];
+        }
+
+        $disallowed = $this->first_disallowed_role( $roles );
+        if ( null !== $disallowed || [] === $roles ) {
+            return [
+                'decision'    => self::DECISION_REFUSE,
+                'error_code'  => 'RESTORE_USER_DISALLOWED_ROLE',
+                'reason'      => 'Snapshot user carries a disallowed role; only the 5 cpms_* roles are allowed.',
+                'user'        => $snapshot_user,
+                'existing_id' => null,
+            ];
+        }
+
+        return [
+            'decision'    => self::DECISION_CREATE,
+            'error_code'  => null,
+            'reason'      => 'Target has no conflicting user; safe to create with preserved ID.',
+            'user'        => $snapshot_user,
+            'existing_id' => null,
+        ];
+    }
+
+    /**
+     * Validates an entire snapshot and builds a fail-closed restore plan.
+     * Throws `BackupException` on the first collision, duplicate, or invalid/disallowed record.
+     *
+     * @param array<string, mixed> $snapshot
+     *
+     * @return list<array{
+     *     decision: string,
+     *     error_code: ?string,
+     *     reason: string,
+     *     user: array<string, mixed>,
+     *     existing_id: ?int
+     * }>
+     */
+    public function plan( array $snapshot ): array {
+        $users = $snapshot['users'] ?? null;
+        if ( ! is_array( $users ) ) {
+            throw BackupException::of(
+                'RESTORE_USER_SNAPSHOT_INVALID',
+                'WP user snapshot users list is missing.'
+            );
+        }
+
+        $seen_ids    = [];
+        $seen_logins = [];
+        $seen_emails = [];
+        $plan        = [];
+
+        foreach ( $users as $entry ) {
+            if ( ! is_array( $entry ) ) {
+                throw BackupException::of(
+                    'RESTORE_USER_SNAPSHOT_INVALID',
+                    'WP user snapshot contains a non-array user entry.'
+                );
+            }
+
+            $eval = $this->evaluate_user( $entry );
+            if ( self::DECISION_REFUSE === $eval['decision'] ) {
+                throw BackupException::of(
+                    (string) ( $eval['error_code'] ?? 'RESTORE_USER_REFUSED' ),
+                    $eval['reason'],
+                    [ 'wp_user_id' => (int) ( $entry['ID'] ?? 0 ) ]
+                );
+            }
+
+            $id        = (int) $entry['ID'];
+            $login_key = strtolower( trim( (string) $entry['user_login'] ) );
+            $email_key = strtolower( trim( (string) $entry['user_email'] ) );
+
+            if ( isset( $seen_ids[ $id ] ) || isset( $seen_logins[ $login_key ] ) || isset( $seen_emails[ $email_key ] ) ) {
+                throw BackupException::of(
+                    'RESTORE_USER_SNAPSHOT_DUPLICATE',
+                    'WP user snapshot contains duplicate ID, login, or email entries.',
+                    [ 'wp_user_id' => $id ]
+                );
+            }
+            $seen_ids[ $id ]           = true;
+            $seen_logins[ $login_key ] = true;
+            $seen_emails[ $email_key ] = true;
+
+            $plan[] = $eval;
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Applies a validated plan: creates missing users with preserved IDs and
+     * unusable passwords, while leaving `already_same_person` users untouched.
+     *
+     * @param list<array{
+     *     decision: string,
+     *     error_code: ?string,
+     *     reason: string,
+     *     user: array<string, mixed>,
+     *     existing_id: ?int
+     * }> $plan
+     *
+     * @return array{created: int, preserved: int}
+     */
+    public function apply_plan( array $plan ): array {
+        foreach ( $plan as $step ) {
+            if ( self::DECISION_REFUSE === $step['decision'] ) {
+                throw BackupException::of(
+                    (string) ( $step['error_code'] ?? 'RESTORE_USER_REFUSED' ),
+                    $step['reason']
+                );
+            }
+        }
+
+        $created    = 0;
+        $preserved  = 0;
+        $was_strict = $this->db->is_strict();
+        $this->db->setStrict( true );
+        try {
+            foreach ( $plan as $step ) {
+                if ( self::DECISION_ALREADY_SAME_PERSON === $step['decision'] ) {
+                    ++$preserved;
+                    continue;
+                }
+
+                if ( self::DECISION_CREATE !== $step['decision'] ) {
+                    throw BackupException::of( 'RESTORE_USER_REFUSED', 'Unsupported WP user restore decision.' );
+                }
+
+                $this->create_preserved_id_user( $step['user'] );
+                ++$created;
+            }
+        } finally {
+            $this->db->setStrict( $was_strict );
+        }
+
+        return [
+            'created'   => $created,
+            'preserved' => $preserved,
+        ];
+    }
+
+    /**
+     * Inserts a new WP user at its exact snapshot `ID` with an unusable password,
+     * zero sessions, zero application passwords, and allowlisted CPMS roles/meta.
+     *
+     * @param array<string, mixed> $snapshot_user
+     */
+    private function create_preserved_id_user( array $snapshot_user ): void {
+        $id              = (int) $snapshot_user['ID'];
+        $login           = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
+        $email           = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
+        $raw_nicename    = is_string( $snapshot_user['user_nicename'] ?? null ) ? trim( $snapshot_user['user_nicename'] ) : '';
+        $nicename        = substr( '' !== $raw_nicename ? $raw_nicename : sanitize_title( $login ), 0, 50 );
+        $url             = substr( is_string( $snapshot_user['user_url'] ?? null ) ? $snapshot_user['user_url'] : '', 0, 100 );
+        $raw_registered  = is_string( $snapshot_user['user_registered'] ?? null ) ? trim( $snapshot_user['user_registered'] ) : '';
+        $registered      = ( '' !== $raw_registered && '0000-00-00 00:00:00' !== $raw_registered )
+            ? $raw_registered
+            : $this->db->nowUtcSql();
+        $status          = is_int( $snapshot_user['user_status'] ?? null ) ? $snapshot_user['user_status'] : 0;
+        $display_name    = substr( is_string( $snapshot_user['display_name'] ?? null ) ? $snapshot_user['display_name'] : $login, 0, 250 );
+        $roles           = $this->normalize_roles( $snapshot_user['roles'] ?? null );
+
+        if ( $id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles || null !== $this->first_disallowed_role( $roles ) ) {
+            throw BackupException::of( 'RESTORE_USER_DISALLOWED_ROLE', 'Refusing to create WP user with invalid payload or disallowed role.' );
+        }
+
+        $affected = $this->db->execute(
+            'INSERT INTO %i (ID, user_login, user_pass, user_nicename, user_email, user_url, user_registered, user_activation_key, user_status, display_name)'
+            . ' VALUES (%d, %s, %s, %s, %s, %s, %s, %s, %d, %s)',
+            [
+                $this->db->wpdb()->users,
+                $id,
+                $login,
+                self::UNUSABLE_PASSWORD_SENTINEL,
+                $nicename,
+                $email,
+                $url,
+                $registered,
+                '',
+                $status,
+                $display_name,
+            ]
+        );
+        if ( 1 !== $affected ) {
+            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Failed to insert restored WP user.' );
+        }
+
+        clean_user_cache( $id );
+        $wp_user = new WP_User( $id );
+        if ( ! $wp_user->exists() ) {
+            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Inserted WP user could not be loaded.' );
+        }
+
+        $first = true;
+        foreach ( $roles as $role ) {
+            if ( $first ) {
+                $wp_user->set_role( $role );
+                $first = false;
+            } else {
+                $wp_user->add_role( $role );
+            }
+        }
+
+        $usermeta = is_array( $snapshot_user['usermeta'] ?? null ) ? $snapshot_user['usermeta'] : [];
+        foreach ( $usermeta as $meta_key => $meta_value ) {
+            if ( ! is_string( $meta_key ) || ! in_array( $meta_key, WpUserSnapshotExporter::INCLUDED_META_KEYS, true ) ) {
+                continue;
+            }
+            if ( is_scalar( $meta_value ) ) {
+                update_user_meta( $id, $meta_key, (string) $meta_value );
+            }
+        }
+
+        delete_user_meta( $id, '_application_passwords' );
+        WP_Session_Tokens::get_instance( $id )->destroy_all();
+        delete_user_meta( $id, 'session_tokens' );
+        clean_user_cache( $id );
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function normalize_roles( mixed $raw_roles ): ?array {
+        if ( ! is_array( $raw_roles ) ) {
+            return null;
+        }
+        $normalized = [];
+        foreach ( $raw_roles as $role ) {
+            if ( ! is_string( $role ) ) {
+                return null;
+            }
+            $trimmed = trim( $role );
+            if ( '' !== $trimmed ) {
+                $normalized[] = $trimmed;
+            }
+        }
+
+        return array_values( array_unique( $normalized ) );
+    }
+
+    /**
+     * @param list<string> $roles
+     */
+    private function first_disallowed_role( array $roles ): ?string {
+        foreach ( $roles as $role ) {
+            if ( ! in_array( $role, self::ALLOWED_CPMS_ROLES, true ) ) {
+                return $role;
+            }
+        }
+
+        return null;
+    }
+}

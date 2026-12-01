@@ -9547,3 +9547,13 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
 - OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
+
+### [2026-12-01 UTC] — WPUSERS-BACKUP-1 — non-secret WP user snapshot, restore ID policy, and patient login key validation
+
+- OBSERVED: added `WpUserSnapshotExporter.php`, `WpUserRestorePolicy.php`, and `RestorePatientLoginKeyValidator.php` under `clinic-practice-management/src/Infrastructure/Backup/`.
+- OBSERVED: `WpUserSnapshotExporter` scans 31 CPMS tables (38 WP-user-ID columns plus `cpms_patient_logins.account_key`), exports `wp-users.json` (plaintext JSON, SHA-256 bound in `manifest.json['wp_users']`) with non-secret user columns, roles from `{prefix}capabilities`, and allowlisted non-secret meta (`cpms_previous_role`, `cpms_parked_roles`, `first_name`, `last_name`, `nickname`, `cpms_onboarding_facility_type`, `cpms_onboarding_structure`), excluding `user_pass`, `user_activation_key`, `session_tokens`, `_application_passwords`, and secret meta.
+- OBSERVED: `WpUserRestorePolicy` evaluates `create`, `already_same_person`, or `refuse` per user with zero ID remapping, unusable password `!`, zero sessions or application passwords, strict `cpms_*` role allowlist (5 roles; refuses `administrator`), and fail-closed codes `RESTORE_USER_ID_COLLISION`, `RESTORE_USER_LOGIN_COLLISION`, `RESTORE_USER_EMAIL_COLLISION`, `RESTORE_USER_DISALLOWED_ROLE`, `RESTORE_USER_SNAPSHOT_INVALID`, and `RESTORE_USER_SNAPSHOT_DUPLICATE`.
+- OBSERVED: `RestorePatientLoginKeyValidator` verifies `cpms_patient_logins.account_key === wp_user_id` on `kind='account'` rows (refusing mismatch with `RESTORE_ACCOUNT_KEY_MISMATCH` and missing user with `RESTORE_PATIENT_LOGIN_USER_MISSING`), recomputes null `account_key`, and closes `kind='binding'` rows.
+- OBSERVED: `BackupService.php` (`src/Application/Backup/BackupService.php`) exports `wp-users.json` on backup and wires `WpUserSnapshotExporter`, `WpUserRestorePolicy`, and `RestorePatientLoginKeyValidator` behind `require_restore_host()` (`RESTORE_FILE_LOCK_UNSUPPORTED`); `restore_teardown()` (`RESTORE_LEGACY_LINK_GATE_REQUIRED`) remains closed.
+- OBSERVED: added `WpUserBackupRestorePolicyTest.php` (`T1`-`T9`, 11 methods) under `clinic-practice-management/tests/Integration/`.
+- UNKNOWN: PHP was not executed locally; CI supplies runtime proof.
