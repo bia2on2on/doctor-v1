@@ -9547,3 +9547,13 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
 - OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
+
+
+## PATIENT-ROLES-1 — 2026-12-01
+
+- Tests-only route-response cells added for POST /clinic/v1/prescriptions/{id}/finalize.
+- Six actor cases: doctor positive control; patient, secretary, accountant, manager and anonymous refusals.
+- Refusal assertions include response status and code; fixture draft row is checked before each request.
+- OTP REST flows and T-L26/T-L31/T-L32 remain deferred; existing tests cover related service or partial flows, not the requested complete scope.
+- T-L28 remains record-only per owner decision.
+- PHP was not executed locally.
