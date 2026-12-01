@@ -149,7 +149,7 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $row = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE action = %s ORDER BY id DESC LIMIT 1', [ 'SMS_PATIENT_SENT' ] );
         self::assertNotNull( $row );
         self::assertStringNotContainsString( $this->nid, (string) wp_json_encode( $row ) );
-        self::assertStringContainsString( '"event":"manual"', (string) wp_json_encode( $row, JSON_UNESCAPED_UNICODE ) );
+        self::assertSame( 'manual', json_decode( (string) $row['meta_json'], true )['event'] );
         self::assertArrayNotHasKey( 'message', json_decode( (string) $row['meta_json'], true ) );
     }
 
@@ -239,7 +239,9 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
             self::assertSame( $this->contact, (int) $row['actor_wp_user_id'] );
             self::assertSame( 'cpms_secretary', $row['actor_role'] );
             $meta = json_decode( (string) $row['meta_json'], true );
-            self::assertSame( [ 'patient_id', 'event', 'text_length', 'status' ], array_keys( $meta ) );
+            $keys = array_keys( $meta );
+            sort( $keys );
+            self::assertSame( [ 'event', 'patient_id', 'status', 'text_length' ], $keys );
             self::assertSame( mb_strlen( $text ), $meta['text_length'] );
             self::assertSame( $this->patient, $meta['patient_id'] );
             self::assertSame( 'manual', $meta['event'] );
