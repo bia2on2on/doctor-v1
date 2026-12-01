@@ -266,7 +266,7 @@ final class FollowUpReminderHandler
             $sms_suppressed = false;
             try {
                 if ($smsOpen) {
-                    $sms_result = $this->sms->sendEvent(
+                    $sms_result     = $this->sms->sendEvent(
                         $clinicId,
                         SmsEvents::FOLLOW_UP,
                         (string) $row['mobile'],

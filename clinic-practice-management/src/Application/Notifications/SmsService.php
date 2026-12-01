@@ -245,8 +245,9 @@ final class SmsService
         if (!$isTest && $info === null) {
             throw new DomainException('CLINIC_SMS_EVENT_UNKNOWN: ' . $event);
         }
-        $event_settings = $this->settingsForClinic( $clinic_id );
-        if ( ! $isTest && ! $this->event_enabled( $event_settings, $event ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established dispatch local.
+        $event_settings   = $this->settingsForClinic( $clinic_id );
+        $event_is_enabled = $this->event_enabled( $event_settings, $event );
+        if ( ! $isTest && ! $event_is_enabled ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established dispatch local.
             return [ 'message_id' => 0, 'status' => 'SUPPRESSED' ];
         }
         if ( ! $this->allows_licensed_event( $event, $contextType, $contextId, $clinic_id ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing camelCase parameters

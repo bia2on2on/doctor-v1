@@ -252,8 +252,20 @@ final class SmsEventConfigurationTest extends WP_UnitTestCase {
     }
 
     public function testServiceHugeWhitespaceOverrideRejected(): void {
-        $this->invalid_event_setting( 'patient_binding_verified', true, str_repeat( ' ', 1001 ), 'CLINIC_SMS_MESSAGE_INVALID' );
+        $this->event_fixture();
+        App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, '' );
+        $stored = App::db()->fetchRow( 'SELECT value_json FROM ' . App::db()->table( 'cpms_settings' ) . ' WHERE clinic_id = %d AND `key` = %s', [ 1, 'sms.templates' ] );
+        self::assertNotNull( $stored );
+        try {
+            App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, str_repeat( ' ', 1001 ) );
+            self::fail( 'huge whitespace accepted' );
+        } catch ( SmsTemplateException $error ) {
+            self::assertSame( 'CLINIC_SMS_MESSAGE_INVALID', $error->apiCode(), 'code=' . $error->apiCode() );
+        }
+        self::assertSame( $stored['value_json'], App::db()->fetchValue( 'SELECT value_json FROM ' . App::db()->table( 'cpms_settings' ) . ' WHERE clinic_id = %d AND `key` = %s', [ 1, 'sms.templates' ] ) );
         self::assertSame( '', App::settings()->get( 'sms.templates', [] )['patient_binding_verified']['local_text'] );
+        self::assertTrue( App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, str_repeat( ' ', 1000 ) )['ok'] );
+        self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
     }
 
     public function testServiceLocalOverrideThousandAndOneRejected(): void {
@@ -301,6 +313,39 @@ final class SmsEventConfigurationTest extends WP_UnitTestCase {
         }
         App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true );
         self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+        self::assertCount( 1, $this->recorder->textSends );
+    }
+
+    public function testServiceFailedSettingsReadBlocksTestSend(): void {
+        global $wpdb;
+        $this->event_fixture();
+        self::assertNotNull( App::db()->fetchRow( 'SELECT value_json FROM ' . App::db()->table( 'cpms_settings' ) . ' WHERE clinic_id = %d AND `key` = %s', [ 1, 'sms.provider' ] ) );
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            try {
+                App::smsService()->testSend( '09123450001', 'Synthetic message', 0 );
+                self::fail( 'test-send used unverified settings' );
+            } catch ( SmsTemplateException $error ) {
+                self::assertSame( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', $error->apiCode(), 'code=' . $error->apiCode() );
+            }
+            self::assertTrue( $fired );
+            self::assertCount( 0, $this->recorder->textSends );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+        self::assertSame( 'SENT', App::smsService()->testSend( '09123450001', 'Synthetic message', 0 )['status'] );
         self::assertCount( 1, $this->recorder->textSends );
     }
 
