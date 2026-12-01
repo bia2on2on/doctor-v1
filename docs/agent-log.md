@@ -9528,4 +9528,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - OBSERVED: REST fixtures rebuild the server after registering the recording provider; delivery diagnostics include count, HTTP status and error code.
 - OBSERVED: registered GET/HEAD/DELETE argument names are checked for NID, OTP and password naming patterns.
 - UNKNOWN: staff-typed SMS text, upstream provider error text, external templates and web-server/proxy logs remain outside this coverage.
+- OBSERVED: response status, OTP_REQUEST audit, SMS_RETRYING operational rows and session-token sink assertions are present.
+- UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
+- OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.

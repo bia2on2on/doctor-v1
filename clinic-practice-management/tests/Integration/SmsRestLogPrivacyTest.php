@@ -74,6 +74,8 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
         self::assertNotFalse( $previous );
         $otp = '482915';
         try {
+            $captureMarker = 'capture-probe-' . strtr( bin2hex( random_bytes( 16 ) ), '0123456789', 'ghijklmnop' );
+            error_log( $captureMarker );
             $GLOBALS['wp_rest_server'] = null;
             PatientTwoProofTestHelper::reset();
             wp_set_current_user( 0 );
@@ -92,6 +94,9 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
                 $response = $this->privacyPost( '/otp/request', [ 'mobile' => $mobile, 'purpose' => 'login' ] );
                 $expectedCount = 'request' === $flow ? 1 : 0;
                 $action = 'request' === $flow ? 'OTP_SENT_OK' : 'OTP_SENT_FAIL';
+                if ( 'request' === $flow ) {
+                    self::assertSame( 200, $response->get_status(), sprintf( 'REST=%d code=%s', $response->get_status(), (string) ( $response->get_data()['code'] ?? '' ) ) );
+                }
                 if ( 'request' === $flow && count( $recorder->textSends ) === 1 ) {
                     self::assertSame( 1, preg_match( '/[0-9]{6}/', $recorder->textSends[0]['message'], $match ) );
                     $otp = $match[0];
@@ -123,6 +128,7 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
                 wp_set_current_user( $manager );
                 $recorder->failNextRetryable = true;
                 $response = $this->privacyPost( '/sms/test-send', [ 'mobile' => $mobile, 'message' => 'پیام آزمایشی سیستم مطب' ], true );
+                self::assertSame( 200, $response->get_status(), sprintf( 'REST=%d code=%s', $response->get_status(), (string) ( $response->get_data()['code'] ?? '' ) ) );
                 self::assertFalse( $recorder->failNextRetryable );
                 self::assertSame( 'RETRYING', $response->get_data()['data']['status'] );
                 $action = 'SMS_TEST_SENT';
@@ -132,13 +138,26 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
             self::assertGreaterThan( 0, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_otp_tokens' ) . ' WHERE mobile = %s', [ $mobile ] ) );
             $audit = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE id > %d', [ $auditStart ] );
             $ops = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_operational_logs' ) . ' WHERE id > %d', [ $opStart ] );
+            if ( 'request' === $flow ) {
+                self::assertContains( 'OTP_REQUEST', array_column( $audit, 'action' ), 'audit=' . (string) wp_json_encode( $audit ) );
+            }
+            if ( 'test' === $flow ) {
+                self::assertNotEmpty( $ops, 'operational rows=' . count( $ops ) );
+                self::assertContains( 'SMS_RETRYING', array_column( $ops, 'message' ), 'operational=' . (string) wp_json_encode( $ops ) );
+            }
             if ( 'link' === $flow ) {
                 self::assertContains( 'patient.two_proof_rejected', array_column( $ops, 'message' ) );
             } else {
                 self::assertContains( $action, array_column( $audit, 'action' ) );
             }
-            $surfaces = [ (string) file_get_contents( $path ), (string) wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( App::db()->fetchAll( 'SELECT window_key FROM ' . App::db()->table( 'cpms_rate_limits' ) ) ) ];
+            $captured = file_get_contents( $path );
+            self::assertNotFalse( $captured, 'capture read=' . gettype( $captured ) );
+            self::assertStringContainsString( $captureMarker, $captured, 'capture length=' . strlen( $captured ) );
+            $surfaces = [ $captured, (string) wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE ), (string) wp_json_encode( App::db()->fetchAll( 'SELECT window_key FROM ' . App::db()->table( 'cpms_rate_limits' ) ) ) ];
             foreach ( $surfaces as $surface ) {
+                if ( isset( $token ) ) {
+                    self::assertStringNotContainsString( $token, $surface, 'session token matches=' . substr_count( $surface, $token ) );
+                }
                 foreach ( [ $nid, $wrong, $otp, $credential ] as $secret ) {
                     self::assertStringNotContainsString( $secret, $surface );
                 }
