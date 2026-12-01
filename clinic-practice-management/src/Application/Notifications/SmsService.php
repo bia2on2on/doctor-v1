@@ -1240,9 +1240,9 @@ final class SmsService
         if ( null === MobileValidator::normalize( (string) $patient['mobile'] ) ) {
             throw new SmsTemplateException( 'CLINIC_MOBILE_INVALID', 'شمارهٔ بیمار معتبر نیست.' );
         }
-        $actor       = get_userdata( $user_id );
+        $membership  = \ClinicCore\Bootstrap\App::membership_service()->active_membership_for( $settings->clinicId(), $user_id );
         $meta        = [ 'patient_id' => $patient_id, 'event' => self::EVENT_MANUAL, 'text_length' => mb_strlen( $message ), 'status' => 'pending' ];
-        $audit_actor = [ 'wp_user_id' => $user_id, 'role' => $actor ? ( $actor->roles[0] ?? 'unknown' ) : 'unknown' ];
+        $audit_actor = [ 'wp_user_id' => $user_id, 'role' => (string) ( $membership['role_key'] ?? 'unknown' ) ];
         try {
             $this->audit->log( 'SMS_PATIENT_SEND_INTENT', $audit_actor, 'sms_settings', null, $patient_id, null, null, $meta, $settings->clinicId() );
         } catch ( \Throwable ) {
@@ -1250,6 +1250,11 @@ final class SmsService
         }
         try {
             $result = $this->sendEvent( $settings->clinicId(), self::EVENT_MANUAL, (string) $patient['mobile'], [], inline: true, overrideText: $message );
+        } catch ( SmsTemplateException $error ) {
+            if ( 'CLINIC_SMS_SETTINGS_UNAVAILABLE' === $error->apiCode() ) {
+                throw $error;
+            }
+            $result = [ 'status' => SmsMessageStatus::FAILED ];
         } catch ( \Throwable ) {
             $result = [ 'status' => SmsMessageStatus::FAILED ];
         }

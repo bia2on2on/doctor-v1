@@ -225,6 +225,9 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
 
     public function testRouteManualAuditHasMetadataAndSecretaryRole(): void {
         $this->assert_patient_fixture();
+        $membership = App::membership_service()->active_membership_for( 1, $this->contact );
+        self::assertNotNull( $membership );
+        self::assertSame( 'cpms_secretary', $membership['role_key'] );
         $start = (int) App::db()->fetchValue( 'SELECT COALESCE(MAX(id),0) FROM ' . App::db()->table( 'cpms_audit_logs' ) );
         $text = 'رمز 735291 secret-QX-mixed ' . $this->nid;
         $response = $this->config_post( 'send-to-patient', [ 'patient_id' => $this->patient, 'message' => $text ] );
@@ -251,6 +254,30 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         }
         self::assertSame( 'pending', json_decode( $rows[0]['meta_json'], true )['status'] );
         self::assertSame( 'SENT', json_decode( $rows[1]['meta_json'], true )['status'] );
+    }
+
+    public function testRouteManualAuditUsesClinicRoleWithTwoGlobalRoles(): void {
+        $this->assert_patient_fixture();
+        $user = get_userdata( $this->contact );
+        self::assertNotFalse( $user );
+        $user->set_role( 'subscriber' );
+        $user->add_role( 'cpms_secretary' );
+        self::assertSame( 'subscriber', $user->roles[0] );
+        self::assertContains( 'cpms_secretary', $user->roles );
+        self::assertContains( 'subscriber', $user->roles );
+        $membership = App::membership_service()->active_membership_for( 1, $this->contact );
+        self::assertNotNull( $membership );
+        self::assertSame( 'cpms_secretary', $membership['role_key'] );
+        $start = (int) App::db()->fetchValue( 'SELECT COALESCE(MAX(id),0) FROM ' . App::db()->table( 'cpms_audit_logs' ) );
+        $response = $this->config_post( 'send-to-patient', $this->manual_body() );
+        $this->assert_response( 200, $response );
+        self::assertCount( 1, $this->recorder->textSends );
+        $rows = App::db()->fetchAll( 'SELECT actor_role, meta_json FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE id > %d', [ $start ] );
+        self::assertCount( 2, $rows );
+        foreach ( $rows as $row ) {
+            self::assertSame( 'cpms_secretary', $row['actor_role'] );
+            self::assertArrayNotHasKey( 'message', json_decode( $row['meta_json'], true ) );
+        }
     }
 
     public function testRouteManualAuditFailurePreventsDelivery(): void {
@@ -378,6 +405,75 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $this->assert_response( 200, $this->config_post( 'sending-window', [ 'start' => '08:00', 'end' => '21:00', 'lead_hours' => 168 ] ) );
     }
 
+    public function testServiceManualFailedSettingsReadKeepsVisibleCode(): void {
+        global $wpdb;
+        $this->assert_patient_fixture();
+        $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
+        self::assertCount( 1, $this->recorder->textSends );
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            try {
+                App::smsService()->send_to_patient( $this->patient, 'Synthetic message', $this->contact );
+                self::fail( 'manual used unverified settings' );
+            } catch ( \ClinicCore\Domain\Sms\SmsTemplateException $error ) {
+                self::assertSame( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', $error->apiCode(), 'code=' . $error->apiCode() );
+            }
+            self::assertTrue( $fired );
+            self::assertCount( 1, $this->recorder->textSends );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+    }
+
+    public function testSharedConfirmationHelperKeepsInternalOnSettingsFailure(): void {
+        global $wpdb;
+        $this->assert_patient_fixture();
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        $appt = [ 'id' => 87654321, 'clinic_id' => 1, 'patient_id' => $this->patient, 'clinician_id' => 0, 'slot_date' => '2030-01-01', 'slot_time' => '12:00:00' ];
+        $helper = new \ReflectionMethod( App::bookingService(), 'send_appointment_sms' );
+        $key = 'apt:87654321:appointment_confirmed:p' . $this->patient;
+        try {
+            $helper->invoke( App::bookingService(), 'appointment_confirmed', $this->mobile, $appt, true );
+            self::assertTrue( $fired );
+            self::assertCount( 0, $this->recorder->textSends );
+            self::assertSame( 0, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE context_type = %s AND context_id = %d', [ 'appointment', $appt['id'] ] ) );
+            $notice = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_notifications' ) . ' WHERE dedupe_key = %s', [ $key ] );
+            self::assertNotNull( $notice );
+            self::assertSame( $this->patient, (int) $notice['recipient_patient_id'] );
+            self::assertSame( 'queued', $notice['status'], 'status=' . $notice['status'] );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+        $appt['id']++;
+        $helper->invoke( App::bookingService(), 'appointment_confirmed', $this->mobile, $appt, true );
+        self::assertNotNull( App::db()->fetchRow( 'SELECT id FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE context_type = %s AND context_id = %d', [ 'appointment', $appt['id'] ] ) );
+        self::assertNotNull( App::db()->fetchRow( 'SELECT id FROM ' . App::db()->table( 'cpms_notifications' ) . ' WHERE dedupe_key = %s', [ 'apt:' . $appt['id'] . ':appointment_confirmed:p' . $this->patient ] ) );
+    }
+
     public function testRouteManualPrivacySinks(): void {
         $this->capture_privacy( false );
     }
@@ -399,9 +495,25 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
             $body = $setting ? $this->setting_body() : $this->manual_body();
             if ( $setting ) {
                 $body['local_text'] = '{{clinic_name}} ' . $this->nid . ' 482915 ' . $this->credential . ' ' . $this->token . ' ' . $this->mobile;
+            } else {
+                $body['message'] .= ' 482915 short-QX-secret';
             }
             $response = $this->config_post( $setting ? 'templates' : 'send-to-patient', $body );
             $this->assert_response( 200, $response );
+            if ( ! $setting ) {
+                self::assertCount( 1, $this->recorder->textSends );
+                self::assertStringContainsString( '482915', $this->recorder->textSends[0]['message'] );
+                self::assertStringContainsString( 'short-QX-secret', $this->recorder->textSends[0]['message'] );
+            }
+            $error_text = '';
+            if ( ! $setting ) {
+                $this->assert_patient_fixture();
+                $this->recorder->failNextRetryable = true;
+                $failed = $this->config_post( 'send-to-patient', $body );
+                $this->assert_response( 400, $failed );
+                self::assertSame( 'CLINIC_SMS_DELIVERY_FAILED', $failed->get_data()['code'], (string) wp_json_encode( $failed->get_data() ) );
+                $error_text = (string) wp_json_encode( $failed->get_data() );
+            }
             App::op()->info( 'config-privacy-probe' );
             App::rate()->hit( 'config-privacy-probe-' . $this->actor, 10, 3600 );
             $audit = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE id > %d', [ $audit_start ] );
@@ -413,8 +525,11 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
             self::assertStringContainsString( 'config-capture-probe', $capture );
             $keys = App::db()->fetchAll( 'SELECT window_key FROM ' . App::db()->table( 'cpms_rate_limits' ) );
             self::assertNotEmpty( $keys );
-            foreach ( [ $capture, wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ), wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE ), wp_json_encode( $keys ) ] as $surface ) {
-                foreach ( [ $this->nid, '482915', $this->credential, $this->token, $this->mobile ] as $secret ) {
+            global $wpdb;
+            $options = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options}", ARRAY_A );
+            self::assertIsArray( $options );
+            foreach ( [ $error_text, wp_json_encode( $options ), $capture, wp_json_encode( $audit, JSON_UNESCAPED_UNICODE ), wp_json_encode( $ops, JSON_UNESCAPED_UNICODE ), wp_json_encode( $response->get_data(), JSON_UNESCAPED_UNICODE ), wp_json_encode( $keys ) ] as $surface ) {
+                foreach ( [ $this->nid, '482915', 'short-QX-secret', $this->credential, $this->token, $this->mobile ] as $secret ) {
                     self::assertStringNotContainsString( $secret, (string) $surface );
                 }
             }

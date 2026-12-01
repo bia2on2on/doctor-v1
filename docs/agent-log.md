@@ -9559,15 +9559,15 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
 - NOT COVERED: disaster restore after T1 (RESTORE_FILE_LOCK_UNSUPPORTED), real release keys, the strict flip, public booking/OTP lanes, and the cells the owner rule leaves undecided (scheduling a visit for an old appointment between T0 and T1; commercial SMS inside Stage 2).
 
-## 2026-12-01 — SMS-CONFIG-1 / SMS-CONFIG-2
+### [2026-12-01 UTC] — SMS-CONFIG-1 / SMS-CONFIG-2 / SMS-CONFIG-3 — SMS audit and publication isolation
 
-- OBSERVED: manual SMS audit intent precedes delivery; intent/outcome metadata omit message text and use the actor role/id.
-- OBSERVED: local overrides enforce the raw 1000-character cap; whitespace-only accepted input stores an empty override.
-- OBSERVED: non-OTP event configuration requires a verified settings snapshot; OTP retains its enabled exception.
-- OBSERVED: legacy H:MM and HH:MM window values use captured hour/minute components.
-- OBSERVED: follow-up suppression leaves reminder_sent_at unset; candidate paging retains its keyset/limit bounds.
-- OBSERVED: selection is calendar-based with a permitted sending window; lead value is stored but not applied, and its UI input is removed.
-- OBSERVED: S3 staff-created appointment confirmation remains withdrawn; existing tests outside the two mission files are unchanged.
-- RECORD-ONLY: queued-then-disabled messages become FAILED without an operational failure entry.
-- RECORD-ONLY: the pre-existing built-in log provider writes message text to the operational log; provider code is unchanged.
+- OBSERVED G1: manual audit actor_role uses active_membership_for role_key, the clinic membership API used by authorization; two global WordPress roles do not choose the recorded role. Intent/outcome metadata omit message text.
+- OBSERVED G2: booking shared helper and appointment reminder catch only CLINIC_SMS_SETTINGS_UNAVAILABLE around SMS, then continue internal publication; confirmation-helper fault coverage is below the booking transaction layer.
+- OBSERVED G2: non-OTP SMS stays fail-closed; manual/test-send expose the settings-unavailable code. Follow-up settings failure leaves its marker unset; OTP behavior is unchanged.
+- RECORD-ONLY G3: by design, confirmation, reschedule and cancellation SMS skipped while disabled are not replayed on re-enable; only the follow-up reminder stays eligible.
+- OBSERVED G4: manual privacy input includes six-digit and short-word sentinels with recording-provider controls; sinks include audit, operational rows, captured error_log, options/transients, rate keys, response and error text.
+- RECORD-ONLY G4: delivered message and the pre-existing built-in log provider are excluded from privacy-sink absence claims; that provider writes message text.
+- OBSERVED: local overrides retain the raw 1000-character cap and whitespace normalization; legacy H:MM/HH:MM parsing uses components.
+- OBSERVED: reminder selection is calendar-based with a permitted window; lead value is stored but not applied; the lead UI input is absent.
+- RECORD-ONLY: queued-then-disabled messages become FAILED without an operational failure entry. S3 staff-created appointment confirmation stays withdrawn.
 - UNKNOWN: real-provider pattern mapping; no release criterion is closed.
