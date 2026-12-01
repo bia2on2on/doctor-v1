@@ -59,6 +59,7 @@ final class SmsService
 {
     /** رویداد داخلی برای پیامک آزمایشی (خارج از رویدادهای بیزنس). */
     public const EVENT_TEST = 'test';
+    public const EVENT_MANUAL = 'manual';
 
     /**
      * Explicit delivery classification for an OTP that can no longer be
@@ -239,10 +240,14 @@ final class SmsService
         int $priority = 5,
         ?string $overrideText = null
     ): array {
-        $isTest = $event === self::EVENT_TEST;
+        $isTest = in_array( $event, [ self::EVENT_TEST, self::EVENT_MANUAL ], true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established local used by the existing dispatch path.
         $info = $isTest ? null : SmsEvents::info($event);
         if (!$isTest && $info === null) {
             throw new DomainException('CLINIC_SMS_EVENT_UNKNOWN: ' . $event);
+        }
+        $event_settings = $this->settingsForClinic( $clinic_id );
+        if ( ! $isTest && ! $this->event_enabled( $event_settings, $event ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established dispatch local.
+            return [ 'message_id' => 0, 'status' => 'SUPPRESSED' ];
         }
         if ( ! $this->allows_licensed_event( $event, $contextType, $contextId, $clinic_id ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing camelCase parameters
             // Do not fail the clinical transaction because its optional SMS is suppressed.
@@ -273,7 +278,7 @@ final class SmsService
             $useTemplate = $templateId !== '' && $provider !== null && !empty($provider->capabilities()['template']);
             $text = $useTemplate
                 ? '[Template Provider: ' . ($info['label'] ?? $event) . ']'
-                : SmsTemplateRenderer::render($info['default_text'], $vars, $info['variables'], $info['required']);
+                : SmsTemplateRenderer::render( $this->event_text( $settings, $event, $info['default_text'] ), $vars, $info['variables'], $info['required'] );
         }
         if (mb_strlen($text) > 1000) {
             throw new SmsTemplateException('CLINIC_SMS_MESSAGE_INVALID', 'متن پیام بیش از حد مجاز است');
@@ -392,6 +397,14 @@ final class SmsService
             return;
         }
 
+        if ( SmsEvents::exists( (string) $row['event'] ) && ! $this->event_enabled( $this->settingsForClinic( (int) $row['clinic_id'] ), (string) $row['event'] ) ) {
+            $this->updateMessage( $message_id, [ 'status' => SmsMessageStatus::FAILED, 'failure_code' => 'CLINIC_SMS_EVENT_DISABLED' ] );
+            return;
+        }
+        if ( self::EVENT_MANUAL === (string) $row['event'] && ! $this->live_text_applies_to( $message_id ) ) {
+            $this->updateMessage( $message_id, [ 'status' => SmsMessageStatus::FAILED, 'failure_code' => 'CLINIC_SMS_NO_RETRY' ] );
+            return;
+        }
         $maxAttempts = (int) ($row['max_attempts'] ?? 3);
         $attempts = (int) $row['attempts'] + 1;
         if ($attempts > $maxAttempts) {
@@ -486,7 +499,7 @@ final class SmsService
                 // logs or audit. Non-OTP messages keep their stored text.
                 $outbound_text = (string) $row['message'];
                 if ( $is_otp_event ) {
-                    $outbound_text = $this->render_live_otp_text( $variables );
+                    $outbound_text = $this->render_live_otp_text( $variables, $settings );
                 } elseif ( $this->live_text_applies_to( $message_id ) && null !== $this->live_text ) {
                     $outbound_text = $this->live_text[0];
                 }
@@ -524,9 +537,9 @@ final class SmsService
             // queued messages keep their normal retryable RETRYING behaviour.
             if (
                 $verdict === RetryClassifier::RETRYABLE
-                && (string) $row['event'] === SmsEvents::OTP
+                && in_array( (string) $row['event'], [ SmsEvents::OTP, self::EVENT_MANUAL ], true )
             ) {
-                $code    = self::OTP_NO_RETRY_CODE;
+                $code    = SmsEvents::OTP === (string) $row['event'] ? self::OTP_NO_RETRY_CODE : 'CLINIC_SMS_NO_RETRY';
                 $verdict = RetryClassifier::PERMANENT;
             }
 
@@ -543,7 +556,7 @@ final class SmsService
                     [
                         'message_id' => $message_id,
                         'code'       => $code,
-                        'error'      => $e->getMessage(),
+                        'error'      => self::EVENT_MANUAL === (string) $row['event'] ? 'ارسال پیامک انجام نشد.' : $e->getMessage(),
                     ]
                 );
             } else {
@@ -559,7 +572,7 @@ final class SmsService
                     [
                         'message_id' => $message_id,
                         'code'       => $code,
-                        'error'      => $e->getMessage(),
+                        'error'      => self::EVENT_MANUAL === (string) $row['event'] ? 'ارسال پیامک انجام نشد.' : $e->getMessage(),
                     ]
                 );
             }
@@ -834,7 +847,7 @@ final class SmsService
 
         $preview = $useTemplate
             ? '[Template Provider: ' . $info['label'] . '] (متن در پنل Provider render می‌شود)'
-            : SmsTemplateRenderer::render($info['default_text'], $vars, $info['variables'], $info['required']);
+            : SmsTemplateRenderer::render( $this->event_text( $settings, $event, $info['default_text'] ), $vars, $info['variables'], $info['required'] );
 
         return [
             'event' => $event,
@@ -894,13 +907,21 @@ final class SmsService
                 'required' => $info['required'],
                 'variable_labels' => array_intersect_key(SmsEvents::VARIABLES, array_flip($info['variables'])),
                 'default_text' => $info['default_text'],
+                'enabled' => $this->event_enabled( $settings, $id ),
+                'local_text' => (string) ( $stored[$id]['local_text'] ?? '' ),
                 'template_id' => $templateId,
                 'uses_provider_template' => $supportsTemplate && $templateId !== '',
                 'validation' => $this->validateTemplate($settings, $templateId, $supportsTemplate),
             ];
         }
 
-        return ['events' => $events, 'provider_supports_template' => $supportsTemplate];
+        return [
+            'events'                     => $events,
+            'provider_supports_template' => $supportsTemplate, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established capability local.
+            'lead_hours'                 => $settings->get( 'appt.reminder_before_hours', 24 ),
+            'window_start'               => $settings->get( 'notif.quiet_hours_start', '08:00' ),
+            'window_end'                 => $settings->get( 'notif.quiet_hours_end', '21:00' ),
+        ];
     }
 
     /**
@@ -910,7 +931,8 @@ final class SmsService
      *
      * @throws SmsTemplateException
      */
-    public function saveTemplate(string $event, string $templateId, int $userId): array
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- preserve the public method and named parameter API.
+    public function saveTemplate( string $event, string $templateId, int $userId, ?bool $enabled = null, ?string $local_text = null ): array
     {
         if ( $this->settings_write_blocked() ) {
             throw new SmsTemplateException( 'CLINIC_LICENSE_BLOCKED', 'مجوز سامانه اجازهٔ این تغییر را نمی‌دهد؛ سوابق قابل مشاهده باقی می‌مانند.' );
@@ -919,6 +941,27 @@ final class SmsService
         $info = SmsEvents::info($event);
         if ($info === null) {
             throw new SmsTemplateException('CLINIC_SMS_EVENT_UNKNOWN', 'رویداد شناخته‌شده نیست');
+        }
+        if ( SmsEvents::OTP === $event && false === $enabled ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_OTP_REQUIRED', 'پیامک کد ورود باید فعال باشد.' );
+        }
+        if ( null !== $local_text && '' !== trim( $local_text ) ) {
+            if ( mb_strlen( $local_text ) > 1000 ) {
+                throw new SmsTemplateException( 'CLINIC_SMS_MESSAGE_INVALID', 'متن الگو بیش از ۱۰۰۰ نویسه است.' );
+            }
+            $remainder = preg_replace( '/\{\{\s*[a-z0-9_]+\s*\}\}/i', '', $local_text );
+            if ( null === $remainder || str_contains( $remainder, '{' ) || str_contains( $remainder, '}' ) ) {
+                throw new SmsTemplateException( 'CLINIC_SMS_TEMPLATE_INVALID', 'ساختار متغیرهای الگو معتبر نیست.' );
+            }
+            $names = SmsTemplateRenderer::findVariables( $local_text );
+            if ( array_diff( $names, $info['variables'] ) ) {
+                throw new SmsTemplateException( 'CLINIC_SMS_UNKNOWN_VARIABLE', 'متغیر الگو مجاز نیست.' );
+            }
+            if ( array_diff( $info['required'], $names ) ) {
+                throw new SmsTemplateException( 'CLINIC_SMS_MISSING_VARIABLE', 'متغیر ضروری در متن الگو وجود ندارد.' );
+            }
+            $probe = array_fill_keys( $info['variables'], 'نمونه' );
+            SmsTemplateRenderer::render( $local_text, $probe, $info['variables'], $info['required'] );
         }
         $templateId = trim($templateId);
         if (mb_strlen($templateId) > 80) {
@@ -936,7 +979,8 @@ final class SmsService
         // other events' templates.
         $settings->require_verified_snapshot();
         $stored = (array) $settings->get('sms.templates', []);
-        $stored[$event] = ['template_id' => $templateId, 'updated_at' => gmdate('c')];
+        $previous = (array) ( $stored[$event] ?? [] );
+        $stored[$event] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? true, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
         $settings->set('sms.templates', $stored, $userId);
 
         $this->auditSms('SMS_TEMPLATE_CHANGED', $userId, ['event' => $event, 'has_template' => $templateId !== '']);
@@ -1137,8 +1181,61 @@ final class SmsService
     }
 
     /**
-     * @return array{template_id: string}
+     * @return bool
      */
+    private function event_enabled( Settings $settings, string $event ): bool {
+        $map = (array) $settings->get( 'sms.templates', [] );
+        return SmsEvents::OTP === $event || (bool) ( $map[$event]['enabled'] ?? true );
+    }
+
+    private function event_text( Settings $settings, string $event, string $default ): string {
+        $map = (array) $settings->get( 'sms.templates', [] );
+        $text = (string) ( $map[$event]['local_text'] ?? '' );
+        return '' !== trim( $text ) ? $text : $default;
+    }
+
+    public function save_sending_window( string $start, string $end, int $user_id, ?int $lead_hours = null ): array {
+        if ( $this->settings_write_blocked() ) {
+            throw new SmsTemplateException( 'CLINIC_LICENSE_BLOCKED', 'مجوز سامانه اجازهٔ تغییر را نمی‌دهد.' );
+        }
+        if ( 1 !== preg_match( '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $start ) || 1 !== preg_match( '/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $end ) || $start === $end ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_WINDOW_INVALID', 'بازهٔ ارسال باید دو ساعت متفاوت با قالب HH:MM باشد.' );
+        }
+        if ( null !== $lead_hours && ( $lead_hours < 1 || $lead_hours > 168 ) ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_LEAD_INVALID', 'فاصله باید عدد صحیح بین ۱ و ۱۶۸ ساعت باشد.' );
+        }
+        $values = [ 'notif.quiet_hours_start' => $start, 'notif.quiet_hours_end' => $end ];
+        if ( null !== $lead_hours ) {
+            $values['appt.reminder_before_hours'] = $lead_hours;
+        }
+        $this->currentSettings()->set_many( $values, $user_id );
+        return [ 'ok' => true ];
+    }
+
+    public function send_to_patient( int $patient_id, string $message, int $user_id ): array {
+        if ( $this->settings_write_blocked() ) {
+            throw new SmsTemplateException( 'CLINIC_LICENSE_BLOCKED', 'مجوز سامانه اجازهٔ ارسال را نمی‌دهد.' );
+        }
+        $settings = $this->currentSettings();
+        $patient = $this->db->fetchRow( 'SELECT id, mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d AND status = %s', [ $patient_id, $settings->clinicId(), 'active' ] );
+        if ( null === $patient ) {
+            throw new SmsTemplateException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد.' );
+        }
+        $message = trim( $message );
+        if ( '' === $message || mb_strlen( $message ) > 350 ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_MESSAGE_INVALID', 'متن باید ۱ تا ۳۵۰ نویسه باشد.' );
+        }
+        if ( null === MobileValidator::normalize( (string) $patient['mobile'] ) ) {
+            throw new SmsTemplateException( 'CLINIC_MOBILE_INVALID', 'شمارهٔ بیمار معتبر نیست.' );
+        }
+        $result = $this->sendEvent( $settings->clinicId(), self::EVENT_MANUAL, (string) $patient['mobile'], [], inline: true, overrideText: $message );
+        $this->auditSms( 'SMS_PATIENT_SENT', $user_id, [ 'patient_id' => $patient_id, 'status' => $result['status'], 'message' => NationalIdValidator::redact_digits( $message ) ] );
+        if ( SmsMessageStatus::SENT !== $result['status'] ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_DELIVERY_FAILED', 'ارسال پیامک انجام نشد.' );
+        }
+        return [ 'ok' => true, 'status' => SmsMessageStatus::SENT ];
+    }
+
     private function templateConfig(Settings $settings, string $event): array
     {
         $stored = (array) $settings->get('sms.templates', []);
@@ -1326,7 +1423,7 @@ final class SmsService
      *
      * @param array<string, string> $live_vars
      */
-    private function render_live_otp_text( array $live_vars ): string {
+    private function render_live_otp_text( array $live_vars, Settings $settings ): string {
         $info = SmsEvents::info( SmsEvents::OTP );
         if ( $info === null ) {
             // The OTP event is a compile-time registry constant; its absence is
@@ -1335,7 +1432,7 @@ final class SmsService
         }
 
         return SmsTemplateRenderer::render(
-            $info['default_text'],
+            $this->event_text( $settings, SmsEvents::OTP, $info['default_text'] ),
             $live_vars,
             $info['variables'],
             $info['required']

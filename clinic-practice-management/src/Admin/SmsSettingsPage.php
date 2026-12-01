@@ -155,6 +155,17 @@ final class SmsSettingsPage
         <h2>الگوهای پیامک (Templates)</h2>
         <p class="description">اگر پنل شما Pattern/Template/Verify دارد، Template ID را وارد کنید. در غیر این صورت متن پیش‌فرض داخلی استفاده می‌شود.</p>
         <div id="cpms-sms-templates"></div>
+        <p>بازهٔ ارسال یادآوری (ساعت محلی محل؛ شب‌گذر پشتیبانی می‌شود):
+            <input type="time" id="cpms-window-start" aria-label="شروع بازه" value="08:00">
+            <input type="time" id="cpms-window-end" aria-label="پایان بازه" value="21:00">
+        </p>
+        <p><label>فاصلهٔ ذخیره‌شده (ساعت؛ فعلاً در انتخاب اعمال نمی‌شود): <input type="number" min="1" max="168" id="cpms-lead-hours" value="24"></label></p>
+        <p class="description">انتخاب یادآوری فعلاً بر پایهٔ امروز و فردای محل است؛ فاصلهٔ ساعتی قابل تنظیم در این نسخه اعمال نمی‌شود.</p>
+        <p>ارسال پیام به یک بیمار: <input type="number" min="1" id="cpms-patient-id" aria-label="شناسهٔ بیمار">
+            <textarea id="cpms-patient-message" maxlength="350" aria-label="متن پیام"></textarea>
+            <button type="button" class="button" id="cpms-patient-send">ارسال پیام</button>
+            <span id="cpms-patient-result" role="status"></span>
+        </p>
     </div>
 
     <div class="card" style="max-width:860px; margin-top:12px">
@@ -388,14 +399,16 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
         var t = state.templates;
         if (!t) return;
         var box = el('cpms-sms-templates');
-        if (!t.provider_supports_template) {
-            box.innerHTML = '<p class="description">Provider فعلی از Template/Pattern پشتیبانی نمی‌کند — متن‌های پیش‌فرض داخلی استفاده می‌شوند.</p>';
-            return;
-        }
+        el('cpms-window-start').value = t.window_start;
+        el('cpms-lead-hours').value = t.lead_hours;
+        el('cpms-window-end').value = t.window_end;
         var html = '';
         Object.keys(t.events).forEach(function (id) {
             var e = t.events[id];
             html += '<tr><th scope="row" style="width:220px">' + esc(e.label) + '</th><td>' +
+                '<label><input type="checkbox" data-enabled="' + esc(id) + '" ' + (e.enabled ? 'checked ' : '') + (id === 'otp' ? 'disabled' : '') + '> فعال</label><br>' +
+                '<textarea class="large-text" data-local="' + esc(id) + '" maxlength="1000">' + esc(e.local_text || '') + '</textarea>' +
+                '<span class="description">متغیرهای مجاز: ' + esc(e.variables.join(', ')) + '</span><br>' +
                 '<input type="text" class="regular-text" dir="ltr" data-event="' + esc(id) + '" placeholder="Template ID در پنل" value="' + esc(e.template_id) + '"> ' +
                 '<button type="button" class="button" data-test-event="' + esc(id) + '">تست الگو</button> ' +
                 '<span class="description" data-tmpl-status="' + esc(id) + '"></span><br>' +
@@ -557,18 +570,24 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
             var eventId = input.getAttribute('data-event');
             var value = (input.value || '').trim();
             chain = chain.then(function () {
-                var prev = state.templates && state.templates.events[eventId];
-                if (prev && (prev.template_id || '') !== value) {
-                    return api('POST', 'templates', { event: eventId, template_id: value });
-                }
+                var active = document.querySelector('[data-enabled="' + eventId + '"]');
+                var local = document.querySelector('[data-local="' + eventId + '"]');
+                return api('POST', 'templates', { event: eventId, template_id: value, enabled: active.checked, local_text: local.value });
             });
         });
+        chain = chain.then(function () { return api('POST', 'sending-window', { start: el('cpms-window-start').value, end: el('cpms-window-end').value, lead_hours: Number(el('cpms-lead-hours').value) }); });
         var chainDone = chain.then(function () {
             result('cpms-sms-save-result', '✓ ذخیره شد.', true);
             return loadStatus().then(loadTemplates);
         }).catch(function (err) { result('cpms-sms-save-result', 'خطا: ' + err.message, false); loadStatus(); });
         var releaseSave = function () { saveBtn.disabled = false; };
         chainDone.then(releaseSave, releaseSave);
+    };
+
+    el('cpms-patient-send').onclick = function () {
+        api('POST', 'send-to-patient', { patient_id: Number(el('cpms-patient-id').value), message: el('cpms-patient-message').value })
+            .then(function () { result('cpms-patient-result', 'پیام ارسال شد.', true); })
+            .catch(function (err) { result('cpms-patient-result', err.message, false); });
     };
 
     function collectCreds() {

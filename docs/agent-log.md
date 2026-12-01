@@ -9547,3 +9547,11 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
 - OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
+
+## 2026-12-01 — SMS-CONFIG-1
+
+- OBSERVED: event configuration, sending-window and patient-message paths added to the SMS service/controller/settings page.
+- OBSERVED: staff booking invokes the existing appointment SMS helper after its transaction.
+- OBSERVED: new integration files cover event configuration and SMS routes; existing tests are unchanged in this patch.
+- INFERENCE: calendar-day reminder eligibility conflicts with elapsed lead-hour selection; lead is stored (1–168), not consumed.
+- UNKNOWN: PHP outcomes pending CI; no release criterion closed.
