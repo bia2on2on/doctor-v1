@@ -21,20 +21,28 @@ use WP_UnitTestCase;
 use WP_User;
 
 /**
- * Integration tests for WPUSERS-BACKUP-1 (T1-T9): non-secret WP user snapshot
+ * Integration tests for WPUSERS-BACKUP-1 (T1-T9): allowlisted WP user snapshot
  * export, restore ID-policy decisions without ID remapping or admin escalation,
  * `cpms_patient_logins.account_key` validation/recomputation, and closed restore gates.
  *
  * ACTOR / FLOW MATRIX:
- * - T1 | BackupService + WpUserSnapshotExporter | Referenced doctor & patient exported; unrelated subscriber excluded.
- * - T2 | BackupService + WpUserSnapshotExporter | Snapshot excludes user_pass, activation_key, session_tokens, app passwords, secret meta; retains non-secret fields & CPMS roles.
- * - T3 | WpUserRestorePolicy                    | Missing target users created with preserved IDs, unusable password `!`, zero app passwords, zero sessions, valid cpms_* roles.
- * - T4 | WpUserRestorePolicy                    | Matching existing user (`already_same_person`) succeeds without overwriting role, password, or display_name.
- * - T5 | WpUserRestorePolicy                    | ID collision ("old user id now belongs to someone else") and login/email collisions fail closed with explicit error codes; no partial creation.
- * - T6 | WpUserRestorePolicy                    | `administrator` and non-`cpms_*` roles are refused (`RESTORE_USER_DISALLOWED_ROLE`); all 5 `cpms_*` roles are accepted.
- * - T7 | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable/preflight-readable, refuses restore cleanly (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered file refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
- * - T8 | RestorePatientLoginKeyValidator        | `account_key != wp_user_id` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`); null `account_key` recomputes and active bindings close.
- * - T9 | BackupService                          | Existing restore refusals (`RESTORE_FILE_LOCK_UNSUPPORTED`, `RESTORE_LEGACY_LINK_GATE_REQUIRED`) stay closed.
+ * - T1   | BackupService + WpUserSnapshotExporter | Referenced doctor & patient exported; unrelated subscriber excluded.
+ * - T1b  | WpUserSnapshotExporter                 | `REFERENCE_COLUMNS` covers 31 tables and 38 WP-user-id columns plus `cpms_patient_logins.account_key` in the migrated DB.
+ * - T2   | BackupService + WpUserSnapshotExporter | Planted secrets verified in DB before export; snapshot excludes them and retains allowlisted fields & CPMS roles.
+ * - T3   | WpUserRestorePolicy                    | Missing target users with seeded orphan credential meta created with preserved IDs, `!` pass, zero sessions/app passwords, valid cpms_* roles.
+ * - T4   | WpUserRestorePolicy                    | Matching existing user (`already_same_person`) succeeds without overwriting login, email, role, password, or display_name.
+ * - T5a  | WpUserRestorePolicy                    | ID collision ("old user id now belongs to someone else") fails closed with explicit error code; no partial creation.
+ * - T5b  | WpUserRestorePolicy                    | Login/email collisions on different IDs fail closed (`RESTORE_USER_LOGIN_COLLISION`, `RESTORE_USER_EMAIL_COLLISION`).
+ * - T5c  | WpUserRestorePolicy                    | Malformed snapshot entry fails closed (`RESTORE_USER_SNAPSHOT_INVALID`); valid entry passes positive control.
+ * - T5d  | WpUserRestorePolicy                    | Duplicate snapshot ID/login fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive control.
+ * - T6   | WpUserRestorePolicy                    | `administrator` and non-`cpms_*` roles are refused (`RESTORE_USER_DISALLOWED_ROLE`); the 5 `cpms_*` roles pass positive control.
+ * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
+ * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar file passes verification when intact and refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`) when tampered on disk.
+ * - T8a  | RestorePatientLoginKeyValidator        | Validator-level `account_key != wp_user_id` and missing WP user refuse (`RESTORE_ACCOUNT_KEY_MISMATCH`, `RESTORE_PATIENT_LOGIN_USER_MISSING`) with unchanged rows.
+ * - T8b  | RestorePatientLoginKeyValidator        | Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings.
+ * - T8c  | RestorePatientLoginKeyValidator        | Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control.
+ * - T8d  | RestorePatientLoginKeyValidator        | `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across users.
+ * - T9   | BackupService                          | `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); reflection on `require_restore_host()` and `restore_teardown()` yields `RESTORE_FILE_LOCK_UNSUPPORTED` and `RESTORE_LEGACY_LINK_GATE_REQUIRED`.
  */
 final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
 
@@ -200,7 +208,41 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertNotContains( $unrelated_id, $ids, 'unrelated WP user must NOT be exported' );
     }
 
-    /** T2: Snapshot excludes all secrets and preserves non-secret fields + CPMS roles. */
+    /** T1b: `WpUserSnapshotExporter::REFERENCE_COLUMNS` has 31 tables and 38 WP-user-id columns plus `cpms_patient_logins.account_key` present in DB. */
+    public function testT1bReferenceColumnsInventoryMatchesMigratedDatabase(): void {
+        $db               = App::db();
+        $map              = WpUserSnapshotExporter::REFERENCE_COLUMNS;
+        $wp_user_col_cnt  = 0;
+        $has_account_key  = false;
+
+        self::assertCount( 31, $map, 'REFERENCE_COLUMNS must list 31 CPMS tables' );
+
+        foreach ( $map as $short_table => $columns ) {
+            $physical = $db->table( $short_table );
+            foreach ( $columns as $col ) {
+                if ( 'cpms_patient_logins' === $short_table && 'account_key' === $col ) {
+                    $has_account_key = true;
+                } else {
+                    ++$wp_user_col_cnt;
+                }
+
+                $found = $db->fetchValue(
+                    'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s LIMIT 1',
+                    [ $physical, $col ]
+                );
+                self::assertSame(
+                    $col,
+                    $found,
+                    sprintf( 'Missing expected column %s.%s in migrated DB', $physical, $col )
+                );
+            }
+        }
+
+        self::assertSame( 38, $wp_user_col_cnt, 'REFERENCE_COLUMNS must contain 38 WP-user-id columns excluding account_key' );
+        self::assertTrue( $has_account_key, 'REFERENCE_COLUMNS must include cpms_patient_logins.account_key separately' );
+    }
+
+    /** T2: Snapshot excludes planted secrets (verified persisted before export) and retains allowlisted fields + CPMS roles. */
     public function testT2SnapshotContainsZeroSecretsAndPreservesNonSecretFields(): void {
         $db  = App::db();
         $now = $db->nowUtcSql();
@@ -233,6 +275,39 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         update_user_meta( $doc_id, '_application_passwords', [ [ 'uuid' => 'u1', 'password' => $secret_app_pass ] ] );
         update_user_meta( $doc_id, 'cpms_secret_auth_salt', $secret_meta_val );
         update_user_meta( $doc_id, 'cpms_previous_role', RolesAndCapabilities::ROLE_SECRETARY );
+
+        // Read back each planted secret from DB/WP before backup to verify persistence.
+        $persisted_act_key = (string) $db->fetchValue(
+            'SELECT user_activation_key FROM %i WHERE ID = %d',
+            [ $db->wpdb()->users, $doc_id ]
+        );
+        self::assertSame( $secret_act_key, $persisted_act_key, 'fixture read-back: user_activation_key did not persist before backup' );
+
+        $persisted_session_meta = (string) $db->fetchValue(
+            'SELECT meta_value FROM %i WHERE user_id = %d AND meta_key = %s',
+            [ $db->wpdb()->usermeta, $doc_id, 'session_tokens' ]
+        );
+        self::assertNotSame( '', $persisted_session_meta, 'fixture read-back: session_tokens usermeta did not persist before backup' );
+        self::assertNotEmpty( WP_Session_Tokens::get_instance( $doc_id )->get_all(), 'fixture read-back: session token not active before backup' );
+
+        $persisted_app_pass = get_user_meta( $doc_id, '_application_passwords', true );
+        self::assertIsArray( $persisted_app_pass, 'fixture read-back: _application_passwords usermeta did not persist as array' );
+        self::assertStringContainsString(
+            $secret_app_pass,
+            (string) wp_json_encode( $persisted_app_pass ),
+            'fixture read-back: _application_passwords secret value did not persist before backup'
+        );
+
+        self::assertSame(
+            $secret_meta_val,
+            get_user_meta( $doc_id, 'cpms_secret_auth_salt', true ),
+            'fixture read-back: cpms_secret_auth_salt usermeta did not persist before backup'
+        );
+        self::assertSame(
+            RolesAndCapabilities::ROLE_SECRETARY,
+            get_user_meta( $doc_id, 'cpms_previous_role', true ),
+            'fixture read-back: cpms_previous_role allowlisted usermeta did not persist before backup'
+        );
 
         self::assertTrue(
             $db->insert(
@@ -309,6 +384,25 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertFalse( get_userdata( $id_doc ), 'fixture precondition: doctor ID must not exist yet' );
         self::assertFalse( get_userdata( $id_pat ), 'fixture precondition: patient ID must not exist yet' );
 
+        // Seed stale orphan credential meta for $id_doc before apply_plan() to test cleanup.
+        $db->execute(
+            'INSERT INTO %i (user_id, meta_key, meta_value) VALUES (%d, %s, %s), (%d, %s, %s)',
+            [
+                $db->wpdb()->usermeta,
+                $id_doc,
+                '_application_passwords',
+                'a:1:{i:0;a:1:{s:4:"uuid";s:6:"orphan";}}',
+                $id_doc,
+                'session_tokens',
+                'a:1:{s:6:"orphan";a:1:{s:10:"expiration";i:1999999999;}}',
+            ]
+        );
+        $seeded_orphan_rows = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key IN (%s, %s)',
+            [ $db->wpdb()->usermeta, $id_doc, '_application_passwords', 'session_tokens' ]
+        );
+        self::assertSame( 2, $seeded_orphan_rows, 'fixture read-back: seeded orphan credential usermeta rows must exist before apply' );
+
         $doc_login = 'wb1_t3_doc_' . $this->next_token();
         $pat_login = 'wb1_t3_pat_' . $this->next_token();
         $snapshot  = [
@@ -370,10 +464,15 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             self::assertSame( '', get_user_meta( $restored->ID, '_application_passwords', true ) );
             self::assertSame( '', get_user_meta( $restored->ID, 'session_tokens', true ) );
             self::assertSame( [], WP_Session_Tokens::get_instance( $restored->ID )->get_all() );
+            $remaining_cred_rows = (int) $db->fetchValue(
+                'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key IN (%s, %s)',
+                [ $db->wpdb()->usermeta, $restored->ID, '_application_passwords', 'session_tokens' ]
+            );
+            self::assertSame( 0, $remaining_cred_rows, 'seeded orphan credential meta rows must be deleted on restore apply' );
         }
     }
 
-    /** T4: Existing matching user (`already_same_person`) succeeds without overwriting role, password, or display_name. */
+    /** T4: Existing matching user (`already_same_person`) succeeds without overwriting login, email, role, password, or display_name. */
     public function testT4AlreadySamePersonSucceedsWithoutOverwritingExistingUser(): void {
         $db       = App::db();
         $login    = 'wb1_t4_same_' . $this->next_token();
@@ -391,7 +490,9 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertGreaterThan( 0, $uid, 'fixture precondition: existing matching user' );
         $before = get_userdata( $uid );
         self::assertInstanceOf( WP_User::class, $before );
-        $before_pass = (string) $before->user_pass;
+        $before_pass  = (string) $before->user_pass;
+        $before_login = (string) $before->user_login;
+        $before_email = (string) $before->user_email;
 
         $snapshot = [
             'schema_version' => WpUserSnapshotExporter::SNAPSHOT_SCHEMA_VERSION,
@@ -418,6 +519,8 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         clean_user_cache( $uid );
         $after = get_userdata( $uid );
         self::assertInstanceOf( WP_User::class, $after );
+        self::assertSame( $before_login, $after->user_login, 'existing user_login must remain byte-unchanged' );
+        self::assertSame( $before_email, $after->user_email, 'existing user_email must remain byte-unchanged' );
         self::assertSame( $before_pass, $after->user_pass, 'existing password hash must not be overwritten' );
         self::assertSame( 'Existing Target Display', $after->display_name, 'existing display_name must not be overwritten' );
         self::assertSame( [ RolesAndCapabilities::ROLE_DOCTOR ], array_values( $after->roles ), 'existing role must not be overwritten or demoted' );
@@ -573,6 +676,116 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_plan[0]['decision'] );
     }
 
+    /** T5c: Malformed snapshot entries fail closed (`RESTORE_USER_SNAPSHOT_INVALID`); valid entry passes positive control. */
+    public function testT5cInvalidSnapshotEntryFailsClosed(): void {
+        $db     = App::db();
+        $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
+        $policy = new WpUserRestorePolicy( $db );
+
+        $invalid_cases = [
+            [
+                'ID'         => $max_id + 524,
+                'user_login' => '',
+                'user_email' => 'wb1_t5c_' . $this->next_token() . '@example.test',
+                'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+            ],
+            [
+                'ID'         => 0,
+                'user_login' => 'wb1_t5c_badid_' . $this->next_token(),
+                'user_email' => 'wb1_t5c_badid_' . $this->next_token() . '@example.test',
+                'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+            ],
+        ];
+        foreach ( $invalid_cases as $entry ) {
+            $code = '';
+            try {
+                $policy->plan( [ 'users' => [ $entry ] ] );
+                self::fail( 'Expected RESTORE_USER_SNAPSHOT_INVALID for malformed snapshot entry.' );
+            } catch ( BackupException $e ) {
+                $code = $e->getErrorCode();
+            }
+            self::assertSame(
+                'RESTORE_USER_SNAPSHOT_INVALID',
+                $code,
+                sprintf( 'Expected RESTORE_USER_SNAPSHOT_INVALID; got errorCode=%s', $code )
+            );
+        }
+
+        // Positive control: complete entry passes `plan()`.
+        $ok_plan = $policy->plan(
+            [
+                'users' => [
+                    [
+                        'ID'         => $max_id + 525,
+                        'user_login' => 'wb1_t5c_ok_' . $this->next_token(),
+                        'user_email' => 'wb1_t5c_ok_' . $this->next_token() . '@example.test',
+                        'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                    ],
+                ],
+            ]
+        );
+        self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $ok_plan[0]['decision'] );
+    }
+
+    /** T5d: Duplicate snapshot ID or login fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive control. */
+    public function testT5dDuplicateSnapshotEntryFailsClosed(): void {
+        $db     = App::db();
+        $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
+        $policy = new WpUserRestorePolicy( $db );
+
+        $dup_id   = $max_id + 526;
+        $dup_code = '';
+        try {
+            $policy->plan(
+                [
+                    'users' => [
+                        [
+                            'ID'         => $dup_id,
+                            'user_login' => 'wb1_t5d_a_' . $this->next_token(),
+                            'user_email' => 'wb1_t5d_a_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                        ],
+                        [
+                            'ID'         => $dup_id,
+                            'user_login' => 'wb1_t5d_b_' . $this->next_token(),
+                            'user_email' => 'wb1_t5d_b_' . $this->next_token() . '@example.test',
+                            'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                        ],
+                    ],
+                ]
+            );
+            self::fail( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE for duplicate snapshot ID.' );
+        } catch ( BackupException $e ) {
+            $dup_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_USER_SNAPSHOT_DUPLICATE',
+            $dup_code,
+            sprintf( 'Expected RESTORE_USER_SNAPSHOT_DUPLICATE; got errorCode=%s', $dup_code )
+        );
+
+        // Positive control: distinct ID, login, and email pass `plan()`.
+        $ok_plan = $policy->plan(
+            [
+                'users' => [
+                    [
+                        'ID'         => $max_id + 527,
+                        'user_login' => 'wb1_t5d_ok1_' . $this->next_token(),
+                        'user_email' => 'wb1_t5d_ok1_' . $this->next_token() . '@example.test',
+                        'roles'      => [ RolesAndCapabilities::ROLE_DOCTOR ],
+                    ],
+                    [
+                        'ID'         => $max_id + 528,
+                        'user_login' => 'wb1_t5d_ok2_' . $this->next_token(),
+                        'user_email' => 'wb1_t5d_ok2_' . $this->next_token() . '@example.test',
+                        'roles'      => [ RolesAndCapabilities::ROLE_PATIENT ],
+                    ],
+                ],
+            ]
+        );
+        self::assertCount( 2, $ok_plan );
+    }
+
     /** T6: Administrator and non-cpms_* roles are refused; all 5 cpms_* roles pass positive control. */
     public function testT6PrivilegeEscalationAndNonCpmsRolesAreRefused(): void {
         $db     = App::db();
@@ -622,7 +835,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         }
     }
 
-    /** T7: Old backup without user snapshot stays verifiable/readable, refuses restore cleanly; tampered snapshot refuses. */
+    /** T7: Old backup without `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `WpUserSnapshotExporter::read_and_verify_snapshot()` refuses; tampered in-memory manifest array refuses. */
     public function testT7OldBackupWithoutSnapshotIsReadableButRefusedOnRestore(): void {
         $meta       = $this->backups->createBackup( 'wb1-t7' );
         $backup_id  = (string) $meta['backup_id'];
@@ -635,13 +848,13 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $verified = $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
         self::assertArrayHasKey( 'users', $verified );
 
-        // Tampered embedded snapshot refuses with RESTORE_WP_USERS_SNAPSHOT_INVALID.
-        $tampered_manifest                                   = $fresh_manifest;
+        // Tampered in-memory manifest array refuses at component level with RESTORE_WP_USERS_SNAPSHOT_INVALID.
+        $tampered_manifest                                  = $fresh_manifest;
         $tampered_manifest['wp_users']['snapshot']['users'] = [ [ 'ID' => 999999 ] ];
         $tamper_code                                        = '';
         try {
             $exporter->read_and_verify_snapshot( $backup_dir, $tampered_manifest );
-            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered snapshot.' );
+            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered in-memory manifest array.' );
         } catch ( BackupException $e ) {
             $tamper_code = $e->getErrorCode();
         }
@@ -660,12 +873,13 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $verify    = $this->backups->verifyBackup( $backup_id );
         $preflight = $this->backups->restorePreflight( $backup_id );
         self::assertTrue( $verify['ok'], 'old backup without wp_users must remain verifiable/readable' );
-        self::assertTrue( $preflight['restore_safe'], 'old backup without wp_users must remain preflight-readable' );
+        self::assertTrue( $preflight['restore_safe'], 'old backup without wp_users must remain BackupService::restorePreflight()-readable' );
 
+        // Component-level reader refuses; BackupService::restoreApply() fails earlier at RESTORE_TARGET_NOT_EMPTY / RESTORE_FILE_LOCK_UNSUPPORTED.
         $missing_code = '';
         try {
             $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
-            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_MISSING for old backup lacking snapshot.' );
+            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_MISSING from WpUserSnapshotExporter::read_and_verify_snapshot().' );
         } catch ( BackupException $e ) {
             $missing_code = $e->getErrorCode();
         }
@@ -676,10 +890,40 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         );
     }
 
-    /** T8a: `cpms_patient_logins.account_key` mismatch or missing WP user refuses restore cleanly. */
-    public function testT8AccountKeyMismatchAndMissingUserRefuseRestore(): void {
+    /** T7b: Legacy `wp-users.json` sidecar file passes verification when intact and refuses when tampered on disk. */
+    public function testT7bLegacyWpUsersSidecarFileVerification(): void {
+        $sidecar_dir = $this->tmp_base . '/legacy-sidecar';
+        @mkdir( $sidecar_dir, 0750, true );
+
+        $exporter   = new WpUserSnapshotExporter( App::db() );
+        $descriptor = $exporter->export_to_file( $sidecar_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
+        $manifest   = [ 'wp_users' => $descriptor ];
+
+        // Positive control: intact sidecar passes read_and_verify_snapshot().
+        $decoded = $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
+        self::assertArrayHasKey( 'users', $decoded );
+
+        // Tampered wp-users.json on disk refuses with RESTORE_WP_USERS_SNAPSHOT_INVALID.
+        file_put_contents( $sidecar_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE, '{"tampered":true}' );
+        $tamper_code = '';
+        try {
+            $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
+            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered wp-users.json sidecar.' );
+        } catch ( BackupException $e ) {
+            $tamper_code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_WP_USERS_SNAPSHOT_INVALID',
+            $tamper_code,
+            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s', $tamper_code )
+        );
+    }
+
+    /** T8a: Validator-level refusal for `cpms_patient_logins.account_key` mismatch or missing WP user leaves rows unchanged. */
+    public function testT8ValidatorRefusesAccountKeyMismatchAndMissingUser(): void {
         $db  = App::db();
         $now = $db->nowUtcSql();
+        $tbl = $db->table( 'cpms_patient_logins' );
 
         $pat_uid = (int) self::factory()->user->create(
             [
@@ -704,6 +948,8 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
                 ]
             )
         );
+        $before_mismatch = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertNotEmpty( $before_mismatch, 'fixture precondition: mismatched account row must exist before validator call' );
 
         $validator = new RestorePatientLoginKeyValidator( $db );
         $code      = '';
@@ -720,13 +966,18 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             $code,
             sprintf( 'Expected RESTORE_ACCOUNT_KEY_MISMATCH; got errorCode=%s message=%s', $code, $msg )
         );
+        $after_mismatch = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertSame( $before_mismatch, $after_mismatch, 'RESTORE_ACCOUNT_KEY_MISMATCH refusal must leave cpms_patient_logins rows unchanged' );
 
-        // Fix account_key but introduce a missing wp_user_id row to prove orphan-user refusal too.
+        // Fix account_key but introduce a missing wp_user_id row to prove orphan-user refusal with unchanged rows too.
         $max_uid = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
         $db->execute(
             'UPDATE %i SET wp_user_id = %d, account_key = %d WHERE wp_user_id = %d',
-            [ $db->table( 'cpms_patient_logins' ), $max_uid + 888, $max_uid + 888, $pat_uid ]
+            [ $tbl, $max_uid + 888, $max_uid + 888, $pat_uid ]
         );
+        $before_missing = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertNotEmpty( $before_missing, 'fixture precondition: orphan-user row must exist before validator call' );
+
         $missing_code = '';
         try {
             $validator->validate_and_recompute();
@@ -739,6 +990,9 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             $missing_code,
             sprintf( 'Expected RESTORE_PATIENT_LOGIN_USER_MISSING; got errorCode=%s', $missing_code )
         );
+        $after_missing = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertSame( $before_missing, $after_missing, 'RESTORE_PATIENT_LOGIN_USER_MISSING refusal must leave cpms_patient_logins rows unchanged' );
+        // Positive control is exercised by testT8ValidAndNullAccountKeyRecomputesAndClosesBindings().
     }
 
     /** T8b: Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings. */
@@ -813,7 +1067,97 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( [ 'state' => PatientLoginRepository::STATE_CLOSED, 'live_key' => null ], $bind );
     }
 
-    /** T9: Existing restore refusals remain closed and cannot be bypassed. */
+    /** T8c: Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control. */
+    public function testT8cBindingRowWithNonNullAccountKeyRefuses(): void {
+        $db  = App::db();
+        $now = $db->nowUtcSql();
+        $tbl = $db->table( 'cpms_patient_logins' );
+
+        $pat_uid = (int) self::factory()->user->create(
+            [
+                'user_login' => 'wb1_t8c_' . $this->next_token(),
+                'user_email' => 'wb1_t8c_' . $this->next_token() . '@example.test',
+                'role'       => RolesAndCapabilities::ROLE_PATIENT,
+            ]
+        );
+        self::assertGreaterThan( 0, $pat_uid, 'fixture precondition: patient WP user' );
+
+        self::assertTrue(
+            $db->insert(
+                'cpms_patient_logins',
+                [
+                    'kind'                => PatientLoginRepository::KIND_BINDING,
+                    'wp_user_id'          => $pat_uid,
+                    'state'               => PatientLoginRepository::STATE_ACTIVE,
+                    'clinic_id'           => $this->clinic_id,
+                    'patient_id'          => 7002,
+                    'verified_at'         => $now,
+                    'verification_method' => PatientLoginRepository::METHOD_TWO_FACTOR,
+                    'live_key'            => PatientLoginRepository::live_key( $this->clinic_id, 7002 ),
+                    'account_key'         => $pat_uid,
+                    'created_at'          => $now,
+                    'updated_at'          => $now,
+                ]
+            )
+        );
+        $before_rows = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertNotEmpty( $before_rows, 'fixture precondition: binding row with non-null account_key must exist' );
+
+        $validator = new RestorePatientLoginKeyValidator( $db );
+        $code      = '';
+        try {
+            $validator->validate_and_recompute();
+            self::fail( 'Expected RESTORE_ACCOUNT_KEY_MISMATCH for binding row with non-null account_key.' );
+        } catch ( BackupException $e ) {
+            $code = $e->getErrorCode();
+        }
+        self::assertSame(
+            'RESTORE_ACCOUNT_KEY_MISMATCH',
+            $code,
+            sprintf( 'Expected RESTORE_ACCOUNT_KEY_MISMATCH; got errorCode=%s', $code )
+        );
+        $after_rows = $db->fetchAll( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i ORDER BY id ASC', [ $tbl ] );
+        self::assertSame( $before_rows, $after_rows, 'binding non-null account_key refusal must leave rows unchanged' );
+
+        // Positive control: clearing binding account_key to null allows validator to succeed and close binding.
+        $db->execute(
+            'UPDATE %i SET account_key = NULL WHERE kind = %s AND wp_user_id = %d AND patient_id = %d',
+            [ $tbl, PatientLoginRepository::KIND_BINDING, $pat_uid, 7002 ]
+        );
+        $summary = $validator->validate_and_recompute();
+        self::assertGreaterThanOrEqual( 1, $summary['bindings_closed'] );
+        $closed = $db->fetchRow(
+            'SELECT state, live_key FROM %i WHERE kind = %s AND wp_user_id = %d AND patient_id = %d',
+            [ $tbl, PatientLoginRepository::KIND_BINDING, $pat_uid, 7002 ]
+        );
+        self::assertSame( [ 'state' => PatientLoginRepository::STATE_CLOSED, 'live_key' => null ], $closed );
+    }
+
+    /** T8d: `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across users. */
+    public function testT8dClearAllWpSessionsDestroysPersistedTokens(): void {
+        $db  = App::db();
+        $uid = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_DOCTOR ] );
+        self::assertGreaterThan( 0, $uid, 'fixture precondition: doctor WP user' );
+
+        $token = WP_Session_Tokens::get_instance( $uid )->create( time() + 3600 );
+        self::assertNotSame( '', $token, 'fixture precondition: session token created' );
+        $before_count = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
+            [ $db->wpdb()->usermeta, 'session_tokens' ]
+        );
+        self::assertGreaterThanOrEqual( 1, $before_count, 'fixture read-back: session_tokens usermeta must exist before clearing' );
+
+        ( new RestorePatientLoginKeyValidator( $db ) )->clear_all_wp_sessions();
+
+        $after_count = (int) $db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
+            [ $db->wpdb()->usermeta, 'session_tokens' ]
+        );
+        self::assertSame( 0, $after_count, 'clear_all_wp_sessions() must remove persisted session_tokens usermeta rows' );
+        self::assertSame( [], WP_Session_Tokens::get_instance( $uid )->get_all() );
+    }
+
+    /** T9: `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); reflection on `require_restore_host()` and `restore_teardown()` yields `RESTORE_FILE_LOCK_UNSUPPORTED` and `RESTORE_LEGACY_LINK_GATE_REQUIRED`. */
     public function testT9ExistingRestoreGatesRemainClosed(): void {
         $meta      = $this->backups->createBackup( 'wb1-t9' );
         $backup_id = (string) $meta['backup_id'];
@@ -821,14 +1165,14 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $apply_code = '';
         try {
             $this->backups->restoreApply( $backup_id, true );
-            self::fail( 'Expected restoreApply to refuse.' );
+            self::fail( 'Expected restoreApply on populated target to refuse.' );
         } catch ( BackupException $e ) {
             $apply_code = $e->getErrorCode();
         }
-        self::assertContains(
+        self::assertSame(
+            'RESTORE_TARGET_NOT_EMPTY',
             $apply_code,
-            [ 'RESTORE_TARGET_NOT_EMPTY', 'RESTORE_FILE_LOCK_UNSUPPORTED' ],
-            sprintf( 'Unexpected restoreApply refusal code=%s', $apply_code )
+            sprintf( 'Expected RESTORE_TARGET_NOT_EMPTY on populated target; got errorCode=%s', $apply_code )
         );
 
         $host_guard = new \ReflectionMethod( BackupService::class, 'require_restore_host' );
