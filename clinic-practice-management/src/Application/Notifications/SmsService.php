@@ -979,7 +979,7 @@ final class SmsService
         // other events' templates.
         $settings->require_verified_snapshot();
         $stored = (array) $settings->get('sms.templates', []);
-        $previous       = (array) ( $stored[ $event ] ?? [] );
+        $previous         = (array) ( $stored[ $event ] ?? [] );
         $stored[ $event ] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? true, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
         $settings->set('sms.templates', $stored, $userId);
 
