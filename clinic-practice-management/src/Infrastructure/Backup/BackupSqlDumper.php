@@ -108,19 +108,48 @@ final class BackupSqlDumper
     }
 
     /**
+     * جدول‌های dump. پیش‌فرض: دقیقاً `<prefix>cpms_*` — نه هر چیزی که با `_`
+     * به‌عنوان wildcard مطابقت کند.
+     *
+     * متن خامِ stem پیش از افزودن `%` فرار می‌گیرد؛ مقدار فرار‌داده‌شده دوباره
+     * فرار داده نمی‌شود، و چون کوئری از prepare می‌گذرد یک بار bind می‌شود.
+     * فیلتر prefix روی نتیجه، همان تضمین را در PHP تکرار می‌کند و مسیر pattern
+     * database — که خودش underscore را wildcard تفسیر می‌کند — بسته می‌شود.
+     *
+     * آرگومان صریح، pattern کاملِ caller است (بدون escape و بدون فیلتر prefix) —
+     * عمداً دست‌نخورده تا callerهای فعلی تغییر نکنند؛ امروز هیچ callerی مقدار
+     * غیر null پاس نمی‌دهد. مقایسه با pattern پیش‌فرض فقط برای تشخیص همین حالت
+     * است، پس نام متغیر پارامتر عوض نمی‌شود.
+     *
      * @return list<string>
      */
     private function tables(?string $tableLike): array
     {
-        $wpdb = $this->db->wpdb();
-        $prefix = $this->db->dbPrefix();
+        $wpdb    = $this->db->wpdb();
+        $prefix  = $this->db->dbPrefix();
         $pattern = ($tableLike ?? $prefix . 'cpms_%');
-        $rows = $wpdb->get_results($wpdb->prepare('SHOW TABLES LIKE %s', [$pattern]), ARRAY_N);
-        $tables = [];
-        foreach ((array) $rows as $r) {
-            $tables[] = (string) $r[0];
+        $stem    = $prefix . 'cpms_';
+        // فقط null (پیش‌فرض) فیلتر strict را روشن می‌کند؛ یک pattern صریح — حتی
+        // اگر متنش با پیش‌فرض یکی باشد — رفتار قبلی خودش را byte-for-byte
+        // نگه می‌دارد.
+        $exact = null === $tableLike; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- نام پارامتر عمومیِ موجود (امضای dumpToFile) عوض نمی‌شود.
+        if ( $exact ) {
+            $pattern = $this->db->esc_like( $stem ) . '%';
         }
-        sort($tables);
+        $rows   = $wpdb->get_results( $wpdb->prepare( 'SHOW TABLES LIKE %s', [ $pattern ] ), ARRAY_N );
+        $tables = [];
+        foreach ( (array) $rows as $r ) {
+            $name = (string) $r[0];
+            // مقایسه بی‌توجه به بزرگی/کوچکی: `$table_prefix` می‌تواند حرف بزرگ داشته
+            // باشد (WordPress آن را با `|[^a-z0-9_]|i` می‌پذیرد) و روی هاستی با
+            // `lower_case_table_names=1` نام‌های برگشتی `SHOW TABLES` کوچک‌شده‌اند؛
+            // در آن حالت مقایسهٔ حساس به حرف، همهٔ جدول‌های افزونه را می‌انداخت.
+            if ( $exact && 0 !== stripos( $name, $stem ) ) {
+                continue;
+            }
+            $tables[] = $name;
+        }
+        sort( $tables );
 
         return $tables;
     }
