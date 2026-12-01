@@ -16,6 +16,7 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
     use \ClinicCore\Tests\Support\SignedExpirationFixture;
     private RecordingSmsProvider $recorder;
     private int $actor;
+    private int $contact;
     private int $patient;
     private int $other_clinic;
     private string $nid;
@@ -37,6 +38,9 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $this->actor = self::factory()->user->create( [ 'role' => 'administrator' ] );
         get_userdata( $this->actor )->add_cap( 'cpms_sms_config' );
         self::assertGreaterThan( 0, App::membership_service()->create_membership( 1, $this->actor, 'cpms_manager' ) );
+        $this->contact = self::factory()->user->create( [ 'role' => 'cpms_secretary' ] );
+        self::assertGreaterThan( 0, App::membership_service()->create_membership( 1, $this->contact, 'cpms_secretary' ) );
+        self::assertTrue( App::authorization_service()->can( $this->contact, 1, 'cpms_patient_update' ) );
         $this->token = \WP_Session_Tokens::get_instance( $this->actor )->create( time() + 3600 );
         self::assertNotEmpty( \WP_Session_Tokens::get_instance( $this->actor )->get( $this->token ) );
         $this->nid = PatientTwoProofTestHelper::next_valid_national_id();
@@ -68,11 +72,11 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
      * settings/capability: factory subscriber, secretary membership clinic 1, header 1.
      * manual/permission: factory subscriber, accountant membership clinic 1, header 1.
      * settings/cross-clinic: default actor, no membership in other_clinic, header other_clinic.
-     * manual/cross-clinic patient: default actor/header 1, patient moved to other_clinic.
+     * manual/default and cross-clinic patient: factory secretary, secretary membership/header 1; target patient moved for isolation cell.
      */
     private function config_post( string $suffix, array $body, bool $nonce = true, ?int $actor = null, int $clinic = 1 ): \WP_REST_Response {
         App::resetScope();
-        wp_set_current_user( $actor ?? $this->actor );
+        wp_set_current_user( $actor ?? ( 'send-to-patient' === $suffix ? $this->contact : $this->actor ) );
         $request = new WP_REST_Request( 'POST', '/clinic/v1/sms/' . $suffix );
         $request->set_header( 'Content-Type', 'application/json' );
         $request->set_header( 'X-CPMS-Clinic-Id', (string) $clinic );
@@ -126,7 +130,7 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
 
     public function testRouteSettingsLicenseRequired(): void {
         $this->assert_patient_fixture();
-        $this->installSignedExpiration( time() - 1 );
+        $this->installSignedExpiration( time() - 45 * 86400 );
         $response = $this->config_post( 'templates', $this->setting_body() );
         $this->assert_response( 400, $response );
         self::assertSame( 'CLINIC_LICENSE_BLOCKED', $response->get_data()['code'] );
@@ -167,10 +171,10 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
     }
 
-    public function testRouteManualMissingMobileRejected(): void {
+    public function testRouteManualInvalidRecordMobileRejected(): void {
         $this->assert_patient_fixture();
-        App::db()->execute( 'UPDATE ' . App::db()->table( 'cpms_patients' ) . ' SET mobile = %s WHERE id = %d', [ '', $this->patient ] );
-        self::assertSame( '', App::db()->fetchValue( 'SELECT mobile FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d', [ $this->patient ] ) );
+        App::db()->execute( 'UPDATE ' . App::db()->table( 'cpms_patients' ) . ' SET mobile = %s WHERE id = %d', [ 'missing-' . $this->patient, $this->patient ] );
+        self::assertSame( 'missing-' . $this->patient, App::db()->fetchValue( 'SELECT mobile FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d', [ $this->patient ] ) );
         $this->assert_response( 400, $this->config_post( 'send-to-patient', $this->manual_body() ) );
         self::assertCount( 0, $this->recorder->textSends );
         App::db()->execute( 'UPDATE ' . App::db()->table( 'cpms_patients' ) . ' SET mobile = %s WHERE id = %d', [ $this->mobile, $this->patient ] );
