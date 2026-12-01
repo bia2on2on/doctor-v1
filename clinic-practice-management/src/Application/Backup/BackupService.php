@@ -107,9 +107,7 @@ final class BackupService
         $files = $this->mirrorActiveStorages($storageDir);
 
         // ۲.۵) Snapshot غیرامنیتی کاربران وردپرس ارجاع‌شده در جدول‌های CPMS.
-        $wp_users_meta = ( new WpUserSnapshotExporter( $this->db ) )->export_to_file(
-            $dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE
-        );
+        $wp_users_meta = ( new WpUserSnapshotExporter( $this->db ) )->export_manifest_section();
 
         // ۳) مانیفست
         $manifest = [
@@ -126,7 +124,7 @@ final class BackupService
                 'count' => $files['count'],
                 'bytes' => $files['bytes'],
             ],
-            'wp_users'       => [ 'file' => $wp_users_meta['file'], 'sha256' => $wp_users_meta['sha256'], 'count' => $wp_users_meta['count'] ],
+            'wp_users'       => $wp_users_meta,
             'meta' => [
                 'wp_version' => function_exists('get_bloginfo') ? (string) get_bloginfo('version') : '',
                 'php_version' => PHP_VERSION,

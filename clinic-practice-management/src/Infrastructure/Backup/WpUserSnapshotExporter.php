@@ -250,6 +250,27 @@ final class WpUserSnapshotExporter {
     }
 
     /**
+     * Builds the manifest-embedded `wp_users` descriptor and SHA-256 digest.
+     *
+     * @return array{schema_version: int, sha256: string, count: int, missing_count: int, snapshot: array<string, mixed>}
+     */
+    public function export_manifest_section(): array {
+        $snapshot = $this->build_snapshot();
+        $json     = wp_json_encode( $snapshot, JSON_UNESCAPED_UNICODE );
+        if ( ! is_string( $json ) || '' === $json ) {
+            throw BackupException::of( 'CLINIC_BACKUP_IO', 'cannot encode WP user snapshot' );
+        }
+
+        return [
+            'schema_version' => self::SNAPSHOT_SCHEMA_VERSION,
+            'sha256'         => hash( 'sha256', $json ),
+            'count'          => count( $snapshot['users'] ),
+            'missing_count'  => count( $snapshot['missing_user_ids'] ),
+            'snapshot'       => $snapshot,
+        ];
+    }
+
+    /**
      * Writes the snapshot JSON to `$file_path` and returns manifest descriptor metadata.
      *
      * @return array{file: string, sha256: string, count: int, missing_count: int}
@@ -277,7 +298,8 @@ final class WpUserSnapshotExporter {
     }
 
     /**
-     * Reads and verifies `wp-users.json` for restore; refuses old backups without snapshot.
+     * Reads and verifies the WP user snapshot from `manifest['wp_users']`
+     * (embedded payload or legacy `wp-users.json` sidecar); refuses old backups without it.
      *
      * @param array<string, mixed> $manifest Parsed backup manifest array.
      *
@@ -292,12 +314,10 @@ final class WpUserSnapshotExporter {
             );
         }
 
-        $file         = $descriptor['file'] ?? null;
         $expected_sha = $descriptor['sha256'] ?? null;
         $expected_cnt = $descriptor['count'] ?? null;
         if (
-            self::SNAPSHOT_FILE !== $file
-            || ! is_string( $expected_sha )
+            ! is_string( $expected_sha )
             || 1 !== preg_match( '/\A[0-9a-f]{64}\z/', $expected_sha )
             || ! is_int( $expected_cnt )
             || $expected_cnt < 0
@@ -305,6 +325,39 @@ final class WpUserSnapshotExporter {
             throw BackupException::of(
                 'RESTORE_WP_USERS_SNAPSHOT_INVALID',
                 'WP user snapshot manifest descriptor is invalid.'
+            );
+        }
+
+        if ( isset( $descriptor['snapshot'] ) ) {
+            $embedded = $descriptor['snapshot'];
+            if (
+                self::SNAPSHOT_SCHEMA_VERSION !== ( $descriptor['schema_version'] ?? null )
+                || ! is_array( $embedded )
+                || self::SNAPSHOT_SCHEMA_VERSION !== ( $embedded['schema_version'] ?? null )
+                || ! is_array( $embedded['users'] ?? null )
+                || count( $embedded['users'] ) !== $expected_cnt
+            ) {
+                throw BackupException::of(
+                    'RESTORE_WP_USERS_SNAPSHOT_INVALID',
+                    'Embedded WP user snapshot payload is malformed.'
+                );
+            }
+            $encoded = wp_json_encode( $embedded, JSON_UNESCAPED_UNICODE );
+            if ( ! is_string( $encoded ) || ! hash_equals( $expected_sha, hash( 'sha256', $encoded ) ) ) {
+                throw BackupException::of(
+                    'RESTORE_WP_USERS_SNAPSHOT_INVALID',
+                    'Embedded WP user snapshot integrity mismatch.'
+                );
+            }
+
+            return $embedded;
+        }
+
+        $file = $descriptor['file'] ?? null;
+        if ( self::SNAPSHOT_FILE !== $file ) {
+            throw BackupException::of(
+                'RESTORE_WP_USERS_SNAPSHOT_INVALID',
+                'WP user snapshot manifest file reference is invalid.'
             );
         }
 

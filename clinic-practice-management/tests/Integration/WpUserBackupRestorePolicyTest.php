@@ -188,7 +188,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $meta       = $this->backups->createBackup( 'wb1-t1' );
         $backup_dir = $this->tmp_base . '/backups/' . $meta['backup_id'];
         self::assertFileExists( $backup_dir . '/manifest.json' );
-        self::assertFileExists( $backup_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
+        self::assertFileDoesNotExist( $backup_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
 
         $manifest = json_decode( (string) file_get_contents( $backup_dir . '/manifest.json' ), true );
         self::assertIsArray( $manifest );
@@ -248,10 +248,10 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             )
         );
 
-        $meta       = $this->backups->createBackup( 'wb1-t2' );
-        $backup_dir = $this->tmp_base . '/backups/' . $meta['backup_id'];
-        $raw_json   = (string) file_get_contents( $backup_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
-        self::assertNotSame( '', $raw_json );
+        $meta              = $this->backups->createBackup( 'wb1-t2' );
+        $backup_dir        = $this->tmp_base . '/backups/' . $meta['backup_id'];
+        $raw_manifest_json = (string) file_get_contents( $backup_dir . '/manifest.json' );
+        self::assertNotSame( '', $raw_manifest_json );
 
         $stored_hash = (string) $db->fetchValue(
             'SELECT user_pass FROM %i WHERE ID = %d',
@@ -259,20 +259,25 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         );
         self::assertNotSame( '', $stored_hash );
 
-        // Assert zero secrets anywhere in raw JSON.
-        self::assertStringNotContainsString( $secret_password, $raw_json );
-        self::assertStringNotContainsString( $stored_hash, $raw_json );
-        self::assertStringNotContainsString( $secret_act_key, $raw_json );
-        self::assertStringNotContainsString( $session_token, $raw_json );
-        self::assertStringNotContainsString( $secret_app_pass, $raw_json );
-        self::assertStringNotContainsString( $secret_meta_val, $raw_json );
-        self::assertStringNotContainsString( 'cpms_secret_auth_salt', $raw_json );
-        self::assertStringNotContainsString( '"user_pass"', $raw_json );
-        self::assertStringNotContainsString( '"user_activation_key"', $raw_json );
+        // Assert zero planted secrets anywhere in raw manifest JSON.
+        self::assertStringNotContainsString( $secret_password, $raw_manifest_json );
+        self::assertStringNotContainsString( $stored_hash, $raw_manifest_json );
+        self::assertStringNotContainsString( $secret_act_key, $raw_manifest_json );
+        self::assertStringNotContainsString( $session_token, $raw_manifest_json );
+        self::assertStringNotContainsString( $secret_app_pass, $raw_manifest_json );
+        self::assertStringNotContainsString( $secret_meta_val, $raw_manifest_json );
+        self::assertStringNotContainsString( 'cpms_secret_auth_salt', $raw_manifest_json );
 
-        $decoded = json_decode( $raw_json, true );
-        self::assertIsArray( $decoded );
+        $manifest = json_decode( $raw_manifest_json, true );
+        self::assertIsArray( $manifest );
+        $decoded = ( new WpUserSnapshotExporter( $db ) )->read_and_verify_snapshot( $backup_dir, $manifest );
         self::assertFalse( (bool) ( $decoded['encrypted'] ?? true ), 'snapshot must honestly report encrypted=false' );
+
+        $users_json = (string) wp_json_encode( $decoded['users'] );
+        self::assertStringNotContainsString( '"user_pass"', $users_json );
+        self::assertStringNotContainsString( '"user_activation_key"', $users_json );
+        self::assertStringNotContainsString( '"session_tokens"', $users_json );
+        self::assertStringNotContainsString( '"_application_passwords"', $users_json );
 
         $by_id = [];
         foreach ( $decoded['users'] as $u ) {
@@ -630,11 +635,12 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $verified = $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
         self::assertArrayHasKey( 'users', $verified );
 
-        // Tampered wp-users.json refuses with RESTORE_WP_USERS_SNAPSHOT_INVALID.
-        file_put_contents( $backup_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE, '{"tampered":true}' );
-        $tamper_code = '';
+        // Tampered embedded snapshot refuses with RESTORE_WP_USERS_SNAPSHOT_INVALID.
+        $tampered_manifest                                   = $fresh_manifest;
+        $tampered_manifest['wp_users']['snapshot']['users'] = [ [ 'ID' => 999999 ] ];
+        $tamper_code                                        = '';
         try {
-            $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
+            $exporter->read_and_verify_snapshot( $backup_dir, $tampered_manifest );
             self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered snapshot.' );
         } catch ( BackupException $e ) {
             $tamper_code = $e->getErrorCode();
@@ -645,9 +651,8 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s', $tamper_code )
         );
 
-        // Simulate legacy/old backup: remove wp_users from manifest + delete wp-users.json + re-sign manifest.json.sha256.
+        // Simulate legacy/old backup: remove wp_users from manifest + re-sign manifest.json.sha256.
         unset( $fresh_manifest['wp_users'] );
-        @unlink( $backup_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
         $legacy_json = (string) json_encode( $fresh_manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE );
         file_put_contents( $backup_dir . '/manifest.json', $legacy_json );
         file_put_contents( $backup_dir . '/manifest.json.sha256', hash( 'sha256', $legacy_json ) );
