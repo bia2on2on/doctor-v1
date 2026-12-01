@@ -79,6 +79,21 @@ final class SmsRestLogPrivacyTest extends WP_UnitTestCase {
             $GLOBALS['wp_rest_server'] = null;
             PatientTwoProofTestHelper::reset();
             wp_set_current_user( 0 );
+            if ( in_array( $flow, [ 'request', 'verify', 'provider', 'test' ], true ) ) {
+                $suppressCookies = static fn (): bool => false;
+                add_filter( 'send_auth_cookies', $suppressCookies );
+                try {
+                    $store = new PatientSessionProofStore();
+                    $token = $store->issue_non_persistent_auth_cookie( $uid );
+                } finally {
+                    remove_filter( 'send_auth_cookies', $suppressCookies );
+                }
+                self::assertGreaterThan( 0, strlen( $token ), 'token length=' . strlen( $token ) );
+                $liveSession = \WP_Session_Tokens::get_instance( $uid )->get( $token );
+                self::assertTrue( is_array( $liveSession ), 'stored session present=' . (int) is_array( $liveSession ) );
+                self::assertSame( 0, get_current_user_id(), 'current user=' . get_current_user_id() );
+                self::assertTrue( empty( $_COOKIE[ LOGGED_IN_COOKIE ] ), 'logged-in cookie present=' . (int) ! empty( $_COOKIE[ LOGGED_IN_COOKIE ] ) );
+            }
             $pepper = defined( 'CPMS_PEPPER' ) && '' !== (string) CPMS_PEPPER ? (string) CPMS_PEPPER : (string) get_option( 'cpms_otp_pepper', '' );
             if ( '' === $pepper ) {
                 $pepper = bin2hex( random_bytes( 32 ) );
