@@ -9551,7 +9551,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 ## 2026-12-01 — SMS-CONFIG-1
 
 - OBSERVED: event configuration, sending-window and patient-message paths added to the SMS service/controller/settings page.
-- OBSERVED: staff booking invokes the existing appointment SMS helper after its transaction.
+- OBSERVED: S3 staff-booking change withdrawn; existing concurrency-test cleanup needs an out-of-scope SMS-row cleanup edit.
 - OBSERVED: new integration files cover event configuration and SMS routes; existing tests are unchanged in this patch.
 - INFERENCE: calendar-day reminder eligibility conflicts with elapsed lead-hour selection; lead is stored (1–168), not consumed.
 - UNKNOWN: PHP outcomes pending CI; no release criterion closed.
