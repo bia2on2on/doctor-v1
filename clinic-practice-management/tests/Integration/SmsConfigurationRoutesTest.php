@@ -149,7 +149,8 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $row = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE action = %s ORDER BY id DESC LIMIT 1', [ 'SMS_PATIENT_SENT' ] );
         self::assertNotNull( $row );
         self::assertStringNotContainsString( $this->nid, (string) wp_json_encode( $row ) );
-        self::assertStringContainsString( 'پیام درمانگاه', (string) wp_json_encode( $row, JSON_UNESCAPED_UNICODE ) );
+        self::assertStringContainsString( '"event":"manual"', (string) wp_json_encode( $row, JSON_UNESCAPED_UNICODE ) );
+        self::assertArrayNotHasKey( 'message', json_decode( (string) $row['meta_json'], true ) );
     }
 
     public function testRouteManualCrossClinicPatientDenied(): void {
@@ -207,11 +208,154 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
     public function testRouteManualRateLimited(): void {
         $this->assert_patient_fixture();
         $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
-        for ( $i = 0; $i < 10; ++$i ) {
-            $response = $this->config_post( 'send-to-patient', $this->manual_body() );
+        for ( $i = 0; $i < 9; ++$i ) {
+            $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
         }
+        $bucket = intdiv( time(), 3600 );
+        $key = 'sms-patient-' . $this->contact;
+        foreach ( [ $bucket, $bucket + 1 ] as $window ) {
+            App::db()->execute( 'INSERT INTO ' . App::db()->table( 'cpms_rate_limits' ) . ' (window_key, window_id, window_sec, hits) VALUES (%s, %d, 3600, 10) ON DUPLICATE KEY UPDATE hits = 10', [ $key, $window ] );
+            self::assertSame( 10, (int) App::db()->fetchValue( 'SELECT hits FROM ' . App::db()->table( 'cpms_rate_limits' ) . ' WHERE window_key = %s AND window_id = %d', [ $key, $window ] ) );
+        }
+        $response = $this->config_post( 'send-to-patient', $this->manual_body() );
         $this->assert_response( 429, $response );
+        self::assertSame( 'CLINIC_RATE_LIMITED', $response->get_data()['code'] );
         self::assertCount( 10, $this->recorder->textSends );
+    }
+
+    public function testRouteManualAuditHasMetadataAndSecretaryRole(): void {
+        $this->assert_patient_fixture();
+        $start = (int) App::db()->fetchValue( 'SELECT COALESCE(MAX(id),0) FROM ' . App::db()->table( 'cpms_audit_logs' ) );
+        $text = 'رمز 735291 secret-QX-mixed ' . $this->nid;
+        $response = $this->config_post( 'send-to-patient', [ 'patient_id' => $this->patient, 'message' => $text ] );
+        $this->assert_response( 200, $response );
+        self::assertCount( 1, $this->recorder->textSends );
+        self::assertSame( $text, $this->recorder->textSends[0]['message'] );
+        $rows = App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE id > %d ORDER BY id', [ $start ] );
+        self::assertCount( 2, $rows );
+        self::assertSame( 'SMS_PATIENT_SEND_INTENT', $rows[0]['action'] );
+        self::assertSame( 'SMS_PATIENT_SENT', $rows[1]['action'] );
+        foreach ( $rows as $row ) {
+            self::assertSame( $this->contact, (int) $row['actor_wp_user_id'] );
+            self::assertSame( 'cpms_secretary', $row['actor_role'] );
+            $meta = json_decode( (string) $row['meta_json'], true );
+            self::assertSame( [ 'patient_id', 'event', 'text_length', 'status' ], array_keys( $meta ) );
+            self::assertSame( mb_strlen( $text ), $meta['text_length'] );
+            self::assertSame( $this->patient, $meta['patient_id'] );
+            self::assertSame( 'manual', $meta['event'] );
+            foreach ( [ '735291', 'secret-QX-mixed', $this->nid ] as $secret ) {
+                self::assertStringNotContainsString( $secret, (string) wp_json_encode( $row ) );
+            }
+        }
+        self::assertSame( 'pending', json_decode( $rows[0]['meta_json'], true )['status'] );
+        self::assertSame( 'SENT', json_decode( $rows[1]['meta_json'], true )['status'] );
+    }
+
+    public function testRouteManualAuditFailurePreventsDelivery(): void {
+        global $wpdb;
+        $this->assert_patient_fixture();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'INSERT INTO' ) && str_contains( (string) $query, 'cpms_audit_logs' ) ) {
+                $fired = true;
+                return 'INSERT INTO ' . $GLOBALS['wpdb']->prefix . 'cpms_audit_logs (`cpms_sms_config_fault_missing`) VALUES (1)';
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            $response = $this->config_post( 'send-to-patient', $this->manual_body() );
+            $this->assert_response( 400, $response );
+            self::assertSame( 'CLINIC_SMS_DELIVERY_FAILED', $response->get_data()['code'] );
+            self::assertTrue( $fired );
+            self::assertCount( 0, $this->recorder->textSends );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+        }
+        $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
+        self::assertCount( 1, $this->recorder->textSends );
+    }
+
+    public function testRouteOutcomeAuditFailureKeepsSingleDelivery(): void {
+        global $wpdb;
+        $this->assert_patient_fixture();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'INSERT INTO' ) && str_contains( (string) $query, 'cpms_audit_logs' ) && str_contains( (string) $query, 'SMS_PATIENT_SENT' ) ) {
+                $fired = true;
+                return 'INSERT INTO ' . $GLOBALS['wpdb']->prefix . 'cpms_audit_logs (`cpms_sms_config_fault_missing`) VALUES (1)';
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
+            self::assertTrue( $fired );
+            self::assertCount( 1, $this->recorder->textSends );
+            self::assertNotNull( App::db()->fetchRow( 'SELECT id FROM ' . App::db()->table( 'cpms_audit_logs' ) . ' WHERE action = %s AND actor_wp_user_id = %d', [ 'SMS_PATIENT_SEND_INTENT', $this->contact ] ) );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+        }
+        $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
+        self::assertCount( 2, $this->recorder->textSends );
+    }
+
+    public function testServiceSuppressedFollowUpRemainsEligible(): void {
+        $this->assert_patient_fixture();
+        App::replaceExplicitScope( \ClinicCore\Application\Scope\ClinicScope::forClinic( 1 ) );
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $settings = App::settingsFactory()->forClinic( 1 );
+        $settings->set( 'notif.quiet_hours_start', '08:00' );
+        $settings->set( 'notif.quiet_hours_end', '21:00' );
+        $location = (int) $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_primary = 1', [ 1 ] );
+        self::assertGreaterThan( 0, $location );
+        $db->update( 'cpms_locations', [ 'timezone' => 'UTC' ], [ 'id' => $location ] );
+        self::assertTrue( $db->insert( 'cpms_clinicians', [ 'clinic_id' => 1, 'full_name' => 'Synthetic follow up', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now ] ) );
+        $clinician = $db->wpdb_last_insert_id();
+        self::assertTrue( $db->insert( 'cpms_visits', [ 'clinic_id' => 1, 'location_id' => $location, 'clinician_id' => $clinician, 'patient_id' => $this->patient, 'source' => 'walk_in', 'status' => 'checked_in', 'visit_date' => '2026-11-10', 'check_in_at' => $now, 'created_at' => $now, 'updated_at' => $now ] ) );
+        $visit = $db->wpdb_last_insert_id();
+        self::assertTrue( $db->insert( 'cpms_follow_ups', [ 'clinic_id' => 1, 'visit_id' => $visit, 'patient_id' => $this->patient, 'clinician_id' => $clinician, 'is_needed' => 1, 'suggested_date' => '2026-11-11', 'interval_days' => 1, 'reason' => 'Synthetic', 'status' => 'pending', 'created_at' => $now ] ) );
+        $follow_up = $db->wpdb_last_insert_id();
+        self::assertNotNull( $db->fetchRow( 'SELECT id FROM ' . $db->table( 'cpms_follow_ups' ) . ' WHERE id = %d', [ $follow_up ] ) );
+        App::smsService()->saveTemplate( 'follow_up_reminder', '', $this->actor, false );
+        $handler = new \ClinicCore\Application\Jobs\FollowUpReminderHandler( $db, $settings, App::smsService(), App::notificationService(), App::op(), static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-11-10 12:00:00', new \DateTimeZone( 'UTC' ) ) );
+        $handler( [] );
+        self::assertNull( $db->fetchValue( 'SELECT reminder_sent_at FROM ' . $db->table( 'cpms_follow_ups' ) . ' WHERE id = %d', [ $follow_up ] ) );
+        self::assertCount( 0, $this->recorder->textSends );
+        App::smsService()->saveTemplate( 'follow_up_reminder', '', $this->actor, true );
+        $handler( [] );
+        self::assertNotNull( $db->fetchValue( 'SELECT reminder_sent_at FROM ' . $db->table( 'cpms_follow_ups' ) . ' WHERE id = %d', [ $follow_up ] ) );
+        $messages = $db->fetchAll( 'SELECT id FROM ' . $db->table( 'cpms_sms_messages' ) . ' WHERE clinic_id = %d AND event = %s AND context_id = %d', [ 1, 'follow_up_reminder', $follow_up ] );
+        self::assertCount( 1, $messages );
+        App::smsService()->dispatchMessage( (int) $messages[0]['id'] );
+        self::assertCount( 1, $this->recorder->textSends );
+        $handler( [] );
+        self::assertCount( 1, $this->recorder->textSends );
+    }
+
+    public function testAdminTimingFormHasWindowWithoutLeadInput(): void {
+        $this->assert_patient_fixture();
+        wp_set_current_user( $this->actor );
+        $previous = $_GET;
+        $_GET['clinic_id'] = '1';
+        ob_start();
+        try {
+            \ClinicCore\Admin\SmsSettingsPage::render();
+            $html = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+            $_GET = $previous;
+            App::resetScope();
+        }
+        self::assertStringContainsString( 'cpms-window-start', $html );
+        self::assertStringContainsString( 'cpms-window-end', $html );
+        self::assertStringContainsString( 'روز تقویمی محل', $html );
+        self::assertStringNotContainsString( 'cpms-lead-hours', $html );
     }
 
     public function testRouteNonIntegerLeadRejected(): void {

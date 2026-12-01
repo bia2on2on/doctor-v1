@@ -9548,10 +9548,15 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
 
-## 2026-12-01 — SMS-CONFIG-1
+## 2026-12-01 — SMS-CONFIG-1 / SMS-CONFIG-2
 
-- OBSERVED: event configuration, sending-window and patient-message paths added to the SMS service/controller/settings page.
-- INFERENCE: S3 staff-booking change needs an out-of-scope SMS-row cleanup edit in an existing concurrency test; change withdrawn.
-- OBSERVED: new integration files cover event configuration and SMS routes; existing tests are unchanged in this patch.
-- INFERENCE: calendar-day reminder eligibility conflicts with elapsed lead-hour selection; lead is stored (1–168), not consumed.
-- UNKNOWN: PHP outcomes pending CI; no release criterion closed.
+- OBSERVED: manual SMS audit intent precedes delivery; intent/outcome metadata omit message text and use the actor role/id.
+- OBSERVED: local overrides enforce the raw 1000-character cap; whitespace-only accepted input stores an empty override.
+- OBSERVED: non-OTP event configuration requires a verified settings snapshot; OTP retains its enabled exception.
+- OBSERVED: legacy H:MM and HH:MM window values use captured hour/minute components.
+- OBSERVED: follow-up suppression leaves reminder_sent_at unset; candidate paging retains its keyset/limit bounds.
+- OBSERVED: selection is calendar-based with a permitted sending window; lead value is stored but not applied, and its UI input is removed.
+- OBSERVED: S3 staff-created appointment confirmation remains withdrawn; existing tests outside the two mission files are unchanged.
+- RECORD-ONLY: queued-then-disabled messages become FAILED without an operational failure entry.
+- RECORD-ONLY: the pre-existing built-in log provider writes message text to the operational log; provider code is unchanged.
+- UNKNOWN: real-provider pattern mapping; no release criterion is closed.

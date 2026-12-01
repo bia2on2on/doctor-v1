@@ -244,6 +244,91 @@ final class SmsEventConfigurationTest extends WP_UnitTestCase {
         self::assertCount( 1, $this->recorder->textSends );
     }
 
+    public function testServiceWhitespaceOverrideStoredEmpty(): void {
+        $this->event_fixture();
+        App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, str_repeat( ' ', 1000 ) );
+        self::assertSame( '', App::settings()->get( 'sms.templates', [] )['patient_binding_verified']['local_text'] );
+        self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+    }
+
+    public function testServiceHugeWhitespaceOverrideRejected(): void {
+        $this->invalid_event_setting( 'patient_binding_verified', true, str_repeat( ' ', 1001 ), 'CLINIC_SMS_MESSAGE_INVALID' );
+        self::assertSame( '', App::settings()->get( 'sms.templates', [] )['patient_binding_verified']['local_text'] );
+    }
+
+    public function testServiceLocalOverrideThousandAndOneRejected(): void {
+        $this->invalid_event_setting( 'patient_binding_verified', true, '{{clinic_name}}' . str_repeat( 'x', 986 ), 'CLINIC_SMS_MESSAGE_INVALID' );
+    }
+
+    public function testServiceLocalOverrideThousandAccepted(): void {
+        $this->event_fixture();
+        $text = '{{clinic_name}}' . str_repeat( 'x', 985 );
+        self::assertSame( 1000, mb_strlen( $text ) );
+        self::assertTrue( App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true, $text )['ok'] );
+        self::assertSame( $text, App::settings()->get( 'sms.templates', [] )['patient_binding_verified']['local_text'] );
+        self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+    }
+
+    public function testServiceFailedSettingsReadDoesNotEnableEvent(): void {
+        global $wpdb;
+        $this->event_fixture();
+        App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, false );
+        self::assertFalse( App::settings()->get( 'sms.templates', [] )['patient_binding_verified']['enabled'] );
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            try {
+                $this->send_configured_event( 'patient_binding_verified' );
+                self::fail( 'unverified settings accepted' );
+            } catch ( SmsTemplateException $error ) {
+                self::assertSame( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', $error->apiCode(), 'code=' . $error->apiCode() );
+            }
+            self::assertTrue( $fired );
+            self::assertCount( 0, $this->recorder->textSends );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+        App::smsService()->saveTemplate( 'patient_binding_verified', '', 0, true );
+        self::assertSame( 'SENT', $this->send_configured_event( 'patient_binding_verified' )['status'] );
+        self::assertCount( 1, $this->recorder->textSends );
+    }
+
+    private function legacy_window_boundary( string $start, string $before, string $at ): void {
+        $this->event_fixture();
+        App::settings()->set( 'notif.quiet_hours_start', $start );
+        App::settings()->set( 'notif.quiet_hours_end', '23:59' );
+        $service = App::notificationService();
+        self::assertFalse( $service->smsQuietHoursOpen( 'UTC', new \DateTimeImmutable( $before, new \DateTimeZone( 'UTC' ) ) ) );
+        self::assertTrue( $service->smsQuietHoursOpen( 'UTC', new \DateTimeImmutable( $at, new \DateTimeZone( 'UTC' ) ) ) );
+    }
+
+    public function testServiceLegacySingleDigitHourBoundary(): void {
+        $this->legacy_window_boundary( '8:45', '2026-11-10 08:44:59', '2026-11-10 08:45:00' );
+    }
+
+    public function testServiceTwoDigitHourBoundary(): void {
+        $this->legacy_window_boundary( '08:45', '2026-11-10 08:44:59', '2026-11-10 08:45:00' );
+    }
+
+    public function testServiceEveningHourBoundary(): void {
+        $this->legacy_window_boundary( '21:00', '2026-11-10 20:59:59', '2026-11-10 21:00:00' );
+    }
+
+    public function testServiceMidnightHourBoundary(): void {
+        $this->legacy_window_boundary( '00:00', '2026-11-09 23:59:59', '2026-11-10 00:00:00' );
+    }
+
     public function testServiceBadWindowRejected(): void {
         $this->event_fixture();
         try {

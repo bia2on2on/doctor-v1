@@ -647,11 +647,11 @@ final class NotificationService
 
     private function parseHour(string $hhmm): ?int
     {
-        if (preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $hhmm) !== 1) {
+        if ( preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)$/', $hhmm, $parts ) !== 1 ) {
             return null;
         }
 
-        return (int) substr( $hhmm, 0, 2 ) * 60 + (int) substr( $hhmm, 3, 2 );
+        return (int) $parts[1] * 60 + (int) $parts[2];
     }
 
     /**

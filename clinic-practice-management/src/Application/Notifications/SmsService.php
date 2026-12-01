@@ -945,10 +945,13 @@ final class SmsService
         if ( SmsEvents::OTP === $event && false === $enabled ) {
             throw new SmsTemplateException( 'CLINIC_SMS_OTP_REQUIRED', 'پیامک کد ورود باید فعال باشد.' );
         }
-        if ( null !== $local_text && '' !== trim( $local_text ) ) {
-            if ( mb_strlen( $local_text ) > 1000 ) {
-                throw new SmsTemplateException( 'CLINIC_SMS_MESSAGE_INVALID', 'متن الگو بیش از ۱۰۰۰ نویسه است.' );
-            }
+        if ( null !== $local_text && mb_strlen( $local_text ) > 1000 ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_MESSAGE_INVALID', 'متن الگو بیش از ۱۰۰۰ نویسه است.' );
+        }
+        if ( null !== $local_text && '' === trim( $local_text ) ) {
+            $local_text = '';
+        }
+        if ( null !== $local_text && '' !== $local_text ) {
             $remainder = preg_replace( '/\{\{\s*[a-z0-9_]+\s*\}\}/i', '', $local_text );
             if ( null === $remainder || str_contains( $remainder, '{' ) || str_contains( $remainder, '}' ) ) {
                 throw new SmsTemplateException( 'CLINIC_SMS_TEMPLATE_INVALID', 'ساختار متغیرهای الگو معتبر نیست.' );
@@ -1184,8 +1187,16 @@ final class SmsService
      * @return bool
      */
     private function event_enabled( Settings $settings, string $event ): bool {
+        if ( SmsEvents::OTP === $event ) {
+            return true;
+        }
+        try {
+            $settings->require_verified_snapshot();
+        } catch ( \RuntimeException ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', 'تنظیمات پیامک موقتاً در دسترس نیست.' );
+        }
         $map = (array) $settings->get( 'sms.templates', [] );
-        return SmsEvents::OTP === $event || (bool) ( $map[ $event ]['enabled'] ?? true );
+        return (bool) ( $map[ $event ]['enabled'] ?? true );
     }
 
     private function event_text( Settings $settings, string $event, string $default_text ): string {
@@ -1228,8 +1239,26 @@ final class SmsService
         if ( null === MobileValidator::normalize( (string) $patient['mobile'] ) ) {
             throw new SmsTemplateException( 'CLINIC_MOBILE_INVALID', 'شمارهٔ بیمار معتبر نیست.' );
         }
-        $result = $this->sendEvent( $settings->clinicId(), self::EVENT_MANUAL, (string) $patient['mobile'], [], inline: true, overrideText: $message );
-        $this->auditSms( 'SMS_PATIENT_SENT', $user_id, [ 'patient_id' => $patient_id, 'status' => $result['status'], 'message' => NationalIdValidator::redact_digits( $message ) ] );
+        $actor       = get_userdata( $user_id );
+        $meta        = [ 'patient_id' => $patient_id, 'event' => self::EVENT_MANUAL, 'text_length' => mb_strlen( $message ), 'status' => 'pending' ];
+        $audit_actor = [ 'wp_user_id' => $user_id, 'role' => $actor ? ( $actor->roles[0] ?? 'unknown' ) : 'unknown' ];
+        try {
+            $this->audit->log( 'SMS_PATIENT_SEND_INTENT', $audit_actor, 'sms_settings', null, $patient_id, null, null, $meta, $settings->clinicId() );
+        } catch ( \Throwable ) {
+            throw new SmsTemplateException( 'CLINIC_SMS_DELIVERY_FAILED', 'ارسال پیامک انجام نشد.' );
+        }
+        try {
+            $result = $this->sendEvent( $settings->clinicId(), self::EVENT_MANUAL, (string) $patient['mobile'], [], inline: true, overrideText: $message );
+        } catch ( \Throwable ) {
+            $result = [ 'status' => SmsMessageStatus::FAILED ];
+        }
+        $meta['status'] = $result['status'];
+        try {
+            $this->audit->log( 'SMS_PATIENT_SENT', $audit_actor, 'sms_settings', null, $patient_id, null, null, $meta, $settings->clinicId() );
+        } catch ( \Throwable ) {
+            // The durable intent remains; a delivered request keeps its delivery response.
+            $this->op->warning( 'sms.manual_outcome_audit_failed', [ 'patient_id' => $patient_id ] );
+        }
         if ( SmsMessageStatus::SENT !== $result['status'] ) {
             throw new SmsTemplateException( 'CLINIC_SMS_DELIVERY_FAILED', 'ارسال پیامک انجام نشد.' );
         }

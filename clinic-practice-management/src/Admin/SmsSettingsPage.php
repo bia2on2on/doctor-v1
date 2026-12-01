@@ -161,8 +161,7 @@ final class SmsSettingsPage
             <input type="time" id="cpms-window-start" aria-label="شروع بازه" value="08:00">
             <input type="time" id="cpms-window-end" aria-label="پایان بازه" value="21:00">
         </p>
-        <p><label>فاصلهٔ ذخیره‌شده (ساعت؛ فعلاً در انتخاب اعمال نمی‌شود): <input type="number" min="1" max="168" id="cpms-lead-hours" value="24"></label></p>
-        <p class="description">انتخاب یادآوری فعلاً بر پایهٔ امروز و فردای محل است؛ فاصلهٔ ساعتی قابل تنظیم در این نسخه اعمال نمی‌شود.</p>
+        <p class="description">انتخاب یادآوری بر پایهٔ روز تقویمی محل و بازهٔ مجاز ارسال است؛ ارسال ساعتی بر پایهٔ فاصله تا نوبت انجام نمی‌شود.</p>
         <p>ارسال پیام به یک بیمار: <input type="number" min="1" id="cpms-patient-id" aria-label="شناسهٔ بیمار">
             <textarea id="cpms-patient-message" maxlength="350" aria-label="متن پیام"></textarea>
             <button type="button" class="button" id="cpms-patient-send" <?php disabled( ! $can_contact ); ?>>ارسال پیام</button>
@@ -403,7 +402,6 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
         if (!t) return;
         var box = el('cpms-sms-templates');
         el('cpms-window-start').value = t.window_start;
-        el('cpms-lead-hours').value = t.lead_hours;
         el('cpms-window-end').value = t.window_end;
         var html = '';
         Object.keys(t.events).forEach(function (id) {
@@ -578,7 +576,7 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
                 return api('POST', 'templates', { event: eventId, template_id: value, enabled: active.checked, local_text: local.value });
             });
         });
-        chain = chain.then(function () { return api('POST', 'sending-window', { start: el('cpms-window-start').value, end: el('cpms-window-end').value, lead_hours: Number(el('cpms-lead-hours').value) }); });
+        chain = chain.then(function () { return api('POST', 'sending-window', { start: el('cpms-window-start').value, end: el('cpms-window-end').value }); });
         var chainDone = chain.then(function () {
             result('cpms-sms-save-result', '✓ ذخیره شد.', true);
             return loadStatus().then(loadTemplates);
