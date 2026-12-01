@@ -380,8 +380,9 @@ final class BackupService
         });
 
         $wp_user_policy->apply_plan( $wp_user_plan );
-        ( new RestorePatientLoginKeyValidator( $this->db ) )->validate_and_recompute();
-        ( new RestoreIdentityCleanup( $this->db ) )->revoke();
+        $login_validator = new RestorePatientLoginKeyValidator( $this->db );
+        $login_validator->validate_and_recompute();
+        $login_validator->clear_all_wp_sessions();
 
         if ($includeFiles && is_dir($dir . '/storage')) {
             $this->restoreFiles($dir . '/storage', (array) ($raw['storage']['files'] ?? []));
