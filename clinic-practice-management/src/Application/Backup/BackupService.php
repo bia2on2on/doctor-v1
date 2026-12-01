@@ -106,7 +106,7 @@ final class BackupService
         // ۲) Mirror فایل‌های پزشکی از **تمام** ریشه‌های فعال (multi-clinic)
         $files = $this->mirrorActiveStorages($storageDir);
 
-        // ۲.۵) Snapshot غیرامنیتی کاربران وردپرس ارجاع‌شده در جدول‌های CPMS
+        // ۲.۵) Snapshot غیرامنیتی کاربران وردپرس ارجاع‌شده در جدول‌های CPMS.
         $wp_users_meta = ( new WpUserSnapshotExporter( $this->db ) )->export_to_file(
             $dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE
         );
@@ -126,11 +126,7 @@ final class BackupService
                 'count' => $files['count'],
                 'bytes' => $files['bytes'],
             ],
-            'wp_users' => [
-                'file'   => $wp_users_meta['file'],
-                'sha256' => $wp_users_meta['sha256'],
-                'count'  => $wp_users_meta['count'],
-            ],
+            'wp_users'       => [ 'file' => $wp_users_meta['file'], 'sha256' => $wp_users_meta['sha256'], 'count' => $wp_users_meta['count'] ],
             'meta' => [
                 'wp_version' => function_exists('get_bloginfo') ? (string) get_bloginfo('version') : '',
                 'php_version' => PHP_VERSION,

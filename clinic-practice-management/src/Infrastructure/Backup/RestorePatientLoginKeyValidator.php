@@ -28,12 +28,7 @@ final class RestorePatientLoginKeyValidator {
     /**
      * Validates `cpms_patient_logins` WP-user bindings and recomputes keys on restore.
      *
-     * @return array{
-     *     table_present: bool,
-     *     accounts_verified: int,
-     *     accounts_recomputed: int,
-     *     bindings_closed: int
-     * }
+     * @return array{table_present: bool, accounts_verified: int, accounts_recomputed: int, bindings_closed: int}
      */
     public function validate_and_recompute(): array {
         $table      = $this->db->table( 'cpms_patient_logins' );

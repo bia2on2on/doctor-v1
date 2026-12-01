@@ -85,37 +85,37 @@ final class WpUserSnapshotExporter {
      * @var array<string, list<string>>
      */
     public const REFERENCE_COLUMNS = [
-        'cpms_appointments'                       => [ 'wp_user_id', 'cancelled_by_wp_user_id' ],
-        'cpms_audit_logs'                         => [ 'actor_wp_user_id' ],
-        'cpms_clinic_memberships'                 => [ 'wp_user_id', 'invited_by_wp_user_id' ],
-        'cpms_clinical_note_versions'             => [ 'changed_by_wp_user_id' ],
-        'cpms_clinical_notes'                     => [ 'created_by_wp_user_id', 'updated_by_wp_user_id' ],
-        'cpms_clinicians'                         => [ 'wp_user_id' ],
-        'cpms_clinics'                            => [ 'status_updated_by_wp_user_id' ],
-        'cpms_doctor_consultation_fees'           => [ 'updated_by_wp_user_id' ],
-        'cpms_idempotency_keys'                   => [ 'wp_user_id' ],
-        'cpms_invoices'                           => [ 'issued_by_wp_user_id' ],
-        'cpms_medical_attachments'                => [ 'uploaded_by_wp_user_id' ],
-        'cpms_message_participants'               => [ 'wp_user_id' ],
-        'cpms_message_threads'                    => [ 'created_by_wp_user_id' ],
-        'cpms_messages'                           => [ 'sender_wp_user_id' ],
-        'cpms_notifications'                      => [ 'recipient_wp_user_id' ],
-        'cpms_ocr_jobs'                           => [ 'reviewed_by_wp_user_id' ],
+        'cpms_appointments'                         => [ 'wp_user_id', 'cancelled_by_wp_user_id' ],
+        'cpms_audit_logs'                           => [ 'actor_wp_user_id' ],
+        'cpms_clinic_memberships'                   => [ 'wp_user_id', 'invited_by_wp_user_id' ],
+        'cpms_clinical_note_versions'               => [ 'changed_by_wp_user_id' ],
+        'cpms_clinical_notes'                       => [ 'created_by_wp_user_id', 'updated_by_wp_user_id' ],
+        'cpms_clinicians'                           => [ 'wp_user_id' ],
+        'cpms_clinics'                              => [ 'status_updated_by_wp_user_id' ],
+        'cpms_doctor_consultation_fees'             => [ 'updated_by_wp_user_id' ],
+        'cpms_idempotency_keys'                     => [ 'wp_user_id' ],
+        'cpms_invoices'                             => [ 'issued_by_wp_user_id' ],
+        'cpms_medical_attachments'                  => [ 'uploaded_by_wp_user_id' ],
+        'cpms_message_participants'                 => [ 'wp_user_id' ],
+        'cpms_message_threads'                      => [ 'created_by_wp_user_id' ],
+        'cpms_messages'                             => [ 'sender_wp_user_id' ],
+        'cpms_notifications'                        => [ 'recipient_wp_user_id' ],
+        'cpms_ocr_jobs'                             => [ 'reviewed_by_wp_user_id' ],
         'cpms_organization_membership_capabilities' => [ 'created_by_wp_user_id' ],
-        'cpms_organization_memberships'           => [ 'wp_user_id', 'created_by_wp_user_id' ],
-        'cpms_patient_identity_links'             => [ 'wp_user_id' ],
-        'cpms_patient_logins'                     => [ 'wp_user_id', 'account_key' ],
-        'cpms_patient_merges'                     => [ 'merged_by_wp_user_id' ],
-        'cpms_patient_user_links'                 => [ 'wp_user_id' ],
-        'cpms_payment_adjustments'                => [ 'approved_by_wp_user_id' ],
-        'cpms_payments'                           => [ 'received_by_wp_user_id', 'voided_by_wp_user_id' ],
-        'cpms_schedule_exceptions'                => [ 'created_by_wp_user_id' ],
-        'cpms_settings'                           => [ 'updated_by_wp_user_id' ],
-        'cpms_slot_holds'                         => [ 'holder_wp_user_id' ],
-        'cpms_visit_charge_items'                 => [ 'created_by_wp_user_id', 'updated_by_wp_user_id', 'removed_by_wp_user_id' ],
-        'cpms_visit_consultation_fees'            => [ 'set_by_wp_user_id' ],
-        'cpms_visit_status_history'               => [ 'actor_wp_user_id' ],
-        'cpms_visits'                             => [ 'cancelled_by_wp_user_id' ],
+        'cpms_organization_memberships'             => [ 'wp_user_id', 'created_by_wp_user_id' ],
+        'cpms_patient_identity_links'               => [ 'wp_user_id' ],
+        'cpms_patient_logins'                       => [ 'wp_user_id', 'account_key' ],
+        'cpms_patient_merges'                       => [ 'merged_by_wp_user_id' ],
+        'cpms_patient_user_links'                   => [ 'wp_user_id' ],
+        'cpms_payment_adjustments'                  => [ 'approved_by_wp_user_id' ],
+        'cpms_payments'                             => [ 'received_by_wp_user_id', 'voided_by_wp_user_id' ],
+        'cpms_schedule_exceptions'                  => [ 'created_by_wp_user_id' ],
+        'cpms_settings'                             => [ 'updated_by_wp_user_id' ],
+        'cpms_slot_holds'                           => [ 'holder_wp_user_id' ],
+        'cpms_visit_charge_items'                   => [ 'created_by_wp_user_id', 'updated_by_wp_user_id', 'removed_by_wp_user_id' ],
+        'cpms_visit_consultation_fees'              => [ 'set_by_wp_user_id' ],
+        'cpms_visit_status_history'                 => [ 'actor_wp_user_id' ],
+        'cpms_visits'                               => [ 'cancelled_by_wp_user_id' ],
     ];
 
     public function __construct( private readonly CpmsDb $db ) {
@@ -127,9 +127,9 @@ final class WpUserSnapshotExporter {
      * @return list<int>
      */
     public function collect_referenced_user_ids(): array {
-        $pattern       = $this->db->esc_like( $this->db->dbPrefix() . 'cpms_' ) . '%';
-        $table_rows    = $this->db->fetch_all_strict( 'SHOW TABLES LIKE %s', [ $pattern ] );
-        $existing_map  = [];
+        $pattern      = $this->db->esc_like( $this->db->dbPrefix() . 'cpms_' ) . '%';
+        $table_rows   = $this->db->fetch_all_strict( 'SHOW TABLES LIKE %s', [ $pattern ] );
+        $existing_map = [];
         foreach ( $table_rows as $row ) {
             $first = reset( $row );
             if ( is_string( $first ) && '' !== $first ) {
@@ -166,16 +166,7 @@ final class WpUserSnapshotExporter {
     /**
      * Builds the non-secret WP user snapshot payload in memory.
      *
-     * @return array{
-     *     schema_version: int,
-     *     encrypted: bool,
-     *     included_fields: list<string>,
-     *     excluded_fields: list<string>,
-     *     included_meta_keys: list<string>,
-     *     excluded_meta_keys: list<string>,
-     *     users: list<array<string, mixed>>,
-     *     missing_user_ids: list<int>
-     * }
+     * @return array{schema_version: int, encrypted: bool, included_fields: list<string>, excluded_fields: list<string>, included_meta_keys: list<string>, excluded_meta_keys: list<string>, users: list<array<string, mixed>>, missing_user_ids: list<int>}
      */
     public function build_snapshot(): array {
         $cap_key        = $this->db->dbPrefix() . 'capabilities';
@@ -269,7 +260,7 @@ final class WpUserSnapshotExporter {
         if ( ! is_string( $json ) || '' === $json ) {
             throw BackupException::of( 'CLINIC_BACKUP_IO', 'cannot encode WP user snapshot' );
         }
-        if ( false === file_put_contents( $file_path, $json ) ) {
+        if ( false === file_put_contents( $file_path, $json ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Direct local backup artifact write.
             throw BackupException::of( 'CLINIC_BACKUP_IO', 'cannot write WP user snapshot' );
         }
         $sha = hash_file( 'sha256', $file_path );
@@ -288,7 +279,7 @@ final class WpUserSnapshotExporter {
     /**
      * Reads and verifies `wp-users.json` for restore; refuses old backups without snapshot.
      *
-     * @param array<string, mixed> $manifest
+     * @param array<string, mixed> $manifest Parsed backup manifest array.
      *
      * @return array<string, mixed>
      */
@@ -301,9 +292,9 @@ final class WpUserSnapshotExporter {
             );
         }
 
-        $file          = $descriptor['file'] ?? null;
-        $expected_sha  = $descriptor['sha256'] ?? null;
-        $expected_cnt  = $descriptor['count'] ?? null;
+        $file         = $descriptor['file'] ?? null;
+        $expected_sha = $descriptor['sha256'] ?? null;
+        $expected_cnt = $descriptor['count'] ?? null;
         if (
             self::SNAPSHOT_FILE !== $file
             || ! is_string( $expected_sha )
@@ -325,7 +316,7 @@ final class WpUserSnapshotExporter {
             );
         }
 
-        $raw = file_get_contents( $path );
+        $raw = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local backup snapshot read.
         if ( ! is_string( $raw ) || '' === $raw ) {
             throw BackupException::of(
                 'RESTORE_WP_USERS_SNAPSHOT_INVALID',

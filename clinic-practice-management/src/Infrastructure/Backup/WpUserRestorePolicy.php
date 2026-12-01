@@ -52,15 +52,9 @@ final class WpUserRestorePolicy {
     /**
      * Evaluates a single snapshot user record against the current target `wp_users`.
      *
-     * @param array<string, mixed> $snapshot_user
+     * @param array<string, mixed> $snapshot_user Exported snapshot user entry.
      *
-     * @return array{
-     *     decision: string,
-     *     error_code: ?string,
-     *     reason: string,
-     *     user: array<string, mixed>,
-     *     existing_id: ?int
-     * }
+     * @return array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}
      */
     public function evaluate_user( array $snapshot_user ): array {
         $id    = is_int( $snapshot_user['ID'] ?? null ) ? $snapshot_user['ID'] : 0;
@@ -184,17 +178,10 @@ final class WpUserRestorePolicy {
 
     /**
      * Validates an entire snapshot and builds a fail-closed restore plan.
-     * Throws `BackupException` on the first collision, duplicate, or invalid/disallowed record.
      *
-     * @param array<string, mixed> $snapshot
+     * @param array<string, mixed> $snapshot Verified WP user snapshot payload.
      *
-     * @return list<array{
-     *     decision: string,
-     *     error_code: ?string,
-     *     reason: string,
-     *     user: array<string, mixed>,
-     *     existing_id: ?int
-     * }>
+     * @return list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}>
      */
     public function plan( array $snapshot ): array {
         $users = $snapshot['users'] ?? null;
@@ -252,13 +239,7 @@ final class WpUserRestorePolicy {
      * Applies a validated plan: creates missing users with preserved IDs and
      * unusable passwords, while leaving `already_same_person` users untouched.
      *
-     * @param list<array{
-     *     decision: string,
-     *     error_code: ?string,
-     *     reason: string,
-     *     user: array<string, mixed>,
-     *     existing_id: ?int
-     * }> $plan
+     * @param list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}> $plan Validated restore plan.
      *
      * @return array{created: int, preserved: int}
      */
@@ -304,22 +285,22 @@ final class WpUserRestorePolicy {
      * Inserts a new WP user at its exact snapshot `ID` with an unusable password,
      * zero sessions, zero application passwords, and allowlisted CPMS roles/meta.
      *
-     * @param array<string, mixed> $snapshot_user
+     * @param array<string, mixed> $snapshot_user Exported snapshot user entry.
      */
     private function create_preserved_id_user( array $snapshot_user ): void {
-        $id              = (int) $snapshot_user['ID'];
-        $login           = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
-        $email           = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
-        $raw_nicename    = is_string( $snapshot_user['user_nicename'] ?? null ) ? trim( $snapshot_user['user_nicename'] ) : '';
-        $nicename        = substr( '' !== $raw_nicename ? $raw_nicename : sanitize_title( $login ), 0, 50 );
-        $url             = substr( is_string( $snapshot_user['user_url'] ?? null ) ? $snapshot_user['user_url'] : '', 0, 100 );
-        $raw_registered  = is_string( $snapshot_user['user_registered'] ?? null ) ? trim( $snapshot_user['user_registered'] ) : '';
-        $registered      = ( '' !== $raw_registered && '0000-00-00 00:00:00' !== $raw_registered )
+        $id             = (int) $snapshot_user['ID'];
+        $login          = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
+        $email          = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
+        $raw_nicename   = is_string( $snapshot_user['user_nicename'] ?? null ) ? trim( $snapshot_user['user_nicename'] ) : '';
+        $nicename       = substr( '' !== $raw_nicename ? $raw_nicename : sanitize_title( $login ), 0, 50 );
+        $url            = substr( is_string( $snapshot_user['user_url'] ?? null ) ? $snapshot_user['user_url'] : '', 0, 100 );
+        $raw_registered = is_string( $snapshot_user['user_registered'] ?? null ) ? trim( $snapshot_user['user_registered'] ) : '';
+        $registered     = ( '' !== $raw_registered && '0000-00-00 00:00:00' !== $raw_registered )
             ? $raw_registered
             : $this->db->nowUtcSql();
-        $status          = is_int( $snapshot_user['user_status'] ?? null ) ? $snapshot_user['user_status'] : 0;
-        $display_name    = substr( is_string( $snapshot_user['display_name'] ?? null ) ? $snapshot_user['display_name'] : $login, 0, 250 );
-        $roles           = $this->normalize_roles( $snapshot_user['roles'] ?? null );
+        $status         = is_int( $snapshot_user['user_status'] ?? null ) ? $snapshot_user['user_status'] : 0;
+        $display_name   = substr( is_string( $snapshot_user['display_name'] ?? null ) ? $snapshot_user['display_name'] : $login, 0, 250 );
+        $roles          = $this->normalize_roles( $snapshot_user['roles'] ?? null );
 
         if ( $id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles || null !== $this->first_disallowed_role( $roles ) ) {
             throw BackupException::of( 'RESTORE_USER_DISALLOWED_ROLE', 'Refusing to create WP user with invalid payload or disallowed role.' );
@@ -352,15 +333,10 @@ final class WpUserRestorePolicy {
             throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Inserted WP user could not be loaded.' );
         }
 
-        $first = true;
-        foreach ( $roles as $role ) {
-            if ( $first ) {
-                $wp_user->set_role( $role );
-                $first = false;
-            } else {
-                $wp_user->add_role( $role );
-            }
-        }
+        $cap_key = $this->db->dbPrefix() . 'capabilities';
+        $lvl_key = $this->db->dbPrefix() . 'user_level';
+        update_user_meta( $id, $cap_key, array_fill_keys( $roles, true ) );
+        update_user_meta( $id, $lvl_key, 0 );
 
         $usermeta = is_array( $snapshot_user['usermeta'] ?? null ) ? $snapshot_user['usermeta'] : [];
         foreach ( $usermeta as $meta_key => $meta_value ) {
@@ -379,6 +355,10 @@ final class WpUserRestorePolicy {
     }
 
     /**
+     * Normalizes a raw snapshot roles field into a unique list of non-empty role slugs.
+     *
+     * @param mixed $raw_roles Raw roles value from snapshot JSON.
+     *
      * @return list<string>|null
      */
     private function normalize_roles( mixed $raw_roles ): ?array {
@@ -400,7 +380,9 @@ final class WpUserRestorePolicy {
     }
 
     /**
-     * @param list<string> $roles
+     * Returns the first role outside `ALLOWED_CPMS_ROLES`, or null if all are allowed.
+     *
+     * @param list<string> $roles Normalized role list.
      */
     private function first_disallowed_role( array $roles ): ?string {
         foreach ( $roles as $role ) {
