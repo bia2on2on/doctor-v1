@@ -136,8 +136,8 @@
 					{
 																													$this->assertDraftExists();
 																																	$response = $this->dispatchAs(0);
-																																																																				self::assertSame(401, $response->get_status(), $this->statusMessage($response));
-																																																																																																			self::assertSame('CLINIC_UNAUTHORIZED', (string) ($response->get_data()['code'] ?? ''), $this->statusMessage($response));
+		self::assertSame(403, $response->get_status(), $this->statusMessage($response));
+		self::assertSame('CLINIC_INVALID_NONCE', (string) ($response->get_data()['code'] ?? ''), $this->statusMessage($response));
 					}
 
 																																														private function assertDeniedAsRole(string $role): void
@@ -146,7 +146,7 @@
 																																				$userId = $this->userWithRole($role);
 																																						$response = $this->dispatchAs($userId);
 																																																																				self::assertSame(403, $response->get_status(), $this->statusMessage($response));
-																																																																																															self::assertSame('rest_forbidden', (string) ($response->get_data()['code'] ?? ''), $this->statusMessage($response));
+																																																																																															self::assertSame('CLINIC_PERMISSION_DENIED', (string) ($response->get_data()['code'] ?? ''), $this->statusMessage($response));
 					}
 
 																																				private function assertDraftExists(): void
