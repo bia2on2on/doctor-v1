@@ -83,8 +83,9 @@
 																															protected function tearDown(): void
 					{
 																		global $wpdb;
-																												if ($this->clinicId > 0) {
-																																																																												$wpdb->delete($wpdb->prefix . 'cpms_prescriptions', ['id' => $this->prescriptionId]);
+		if ($this->clinicId > 0) {
+			$wpdb->delete($wpdb->prefix . 'cpms_audit_logs', ['clinic_id' => $this->clinicId]);
+			$wpdb->delete($wpdb->prefix . 'cpms_prescriptions', ['id' => $this->prescriptionId]);
 																																																																		$wpdb->delete($wpdb->prefix . 'cpms_visits', ['id' => $this->visitId]);
 																																																																					$wpdb->delete($wpdb->prefix . 'cpms_patients', ['id' => $this->patientId]);
 																																																																											$wpdb->delete($wpdb->prefix . 'cpms_clinicians', ['clinic_id' => $this->clinicId]);
