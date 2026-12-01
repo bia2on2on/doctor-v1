@@ -9534,3 +9534,16 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - **Gate proof (OBSERVED in `tests/Unit/ReleaseKeyGateTest.php`):** eleven methods became fifteen; the earlier method that was named testUnstarredBlockCommentCannotHideTheRealPlaceholder (that name is no longer in the file) is renamed `testUnstarredBlockCommentLineIsNotAcceptedAsTheDeclaration`. New: `testFakeBlockCommentPlusSplitDeclarationFailsClosed`, `testFakeHeredocLineAndInterleavedCommentFailClosed`, `testDecoyClassAndClassLineDeclarationFailClosed`, `testDecoyClassWithoutRealDeclarationFailsClosed`.
 - **Style scope (OBSERVED in `phpcs.xml.dist`):** the ruleset declares `<file>src</file>`, `<file>bin</file>`, `clinic-practice-management.php` and `uninstall.php`, with `*/tests/*` excluded.
 - **What this does NOT close:** real Ed25519 release and licence keys are still missing (release criterion 6 unmet); restore is still refused (`RESTORE_FILE_LOCK_UNSUPPORTED`); WordPress users and user meta are still absent from the backup (release criterion 5 unmet); and a default build still produces a ZIP whose keys the gate only warned about.
+
+### [2026-11-30 UTC] — SMS-LOG-PRIVACY-1 — sampled SMS and REST privacy tests
+
+- OBSERVED: tests-only; adds SmsDeliveredPrivacyTest.php, SmsRestLogPrivacyTest.php and SensitiveUrlArgumentsTest.php.
+- OBSERVED: service assertions sample eight text events with expected content and synthetic-secret checks.
+- OBSERVED: six independent REST methods capture response data, PHP error-log output, audit/operational rows and rate keys.
+- OBSERVED: REST fixtures rebuild the server after registering the recording provider; delivery diagnostics include count, HTTP status and error code.
+- OBSERVED: registered GET/HEAD/DELETE argument names are checked for NID, OTP and password naming patterns.
+- UNKNOWN: staff-typed SMS text, upstream provider error text, external templates and web-server/proxy logs remain outside this coverage.
+- OBSERVED: response status, OTP_REQUEST audit, SMS_RETRYING operational rows and session-token sink assertions are present in six REST flows.
+- UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
+- OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
+- UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
