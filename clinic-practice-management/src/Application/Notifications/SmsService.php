@@ -398,7 +398,7 @@ final class SmsService
             return;
         }
 
-        if ( SmsEvents::exists( (string) $row['event'] ) && ! $this->event_enabled( $this->settingsForClinic( (int) $row['clinic_id'] ), (string) $row['event'] ) ) {
+        if ( ! $this->event_enabled( $this->settingsForClinic( (int) $row['clinic_id'] ), (string) $row['event'] ) && SmsEvents::exists( (string) $row['event'] ) ) {
             $this->updateMessage( $message_id, [ 'status' => SmsMessageStatus::FAILED, 'failure_code' => 'CLINIC_SMS_EVENT_DISABLED' ] );
             return;
         }

@@ -349,6 +349,43 @@ final class SmsEventConfigurationTest extends WP_UnitTestCase {
         self::assertCount( 1, $this->recorder->textSends );
     }
 
+    public function testServiceFailedSettingsReadDefersQueuedTestDispatch(): void {
+        global $wpdb;
+        $this->event_fixture();
+        $queued = App::smsService()->sendEvent( 1, \ClinicCore\Application\Notifications\SmsService::EVENT_TEST, '09123450001', [], inline: false, overrideText: 'Synthetic message' );
+        self::assertSame( 'QUEUED', $queued['status'] );
+        self::assertNotNull( App::db()->fetchRow( 'SELECT id FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ $queued['message_id'] ] ) );
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            try {
+                App::smsService()->dispatchMessage( (int) $queued['message_id'] );
+                self::fail( 'queued test used unverified settings' );
+            } catch ( SmsTemplateException $error ) {
+                self::assertSame( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', $error->apiCode(), 'code=' . $error->apiCode() );
+            }
+            self::assertTrue( $fired );
+            self::assertCount( 0, $this->recorder->textSends );
+            self::assertSame( 'QUEUED', App::db()->fetchValue( 'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ $queued['message_id'] ] ) );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+        App::smsService()->dispatchMessage( (int) $queued['message_id'] );
+        self::assertCount( 1, $this->recorder->textSends );
+        self::assertSame( 'SENT', App::db()->fetchValue( 'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ $queued['message_id'] ] ) );
+    }
+
     private function legacy_window_boundary( string $start, string $before, string $at ): void {
         $this->event_fixture();
         App::settings()->set( 'notif.quiet_hours_start', $start );
