@@ -9547,3 +9547,14 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: the provider-failure flow does not scan its generated code; its recording fake is outside the permitted edit paths.
 - OBSERVED: the control shows only that a direct write inside the test process reaches the capture; it does not show that the application writes there.
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
+
+### [2026-12-01 UTC] — LICENSE-STAGES-1 — three-stage expiry rule at sampled operations
+
+- OBSERVED: tests-only; adds one file, tests/Integration/LicenseStagesSampledOperationsTest.php, with eight cells (630 lines, 63 assertion calls by `grep -E -o '(assert[A-Za-z0-9_]*|fail|expectException[A-Za-z0-9_]*)[[:space:]]*\('`).
+- OBSERVED: the gate is production SignedLicenseGate over a signed document from SignedExpirationFixture; boundary cells inject the gate clock, wall-clock cells install a term whose T0 is 90 days back.
+- OBSERVED: T1 is LicenseStagePolicy::t1(), which is PostExpirationPolicy::deadline(T0, 1) — a Gregorian month in UTC, day-clamped, half-open; the boundary cells sit at T0−1s/T0 and T1−1s/T1.
+- OBSERVED: each denial cell checks the fixture row before the attempt, asserts CLINIC_LICENSE_BLOCKED with 503, and re-counts rows after; the same actor and fixtures carry the earlier-stage control.
+- OBSERVED: the refund cell grants PAYMENT_REFUND on the secretary membership first, because the role preset denies it by policy; without that grant a refusal would not be attributable to the license gate.
+- OBSERVED: the read cell requests two GET routes with rest_do_request and a valid nonce and checks status plus payload identity (patient id/MRN, revenue keys).
+- UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
+- NOT COVERED: disaster restore after T1 (RESTORE_FILE_LOCK_UNSUPPORTED), real release keys, the strict flip, public booking/OTP lanes, and the cells the owner rule leaves undecided (scheduling a visit for an old appointment between T0 and T1; commercial SMS inside Stage 2).
