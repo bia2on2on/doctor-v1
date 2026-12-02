@@ -273,6 +273,19 @@ final class PatientRolesSharedFinalizeTest extends WP_UnitTestCase
             $path = '/clinic/v1/visits/' . $this->visitId . '/record';
         }
         $userId = $this->userWithRole($role);
+        if (RolesAndCapabilities::ROLE_PATIENT !== $role) {
+            // Staff actors hold an ACTIVE membership of the target Clinic, so the
+            // staff-scoped trusted-clinic gate is satisfied and the capability gate
+            // produces the refusal. WordPress 7.1.3 applies
+            // rest_request_before_callbacks before the endpoint permission_callback
+            // (class-wp-rest-server.php:1256 then :1259), so without a membership the
+            // gate answers first with 403 CLINIC_SCOPE_UNAVAILABLE
+            // (TrustedClinicEstablisher::unavailable('membership')) and the capability
+            // refusal is not exercised. Same fixture pattern as the merged
+            // RoleManagementGTest staff cells.
+            $membershipId = cpms_test_seed_membership($userId, $this->clinicId, $role);
+            self::assertGreaterThan(0, $membershipId, 'fixture: active staff membership exists');
+        }
         $params = $route === 'record' ? ['location_id' => $this->locationId] : [];
         $response = $this->dispatchAs($route === 'record' ? 'GET' : 'POST', $path, $userId, $params);
         self::assertSame(403, $response->get_status(), $this->statusMessage($response));
