@@ -30,6 +30,24 @@ final class SmsController extends RestBase
 
     public function register_routes(): void
     {
+        register_rest_route(
+            self::NS,
+            '/sms/send-to-patient',
+            [
+                'methods'             => WP_REST_Server::CREATABLE,
+                'callback'            => fn ( WP_REST_Request $request ) => $this->send_to_patient( $request ),
+                'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::PATIENT_UPDATE ),
+            ]
+        );
+        register_rest_route(
+            self::NS,
+            '/sms/sending-window',
+            [
+                'methods'             => WP_REST_Server::CREATABLE,
+                'callback'            => fn ( WP_REST_Request $request ) => $this->save_sending_window( $request ),
+                'permission_callback' => fn ( WP_REST_Request $request ) => $this->permCap( $request, RolesAndCapabilities::SMS_CONFIG ),
+            ]
+        );
         register_rest_route(self::NS, '/sms/status', [
             ['methods' => WP_REST_Server::READABLE, 'callback' => fn (WP_REST_Request $r) => $this->status($r), 'permission_callback' => fn (WP_REST_Request $r) => $this->permCap($r, RolesAndCapabilities::SMS_CONFIG)],
         ]);
@@ -86,6 +104,53 @@ final class SmsController extends RestBase
         register_rest_route(self::NS, '/sms/balance', [
             ['methods' => WP_REST_Server::READABLE, 'callback' => fn (WP_REST_Request $r) => $this->balance($r), 'permission_callback' => fn (WP_REST_Request $r) => $this->permCap($r, RolesAndCapabilities::SMS_CONFIG)],
         ]);
+    }
+
+    private function save_sending_window( WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+        $nonce = $this->requireNonce( $request );
+        if ( is_wp_error( $nonce ) ) {
+            return $nonce;
+        }
+        $access = $this->requireClinicSmsAuth();
+        if ( is_wp_error( $access ) ) {
+            return $access;
+        }
+        $body = $request->get_json_params();
+        $body = is_array( $body ) ? $body : [];
+        if ( ! is_string( $body['start'] ?? null ) || ! is_string( $body['end'] ?? null ) || ( array_key_exists( 'lead_hours', $body ) && ! is_int( $body['lead_hours'] ) ) ) {
+            return $this->error( 'CLINIC_SMS_LEAD_INVALID', 400, 'ساعت‌ها و فاصلهٔ صحیح لازم است.' );
+        }
+        try {
+            return $this->success( $this->sms->save_sending_window( (string) ( $body['start'] ?? '' ), (string) ( $body['end'] ?? '' ), $this->userId(), $body['lead_hours'] ?? null ) );
+        } catch ( SmsTemplateException $error ) {
+            return $this->error( $error->apiCode(), 400, $error->getMessage() );
+        }
+    }
+
+    private function send_to_patient( WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+        $nonce = $this->requireNonce( $request );
+        if ( is_wp_error( $nonce ) ) {
+            return $nonce;
+        }
+        $access = $this->requireClinicPermission( RolesAndCapabilities::PATIENT_UPDATE );
+        if ( is_wp_error( $access ) ) {
+            return $access;
+        }
+        $rate = $this->rateLimit( $request, 'sms-patient-' . $this->userId(), 10, 3600 );
+        if ( is_wp_error( $rate ) ) {
+            return $rate;
+        }
+        $body = $request->get_json_params();
+        $body = is_array( $body ) ? $body : [];
+        if ( ! is_int( $body['patient_id'] ?? null ) || ! is_string( $body['message'] ?? null ) ) {
+            return $this->error( 'CLINIC_VALIDATION_FAILED', 400, 'شناسهٔ بیمار و متن در بدنه لازم است.' );
+        }
+        try {
+            return $this->success( $this->sms->send_to_patient( $body['patient_id'], $body['message'], $this->userId() ) );
+        } catch ( SmsTemplateException $error ) {
+            $status = 'CLINIC_NOT_FOUND' === $error->apiCode() ? 404 : 400;
+            return $this->error( $error->apiCode(), $status, $error->getMessage() );
+        }
     }
 
     // ===== Clinic-scoped Authorization (Phase 3 Slice 3) =====
@@ -285,7 +350,13 @@ final class SmsController extends RestBase
         $event = (string) ($params['event'] ?? '');
         $templateId = (string) ($params['template_id'] ?? '');
         try {
-            return $this->success($this->sms->saveTemplate($event, $templateId, $this->userId()));
+            if ( array_key_exists( 'enabled', $params ) && ! is_bool( $params['enabled'] ) ) {
+                return $this->error( 'CLINIC_SMS_ENABLED_INVALID', 400, 'فعال بودن باید مقدار منطقی باشد.' );
+            }
+            if ( array_key_exists( 'local_text', $params ) && ! is_string( $params['local_text'] ) ) {
+                return $this->error( 'CLINIC_SMS_MESSAGE_INVALID', 400, 'متن الگو معتبر نیست.' );
+            }
+            return $this->success( $this->sms->saveTemplate( $event, $templateId, $this->userId(), $params['enabled'] ?? null, $params['local_text'] ?? null ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
         } catch ( SmsTemplateException $ex ) {
             return $this->error( $ex->apiCode(), 400, $ex->getMessage() );
         }

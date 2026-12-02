@@ -3634,14 +3634,21 @@ final class BookingService
                 'clinic_name' => $clinic !== '' ? $clinic : 'مطب',
             ];
 
-            $this->sms->sendEvent(
-                (int) $appt['clinic_id'],
-                $event,
-                $mobile,
-                $vars,
-                'appointment',
-                (int) $appt['id']
-            );
+            try {
+                $this->sms->sendEvent(
+                    (int) $appt['clinic_id'],
+                    $event,
+                    $mobile,
+                    $vars,
+                    'appointment',
+                    (int) $appt['id']
+                );
+            } catch ( \ClinicCore\Domain\Sms\SmsTemplateException $error ) {
+                if ( 'CLINIC_SMS_SETTINGS_UNAVAILABLE' !== $error->apiCode() ) {
+                    throw $error;
+                }
+                $this->op->warning( 'booking.sms_settings_unavailable', [] );
+            }
 
             // Internal هم‌زمان (SMS+Internal — notifications.md §3)؛
             // شکست SMS/اعلان گردش‌کار را خراب نمی‌کند (try بیرونی).

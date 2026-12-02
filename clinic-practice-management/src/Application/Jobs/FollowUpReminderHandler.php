@@ -263,9 +263,10 @@ final class FollowUpReminderHandler
 
             $vars = $this->vars($row);
 
+            $sms_suppressed = false;
             try {
                 if ($smsOpen) {
-                    $this->sms->sendEvent(
+                    $sms_result     = $this->sms->sendEvent(
                         $clinicId,
                         SmsEvents::FOLLOW_UP,
                         (string) $row['mobile'],
@@ -273,6 +274,7 @@ final class FollowUpReminderHandler
                         'follow_up',
                         $followUpId
                     );
+                    $sms_suppressed = 'SUPPRESSED' === $sms_result['status'];
                 }
                 $notifications->publishToPatient(
                     $clinicId,
@@ -289,7 +291,7 @@ final class FollowUpReminderHandler
                 continue;
             }
 
-            if ($smsOpen) {
+            if ( $smsOpen && ! $sms_suppressed ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing quiet-window local.
                 $this->db->update('cpms_follow_ups', [
                     'reminder_sent_at' => $this->db->nowUtcSql(),
                 ], ['id' => $followUpId]);
