@@ -15,7 +15,10 @@ use ClinicCore\Domain\Machine\AppointmentMachine;
 use ClinicCore\Domain\Machine\InvalidTransitionException;
 use ClinicCore\Domain\Machine\VisitMachine;
 use ClinicCore\Domain\Notifications\NotificationEvents;
+use ClinicCore\Domain\Sms\SmsEvents;
+use ClinicCore\Domain\Sms\SmsTemplateException;
 use ClinicCore\Domain\Time\Jalali;
+use ClinicCore\Domain\Validators\MobileValidator;
 use ClinicCore\Domain\Visits\VisitException;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
 use ClinicCore\Infrastructure\Db\CpmsDb;
@@ -414,6 +417,10 @@ final class VisitService
         // شکست اعلان هرگز گردش‌کار صف را نمی‌شکند (قاعده کارفرما).
         $this->publishQueueNotification($event, $visit, $actorUserId, $meta);
 
+        if ( 'checked_out' === $toStatus ) {
+            $this->publish_visit_thank_you_sms( $visit );
+        }
+
         return $this->presentVisit($visit);
     }
 
@@ -496,6 +503,95 @@ final class VisitService
             }
         } catch ( Throwable $e ) {
             $this->opLog?->warning('visit.notif_failed', ['visit_id' => (int) $visit['id'], 'error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * End-of-treatment thank-you SMS on check-out (EOT-SMS-1).
+     *
+     * Enqueue-only: the SMS row and its `sms.send` job are written inside the
+     * enclosing transaction (no provider call here). Every failure — missing
+     * mobile, closed sending window, settings unavailable, license suppression,
+     * provider/queue error — is swallowed so check-out itself never fails
+     * because of the SMS.
+     *
+     * @param array<string, mixed> $visit Persisted/merged cpms_visits row.
+     */
+    private function publish_visit_thank_you_sms( array $visit ): void
+    {
+        $clinic_id = (int) ( $visit['clinic_id'] ?? 0 );
+        $visit_id  = (int) ( $visit['id'] ?? 0 );
+        if ( $clinic_id <= 0 || $visit_id <= 0 ) {
+            return;
+        }
+
+        try {
+            $patient = $this->db->fetchRow(
+                'SELECT mobile, first_name, last_name FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+                [ (int) ( $visit['patient_id'] ?? 0 ), $clinic_id ]
+            );
+            $mobile = trim( (string) ( $patient['mobile'] ?? '' ) );
+            if ( null === $patient || '' === $mobile || null === MobileValidator::normalize( $mobile ) ) {
+                // D7 — no usable mobile number: no SMS, no failure.
+                return;
+            }
+
+            // Same clock seam as the operational day: quiet hours and the next
+            // window opening are evaluated on this one instant.
+            $now           = $this->nowUtc();
+            $notifications = $this->notificationServiceForClinic( $clinic_id );
+            $run_after     = null;
+            if ( null !== $notifications ) {
+                $timezone = null;
+                $location = (int) ( $visit['location_id'] ?? 0 );
+                if ( $location > 0 ) {
+                    $zone = $this->db->fetchValue(
+                        'SELECT timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+                        [ $location, $clinic_id ]
+                    );
+                    if ( is_string( $zone ) && '' !== trim( $zone ) ) {
+                        $timezone = $zone;
+                    }
+                }
+                if ( ! $notifications->smsQuietHoursOpen( $timezone, $now ) ) {
+                    // D5 — outside the configured sending window: defer the queued
+                    // job to the next window opening (cpms_jobs.run_after, no schema
+                    // change). The provider call happens only when that job runs, and
+                    // dispatchMessage() re-checks the license and enable switch then.
+                    $run_after = $notifications->nextSmsWindowOpeningUtc( $timezone, $now );
+                    if ( null === $run_after ) {
+                        return;
+                    }
+                }
+            }
+
+            $patient_name = trim( (string) ( $patient['first_name'] ?? '' ) . ' ' . (string) ( $patient['last_name'] ?? '' ) );
+            if ( '' === $patient_name ) {
+                $patient_name = 'بیمار گرامی';
+            }
+            $clinic_name = (string) ( $this->db->fetchValue(
+                'SELECT name FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d LIMIT 1',
+                [ $clinic_id ]
+            ) ?? '' );
+            if ( '' === trim( $clinic_name ) ) {
+                $clinic_name = 'مطب';
+            }
+
+            // Context type is the visit itself (never 'appointment'): the Stage-2
+            // care-linked SMS lane must not keep this commercial message open.
+            App::smsService()->sendEventForClinic(
+                $clinic_id,
+                SmsEvents::VISIT_THANK_YOU,
+                $mobile,
+                [ 'patient_name' => $patient_name, 'clinic_name' => $clinic_name ],
+                'visit',
+                $visit_id,
+                $run_after
+            );
+        } catch ( SmsTemplateException $e ) {
+            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'code' => $e->apiCode() ] );
+        } catch ( Throwable $e ) {
+            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'error' => $e->getMessage() ] );
         }
     }
 

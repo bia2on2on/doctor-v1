@@ -9582,3 +9582,15 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - From code reading, not asserted by a test: reminder selection is calendar-based with a permitted window; lead value is stored but not applied. The lead UI input is absent (testAdminTimingFormHasWindowWithoutLeadInput).
 - RECORD-ONLY, from code reading, not asserted by a test: queued-then-disabled messages become FAILED without an operational failure entry. S3 staff-created appointment confirmation stays withdrawn.
 - UNKNOWN: real-provider pattern mapping; no release criterion is closed.
+
+### [2026-12-02 UTC] — EOT-SMS-1 — End-of-treatment thank-you SMS on check-out
+
+- Scope: one SMS on `checked_out` only (`checkout()` waive path and the `paid`→`check_out` path); no send on complete/invoice_ready/paid/reopen/cancel/skip/no-show. New event `visit_thank_you` (`SmsEvents::VISIT_THANK_YOU`) with `DEFAULT_DISABLED` = OFF by default; default Persian text has `{{patient_name}}`/`{{clinic_name}}` only, no medical or financial content.
+- OBSERVED: the hook sits in `VisitService::applyTransition()` after `publishQueueNotification()` and runs only when the resolved `$toStatus` is `checked_out`, so it is inside the caller's transaction and after the audit/history writes.
+- OBSERVED: dedupe is per VISIT, not per day — the key has no date part, every generation of the same `clinic|event|visit|<id>` is scanned, an in-flight/SENT/DELIVERED row is returned instead of a second message, and a FAILED generation gets a derived key (`next_generation_key()`), because `cpms_sms_messages.dedupe_key` is `CHAR(64)` and a textual suffix would overflow and then collide on `uq_dedupe`.
+- OBSERVED: scope is bound to the durable Visit Clinic for the duration of one call (`SmsService::sendEventForClinic()` → `bindClinicScope()`), and restored in `finally`; the ambient request scope is never the source of the Clinic.
+- OBSERVED: `run_after` (10th `sendEvent()` parameter) is passed to `JobQueue::enqueue()`; a closed sending window defers the queued job to `NotificationService::nextSmsWindowOpeningUtc()` (next local opening in the Location zone, converted to UTC) with no schema change.
+- From code reading, not asserted by a test: license stage 2/3 suppression comes from the existing `LicenseGate::OP_SMS_COMMERCIAL` assertion with `care_linked` false (context type `visit` maps to no care table), so the message is denied while `OP_VISIT_FINISH` still allows the check-out; the deferred job re-checks the license and the enable switch in `dispatchMessage()`.
+- From code reading, not asserted by a test: `checked_out` is terminal in `VisitMachine` (only `waive`/`check_out` produce it), so a second check-out is refused with `CLINIC_INVALID_TRANSITION` before any SMS.
+- Tests: new `tests/Integration/VisitThankYouSmsTest.php` (T1–T12); added cells cover stage 1/2/3 for appointment-sourced and walk-in Visits (release criterion 6 remains only partly covered by this file).
+- UNKNOWN: PHP was not executed in this session; every test row above is unverified until CI runs it.

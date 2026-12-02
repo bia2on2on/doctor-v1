@@ -328,6 +328,41 @@ final class NotificationService
         return $nowHour >= $start || $nowHour < $end;
     }
 
+    /**
+     * The next instant the SMS sending window opens, in UTC — for callers that
+     * must not send inside quiet hours but can schedule the send for the
+     * opening of the window (EOT-SMS-1, D5). Returns null when the configured
+     * window cannot be parsed, so the caller keeps its non-deferred behaviour.
+     *
+     * `$timezone` is the operational zone supplied by the caller (the Location
+     * row of the same Clinic); null keeps the Clinic-level contract.
+     */
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established camelCase public API in this file.
+    public function nextSmsWindowOpeningUtc( ?string $timezone = null, ?\DateTimeImmutable $now_utc = null ): ?\DateTimeImmutable
+    {
+        $start = $this->parseHour( (string) $this->currentSettings()->get( 'notif.quiet_hours_start', '08:00' ) );
+        $end   = $this->parseHour( (string) $this->currentSettings()->get( 'notif.quiet_hours_end', '21:00' ) );
+        if ( null === $start || null === $end ) {
+            return null;
+        }
+
+        $now       = $now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+        $zone_name = $timezone === null ? $this->currentSettings()->clinicTimezone() : trim( $timezone );
+        try {
+            $zone = new \DateTimeZone( $zone_name );
+        } catch ( \Exception ) {
+            $zone = new \DateTimeZone( 'UTC' );
+        }
+
+        $local = $now->setTimezone( $zone );
+        $opens = $local->setTime( intdiv( $start, 60 ), $start % 60, 0 );
+        if ( $opens <= $local ) {
+            $opens = $opens->modify( '+1 day' );
+        }
+
+        return $opens->setTimezone( new \DateTimeZone( 'UTC' ) );
+    }
+
     private function quietHoursHour(?string $timezone, ?\DateTimeImmutable $nowUtc): int
     {
         $now = $nowUtc ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC'));

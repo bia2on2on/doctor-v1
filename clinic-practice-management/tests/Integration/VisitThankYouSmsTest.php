@@ -1,0 +1,948 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ClinicCore\Tests\Integration;
+
+use ClinicCore\Application\Scope\ClinicScope;
+use ClinicCore\Application\Scope\ScopeContext;
+use ClinicCore\Application\Visits\VisitService;
+use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Licensing\LicenseStagePolicy;
+use ClinicCore\Domain\Sms\SmsEvents;
+use ClinicCore\Domain\Visits\VisitException;
+use ClinicCore\Settings\Settings;
+use ClinicCore\Tests\Support\RecordingSmsProvider;
+use WP_REST_Request;
+use WP_REST_Response;
+use WP_UnitTestCase;
+
+/**
+ * EOT-SMS-1 — one end-of-treatment thank-you SMS when the secretary closes a
+ * Visit (`checked_out`), and nothing anywhere else.
+ *
+ * ACTOR table (each cell names the actor it stands for):
+ *  - secretary (membership `cpms_secretary` in the Clinic under test) performs
+ *    every check-out; cells that also need earlier states use the doctor
+ *    (membership `cpms_doctor`) for `complete`, `skip` and `reopen`.
+ *  - the REST cell acts as a manager with `cpms_sms_config`, the role the
+ *    existing template route already requires (no permission change).
+ *  - the isolation cell reuses the same secretary with a second membership, so
+ *    the only variable is which Clinic's switch is read.
+ *
+ * Time is pinned with the existing VisitService seam where the sending window
+ * must be deterministic, and left at the wall clock where the deferred job row
+ * is compared against its own `created_at`. License cells install real signed
+ * terms, so the stage comes from the production policy.
+ */
+final class VisitThankYouSmsTest extends WP_UnitTestCase
+{
+    use RealTableMigrations;
+    use \ClinicCore\Tests\Support\SignedExpirationFixture;
+
+    private const NS           = '/clinic/v1';
+    private const PINNED_UTC   = '2026-03-10 10:00:00';
+    private const MOBILE_ONE   = '09127000101';
+    private const NID_DIGITS   = '0013542419';
+    private const MEDICAL_TEXT = 'DIAG-SENTINEL-سرطان';
+
+    /** @var int Monotonic slot minute — see appointmentRow(). */
+    private static int $slotSeq = 0;
+
+    private RecordingSmsProvider $recorder;
+    private int $clinicId = 0;
+    private int $clinicTwo = 0;
+    private int $clinicianId = 0;
+    private int $secretaryUserId = 0;
+    private int $doctorUserId = 0;
+    private int $patientId = 0;
+    private ?ClinicScope $previousScope = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withRealTables( static fn () => App::migrations()->migrate() );
+        App::resetScope();
+        Settings::flushCache();
+
+        $this->clinicId = $this->migratedDefaultClinicId();
+        $this->previousScope = ScopeContext::tryGet();
+        App::replaceExplicitScope( ClinicScope::forClinic( $this->clinicId ) );
+
+        VisitService::setTestNowUtc( new \DateTimeImmutable( self::PINNED_UTC, new \DateTimeZone( 'UTC' ) ) );
+
+        // Stage 1 unless a cell installs a different real term.
+        $this->installSignedExpiration( time() + 86400 );
+
+        $this->recorder = new RecordingSmsProvider();
+        App::providers()->register( $this->recorder );
+        App::settings()->set( 'sms.provider', RecordingSmsProvider::ID );
+        App::settings()->set( 'sms.templates', [] );
+        App::settings()->set( 'sms.auth', [] );
+        // 13:30 Asia/Tehran at the pinned instant — inside the default window.
+        App::settings()->set( 'notif.quiet_hours_start', '08:00' );
+        App::settings()->set( 'notif.quiet_hours_end', '21:00' );
+        App::settings()->set( 'queue.auto_enqueue', true );
+        App::settings()->set( 'clinical.require_chief_complaint', true );
+
+        $this->secretaryUserId = $this->makeUser( 'eot_secretary', 'cpms_secretary' );
+        self::assertGreaterThan( 0, cpms_test_seed_membership( $this->secretaryUserId, $this->clinicId, 'cpms_secretary' ), 'fixture: secretary membership' );
+        $this->doctorUserId = $this->makeUser( 'eot_doctor', 'cpms_doctor' );
+        self::assertGreaterThan( 0, cpms_test_seed_membership( $this->doctorUserId, $this->clinicId, 'cpms_doctor' ), 'fixture: doctor membership' );
+
+        $this->clinicianId = $this->makeClinician( $this->clinicId, $this->doctorUserId );
+        $this->patientId   = $this->makePatient( $this->clinicId, self::MOBILE_ONE, 'Eot', 'Patient' );
+
+        // The second Clinic keeps the migrated default status ('active'), so
+        // ClinicLifecyclePolicy accepts a new membership on it.
+        $this->clinicTwo = $this->makeClinic();
+        self::assertGreaterThan( 0, cpms_test_seed_membership( $this->secretaryUserId, $this->clinicTwo, 'cpms_secretary' ), 'fixture: second-Clinic membership' );
+
+        $GLOBALS['wp_rest_server'] = null;
+    }
+
+    protected function tearDown(): void
+    {
+        VisitService::setTestNowUtc( null );
+        remove_all_filters( 'cpms_license_public_key' );
+        App::replaceExplicitScope( $this->previousScope );
+        $this->previousScope = null;
+        Settings::flushCache();
+        App::resetScope();
+        $GLOBALS['wp_rest_server'] = null;
+        parent::tearDown();
+    }
+
+    // ---------------------------------------------------------------- T1 ---
+
+    /**
+     * T1 — default OFF: check-out writes no SMS row, no job, no provider call.
+     *
+     * Protection named: the explicit per-event default of OFF (the shared
+     * `sms.templates` switch defaults to enabled for every other event).
+     * Removal note: with the shared default the row count below would be 1.
+     */
+    public function testDefaultOffCheckOutWritesNoMessageAndNoJob(): void
+    {
+        $visit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'fixture: no SMS row exists before the check-out' );
+
+        $result = App::visitService()->checkout( $this->secretaryUserId, $visit, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $result['status'], 'status=' . (string) $result['status'] );
+
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'default OFF must not write a SMS row' );
+        self::assertSame( 0, $this->countJobs(), 'default OFF must not enqueue a send job' );
+        self::assertCount( 0, $this->recorder->textSends, 'default OFF must not reach the provider' );
+        self::assertFalse(
+            App::smsService()->templates()['events'][ SmsEvents::VISIT_THANK_YOU ]['enabled'],
+            'the configuration surface reports the event as OFF with no stored switch'
+        );
+    }
+
+    // ---------------------------------------------------------------- T2 ---
+
+    /**
+     * T2 — enabled: exactly one row, the default text, the right patient and
+     * Clinic, and no medical or financial content.
+     */
+    public function testEnabledCheckOutCreatesOneMessageWithDefaultText(): void
+    {
+        $this->enableEvent();
+
+        $visit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        $result = App::visitService()->checkout( $this->secretaryUserId, $visit, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $result['status'], 'status=' . (string) $result['status'] );
+
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'exactly one SMS row; rows=' . count( $rows ) );
+        $row = $rows[0];
+        self::assertSame( SmsEvents::VISIT_THANK_YOU, (string) $row['event'], 'event=' . (string) $row['event'] );
+        self::assertSame( self::MOBILE_ONE, (string) $row['recipient'], 'recipient=' . (string) $row['recipient'] );
+        self::assertSame( $this->clinicId, (int) $row['clinic_id'], 'clinic_id=' . (string) $row['clinic_id'] );
+        self::assertSame( (string) $visit, (string) $row['context_id'], 'context_id=' . (string) $row['context_id'] );
+        self::assertSame( 'visit', (string) $row['context_type'], 'context_type=' . (string) $row['context_type'] );
+        self::assertSame( 'QUEUED', (string) $row['status'], 'the row is queued; status=' . (string) $row['status'] );
+
+        $expected = 'Eot Patient عزیز، از اعتماد شما به کلینیک پیش‌فرض سپاسگزاریم. برایتان سلامتی و بهبودی کامل آرزومندیم.';
+        self::assertSame( $expected, (string) $row['message'], 'stored text=' . (string) $row['message'] );
+        foreach ( [ 'DIAG-SENTINEL', 'تشخیص', 'نسخه', 'فاکتور', '0013542419' ] as $forbidden ) {
+            self::assertStringNotContainsString( $forbidden, (string) $row['message'], 'no medical/financial/identity content in the default text' );
+        }
+
+        App::smsService()->dispatchMessage( (int) $row['id'] );
+        self::assertCount( 1, $this->recorder->textSends, 'one provider call; calls=' . count( $this->recorder->textSends ) );
+        self::assertSame( $expected, $this->recorder->textSends[0]['message'], 'provider text=' . $this->recorder->textSends[0]['message'] );
+        self::assertSame( self::MOBILE_ONE, $this->recorder->textSends[0]['mobile'], 'provider mobile=' . $this->recorder->textSends[0]['mobile'] );
+    }
+
+    // ---------------------------------------------------------------- T3 ---
+
+    /**
+     * T3 — the staff-edited template is used, and disabling the event again
+     * stops the sending through the existing template-save method.
+     */
+    public function testStaffEditedTemplateIsUsedAndDisablingStopsSending(): void
+    {
+        $this->enableEvent( 'پیام ویرایش‌شده برای {{patient_name}} در {{clinic_name}}' );
+
+        $first = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        App::visitService()->checkout( $this->secretaryUserId, $first, 'معافیت' );
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'the edited-template cell wrote one row; rows=' . count( $rows ) );
+        self::assertSame(
+            'پیام ویرایش‌شده برای Eot Patient در کلینیک پیش‌فرض',
+            (string) $rows[0]['message'],
+            'stored text=' . (string) $rows[0]['message']
+        );
+
+        self::assertTrue( App::smsService()->saveTemplate( SmsEvents::VISIT_THANK_YOU, '', $this->secretaryUserId, false )['ok'] );
+        self::assertFalse(
+            App::smsService()->templates()['events'][ SmsEvents::VISIT_THANK_YOU ]['enabled'],
+            'the switch reads OFF after saving false'
+        );
+
+        $second = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        $result = App::visitService()->checkout( $this->secretaryUserId, $second, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $result['status'], 'check-out still succeeds; status=' . (string) $result['status'] );
+        self::assertCount( 1, $this->messageRows(), 'a disabled event writes no second row' );
+        self::assertCount( 0, $this->recorder->textSends, 'a disabled event never reaches the provider' );
+    }
+
+    // ---------------------------------------------------------------- T4 ---
+
+    /**
+     * T4 — no SMS on complete / invoice_ready / paid / reopen, and none for
+     * cancelled, skipped or no-show.
+     */
+    public function testNoMessageOnEarlierTransitionsCancelledSkippedOrNoShow(): void
+    {
+        $this->enableEvent();
+
+        $visit = App::visitService()->walkIn( $this->secretaryUserId, $this->patientId, $this->clinicianId );
+        $visitId = (int) $visit['id'];
+        App::visitService()->transition( $this->doctorUserId, $visitId, 'call' );
+        App::visitService()->transition( $this->doctorUserId, $visitId, 'start' );
+        App::clinicalService()->addNote( $this->doctorUserId, $visitId, [
+            'category'     => 'chief_complaint',
+            'visibility'   => 'patient_visible',
+            'content_text' => self::MEDICAL_TEXT,
+        ] );
+
+        $completed = App::clinicalService()->completeConsultation( $this->doctorUserId, $visitId );
+        self::assertSame( 'consultation_completed', (string) $completed['status'], 'complete status=' . (string) $completed['status'] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'complete must not send' );
+
+        // Reopen is only reachable from consultation_completed (V15), so it runs
+        // before the billing transitions below.
+        $reopened = App::clinicalService()->reopenConsultation( $this->doctorUserId, $visitId, 'اصلاح یادداشت' );
+        self::assertSame( 'in_consultation', (string) $reopened['status'], 'reopen status=' . (string) $reopened['status'] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'reopen must not send' );
+
+        App::clinicalService()->completeConsultation( $this->doctorUserId, $visitId );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'the second complete must not send' );
+        App::visitService()->transition( $this->secretaryUserId, $visitId, 'invoice_ready' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'invoice_ready must not send' );
+        $persisted = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d', [ $visitId ] );
+        self::assertNotNull( $persisted, 'fixture: the visit row is readable' );
+        App::visitService()->applyTransition( $this->secretaryUserId, $persisted, 'settled', [], 'system' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'paid must not send' );
+
+        // The paid Visit above is still active, so the cancel and skip cells use
+        // fresh patients (the single-active-Visit guard is not what is measured).
+        $cancelPatient = $this->makePatient( $this->clinicId, '09127000404', 'Cancel', 'Patient' );
+        $toCancel = App::visitService()->walkIn( $this->secretaryUserId, $cancelPatient, $this->clinicianId );
+        App::visitService()->transition( $this->secretaryUserId, (int) $toCancel['id'], 'cancel', [ 'reason' => 'انصراف' ] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'cancelled must not send' );
+
+        $skipPatient = $this->makePatient( $this->clinicId, '09127000505', 'Skip', 'Patient' );
+        $toSkip = App::visitService()->walkIn( $this->secretaryUserId, $skipPatient, $this->clinicianId );
+        App::visitService()->transition( $this->doctorUserId, (int) $toSkip['id'], 'skip', [ 'reason' => 'رفتن بیمار' ] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'skipped must not send' );
+
+        // No-show is an appointment state that never reaches `checked_out`; the
+        // assertion still pins the SMS table for that path.
+        $noShowAppt = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        App::bookingService()->markNoShowByStaff( $this->secretaryUserId, $noShowAppt, 'عدم حضور' );
+        self::assertSame( 'no_show', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_appointments' ) . ' WHERE id = %d',
+            [ $noShowAppt ]
+        ), 'no-show status persisted' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'no-show must not send' );
+        self::assertCount( 0, $this->recorder->textSends, 'no earlier transition reached the provider' );
+    }
+
+    // ---------------------------------------------------------------- T5 ---
+
+    /**
+     * T5 — once per visit: both check-out paths, a refused repeat, and the
+     * documented FAILED-generation rule.
+     */
+    public function testOneMessagePerVisitAcrossBothCheckOutPathsAndRepeats(): void
+    {
+        $this->enableEvent();
+
+        $waived = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $waived, 'معافیت' )['status'] );
+        self::assertCount( 1, $this->messageRows(), 'the waive path wrote one row; rows=' . count( $this->messageRows() ) );
+
+        $repeat = null;
+        try {
+            App::visitService()->checkout( $this->secretaryUserId, $waived, 'معافیت دوباره' );
+        } catch ( VisitException $error ) {
+            $repeat = $error;
+        }
+        self::assertNotNull( $repeat, 'a second check-out of an already closed visit is refused' );
+        self::assertSame( 'CLINIC_INVALID_TRANSITION', $repeat->errorCode, 'code=' . $repeat->errorCode );
+        self::assertCount( 1, $this->messageRows(), 'the refused repeat wrote no second row' );
+
+        $paid = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'paid' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $paid, null )['status'] );
+        self::assertCount( 2, $this->messageRows(), 'the check_out path wrote its own single row; rows=' . count( $this->messageRows() ) );
+
+        // An in-flight generation for the same visit is returned, never duplicated.
+        $waivedRow = $this->messageRowForVisit( $waived );
+        $again = App::smsService()->sendEvent(
+            $this->clinicId,
+            SmsEvents::VISIT_THANK_YOU,
+            self::MOBILE_ONE,
+            [ 'patient_name' => 'Eot Patient', 'clinic_name' => 'کلینیک پیش‌فرض' ],
+            'visit',
+            $waived
+        );
+        self::assertSame( (int) $waivedRow['id'], (int) $again['message_id'], 'the queued generation is reused; id=' . (string) $again['message_id'] );
+        self::assertCount( 2, $this->messageRows(), 'no extra row for an in-flight generation' );
+
+        // FAILED is the only state that may produce a new generation.
+        App::db()->update( 'cpms_sms_messages', [ 'status' => 'FAILED' ], [ 'id' => (int) $waivedRow['id'] ] );
+        $regenerated = App::smsService()->sendEvent(
+            $this->clinicId,
+            SmsEvents::VISIT_THANK_YOU,
+            self::MOBILE_ONE,
+            [ 'patient_name' => 'Eot Patient', 'clinic_name' => 'کلینیک پیش‌فرض' ],
+            'visit',
+            $waived
+        );
+        self::assertNotSame( (int) $waivedRow['id'], (int) $regenerated['message_id'], 'a FAILED generation is replaced, not reused' );
+        self::assertSame( 'QUEUED', (string) $regenerated['status'], 'status=' . (string) $regenerated['status'] );
+
+        $keys = App::db()->fetchAll(
+            'SELECT dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) .
+            ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
+            [ SmsEvents::VISIT_THANK_YOU, 'visit', $waived ]
+        );
+        self::assertCount( 2, $keys, 'two key generations for this visit; keys=' . count( $keys ) );
+        $base_key  = (string) $keys[0]['dedupe_key'];
+        $later_key = (string) $keys[1]['dedupe_key'];
+        // dedupe_key is CHAR(64): both generations must fit it exactly, so the
+        // later one cannot be the base key with a textual suffix appended.
+        self::assertSame( 64, strlen( $base_key ), 'the base key is a bare sha256 with no date part' );
+        self::assertSame( 64, strlen( $later_key ), 'the later generation still fits CHAR(64)' );
+        self::assertNotSame( $base_key, $later_key, 'the later generation is a distinct key' );
+        self::assertSame( 0, preg_match( '/[^0-9a-f]/', $later_key ), 'the later generation is hex only' );
+        self::assertCount( 0, $this->recorder->textSends, 'nothing was dispatched to the provider in this cell' );
+    }
+
+    // ---------------------------------------------------------------- T6 ---
+
+    /**
+     * T6 — stage 1 sends for both Visit shapes; stage 2 and stage 3 suppress the
+     * SMS for both, while the check-out itself still closes the Visit.
+     */
+    public function testStageOneSendsAndStageTwoOrThreeSuppressForBothVisitShapes(): void
+    {
+        $this->enableEvent();
+
+        // Stage 1 — positive control for an appointment Visit and a walk-in.
+        $apptId = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        $scheduled = $this->visitRow( $this->clinicId, $this->patientId, 'scheduled', $apptId, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $scheduled, 'معافیت' )['status'], 'stage 1: the appointment Visit closes' );
+        $walkIn = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $walkIn, 'معافیت' )['status'], 'stage 1: the walk-in Visit closes' );
+        self::assertCount( 2, $this->messageRows(), 'stage 1 sends for both shapes; rows=' . count( $this->messageRows() ) );
+
+        // Stage 2 — a real signed term whose T0 already passed.
+        $t0StageTwo = time() - 5 * 86400;
+        $this->installSignedExpiration( $t0StageTwo );
+        self::assertSame(
+            LicenseStagePolicy::STAGE_CONTINUITY,
+            LicenseStagePolicy::stage( $t0StageTwo, time() ),
+            'fixture: the installed term resolves to stage 2'
+        );
+        $stage2Appt = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        $stage2Scheduled = $this->visitRow( $this->clinicId, $this->patientId, 'scheduled', $stage2Appt, 'awaiting_payment' );
+        $stage2ScheduledResult = App::visitService()->checkout( $this->secretaryUserId, $stage2Scheduled, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $stage2ScheduledResult['status'], 'stage 2: the appointment Visit still closes; status=' . (string) $stage2ScheduledResult['status'] );
+        $stage2WalkIn = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        $stage2WalkInResult = App::visitService()->checkout( $this->secretaryUserId, $stage2WalkIn, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $stage2WalkInResult['status'], 'stage 2: the walk-in Visit still closes; status=' . (string) $stage2WalkInResult['status'] );
+        self::assertCount( 2, $this->messageRows(), 'stage 2 suppressed both shapes; rows=' . count( $this->messageRows() ) );
+
+        // Stage 3 — T0 far enough back that T0 + one month already passed.
+        $t0StageThree = time() - 90 * 86400;
+        $this->installSignedExpiration( $t0StageThree );
+        self::assertSame(
+            LicenseStagePolicy::STAGE_READ_ONLY,
+            LicenseStagePolicy::stage( $t0StageThree, time() ),
+            'fixture: the installed term resolves to stage 3'
+        );
+        $stage3Appt = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        $stage3Scheduled = $this->visitRow( $this->clinicId, $this->patientId, 'scheduled', $stage3Appt, 'awaiting_payment' );
+        $stage3ScheduledResult = App::visitService()->checkout( $this->secretaryUserId, $stage3Scheduled, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $stage3ScheduledResult['status'], 'stage 3: the appointment Visit still closes; status=' . (string) $stage3ScheduledResult['status'] );
+        $stage3WalkIn = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        $stage3WalkInResult = App::visitService()->checkout( $this->secretaryUserId, $stage3WalkIn, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $stage3WalkInResult['status'], 'stage 3: the walk-in Visit still closes; status=' . (string) $stage3WalkInResult['status'] );
+        self::assertCount( 2, $this->messageRows(), 'stage 3 suppressed both shapes; rows=' . count( $this->messageRows() ) );
+        self::assertCount( 0, $this->recorder->textSends, 'the suppressed cells never reached the provider' );
+    }
+
+    // ---------------------------------------------------------------- T7 ---
+
+    /**
+     * T7 — the sending window: a closed window defers the queued job to the next
+     * opening of the window, an open window leaves the job due at once.
+     *
+     * The clock seam is pinned, so the "next opening" is an explicit instant
+     * computed here in the Clinic zone (not by the production helper).
+     */
+    public function testClosedWindowDefersToNextOpeningAndOpenWindowSends(): void
+    {
+        $this->enableEvent();
+
+        // 13:30 Asia/Tehran at the pinned instant is outside 08:00–09:00.
+        App::settings()->set( 'notif.quiet_hours_start', '08:00' );
+        App::settings()->set( 'notif.quiet_hours_end', '09:00' );
+        Settings::flushCache();
+
+        $closed = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $closed, 'معافیت' )['status'] );
+
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'the closed-window cell still queues the row; rows=' . count( $rows ) );
+        self::assertSame( 'QUEUED', (string) $rows[0]['status'], 'the row stays queued; status=' . (string) $rows[0]['status'] );
+        $deferred = $this->lastSmsJob();
+        self::assertNotNull( $deferred, 'the closed-window cell enqueues a send job' );
+        $expected_opening = ( new \DateTimeImmutable( '2026-03-11 08:00:00', new \DateTimeZone( 'Asia/Tehran' ) ) )
+            ->setTimezone( new \DateTimeZone( 'UTC' ) )
+            ->format( 'Y-m-d H:i:s.000' );
+        self::assertSame( $expected_opening, (string) $deferred['run_after'], 'run_after=' . (string) $deferred['run_after'] );
+        self::assertCount( 0, $this->recorder->textSends, 'nothing is dispatched while the window is closed' );
+
+        // 13:30 Asia/Tehran is inside 08:00–21:00.
+        App::settings()->set( 'notif.quiet_hours_start', '08:00' );
+        App::settings()->set( 'notif.quiet_hours_end', '21:00' );
+        Settings::flushCache();
+
+        $open = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $open, 'معافیت' )['status'] );
+        self::assertCount( 2, $this->messageRows(), 'the open-window cell queued its own row; rows=' . count( $this->messageRows() ) );
+        $immediate = $this->lastSmsJob();
+        self::assertNotNull( $immediate, 'the open-window cell enqueues a send job' );
+        self::assertLessThanOrEqual(
+            120,
+            abs( (int) strtotime( (string) $immediate['run_after'] ) - (int) strtotime( (string) $immediate['created_at'] ) ),
+            'an open window keeps the job due at once; run_after=' . (string) $immediate['run_after'] . ' created_at=' . (string) $immediate['created_at']
+        );
+    }
+
+    // ---------------------------------------------------------------- T8 ---
+
+    /**
+     * T8 — an unverifiable settings read and a provider failure both leave the
+     * check-out and the Visit untouched.
+     */
+    public function testSettingsUnavailableAndProviderFailureNeverBreakCheckOut(): void
+    {
+        $this->enableEvent();
+        global $wpdb;
+
+        $visit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        Settings::flushCache();
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        $previous = $wpdb->suppress_errors( true );
+        add_filter( 'query', $fault, 5 );
+        try {
+            $result = App::visitService()->checkout( $this->secretaryUserId, $visit, 'معافیت' );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous );
+            Settings::flushCache();
+        }
+
+        self::assertTrue( $fired, 'fixture: the settings read really failed' );
+        self::assertSame( 'checked_out', (string) $result['status'], 'the check-out succeeded; status=' . (string) $result['status'] );
+        self::assertSame( 'checked_out', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d',
+            [ $visit ]
+        ), 'the Visit stays checked_out' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'no row is written on an unverifiable settings read' );
+
+        $this->recorder->failNextRetryable = true;
+        $healthy = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $healthy, 'معافیت' )['status'] );
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'the queued row exists before dispatch; rows=' . count( $rows ) );
+        App::smsService()->dispatchMessage( (int) $rows[0]['id'] );
+        $status = (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
+            [ (int) $rows[0]['id'] ]
+        );
+        self::assertNotSame( 'SENT', $status, 'the provider failure is recorded on the message; status=' . $status );
+        self::assertSame( 'checked_out', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d',
+            [ $healthy ]
+        ), 'the Visit is unaffected by the provider failure' );
+    }
+
+    // ---------------------------------------------------------------- T9 ---
+
+    /**
+     * T9 — a patient without a usable mobile number: no SMS, no failure.
+     */
+    public function testPatientWithoutMobileGetsNoMessageAndNoError(): void
+    {
+        $this->enableEvent();
+        $noMobile = $this->makePatient( $this->clinicId, '', 'NoMobile', 'Patient' );
+
+        $visit = $this->visitRow( $this->clinicId, $noMobile, 'walk_in', null, 'awaiting_payment' );
+        $result = App::visitService()->checkout( $this->secretaryUserId, $visit, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $result['status'], 'check-out succeeds; status=' . (string) $result['status'] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'no row without a mobile number' );
+        self::assertCount( 0, $this->recorder->textSends, 'no provider call without a mobile number' );
+        self::assertSame( 'checked_out', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d',
+            [ $visit ]
+        ), 'the Visit stays checked_out' );
+    }
+
+    // --------------------------------------------------------------- T10 ---
+
+    /**
+     * T10 — clinic isolation: one Clinic's switch, template and window never
+     * change the other Clinic's behaviour.
+     */
+    public function testClinicTwoSwitchDoesNotAffectClinicOneAndViceVersa(): void
+    {
+        $this->enableEvent();
+
+        $clinicTwoPatient   = $this->makePatient( $this->clinicTwo, '09127000202', 'Second', 'Clinic' );
+        $clinicTwoClinician = $this->makeClinician( $this->clinicTwo, 0 );
+        $clinicTwoVisit     = $this->visitRow( $this->clinicTwo, $clinicTwoPatient, 'walk_in', null, 'awaiting_payment', $clinicTwoClinician );
+        App::replaceExplicitScope( ClinicScope::forClinic( $this->clinicTwo ) );
+        $secondResult = App::visitService()->checkout( $this->secretaryUserId, $clinicTwoVisit, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $secondResult['status'], 'clinic 2 check-out succeeds; status=' . (string) $secondResult['status'] );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'clinic 1\'s enable switch does not reach clinic 2' );
+
+        // Positive control: same actor and fixtures in clinic 1.
+        App::replaceExplicitScope( ClinicScope::forClinic( $this->clinicId ) );
+        $clinicOneVisit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $clinicOneVisit, 'معافیت' )['status'] );
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'clinic 1 sends exactly one row; rows=' . count( $rows ) );
+        self::assertSame( $this->clinicId, (int) $rows[0]['clinic_id'], 'the row belongs to clinic 1; clinic_id=' . (string) $rows[0]['clinic_id'] );
+
+        // A clinic-2 template and window write must not change clinic 1.
+        App::replaceExplicitScope( ClinicScope::forClinic( $this->clinicTwo ) );
+        self::assertTrue( App::smsService()->saveTemplate( SmsEvents::VISIT_THANK_YOU, '', $this->secretaryUserId, true, 'متن کلینیک دوم {{patient_name}} در {{clinic_name}}' )['ok'] );
+        self::assertTrue( App::smsService()->save_sending_window( '10:00', '11:00', $this->secretaryUserId )['ok'] );
+        App::replaceExplicitScope( ClinicScope::forClinic( $this->clinicId ) );
+        self::assertNotSame(
+            'متن کلینیک دوم {{patient_name}} در {{clinic_name}}',
+            (string) ( App::settings()->get( 'sms.templates', [] )[ SmsEvents::VISIT_THANK_YOU ]['local_text'] ?? '' ),
+            'the clinic 2 text did not leak into clinic 1'
+        );
+        self::assertSame( '08:00', (string) App::settings()->get( 'notif.quiet_hours_start' ), 'the clinic 2 window did not leak into clinic 1' );
+    }
+
+    // --------------------------------------------------------------- T11 ---
+
+    /**
+     * T11 — privacy: no NID and no medical text in the message, vars, audit,
+     * operational log, notification or provider sinks.
+     *
+     * The sentinel values are really written into the data first (patient name
+     * carries the NID, the Visit carries a diagnosis note), so every negative
+     * assertion is fed.
+     */
+    public function testNoNationalIdOrMedicalTextInMessageAuditLogOrNotificationSinks(): void
+    {
+        $this->enableEvent();
+        $nid = self::NID_DIGITS;
+        $patient = $this->makePatient( $this->clinicId, '09127000303', 'Sara ' . $nid, 'Note', $nid );
+        $visit = App::visitService()->walkIn( $this->secretaryUserId, $patient, $this->clinicianId );
+        $visitId = (int) $visit['id'];
+        App::visitService()->transition( $this->doctorUserId, $visitId, 'call' );
+        App::visitService()->transition( $this->doctorUserId, $visitId, 'start' );
+        // The chief complaint is mandatory before `complete`; it carries the same
+        // sentinel so the medical text really exists in the clinical table.
+        App::clinicalService()->addNote( $this->doctorUserId, $visitId, [
+            'category'     => 'chief_complaint',
+            'visibility'   => 'patient_visible',
+            'content_text' => self::MEDICAL_TEXT,
+        ] );
+        App::clinicalService()->addNote( $this->doctorUserId, $visitId, [
+            'category'     => 'diagnosis',
+            'visibility'   => 'patient_visible',
+            'content_text' => self::MEDICAL_TEXT,
+        ] );
+        App::clinicalService()->completeConsultation( $this->doctorUserId, $visitId );
+
+        self::assertSame( $nid, (string) App::db()->fetchValue(
+            'SELECT national_id FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d',
+            [ $patient ]
+        ), 'fixture: the NID is really stored for this patient' );
+        self::assertSame( 2, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinical_notes' ) . ' WHERE visit_id = %d AND content_text = %s',
+            [ $visitId, self::MEDICAL_TEXT ]
+        ), 'fixture: both medical sentinel notes are really stored' );
+
+        App::visitService()->transition( $this->secretaryUserId, $visitId, 'invoice_ready' );
+        $closed = App::visitService()->checkout( $this->secretaryUserId, $visitId, 'معافیت' );
+        self::assertSame( 'checked_out', (string) $closed['status'], 'check-out status=' . (string) $closed['status'] );
+        $rows = $this->messageRows();
+        self::assertCount( 1, $rows, 'one row for the privacy cell; rows=' . count( $rows ) );
+        self::assertStringContainsString( '[nid-redacted]', (string) $rows[0]['message'], 'the stored text carries the redaction marker' );
+
+        $sinks = [
+            'sms.message'   => (string) $rows[0]['message'],
+            'sms.vars_json' => (string) $rows[0]['vars_json'],
+            'audit'         => (string) wp_json_encode( App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_audit_logs' ) ) ),
+            'operational'   => (string) wp_json_encode( App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_operational_logs' ) ) ),
+            'notifications' => (string) wp_json_encode( App::db()->fetchAll( 'SELECT * FROM ' . App::db()->table( 'cpms_notifications' ) ) ),
+        ];
+        foreach ( $sinks as $sink => $payload ) {
+            self::assertStringNotContainsString( $nid, $payload, 'NID leaked into ' . $sink );
+            self::assertStringNotContainsString( self::MEDICAL_TEXT, $payload, 'medical text leaked into ' . $sink );
+        }
+
+        App::smsService()->dispatchMessage( (int) $rows[0]['id'] );
+        self::assertCount( 1, $this->recorder->textSends, 'one provider call; calls=' . count( $this->recorder->textSends ) );
+        self::assertStringNotContainsString( $nid, $this->recorder->textSends[0]['message'], 'NID leaked to the provider text' );
+        self::assertStringNotContainsString( self::MEDICAL_TEXT, $this->recorder->textSends[0]['message'], 'medical text leaked to the provider text' );
+    }
+
+    // --------------------------------------------------------------- T12 ---
+
+    /**
+     * T12 — the configuration route lists the event, reports it OFF by default,
+     * accepts the default text and still rejects a text without the required
+     * variables.
+     */
+    public function testTemplateRouteListsEventOffByDefaultAndAcceptsDefaultText(): void
+    {
+        $manager = self::factory()->user->create( [ 'role' => 'administrator' ] );
+        get_userdata( $manager )->add_cap( 'cpms_sms_config' );
+        self::assertGreaterThan( 0, cpms_test_seed_membership( $manager, $this->clinicId, 'cpms_manager' ), 'fixture: manager membership' );
+        wp_set_current_user( $manager );
+
+        $listing = $this->smsRoute( 'GET', '/sms/templates', [] );
+        self::assertSame( 200, $listing->get_status(), 'status=' . $listing->get_status() );
+        $events = (array) ( $listing->get_data()['data']['events'] ?? [] );
+        self::assertArrayHasKey( SmsEvents::VISIT_THANK_YOU, $events, 'the event is listed among: ' . implode( ',', array_keys( $events ) ) );
+        self::assertFalse( (bool) $events[ SmsEvents::VISIT_THANK_YOU ]['enabled'], 'listed as OFF by default' );
+        $defaultText = (string) $events[ SmsEvents::VISIT_THANK_YOU ]['default_text'];
+        self::assertSame(
+            '{{patient_name}} عزیز، از اعتماد شما به {{clinic_name}} سپاسگزاریم. برایتان سلامتی و بهبودی کامل آرزومندیم.',
+            $defaultText,
+            'default_text=' . $defaultText
+        );
+
+        $saved = $this->smsRoute( 'POST', '/sms/templates', [
+            'event'       => SmsEvents::VISIT_THANK_YOU,
+            'template_id' => '',
+            'enabled'     => true,
+            'local_text'  => $defaultText,
+        ] );
+        self::assertSame( 200, $saved->get_status(), 'the default text is accepted; status=' . $saved->get_status() . ' code=' . (string) ( $saved->get_data()['code'] ?? '' ) );
+
+        $after = $this->smsRoute( 'GET', '/sms/templates', [] );
+        self::assertTrue( (bool) $after->get_data()['data']['events'][ SmsEvents::VISIT_THANK_YOU ]['enabled'], 'the enabled switch round-trips' );
+        self::assertSame( $defaultText, (string) $after->get_data()['data']['events'][ SmsEvents::VISIT_THANK_YOU ]['local_text'], 'the accepted text is stored' );
+
+        $missing = $this->smsRoute( 'POST', '/sms/templates', [
+            'event'       => SmsEvents::VISIT_THANK_YOU,
+            'template_id' => '',
+            'enabled'     => true,
+            'local_text'  => 'متن بدون متغیر ضروری',
+        ] );
+        self::assertSame( 400, $missing->get_status(), 'a text without the required variables is rejected; status=' . $missing->get_status() );
+        self::assertSame( 'CLINIC_SMS_MISSING_VARIABLE', (string) ( $missing->get_data()['code'] ?? '' ), 'code=' . (string) ( $missing->get_data()['code'] ?? '' ) );
+
+        $unchanged = $this->smsRoute( 'GET', '/sms/templates', [] );
+        self::assertSame( $defaultText, (string) $unchanged->get_data()['data']['events'][ SmsEvents::VISIT_THANK_YOU ]['local_text'], 'the rejected write did not overwrite the stored template' );
+    }
+
+    // ============================ Helpers ============================
+
+    private function smsRoute( string $method, string $path, array $body ): WP_REST_Response
+    {
+        App::resetScope();
+        $request = new WP_REST_Request( $method, self::NS . $path );
+        $request->set_header( 'Content-Type', 'application/json' );
+        $request->set_header( 'X-CPMS-Clinic-Id', (string) $this->clinicId );
+        $request->set_header( 'X-WP-Nonce', wp_create_nonce( 'wp_rest' ) );
+        $request->set_body( (string) wp_json_encode( $body ) );
+
+        return rest_do_request( $request );
+    }
+
+    private function enableEvent( string $text = '' ): void
+    {
+        self::assertTrue(
+            App::smsService()->saveTemplate( SmsEvents::VISIT_THANK_YOU, '', $this->secretaryUserId, true, $text )['ok'],
+            'fixture: the event is enabled explicitly'
+        );
+        self::assertTrue(
+            App::smsService()->templates()['events'][ SmsEvents::VISIT_THANK_YOU ]['enabled'],
+            'fixture: the switch reads ON'
+        );
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function messageRows(): array
+    {
+        $rows = App::db()->fetchAll(
+            'SELECT * FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s ORDER BY id ASC',
+            [ SmsEvents::VISIT_THANK_YOU ]
+        );
+
+        return is_array( $rows ) ? $rows : [];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function messageRowForVisit( int $visitId ): array
+    {
+        $row = App::db()->fetchRow(
+            'SELECT * FROM ' . App::db()->table( 'cpms_sms_messages' ) .
+            ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC LIMIT 1',
+            [ SmsEvents::VISIT_THANK_YOU, 'visit', $visitId ]
+        );
+        self::assertNotNull( $row, 'fixture: the visit has a SMS row' );
+
+        return (array) $row;
+    }
+
+    private function countRows( string $table ): int
+    {
+        return (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( $table ) );
+    }
+
+    private function countJobs(): int
+    {
+        return (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_jobs' ) . ' WHERE type = %s',
+            [ 'sms.send' ]
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function lastSmsJob(): ?array
+    {
+        $row = App::db()->fetchRow(
+            'SELECT * FROM ' . App::db()->table( 'cpms_jobs' ) . ' WHERE type = %s ORDER BY id DESC LIMIT 1',
+            [ 'sms.send' ]
+        );
+
+        return is_array( $row ) ? $row : null;
+    }
+
+    private function migratedDefaultClinicId(): int
+    {
+        global $wpdb;
+        $id = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT id FROM ' . $wpdb->prefix . 'cpms_clinics WHERE slug = %s LIMIT 1', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'default'
+            )
+        );
+        $this->assertGreaterThan( 0, $id, 'fixture: the migrated default Clinic exists' );
+
+        return $id;
+    }
+
+    private function makeUser( string $login, string $role ): int
+    {
+        return (int) self::factory()->user->create( [
+            'role'       => $role,
+            'user_login' => $login . bin2hex( random_bytes( 3 ) ),
+        ] );
+    }
+
+    private function makeClinic(): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $wpdb->query(
+            $wpdb->prepare(
+                // organization_id is NOT NULL since migration 0010: reuse the
+                // migrated default Organization instead of inventing one.
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_clinics (organization_id, name, slug, timezone, created_at, updated_at)
+                 VALUES ((SELECT id FROM ' . $wpdb->prefix . 'cpms_organizations ORDER BY id LIMIT 1), %s, %s, %s, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'EOT Second Clinic',
+                'eot-' . bin2hex( random_bytes( 4 ) ),
+                'Asia/Tehran',
+                $now,
+                $now
+            )
+        );
+        $clinicId = (int) $wpdb->insert_id;
+        // AD-15: every Clinic has a primary Location; a Visit row needs one.
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_locations (clinic_id, name, slug, timezone, is_primary, is_active, created_at, updated_at) VALUES (%d, %s, %s, %s, 1, 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                'EOT Location',
+                'eot-loc-' . bin2hex( random_bytes( 4 ) ),
+                'Asia/Tehran',
+                $now,
+                $now
+            )
+        );
+
+        return $clinicId;
+    }
+
+    private function makeClinician( int $clinicId, int $wpUserId ): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_clinicians (clinic_id, full_name, wp_user_id, is_active, created_at, updated_at) VALUES (%d, %s, %d, 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                'Dr EOT',
+                $wpUserId,
+                $now,
+                $now
+            )
+        );
+
+        return (int) $wpdb->insert_id;
+    }
+
+    private function makePatient( int $clinicId, string $mobile, string $firstName, string $lastName, ?string $nationalId = null ): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        // NULL (not '') for a missing NID: the (clinic_id, national_id) unique key
+        // would otherwise collide across the synthetic patients of one Clinic.
+        $nidSql = null === $nationalId ? 'NULL' : "'" . esc_sql( $nationalId ) . "'";
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_patients (clinic_id, mrn, first_name, last_name, mobile, national_id, status, created_at, updated_at) VALUES (%d, %s, %s, %s, %s, ' . $nidSql . ', "active", %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                'EOT-' . bin2hex( random_bytes( 8 ) ),
+                $firstName,
+                $lastName,
+                $mobile,
+                $now,
+                $now
+            )
+        );
+
+        return (int) $wpdb->insert_id;
+    }
+
+    private function appointmentRow( int $clinicId, int $patientId, int $clinicianId ): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $slotDate = ( new \DateTimeImmutable( self::PINNED_UTC, new \DateTimeZone( 'UTC' ) ) )
+            ->setTimezone( new \DateTimeZone( 'Asia/Tehran' ) )
+            ->format( 'Y-m-d' );
+        // u_slot is UNIQUE (clinician_id, slot_date, slot_time): every fixture
+        // appointment in one cell needs its own minute of the day.
+        $slotTime = sprintf( '%02d:%02d:00', 8 + intdiv( self::$slotSeq, 60 ) % 12, self::$slotSeq++ % 60 );
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_schedule_slots
+                     (clinic_id, location_id, clinician_id, slot_date, slot_time, duration_min, capacity, booked_count, held_count, is_open, created_at, updated_at)
+                 VALUES (%d, (SELECT id FROM ' . $wpdb->prefix . 'cpms_locations WHERE clinic_id = %d AND is_primary = 1 LIMIT 1), %d, %s, %s, 20, 1, 1, 0, 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                $clinicId,
+                $clinicianId,
+                $slotDate,
+                $slotTime,
+                $now,
+                $now
+            )
+        );
+        $slotId = (int) $wpdb->insert_id;
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_appointments
+                     (clinic_id, location_id, reference_code, patient_id, clinician_id, slot_id, slot_date, slot_time,
+                      duration_min, slot_end_time, status, is_walkin_express, confirmed_at, created_at, updated_at)
+                 VALUES (%d, (SELECT id FROM ' . $wpdb->prefix . 'cpms_locations WHERE clinic_id = %d AND is_primary = 1 LIMIT 1), %s, %d, %d, %d, %s, %s, 20, SEC_TO_TIME(TIME_TO_SEC(%s) + 1200), "confirmed", 0, %s, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                $clinicId,
+                'EOT-' . bin2hex( random_bytes( 6 ) ),
+                $patientId,
+                $clinicianId,
+                $slotId,
+                $slotDate,
+                $slotTime,
+                $slotTime,
+                $now,
+                $now,
+                $now
+            )
+        );
+
+        return (int) $wpdb->insert_id;
+    }
+
+    /**
+     * Direct Visit row in the state the check-out cells need, so a cell never
+     * depends on the arrival rules.
+     */
+    private function visitRow(
+        int $clinicId,
+        int $patientId,
+        string $source,
+        ?int $appointmentId,
+        string $status,
+        ?int $clinicianId = null
+    ): int {
+        global $wpdb;
+        $clinicianId = $clinicianId ?? $this->clinicianId;
+        // The Visit is opened long before any license T1 used by the stage
+        // cells, so the already-opened-Visit finish lane is the only variable.
+        $opened_at = gmdate( 'Y-m-d H:i:s', time() - 400 * 86400 );
+        $stamp     = $opened_at . '.000';
+        // NULL (not '') when there is no appointment: the column is an FK.
+        $apptSql = null === $appointmentId ? 'NULL' : (string) (int) $appointmentId;
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_visits
+                     (clinic_id, location_id, clinician_id, patient_id, appointment_id, source, status, visit_date, check_in_at, active, created_at, updated_at)
+                 VALUES (%d, (SELECT id FROM ' . $wpdb->prefix . 'cpms_locations WHERE clinic_id = %d AND is_primary = 1 LIMIT 1), %d, %d, ' . $apptSql . ', %s, %s, %s, %s, 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                $clinicId,
+                $clinicianId,
+                $patientId,
+                $source,
+                $status,
+                substr( $opened_at, 0, 10 ),
+                $stamp,
+                $stamp,
+                $stamp
+            )
+        );
+
+        return (int) $wpdb->insert_id;
+    }
+}
