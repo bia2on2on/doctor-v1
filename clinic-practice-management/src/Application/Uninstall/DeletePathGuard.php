@@ -26,45 +26,45 @@ final class DeletePathGuard {
      *
      * @return array{allowed:bool, reason:string, real:string}
      */
-    public static function classify(string $path, array $forbiddenRoots): array {
-        $path = trim($path);
-        if ($path === '') {
-            return self::verdict(false, self::EMPTY_PATH);
+    public static function classify( string $path, array $forbiddenRoots ): array {
+        $path = trim( $path );
+        if ( $path === '' ) {
+            return self::verdict( false, self::EMPTY_PATH );
         }
 
-        if ($path[0] !== DIRECTORY_SEPARATOR) {
-            return self::verdict(false, self::RELATIVE);
+        if ( $path[0] !== DIRECTORY_SEPARATOR ) {
+            return self::verdict( false, self::RELATIVE );
         }
 
-        if (preg_match('#(^|/)\.\.(/|$)#', $path) === 1) {
-            return self::verdict(false, self::TRAVERSAL);
+        if ( preg_match( '#(^|/)\.\.(/|$)#', $path ) === 1 ) {
+            return self::verdict( false, self::TRAVERSAL );
         }
 
-        if (is_link($path)) {
-            return self::verdict(false, self::SYMLINK);
+        if ( is_link( $path ) ) {
+            return self::verdict( false, self::SYMLINK );
         }
 
-        $real = realpath($path);
-        if (!is_string($real) || $real === '') {
-            return self::verdict(false, self::UNRESOLVED);
+        $real = realpath( $path );
+        if ( ! is_string( $real ) || $real === '' ) {
+            return self::verdict( false, self::UNRESOLVED );
         }
 
-        if (rtrim($real, DIRECTORY_SEPARATOR) === '') {
-            return self::verdict(false, self::FORBIDDEN);
+        if ( rtrim( $real, DIRECTORY_SEPARATOR ) === '' ) {
+            return self::verdict( false, self::FORBIDDEN );
         }
 
-        foreach ($forbiddenRoots as $root) {
-            $rootReal = realpath($root);
-            $normalized = is_string($rootReal) && $rootReal !== ''
+        foreach ( $forbiddenRoots as $root ) {
+            $rootReal = realpath( $root );
+            $normalized = is_string( $rootReal ) && $rootReal !== ''
                 ? $rootReal
-                : rtrim(str_replace('\\', '/', $root), '/');
+                : rtrim( str_replace( '\\', '/', $root ), '/' );
 
-            if ($normalized === '') {
+            if ( $normalized === '' ) {
                 continue;
             }
 
-            if (self::sameOrAncestor($real, $normalized)) {
-                return self::verdict(false, self::FORBIDDEN);
+            if ( self::sameOrAncestor( $real, $normalized ) ) {
+                return self::verdict( false, self::FORBIDDEN );
             }
         }
 
@@ -74,15 +74,15 @@ final class DeletePathGuard {
     /**
      * آیا `$candidate` برابر یا والدِ `$target` است؟
      */
-    public static function sameOrAncestor(string $candidate, string $target): bool {
-        $candidate = rtrim(str_replace('\\', '/', $candidate), '/');
-        $target    = rtrim(str_replace('\\', '/', $target), '/');
+    public static function sameOrAncestor( string $candidate, string $target ): bool {
+        $candidate = rtrim( str_replace( '\\', '/', $candidate ), '/' );
+        $target    = rtrim( str_replace( '\\', '/', $target ), '/' );
 
-        if ($candidate === '' || $target === '') {
+        if ( $candidate === '' || $target === '' ) {
             return false;
         }
 
-        return $target === $candidate || str_starts_with($target, $candidate . '/');
+        return $target === $candidate || str_starts_with( $target, $candidate . '/' );
     }
 
     /**
@@ -99,7 +99,7 @@ final class DeletePathGuard {
      * @param false $allowed
      * @return array{allowed:false, reason:string, real:string}
      */
-    private static function verdict(bool $allowed, string $reason): array {
+    private static function verdict( bool $allowed, string $reason ): array {
         return ['allowed' => $allowed, 'reason' => $reason, 'real' => ''];
     }
 }

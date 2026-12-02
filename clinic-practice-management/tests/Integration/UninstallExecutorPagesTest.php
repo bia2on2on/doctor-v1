@@ -108,7 +108,7 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
         ]))->run();
 
         self::assertSame(1, (int) $report['pages'], 'exactly the matching portal page must be deleted');
-        self::assertFalse(get_post($portalId), 'the portal page must be force-deleted');
+        self::assertNull(get_post($portalId), 'the portal page must be force-deleted');
         self::assertFalse(
             get_post_meta($portalId, '_wp_trash_meta_status', true),
             'the portal page must not be trashed first'

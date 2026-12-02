@@ -35,42 +35,42 @@ final class DeleteModeIntake {
         bool $canConfig,
         bool $canDeletePlugins
     ): array {
-        $mode = self::modeOf($requested);
-        if ($mode === '') {
-            return self::failure(self::ERROR_MODE);
+        $mode = self::modeOf( $requested );
+        if ( $mode === '' ) {
+            return self::failure( self::ERROR_MODE );
         }
 
-        if (!$nonceOk) {
-            return self::failure(self::ERROR_NONCE);
+        if ( ! $nonceOk ) {
+            return self::failure( self::ERROR_NONCE );
         }
 
-        if (!$canConfig) {
-            return self::failure(self::ERROR_CAPABILITY);
+        if ( ! $canConfig ) {
+            return self::failure( self::ERROR_CAPABILITY );
         }
 
-        if ($mode === DeleteModeResolver::MODE_FULL) {
-            if (!$canDeletePlugins) {
-                return self::failure(self::ERROR_CAPABILITY);
+        if ( $mode === DeleteModeResolver::MODE_FULL ) {
+            if ( ! $canDeletePlugins ) {
+                return self::failure( self::ERROR_CAPABILITY );
             }
 
-            if (!self::wordMatches($word)) {
-                return self::failure(self::ERROR_WORD);
+            if ( ! self::wordMatches( $word ) ) {
+                return self::failure( self::ERROR_WORD );
             }
         }
 
         return ['ok' => true, 'mode' => $mode, 'error' => ''];
     }
 
-    public static function wordMatches(string $word): bool {
-        return trim($word) === self::CONFIRM_WORD;
+    public static function wordMatches( string $word ): bool {
+        return trim( $word ) === self::CONFIRM_WORD;
     }
 
-    private static function modeOf(string $requested): string {
-        if ($requested === DeleteModeResolver::MODE_FULL) {
+    private static function modeOf( string $requested ): string {
+        if ( $requested === DeleteModeResolver::MODE_FULL ) {
             return DeleteModeResolver::MODE_FULL;
         }
 
-        if ($requested === DeleteModeResolver::MODE_KEEP) {
+        if ( $requested === DeleteModeResolver::MODE_KEEP ) {
             return DeleteModeResolver::MODE_KEEP;
         }
 
@@ -80,7 +80,7 @@ final class DeleteModeIntake {
     /**
      * @return array{ok:false, mode:string, error:string}
      */
-    private static function failure(string $error): array {
+    private static function failure( string $error ): array {
         return ['ok' => false, 'mode' => '', 'error' => $error];
     }
 }

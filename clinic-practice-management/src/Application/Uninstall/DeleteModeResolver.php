@@ -38,7 +38,7 @@ final class DeleteModeResolver {
     /**
      * فقط رشتهٔ دقیق `full` حالت کامل است.
      */
-    public static function normalizeSetting(mixed $value): string {
+    public static function normalizeSetting( mixed $value ): string {
         return $value === self::MODE_FULL ? self::MODE_FULL : self::MODE_KEEP;
     }
 
@@ -46,17 +46,17 @@ final class DeleteModeResolver {
      * @param mixed $armed   مقدار خام Option `cpms_delete_mode_armed`.
      * @param mixed $setting مقدار خام Option `cpms_delete_mode`.
      */
-    public static function resolve(mixed $armed, mixed $setting, int $now, bool $multisite): string {
-        if ($multisite) {
+    public static function resolve( mixed $armed, mixed $setting, int $now, bool $multisite ): string {
+        if ( $multisite ) {
             return self::MODE_KEEP;
         }
 
-        $armedMode = self::armedMode($armed, $now);
-        if ($armedMode !== null) {
+        $armedMode = self::armedMode( $armed, $now );
+        if ( $armedMode !== null ) {
             return $armedMode;
         }
 
-        return self::normalizeSetting($setting);
+        return self::normalizeSetting( $setting );
     }
 
     /**
@@ -65,27 +65,27 @@ final class DeleteModeResolver {
      *
      * @param mixed $armed
      */
-    private static function armedMode(mixed $armed, int $now): ?string {
-        if (!is_array($armed)) {
+    private static function armedMode( mixed $armed, int $now ): ?string {
+        if ( ! is_array( $armed ) ) {
             return null;
         }
 
         $mode    = $armed['mode'] ?? null;
         $expires = $armed['expires_at'] ?? null;
 
-        if (!is_string($mode) || !is_numeric($expires)) {
+        if ( ! is_string( $mode ) || ! is_numeric( $expires ) ) {
             return null;
         }
 
-        if ((int) $expires <= $now) {
+        if ( (int) $expires <= $now ) {
             return null;
         }
 
-        if ($mode === self::MODE_FULL) {
+        if ( $mode === self::MODE_FULL ) {
             return self::MODE_FULL;
         }
 
-        if ($mode === self::MODE_KEEP) {
+        if ( $mode === self::MODE_KEEP ) {
             return self::MODE_KEEP;
         }
 
@@ -97,9 +97,9 @@ final class DeleteModeResolver {
      *
      * @return array{mode:string, expires_at:int, user_id:int}
      */
-    public static function armValue(string $mode, int $userId, int $now): array {
+    public static function armValue( string $mode, int $userId, int $now ): array {
         return [
-            'mode'       => self::normalizeSetting($mode),
+            'mode'       => self::normalizeSetting( $mode ),
             'expires_at' => $now + self::ARMED_TTL_SECONDS,
             'user_id'    => $userId,
         ];

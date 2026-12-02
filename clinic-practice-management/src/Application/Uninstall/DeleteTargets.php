@@ -41,8 +41,8 @@ final class DeleteTargets {
      *
      * @param callable(string):string $escapeLike
      */
-    public static function tableLikePattern(string $physicalPrefix, callable $escapeLike): string {
-        return $escapeLike($physicalPrefix) . '%';
+    public static function tableLikePattern( string $physicalPrefix, callable $escapeLike ): string {
+        return $escapeLike( $physicalPrefix ) . '%';
     }
 
     /**
@@ -50,8 +50,8 @@ final class DeleteTargets {
      *
      * @param callable(string):string $escapeLike
      */
-    public static function optionLikePattern(callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX): string {
-        return $escapeLike($optionPrefix) . '%';
+    public static function optionLikePattern( callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX ): string {
+        return $escapeLike( $optionPrefix ) . '%';
     }
 
     /**
@@ -61,10 +61,10 @@ final class DeleteTargets {
      *
      * @return list<string>
      */
-    public static function transientLikePatterns(callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX): array {
+    public static function transientLikePatterns( callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX ): array {
         return [
-            $escapeLike('_transient_' . $optionPrefix) . '%',
-            $escapeLike('_transient_timeout_' . $optionPrefix) . '%',
+            $escapeLike( '_transient_' . $optionPrefix ) . '%',
+            $escapeLike( '_transient_timeout_' . $optionPrefix ) . '%',
         ];
     }
 
@@ -72,8 +72,8 @@ final class DeleteTargets {
      * نشانگر قابل‌اتکا برای «کاربرِ ساختهٔ افزونه»: نام کاربری با الگوی
      * `cpms_p_` و ایمیلِ همان نام روی دامنهٔ `.invalid`.
      */
-    public static function isPluginCreatedLogin(string $login, string $email): bool {
-        if (preg_match(self::PATIENT_LOGIN_PATTERN, $login) !== 1) {
+    public static function isPluginCreatedLogin( string $login, string $email ): bool {
+        if ( preg_match( self::PATIENT_LOGIN_PATTERN, $login ) !== 1 ) {
             return false;
         }
 
@@ -83,13 +83,13 @@ final class DeleteTargets {
     /**
      * نامِ Optionهای هدف (خودِ cpms_*، Transientِ cpms_* و timeout آن).
      */
-    public static function isPluginOptionName(string $name, string $optionPrefix = self::OPTION_PREFIX): bool {
-        if ($optionPrefix === '') {
+    public static function isPluginOptionName( string $name, string $optionPrefix = self::OPTION_PREFIX ): bool {
+        if ( $optionPrefix === '' ) {
             return false;
         }
 
-        return str_starts_with($name, $optionPrefix)
-            || str_starts_with($name, '_transient_' . $optionPrefix)
-            || str_starts_with($name, '_transient_timeout_' . $optionPrefix);
+        return str_starts_with( $name, $optionPrefix )
+            || str_starts_with( $name, '_transient_' . $optionPrefix )
+            || str_starts_with( $name, '_transient_timeout_' . $optionPrefix );
     }
 }

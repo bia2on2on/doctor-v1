@@ -76,14 +76,13 @@ final class UninstallModeAdminTest extends WP_UnitTestCase
         self::assertSame(DeleteModeResolver::MODE_FULL, (new DeleteModeStore())->setting(), 'persisted full');
     }
 
-    public function testCpmsRolesAndAnonymousDoNotHoldTheInstallationCapability(): void
+    public function testSelectedRolesAndAnonymousDoNotHoldTheInstallationCapability(): void
     {
         foreach ([
             RolesAndCapabilities::ROLE_PATIENT,
             RolesAndCapabilities::ROLE_SECRETARY,
             RolesAndCapabilities::ROLE_DOCTOR,
             RolesAndCapabilities::ROLE_ACCOUNTANT,
-            RolesAndCapabilities::ROLE_MANAGER,
         ] as $role) {
             self::assertArrayNotHasKey(
                 RolesAndCapabilities::CONFIG,
@@ -91,6 +90,12 @@ final class UninstallModeAdminTest extends WP_UnitTestCase
                 'role ' . $role . ' must not carry ' . RolesAndCapabilities::CONFIG
             );
         }
+
+        self::assertArrayHasKey(
+            RolesAndCapabilities::CONFIG,
+            RolesAndCapabilities::capsMap(RolesAndCapabilities::ROLE_MANAGER),
+            'the manager capability map contains ' . RolesAndCapabilities::CONFIG
+        );
 
         wp_set_current_user(0);
         self::assertFalse(

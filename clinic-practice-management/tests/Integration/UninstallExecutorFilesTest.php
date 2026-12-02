@@ -54,6 +54,7 @@ final class UninstallExecutorFilesTest extends WP_UnitTestCase
         $root = $this->base . '/cpms-private';
         mkdir($root . '/clinic-files/2026', 0777, true);
         file_put_contents($root . '/clinic-files/2026/scan.pdf', 'phi');
+        mkdir($root . '/cpms-backups', 0777, true);
         file_put_contents($root . '/cpms-backups/db-1.sql', 'dump');
 
         self::assertFileExists($root . '/clinic-files/2026/scan.pdf', 'fixture file must exist before the run');

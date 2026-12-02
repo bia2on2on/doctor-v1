@@ -101,8 +101,8 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertTrue(get_option($plainOption, null) === 'value', 'option fixture must exist');
         self::assertNotFalse(get_transient($transient), 'transient fixture must exist');
         self::assertNotFalse(wp_next_scheduled($recurring), 'recurring cron fixture must exist');
-        self::assertNotFalse(wp_next_scheduled($oneOff), 'one-off cron fixture must exist');
-        self::assertNotFalse(wp_next_scheduled($foreign), 'foreign cron fixture must exist');
+        self::assertNotFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off cron fixture must exist');
+        self::assertNotFalse(wp_next_scheduled($foreign, [['job_id' => 9]]), 'foreign cron fixture must exist');
         self::assertInstanceOf(\WP_User::class, get_userdata($userId), 'user fixture must exist');
         self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist');
         self::assertFileExists($this->fileRoot . '/nested/clinical.txt', 'file fixture must exist');
@@ -152,8 +152,8 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', get_option($probe, null), 'a cpms_-prefixed option outside the synthetic prefix must stay');
 
         self::assertFalse(wp_next_scheduled($recurring), 'recurring hook ' . $recurring . ' must be unscheduled');
-        self::assertFalse(wp_next_scheduled($oneOff), 'one-off hook ' . $oneOff . ' must be unscheduled');
-        self::assertNotFalse(wp_next_scheduled($foreign), 'foreign hook ' . $foreign . ' must stay scheduled');
+        self::assertFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off hook ' . $oneOff . ' must be unscheduled');
+        self::assertNotFalse(wp_next_scheduled($foreign, [['job_id' => 9]]), 'foreign hook ' . $foreign . ' must stay scheduled');
 
         self::assertInstanceOf(\WP_User::class, get_userdata($userId), 'the user must remain');
         self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'the page must remain');
