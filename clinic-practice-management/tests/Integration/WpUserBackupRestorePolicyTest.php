@@ -36,8 +36,8 @@ use WP_User;
  * - T5c  | WpUserRestorePolicy                    | Malformed snapshot entry fails closed (`RESTORE_USER_SNAPSHOT_INVALID`); valid entry passes positive control.
  * - T5d  | WpUserRestorePolicy                    | Duplicate snapshot ID, login, email, or case-insensitive login/email fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive controls.
  * - T6   | WpUserRestorePolicy                    | `administrator` and non-`cpms_*` roles are refused (`RESTORE_USER_DISALLOWED_ROLE`); the 5 `cpms_*` roles pass positive control.
- * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array fails embedded count/structure check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
- * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar passes when intact, rejects malformed `{"tampered":true}` (digest check at lines 382-388 and structure check at lines 390-401), and rejects non-structural `display_name` tamper solely via the SHA-256 digest check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
+ * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array fails embedded count/structure check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`, `Embedded WP user snapshot payload is malformed.`).
+ * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar passes when intact, rejects `{"tampered":true}` via the SHA-256 check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`, `WP user snapshot integrity mismatch.`) before structure validation, and rejects verified-on-disk non-structural `display_name` tamper via the SHA-256 check.
  * - T8a  | RestorePatientLoginKeyValidator        | Validator-level `account_key != wp_user_id` and missing WP user refuse (`RESTORE_ACCOUNT_KEY_MISMATCH`, `RESTORE_PATIENT_LOGIN_USER_MISSING`) with unchanged rows.
  * - T8b  | RestorePatientLoginKeyValidator        | Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings.
  * - T8c  | RestorePatientLoginKeyValidator        | Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control.
@@ -277,6 +277,13 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         update_user_meta( $doc_id, 'cpms_previous_role', RolesAndCapabilities::ROLE_SECRETARY );
 
         // Read back each planted secret from DB/WP before backup to verify persistence.
+        $pre_backup_hash = (string) $db->fetchValue(
+            'SELECT user_pass FROM %i WHERE ID = %d',
+            [ $db->wpdb()->users, $doc_id ]
+        );
+        self::assertNotSame( '', $pre_backup_hash, 'fixture read-back: user_pass hash must exist before backup' );
+        self::assertTrue( wp_check_password( $secret_password, $pre_backup_hash, $doc_id ), 'fixture read-back: user_pass hash must verify planted password before backup' );
+
         $persisted_act_key = (string) $db->fetchValue(
             'SELECT user_activation_key FROM %i WHERE ID = %d',
             [ $db->wpdb()->users, $doc_id ]
@@ -1048,19 +1055,32 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertArrayHasKey( 'users', $verified );
 
         // Tampered in-memory manifest array (1 user vs count=0) is rejected at the embedded count/structure check (lines 335-346) before SHA-256 digest verification (lines 347-353).
+        self::assertSame(
+            0,
+            $fresh_manifest['wp_users']['count'] ?? null,
+            sprintf( 'fixture precondition: expected embedded wp_users descriptor count=0; got=%s', var_export( $fresh_manifest['wp_users']['count'] ?? null, true ) )
+        );
         $tampered_manifest                                  = $fresh_manifest;
         $tampered_manifest['wp_users']['snapshot']['users'] = [ [ 'ID' => 999999 ] ];
-        $tamper_code                                        = '';
+        self::assertCount( 1, $tampered_manifest['wp_users']['snapshot']['users'], 'fixture precondition: tampered embedded snapshot users count must be 1' );
+        $tamper_code = '';
+        $tamper_msg  = '';
         try {
             $exporter->read_and_verify_snapshot( $backup_dir, $tampered_manifest );
             self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered in-memory manifest array.' );
         } catch ( BackupException $e ) {
             $tamper_code = $e->getErrorCode();
+            $tamper_msg  = $e->getMessage();
         }
         self::assertSame(
             'RESTORE_WP_USERS_SNAPSHOT_INVALID',
             $tamper_code,
-            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s', $tamper_code )
+            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s message=%s', $tamper_code, $tamper_msg )
+        );
+        self::assertSame(
+            'Embedded WP user snapshot payload is malformed.',
+            $tamper_msg,
+            sprintf( 'Expected count/structure branch message before digest check; got errorCode=%s message=%s', $tamper_code, $tamper_msg )
         );
 
         // Simulate legacy/old backup: remove wp_users from manifest + re-sign manifest.json.sha256.
@@ -1089,7 +1109,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         );
     }
 
-    /** T7b: Legacy `wp-users.json` sidecar passes when intact, rejects malformed `{"tampered":true}` (digest check and structure check), and rejects non-structural `display_name` tamper solely via the SHA-256 digest check. */
+    /** T7b: Legacy `wp-users.json` sidecar passes when intact, rejects `{"tampered":true}` via the SHA-256 check before structure validation, and rejects verified-on-disk non-structural `display_name` tamper via the SHA-256 check. */
     public function testT7bLegacyWpUsersSidecarFileVerification(): void {
         $db  = App::db();
         $now = $db->nowUtcSql();
@@ -1133,19 +1153,28 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertCount( 1, $decoded['users'] );
         self::assertSame( 'Legacy Sidecar Doctor', $decoded['users'][0]['display_name'] );
 
-        // Case 1 (structure-rejection + digest mismatch): {"tampered":true} hits the SHA-256 check at lines 382-388 first and also lacks valid schema_version/users shape at lines 390-401.
-        file_put_contents( $sidecar_path, '{"tampered":true}' );
+        // Case 1 (digest rejection before structure validation): {"tampered":true} fails the SHA-256 check (lines 382-388) before json_decode and schema/count checks (lines 390-401) are reached.
+        $case1_raw     = '{"tampered":true}';
+        $case1_written = file_put_contents( $sidecar_path, $case1_raw );
+        self::assertNotFalse( $case1_written, 'Case 1 write of tampered wp-users.json must succeed' );
         $tamper_code = '';
+        $tamper_msg  = '';
         try {
             $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
             self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for tampered wp-users.json sidecar.' );
         } catch ( BackupException $e ) {
             $tamper_code = $e->getErrorCode();
+            $tamper_msg  = $e->getMessage();
         }
         self::assertSame(
             'RESTORE_WP_USERS_SNAPSHOT_INVALID',
             $tamper_code,
-            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s', $tamper_code )
+            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s message=%s', $tamper_code, $tamper_msg )
+        );
+        self::assertSame(
+            'WP user snapshot integrity mismatch.',
+            $tamper_msg,
+            sprintf( 'Expected digest mismatch message before structure check; got errorCode=%s message=%s', $tamper_code, $tamper_msg )
         );
 
         // Case 2 (digest-only rejection): schema_version (1), users array type, and user count (1) match $manifest['wp_users'];
@@ -1159,7 +1188,20 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $tampered_json                                = wp_json_encode( $tampered_payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE );
         self::assertIsString( $tampered_json );
         self::assertNotSame( '', $tampered_json );
-        file_put_contents( $sidecar_path, $tampered_json );
+        $case2_written = file_put_contents( $sidecar_path, $tampered_json );
+        self::assertNotFalse( $case2_written, 'Case 2 write of tampered wp-users.json must succeed' );
+
+        $case2_readback = file_get_contents( $sidecar_path );
+        self::assertIsString( $case2_readback, 'Case 2 sidecar read-back must return string bytes' );
+        self::assertNotSame( $intact_raw, $case2_readback, 'Case 2 disk bytes must differ from intact sidecar bytes' );
+        self::assertNotSame( $case1_raw, $case2_readback, 'Case 2 disk bytes must differ from Case 1 bytes' );
+
+        $case2_decoded = json_decode( $case2_readback, true );
+        self::assertIsArray( $case2_decoded, 'Case 2 disk JSON must decode to array' );
+        self::assertSame( WpUserSnapshotExporter::SNAPSHOT_SCHEMA_VERSION, $case2_decoded['schema_version'] ?? null, 'Case 2 schema_version must remain intact' );
+        self::assertIsArray( $case2_decoded['users'] ?? null, 'Case 2 users must remain an array' );
+        self::assertCount( (int) $descriptor['count'], $case2_decoded['users'], 'Case 2 user count must equal descriptor count' );
+        self::assertSame( 'Tampered Sidecar Doctor', $case2_decoded['users'][0]['display_name'] ?? null, 'Case 2 disk payload must carry tampered display_name' );
 
         $digest_code = '';
         $digest_msg  = '';
