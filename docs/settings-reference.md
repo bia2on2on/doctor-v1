@@ -94,7 +94,7 @@
 | `rt.poll_sec_secretary` | `3` | ثانیه | بازه Polling داشبورد منشی. |
 | `rt.poll_sec_doctor` | `5` | ثانیه | بازه Polling داشبورد پزشک. |
 
-Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. By design, confirmation, reschedule and cancellation SMS skipped while disabled are not replayed on re-enable; only the follow-up reminder stays eligible.
+Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. From code reading, not asserted by a test: disabled non-OTP events return SUPPRESSED before SMS-row insertion; confirmation, reschedule and cancellation notifications originate in booking actions, with no replay triggered by enabling an event; appointment and follow-up reminders use periodic scans, so a reminder still due after re-enable can be sent by a later scan.
 
 
 **تبصرهٔ `otp.ip_hourly_max` (مرور ۲۰۲۶-۱۱-۰۵):**
