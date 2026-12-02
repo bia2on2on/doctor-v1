@@ -9559,10 +9559,11 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - UNKNOWN: PHP was not executed locally; CI supplies runtime evidence.
 - NOT COVERED: disaster restore after T1 (RESTORE_FILE_LOCK_UNSUPPORTED), real release keys, the strict flip, public booking/OTP lanes, and the cells the owner rule leaves undecided (scheduling a visit for an old appointment between T0 and T1; commercial SMS inside Stage 2).
 
-### [2026-12-01 UTC] — SMS-CONFIG-1 / SMS-CONFIG-2 / SMS-CONFIG-3 — SMS audit and publication isolation
+### [2026-12-02 UTC] — SMS-CONFIG-1 / SMS-CONFIG-2 / SMS-CONFIG-3 / SMS-CONFIG-4 — SMS audit and reminder coverage
 
-- OBSERVED G1: manual audit actor_role uses active_membership_for role_key, the clinic membership API used by authorization; two global WordPress roles do not choose the recorded role. Intent/outcome metadata omit message text.
-- OBSERVED G2: booking shared helper and appointment reminder catch only CLINIC_SMS_SETTINGS_UNAVAILABLE around SMS, then continue internal publication; confirmation-helper fault coverage is below the booking transaction layer.
+- OBSERVED G1: manual audit actor_role uses active_membership_for role_key, returning the membership role_key evaluated by authorization; two global WordPress roles do not choose the recorded role. Intent/outcome metadata omit message text.
+- OBSERVED G2: booking shared helper and appointment reminder catch only CLINIC_SMS_SETTINGS_UNAVAILABLE around SMS, then continue internal publication; confirmation-helper fault coverage is below the booking transaction layer. The cancellation retry caller with rethrow=true uses the same narrow catch (reading evidence).
+- OBSERVED H1: testHandlerAppointmentReminderSettingsFailureKeepsInternalNotice covers the public appointment-reminder handler on settings failure: no SMS row/provider send, queued patient notice and result 1; readable control queues SMS and a second-phase notice, then dispatches SMS.
 - OBSERVED G2: non-OTP SMS stays fail-closed; manual/test-send expose the settings-unavailable code. Follow-up settings failure leaves its marker unset; OTP behavior is unchanged.
 - RECORD-ONLY G3: by design, confirmation, reschedule and cancellation SMS skipped while disabled are not replayed on re-enable; only the follow-up reminder stays eligible.
 - OBSERVED G4: manual privacy input includes six-digit and short-word sentinels with recording-provider controls; sinks include audit, operational rows, captured error_log, options/transients, rate keys, response and error text.

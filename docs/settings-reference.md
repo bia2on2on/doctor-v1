@@ -89,12 +89,12 @@
 | `sms.advanced.timeout_sec` | `5` | ثانیه (1–30) | Timeout اجباری Call به API Provider. |
 | `sms.advanced.retry_count` | `3` | بار (1–10) | حداکثر Attempt هر Message (فقط خطاهای Retryable). |
 | `sms.templates` | `{}` | JSON per-event | `{event: {template_id, enabled, local_text, updated_at}}` — نبود enabled یعنی فعال؛ otp قابل غیرفعال‌سازی نیست. متن محلی اختیاری تا ۱۰۰۰ نویسه با متغیرهای مجاز و ضروری؛ اولویت: غیرفعال، الگوی پنلِ پشتیبانی‌شده، متن محلی، متن پیش‌فرض. ذخیره از POST /sms/templates با مجوز تنظیم پیامک؛ مقادیر این کلید در Audit به placeholder تبدیل می‌شوند. پیام دستی از POST /sms/send-to-patient با patient_id و message در بدنه، مجوز cpms_patient_update و سقف ۳۵۰ نویسه؛ شماره از رکورد همان درمانگاه خوانده می‌شود؛ Audit پیام دستی فقط شناسهٔ بیمار، نام رویداد، طول متن و نتیجه را همراه actor ثبت می‌کند؛ متن در Audit ذخیره نمی‌شود. |
-
-Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. By design, confirmation, reschedule and cancellation SMS skipped while disabled are not replayed on re-enable; only the follow-up reminder stays eligible.
 | `sms.generic.*` | … | JSON | تنظیمات Generic API Provider: `endpoint`, `http_method` (GET/POST), `auth_header`, `auth_format` (`{key}`), `request_json` (Template با `{mobile} {message} {template_id} {vars} {sender}`), `response.{success_field,success_values,id_field,error_field}`, `extra_headers`. **بدون Code/eval + SSRF Guard.** |
 | `sms.last_test` | `{}` | JSON | `{status: ok\|failed, at, provider, message}` — برای وضعیت `VERIFIED`/`ERROR` (بدون Secret). |
 | `rt.poll_sec_secretary` | `3` | ثانیه | بازه Polling داشبورد منشی. |
 | `rt.poll_sec_doctor` | `5` | ثانیه | بازه Polling داشبورد پزشک. |
+
+Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. By design, confirmation, reschedule and cancellation SMS skipped while disabled are not replayed on re-enable; only the follow-up reminder stays eligible.
 
 
 **تبصرهٔ `otp.ip_hourly_max` (مرور ۲۰۲۶-۱۱-۰۵):**

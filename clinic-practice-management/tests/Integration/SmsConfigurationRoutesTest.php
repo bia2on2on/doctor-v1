@@ -475,6 +475,113 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         self::assertNotNull( App::db()->fetchRow( 'SELECT id FROM ' . App::db()->table( 'cpms_notifications' ) . ' WHERE dedupe_key = %s', [ 'apt:' . $appt['id'] . ':appointment_confirmed:p' . $this->patient ] ) );
     }
 
+    /**
+     * Handler-level public invocation with a settings fault, then queued-delivery control.
+     * This exercises appointment reminders, not booking REST orchestration.
+     */
+    public function testHandlerAppointmentReminderSettingsFailureKeepsInternalNotice(): void {
+        global $wpdb;
+        $this->assert_patient_fixture();
+        $db = App::db();
+        $prior_scope = \ClinicCore\Application\Scope\ScopeContext::tryGet();
+        $settings = App::settingsFactory()->forClinic( 1 );
+        $saved = [];
+        foreach ( [ 'sms.provider', 'sms.templates', 'notif.quiet_hours_start', 'notif.quiet_hours_end' ] as $key ) {
+            $saved[ $key ] = $settings->get( $key );
+        }
+        $registry = App::providers();
+        $prior_provider = $registry->get( RecordingSmsProvider::ID );
+        self::assertNotNull( $prior_provider );
+        $provider = new RecordingSmsProvider();
+        $previous_errors = $wpdb->suppress_errors( true );
+        $fired = false;
+        $fault = static function ( $query ) use ( &$fired ) {
+            if ( str_contains( (string) $query, 'SELECT `key`, value_json FROM ' ) && str_contains( (string) $query, 'cpms_settings' ) ) {
+                $fired = true;
+                return str_replace( 'cpms_settings', 'cpms_sms_config_missing_settings', (string) $query );
+            }
+            return $query;
+        };
+        try {
+            App::replaceExplicitScope( \ClinicCore\Application\Scope\ClinicScope::forClinic( 1 ) );
+            $registry->register( $provider );
+            $settings->set( 'sms.provider', RecordingSmsProvider::ID );
+            $settings->set( 'sms.templates', [] );
+            $settings->set( 'notif.quiet_hours_start', '08:00' );
+            $settings->set( 'notif.quiet_hours_end', '21:00' );
+            $now = $db->nowUtcSql();
+            self::assertTrue( $db->insert( 'cpms_locations', [ 'clinic_id' => 1, 'name' => 'Synthetic reminder', 'slug' => 'sms4-' . wp_generate_uuid4(), 'timezone' => 'UTC', 'is_primary' => 0, 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now ] ) );
+            $location = $db->wpdb_last_insert_id();
+            self::assertTrue( $db->insert( 'cpms_clinicians', [ 'clinic_id' => 1, 'full_name' => 'Synthetic reminder', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now ] ) );
+            $clinician = $db->wpdb_last_insert_id();
+            self::assertTrue( $db->insert( 'cpms_schedule_slots', [ 'clinic_id' => 1, 'location_id' => $location, 'clinician_id' => $clinician, 'slot_date' => '2037-02-02', 'slot_time' => '14:00:00', 'duration_min' => 20, 'capacity' => 1, 'booked_count' => 1, 'held_count' => 0, 'is_open' => 1, 'created_at' => $now, 'updated_at' => $now ] ) );
+            $slot = $db->wpdb_last_insert_id();
+            self::assertTrue( $db->insert( 'cpms_appointments', [ 'clinic_id' => 1, 'location_id' => $location, 'reference_code' => 'SMS4-' . substr( wp_generate_uuid4(), 0, 20 ), 'clinician_id' => $clinician, 'patient_id' => $this->patient, 'slot_id' => $slot, 'slot_date' => '2037-02-02', 'slot_time' => '14:00:00', 'duration_min' => 20, 'slot_end_time' => '14:20:00', 'status' => 'confirmed', 'created_at' => $now, 'updated_at' => $now ] ) );
+            $appointment = $db->wpdb_last_insert_id();
+            self::assertNotNull( $db->fetchRow( 'SELECT id FROM ' . $db->table( 'cpms_appointments' ) . ' WHERE id = %d', [ $appointment ] ) );
+            $make_handler = static fn ( string $reference ): \ClinicCore\Application\Jobs\ApptReminderHandler => new \ClinicCore\Application\Jobs\ApptReminderHandler(
+                $db,
+                App::smsService(),
+                static fn ( int $clinic_id ): \ClinicCore\Application\Notifications\NotificationService => new \ClinicCore\Application\Notifications\NotificationService(
+                    $db,
+                    new \ClinicCore\Infrastructure\Repository\NotificationRepository( $db ),
+                    new \ClinicCore\Infrastructure\Repository\MembershipRepository( $db ),
+                    App::settingsFactory(),
+                    static fn (): int => $clinic_id,
+                    App::op()
+                ),
+                App::jobs(),
+                App::op(),
+                static fn (): \DateTimeImmutable => new \DateTimeImmutable( $reference, new \DateTimeZone( 'UTC' ) )
+            );
+            $handler = $make_handler( '2037-02-01 12:00:00' );
+            $op_start = (int) $db->fetchValue( 'SELECT COALESCE(MAX(id),0) FROM ' . $db->table( 'cpms_operational_logs' ) );
+            Settings::flushCache();
+            add_filter( 'query', $fault, 5 );
+            try {
+                $result = $handler( [] );
+                self::assertTrue( $fired, 'settings fault fired=' . (int) $fired );
+                self::assertSame( 1, $result, 'handler result=' . $result );
+                self::assertNotNull( $db->fetchRow( 'SELECT id FROM ' . $db->table( 'cpms_appointments' ) . ' WHERE id = %d', [ $appointment ] ) );
+                self::assertCount( 0, $provider->textSends, 'provider sends=' . count( $provider->textSends ) );
+                self::assertCount( 0, $provider->templateSends, 'provider template sends=' . count( $provider->templateSends ) );
+                $sms_count = (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $db->table( 'cpms_sms_messages' ) . ' WHERE context_type = %s AND context_id = %d', [ 'appointment', $appointment ] );
+                self::assertSame( 0, $sms_count, 'SMS rows=' . $sms_count );
+                $notice = $db->fetchRow( 'SELECT * FROM ' . $db->table( 'cpms_notifications' ) . ' WHERE dedupe_key = %s', [ 'apt:' . $appointment . ':remind:eve' ] );
+                self::assertNotNull( $notice, 'evening notice=' . wp_json_encode( $notice ) );
+                self::assertSame( $this->patient, (int) $notice['recipient_patient_id'], 'notice=' . wp_json_encode( $notice ) );
+                self::assertSame( 'queued', $notice['status'], 'notice status=' . $notice['status'] );
+                self::assertNotNull( $db->fetchRow( 'SELECT id FROM ' . $db->table( 'cpms_operational_logs' ) . ' WHERE id > %d AND message = %s', [ $op_start, 'appt.sms_settings_unavailable' ] ), 'narrow catch warning absent' );
+            } finally {
+                remove_filter( 'query', $fault, 5 );
+                Settings::flushCache();
+            }
+            $control = $make_handler( '2037-02-02 12:00:00' );
+            $result = $control( [] );
+            self::assertSame( 1, $result, 'control handler result=' . $result );
+            $notice = $db->fetchRow( 'SELECT * FROM ' . $db->table( 'cpms_notifications' ) . ' WHERE dedupe_key = %s', [ 'apt:' . $appointment . ':remind:morn' ] );
+            self::assertNotNull( $notice, 'morning notice=' . wp_json_encode( $notice ) );
+            self::assertSame( $this->patient, (int) $notice['recipient_patient_id'], 'notice=' . wp_json_encode( $notice ) );
+            self::assertSame( 'queued', $notice['status'], 'control notice status=' . $notice['status'] );
+            $message = $db->fetchRow( 'SELECT * FROM ' . $db->table( 'cpms_sms_messages' ) . ' WHERE context_type = %s AND context_id = %d', [ 'appointment', $appointment ] );
+            self::assertNotNull( $message, 'control SMS=' . wp_json_encode( $message ) );
+            self::assertSame( 'QUEUED', $message['status'], 'control SMS status=' . $message['status'] );
+            App::smsService()->dispatchMessage( (int) $message['id'] );
+            self::assertCount( 1, $provider->textSends, 'control provider sends=' . count( $provider->textSends ) );
+            $status = $db->fetchValue( 'SELECT status FROM ' . $db->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ $message['id'] ] );
+            self::assertSame( 'SENT', $status, 'delivered status=' . $status );
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous_errors );
+            Settings::flushCache();
+            foreach ( $saved as $key => $value ) {
+                $settings->set( $key, $value );
+            }
+            $registry->register( $prior_provider );
+            App::replaceExplicitScope( $prior_scope );
+        }
+    }
+
     public function testRouteManualPrivacySinks(): void {
         $this->capture_privacy( false );
     }
