@@ -197,6 +197,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 
 	public function testCancelledRowsRemainInAppointmentCount(): void {
 		$patient = $this->patient();
+		$db = App::db();
+		$db->query( 'UPDATE ' . $db->table( 'cpms_appointments' ) . " SET status = 'cancelled'" );
 		$this->appointmentsTo( 19, $patient );
 		$row = $this->staffBook( $patient );
 		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
