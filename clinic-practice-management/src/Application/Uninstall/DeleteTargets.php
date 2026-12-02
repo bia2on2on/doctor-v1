@@ -13,7 +13,7 @@ namespace ClinicCore\Application\Uninstall;
  * افزونه به آن‌ها وابسته نباشد.
  */
 final class DeleteTargets {
-    public const OPTION_PREFIX = 'cpms_';
+    public const OPTION_PREFIX    = 'cpms_';
     public const CRON_HOOK_PREFIX = 'cpms_';
 
     /** الگوی نامِ کاربرِ ساختهٔ افزونه: `cpms_p_` + ۱۶ نویسهٔ hex. */

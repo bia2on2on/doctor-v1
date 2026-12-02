@@ -64,26 +64,26 @@ final class UninstallExecutor {
         private readonly DeleteModeStore $store,
         array $config = []
     ) {
-        $this->table_prefix         = (string) ( $config['table_prefix'] ?? ( $this->db->prefix . DeleteTargets::OPTION_PREFIX ) );
-        $this->option_prefix        = (string) ( $config['option_prefix'] ?? DeleteTargets::OPTION_PREFIX );
-        $this->cron_prefix          = (string) ( $config['cron_prefix'] ?? DeleteTargets::CRON_HOOK_PREFIX );
+        $this->table_prefix     = (string) ( $config['table_prefix'] ?? ( $this->db->prefix . DeleteTargets::OPTION_PREFIX ) );
+        $this->option_prefix    = (string) ( $config['option_prefix'] ?? DeleteTargets::OPTION_PREFIX );
+        $this->cron_prefix      = (string) ( $config['cron_prefix'] ?? DeleteTargets::CRON_HOOK_PREFIX );
         $this->allowed_user_ids = isset( $config['allowed_user_ids'] ) && is_array( $config['allowed_user_ids'] )
             ? array_map( 'intval', array_values( $config['allowed_user_ids'] ) )
             : null;
-        $this->file_roots           = isset( $config['file_roots'] ) && is_array( $config['file_roots'] )
+        $this->file_roots       = isset( $config['file_roots'] ) && is_array( $config['file_roots'] )
             ? array_values( $config['file_roots'] )
             : self::default_file_roots();
-        $this->page_options  = isset( $config['page_options'] ) && is_array( $config['page_options'] )
+        $this->page_options     = isset( $config['page_options'] ) && is_array( $config['page_options'] )
             ? $config['page_options']
             : DeleteTargets::PAGE_OPTIONS;
         $this->delete_users     = (bool) ( $config['delete_users'] ?? true );
         $this->user_link_tables = isset( $config['user_link_tables'] ) && is_array( $config['user_link_tables'] )
             ? array_values( $config['user_link_tables'] )
             : self::default_user_link_tables();
-        $this->role_names = isset( $config['role_names'] ) && is_array( $config['role_names'] )
+        $this->role_names       = isset( $config['role_names'] ) && is_array( $config['role_names'] )
             ? array_values( $config['role_names'] )
             : self::cpms_roles();
-        $this->cap_names = isset( $config['cap_names'] ) && is_array( $config['cap_names'] )
+        $this->cap_names        = isset( $config['cap_names'] ) && is_array( $config['cap_names'] )
             ? array_values( $config['cap_names'] )
             : self::cpms_caps();
     }
@@ -509,13 +509,13 @@ final class UninstallExecutor {
 
     private function remove_tree( string $path ): void {
         if ( is_link( $path ) ) {
-            unlink( $path );
+            unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Preserve the checked path and symlink handling.
 
             return;
         }
 
         if ( is_file( $path ) ) {
-            unlink( $path );
+            unlink( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Preserve the checked path and symlink handling.
 
             return;
         }
@@ -529,7 +529,7 @@ final class UninstallExecutor {
 
                 $child = $path . DIRECTORY_SEPARATOR . $entry;
                 if ( is_link( $child ) || is_file( $child ) ) {
-                    unlink( $child );
+                    unlink( $child ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Preserve the checked path and symlink handling.
                     continue;
                 }
 
@@ -539,7 +539,7 @@ final class UninstallExecutor {
             }
         }
 
-        rmdir( $path );
+        rmdir( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the checked directory without changing the path.
     }
 
     /**

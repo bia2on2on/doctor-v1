@@ -20,10 +20,10 @@ final class DeleteModeIntake {
     /** کلمهٔ تأیید حالت کامل — مقایسهٔ سمتِ سرور. */
     public const CONFIRM_WORD = 'حذف کامل';
 
-    public const ERROR_MODE      = 'invalid_mode';
-    public const ERROR_NONCE     = 'invalid_nonce';
+    public const ERROR_MODE       = 'invalid_mode';
+    public const ERROR_NONCE      = 'invalid_nonce';
     public const ERROR_CAPABILITY = 'insufficient_capability';
-    public const ERROR_WORD      = 'confirm_word_mismatch';
+    public const ERROR_WORD       = 'confirm_word_mismatch';
 
     /**
      * @return array{ok:bool, mode:string, error:string}

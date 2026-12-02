@@ -9605,4 +9605,5 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - CI run 46861243443 recorded 11 successful checks, WPCS failure and five integration failures.
 - TEST SOURCE, runtime status pending: shared mode options are saved and restored; synthetic page options and an explicit user-id restriction isolate fixtures.
 - CODE READING, NOT ASSERTED BY A TEST: public naming findings remain for methods used by existing callers.
+- CI run 46870526885 recorded integration success: 3425 tests, 115571 assertions, one skipped; WPCS recorded 43 findings.
 - PHP and phpcs were not executed locally. Release criteria 1–10 remain open.

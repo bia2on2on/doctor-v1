@@ -13,13 +13,13 @@ namespace ClinicCore\Application\Uninstall;
  * WP_CONTENT_DIR، پوشهٔ آپلودها، ریشهٔ فایل‌سیستم).
  */
 final class DeletePathGuard {
-    public const OK           = 'ok';
-    public const EMPTY_PATH   = 'empty';
-    public const RELATIVE     = 'relative';
-    public const TRAVERSAL    = 'traversal';
-    public const SYMLINK      = 'symlink';
-    public const UNRESOLVED   = 'unresolved';
-    public const FORBIDDEN    = 'forbidden_root';
+    public const OK         = 'ok';
+    public const EMPTY_PATH = 'empty';
+    public const RELATIVE   = 'relative';
+    public const TRAVERSAL  = 'traversal';
+    public const SYMLINK    = 'symlink';
+    public const UNRESOLVED = 'unresolved';
+    public const FORBIDDEN  = 'forbidden_root';
 
     /**
      * @param list<string> $forbidden_roots

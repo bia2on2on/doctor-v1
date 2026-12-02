@@ -30,7 +30,7 @@ final class DeleteModeResolver {
     public const ARMED_TTL_SECONDS = 900;
 
     public const OPTION_SETTING = 'cpms_delete_mode';
-    public const OPTION_ARMED = 'cpms_delete_mode_armed';
+    public const OPTION_ARMED   = 'cpms_delete_mode_armed';
 
     /** پرچم قدیمی؛ دیگر مجوز هیچ حذفی نیست. */
     public const LEGACY_WIPE_OPTION = 'cpms_wipe_on_uninstall';

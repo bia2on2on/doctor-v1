@@ -23,10 +23,10 @@ use ClinicCore\Auth\RolesAndCapabilities;
  * مستقل از مرورگر آن‌ها را می‌خواند (D1).
  */
 final class UninstallModeAdmin {
-    public const AJAX_ACTION = 'cpms_uninstall_arm';
-    public const AJAX_NONCE = 'cpms_uninstall_arm_nonce';
-    public const POST_ACTION = 'cpms_save_delete_mode';
-    public const POST_NONCE = '_wpnonce';
+    public const AJAX_ACTION  = 'cpms_uninstall_arm';
+    public const AJAX_NONCE   = 'cpms_uninstall_arm_nonce';
+    public const POST_ACTION  = 'cpms_save_delete_mode';
+    public const POST_NONCE   = '_wpnonce';
     public const NOTICE_QUERY = 'cpms_delete_mode_notice';
 
     public static function register(): void {
