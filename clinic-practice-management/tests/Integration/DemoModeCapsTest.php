@@ -198,11 +198,11 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 	public function testCancelledRowsRemainInAppointmentCount(): void {
 		$patient = $this->patient();
 		$db = App::db();
-		$db->query( 'UPDATE ' . $db->table( 'cpms_appointments' ) . " SET status = 'cancelled'" );
+		$db->query( 'UPDATE ' . $db->table( 'cpms_appointments' ) . " SET status = 'cancelled_by_staff'" );
 		$this->appointmentsTo( 19, $patient );
 		$row = $this->staffBook( $patient );
 		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
-		self::assertSame( 19, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_appointments' ) . ' WHERE status = %s', [ 'cancelled' ] ) );
+		self::assertSame( 19, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_appointments' ) . ' WHERE status = %s', [ 'cancelled_by_staff' ] ) );
 		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'] );
 	}
 
@@ -367,7 +367,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$db = App::db();
 		while ( $this->countRows( 'cpms_appointments' ) < $target ) {
 			$slot = $this->slot();
-			$inserted = $db->insert( 'cpms_appointments', [ 'clinic_id' => $this->clinic, 'location_id' => $this->location, 'reference_code' => 'DEMO-' . $this->sequence, 'patient_id' => $patient, 'clinician_id' => $this->clinician, 'slot_id' => $slot['id'], 'slot_date' => $slot['date'], 'slot_time' => $slot['time'], 'duration_min' => 20, 'slot_end_time' => '23:00:00', 'status' => 'cancelled', 'is_walkin_express' => 0, 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
+			$inserted = $db->insert( 'cpms_appointments', [ 'clinic_id' => $this->clinic, 'location_id' => $this->location, 'reference_code' => 'DEMO-' . $this->sequence, 'patient_id' => $patient, 'clinician_id' => $this->clinician, 'slot_id' => $slot['id'], 'slot_date' => $slot['date'], 'slot_time' => $slot['time'], 'duration_min' => 20, 'slot_end_time' => '23:00:00', 'status' => 'cancelled_by_staff', 'is_walkin_express' => 0, 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
 			self::assertTrue( (bool) $inserted, 'appointment fixture SQL: ' . $db->wpdb()->last_error );
 			$this->exists( 'cpms_appointments', $db->wpdb_last_insert_id() );
 		}
