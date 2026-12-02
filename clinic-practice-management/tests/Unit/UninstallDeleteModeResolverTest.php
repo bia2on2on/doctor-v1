@@ -104,7 +104,7 @@ final class UninstallDeleteModeResolverTest extends TestCase
         }
     }
 
-    public function testMultisiteAlwaysResolvesToKeep(): void
+    public function testMultisiteResolvesToKeep(): void
     {
         self::assertSame(
             DeleteModeResolver::MODE_KEEP,

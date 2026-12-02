@@ -9598,7 +9598,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 - OBSERVED: `DeleteModeResolver::resolve()` is pure and ordered — unexpired armed value, then `cpms_delete_mode`, then keep; the string `full` is the solitary full-mode value (UninstallDeleteModeResolverTest, 8 methods).
 - OBSERVED: `cpms_wipe_on_uninstall` no longer authorises removal; it is a documented legacy name (UninstallEntryGuardTest::testLegacyWipeFlagIsNoLongerConsultedForDeletion) and survives keep mode as a fixture (UninstallExecutorKeepModeTest).
-- OBSERVED: `is_multisite()` resolves to keep; this PR ships no multisite work (UninstallDeleteModeResolverTest::testMultisiteAlwaysResolvesToKeep).
+- OBSERVED: `is_multisite()` resolves to keep; this PR ships no multisite work (UninstallDeleteModeResolverTest::testMultisiteResolvesToKeep).
 - OBSERVED: keep mode unschedules hooks by prefix (recurring plus a one-off carrying args), deletes plugin transients with their timeout rows, clears the armed value, and leaves a fixture table, option, look-alike option, user, page, private file and the legacy flag (UninstallExecutorKeepModeTest).
 - OBSERVED: full mode reuses the PR #34 escaped LIKE stem; a fixture FK pair drops, look-alikes differing by one character survive, and `@@SESSION.foreign_key_checks` is back at its prior value (UninstallExecutorTablesTest).
 - OBSERVED: option removal covers `cpms_` names and the `_transient_`/`_transient_timeout_` forms of the injected prefix only (UninstallExecutorOptionsTest).

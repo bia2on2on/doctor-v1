@@ -55,7 +55,7 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
-    public function testDeletionKeepsEveryUserThatThePluginCannotProveItCreatedAlone(): void
+    public function testDeletionKeepsUsersThePluginDidNotCreate(): void
     {
         global $wpdb;
 
