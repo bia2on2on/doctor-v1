@@ -1,0 +1,441 @@
+<?php
+
+declare( strict_types=1 );
+
+namespace ClinicCore\Tests\Integration;
+
+use ClinicCore\Application\Auth\PatientSessionProofStore;
+use ClinicCore\Application\Licensing\DemoLimits;
+use ClinicCore\Application\Licensing\DemoNotice;
+use ClinicCore\Application\Scope\ClinicScope;
+use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Booking\BookingException;
+use ClinicCore\Domain\Licensing\LicenseSignature;
+use ClinicCore\Infrastructure\Repository\PatientLoginRepository;
+use ClinicCore\Tests\Support\PatientTwoProofTestHelper;
+use WP_UnitTestCase;
+
+/** Demonstration business-flow regression fixtures. */
+final class DemoModeCapsTest extends WP_UnitTestCase {
+	private int $clinic;
+	private int $destination;
+	private int $organization;
+	private int $location;
+	private int $clinician;
+	private int $staff;
+	private int $sequence = 0;
+	private const MESSAGE = 'نسخهٔ نمایشی؛ به سقف مجاز رسیده‌اید. برای ادامه، کلید مجوز وارد کنید.';
+
+	protected function setUp(): void {
+		parent::setUp();
+		App::migrations()->migrate();
+		PatientTwoProofTestHelper::reset();
+		\ClinicCore\Settings\Settings::flushCache();
+		$db = App::db();
+		$db->query( 'DELETE FROM ' . $db->table( 'cpms_license_state' ) );
+		$db->update( 'cpms_license_install', [ 'activation_window_started_at' => $db->nowUtcSql(), 'activation_window_type' => 'fresh' ], [ 'id' => 1 ] );
+		$this->clinic = (int) $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_clinics' ) . ' WHERE slug = %s', [ 'default' ] );
+		$this->organization = (int) $db->fetchValue( 'SELECT organization_id FROM ' . $db->table( 'cpms_clinics' ) . ' WHERE id = %d', [ $this->clinic ] );
+		$this->location = (int) $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_primary = 1', [ $this->clinic ] );
+		self::assertGreaterThan( 0, $this->location, 'location fixture' );
+		$now = $db->nowUtcSql();
+		$db->insert( 'cpms_clinics', [ 'organization_id' => $this->organization, 'name' => 'Demo destination', 'slug' => 'demo-destination', 'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now ] );
+		$this->destination = $db->wpdb_last_insert_id();
+		self::assertGreaterThan( 0, $this->destination );
+		$db->insert( 'cpms_locations', [ 'clinic_id' => $this->destination, 'name' => 'Demo destination', 'slug' => 'demo-destination', 'timezone' => 'UTC', 'is_primary' => 1, 'created_at' => $now, 'updated_at' => $now ] );
+		$db->insert( 'cpms_clinicians', [ 'clinic_id' => $this->clinic, 'full_name' => 'Demo clinician', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now ] );
+		$this->clinician = $db->wpdb_last_insert_id();
+		$db->insert( 'cpms_clinician_locations', [ 'clinician_id' => $this->clinician, 'location_id' => $this->location, 'is_primary' => 1, 'created_at' => $now ] );
+		$this->staff = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_SECRETARY ] );
+		cpms_test_seed_membership( $this->staff, $this->clinic, RolesAndCapabilities::ROLE_SECRETARY );
+		App::replaceExplicitScope( ClinicScope::forClinic( $this->clinic ) );
+		wp_set_current_user( $this->staff );
+		App::settings()->set( 'booking.max_future_days', 60 );
+		App::settings()->set( 'booking.min_lead_hours', 0 );
+		App::settingsFactory()->forClinic( $this->clinic )->set( 'public.listing_opt_in', true );
+	}
+
+	protected function tearDown(): void {
+		PatientTwoProofTestHelper::reset();
+		remove_all_filters( 'cpms_license_public_key' );
+		App::resetScope();
+		parent::tearDown();
+	}
+
+	public function testPendingWithoutDocumentIsDemo(): void {
+		self::assertSame( 'activation_pending', App::licenseService()->currentState()['status'] );
+		self::assertTrue( ( new DemoLimits( App::db() ) )->isDemo() );
+	}
+
+	public function testRestrictedWithoutDocumentIsDemo(): void {
+		$this->restrictWindow();
+		self::assertSame( 'restricted', App::licenseService()->currentState()['status'] );
+		self::assertTrue( ( new DemoLimits( App::db() ) )->isDemo() );
+	}
+
+	public function testSignedDocumentIsNotDemo(): void {
+		$this->activate();
+		self::assertFalse( ( new DemoLimits( App::db() ) )->isDemo() );
+	}
+
+	public function testExpiredSignedDocumentIsNotDemo(): void {
+		$this->activate( 946684800 );
+		self::assertFalse( ( new DemoLimits( App::db() ) )->isDemo() );
+	}
+
+	public function testDomainMismatchedSignedDocumentIsNotDemo(): void {
+		$this->activate( 4102444800, 'different-demo.example' );
+		self::assertSame( 'binding_mismatch', App::licenseService()->currentState()['reason'] );
+		self::assertFalse( ( new DemoLimits( App::db() ) )->isDemo() );
+	}
+
+	public function testStandalonePatientTenthSucceedsThenEleventhIsRefused(): void {
+		$this->patientsTo( 9 );
+		$row = App::patientService()->create( $this->fields(), $this->staff );
+		$this->exists( 'cpms_patients', (int) $row['id'] );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
+		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', (int) $row['id'] );
+	}
+
+	public function testPatientCapCombinesClinics(): void {
+		$this->patientsTo( 8 );
+		$id = $this->patient( $this->destination );
+		$row = App::patientService()->create( $this->fields(), $this->staff );
+		$this->exists( 'cpms_patients', $id );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ) );
+		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', (int) $row['id'] );
+	}
+
+	public function testEnrollmentTenthSucceedsThenEleventhIsRefused(): void {
+		$this->patientsTo( 9 );
+		$ids = App::db()->fetchAll( 'SELECT id FROM ' . App::db()->table( 'cpms_patients' ) . ' ORDER BY id LIMIT 2' );
+		$first = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $first, $this->clinic, (int) $ids[0]['id'], [ 'seed_session_scope' => true ] );
+		$row = App::patientService()->enroll_current_patient( $this->destination, $this->fields() );
+		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
+		$second = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $second, $this->clinic, (int) $ids[1]['id'], [ 'seed_session_scope' => true ] );
+		$this->refused( fn () => App::patientService()->enroll_current_patient( $this->destination, $this->fields() ), 'cpms_patients', (int) $row['patient_id'] );
+	}
+
+	public function testRestrictedEnrollmentCapKeepsLicenseRefusalFirst(): void {
+		$this->patientsTo( 9 );
+		$ids = App::db()->fetchAll( 'SELECT id FROM ' . App::db()->table( 'cpms_patients' ) . ' ORDER BY id LIMIT 2' );
+		$first = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $first, $this->clinic, (int) $ids[0]['id'], [ 'seed_session_scope' => true ] );
+		$row = App::patientService()->enroll_current_patient( $this->destination, $this->fields() );
+		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
+		$second = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $second, $this->clinic, (int) $ids[1]['id'], [ 'seed_session_scope' => true ] );
+		$this->restrictWindow();
+		$this->refused( fn () => App::patientService()->enroll_current_patient( $this->destination, $this->fields() ), 'cpms_patients', (int) $row['patient_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
+	}
+
+	public function testRegistrationTenthSucceedsThenEleventhIsRefused(): void {
+		$this->patientsTo( 9 );
+		$row = $this->registerPatient();
+		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
+		$this->refused( fn () => $this->registerPatient(), 'cpms_patients', (int) $row['patient_id'] );
+	}
+
+	public function testRestrictedRegistrationCapKeepsLicenseRefusalFirst(): void {
+		$this->patientsTo( 9 );
+		$row = $this->registerPatient();
+		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
+		$this->restrictWindow();
+		$this->refused( fn () => $this->registerPatient(), 'cpms_patients', (int) $row['patient_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
+	}
+
+	public function testStaffAppointmentTwentiethSucceedsThenTwentyFirstIsRefused(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$row = $this->staffBook( $patient );
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
+		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'] );
+	}
+
+	public function testConfirmTwentiethSucceedsThenTwentyFirstIsRefused(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$user = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $user, $this->clinic, $patient, [ 'seed_session_scope' => true ] );
+		$row = $this->confirmBooking( $user, $patient );
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
+		$this->refused( fn () => $this->confirmBooking( $user, $patient ), 'cpms_appointments', (int) $row['appointment_id'] );
+	}
+
+	public function testRestrictedConfirmCapKeepsLicenseRefusalFirst(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$user = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $user, $this->clinic, $patient, [ 'seed_session_scope' => true ] );
+		$row = $this->confirmBooking( $user, $patient );
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
+		$this->restrictWindow();
+		$this->refused( fn () => $this->confirmBooking( $user, $patient ), 'cpms_appointments', (int) $row['appointment_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
+	}
+
+	public function testRescheduleAtCapCreatesReplacement(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$row = $this->staffBook( $patient );
+		$slot = $this->slot();
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		$result = App::bookingService()->rescheduleByStaff( $this->staff, (int) $row['appointment_id'], $this->clinician, $slot['date'], $slot['time'], wp_generate_uuid4(), $slot['id'] );
+		$this->exists( 'cpms_appointments', (int) $result['appointment_id'] );
+		self::assertSame( 21, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
+		self::assertSame( (int) $row['appointment_id'], (int) App::db()->fetchValue( 'SELECT rescheduled_from FROM ' . App::db()->table( 'cpms_appointments' ) . ' WHERE id = %d', [ $result['appointment_id'] ] ) );
+	}
+
+	public function testCancelledRowsRemainInAppointmentCount(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$row = $this->staffBook( $patient );
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 19, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_appointments' ) . ' WHERE status = %s', [ 'cancelled' ] ) );
+		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'] );
+	}
+
+	public function testSignedLicensePermitsEleventhPatient(): void {
+		$this->patientsTo( 10 );
+		$this->activate();
+		$row = App::patientService()->create( $this->fields(), $this->staff );
+		$this->exists( 'cpms_patients', (int) $row['id'] );
+		self::assertSame( 11, $this->countRows( 'cpms_patients' ) );
+	}
+
+	public function testSignedLicensePermitsTwentyFirstAppointment(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 20, $patient );
+		$this->activate();
+		$row = $this->staffBook( $patient );
+		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 21, $this->countRows( 'cpms_appointments' ) );
+	}
+
+	public function testActivationRetainsRowsAndLiftsPatientCap(): void {
+		$this->patientsTo( 9 );
+		$row = App::patientService()->create( $this->fields(), $this->staff );
+		$patient = (int) $row['id'];
+		$this->appointmentsTo( 20, $patient );
+		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', $patient );
+		$before = $this->rowIds();
+		$this->activate();
+		$this->exists( 'cpms_patients', $patient );
+		self::assertSame( $before, $this->rowIds(), 'status=200 code=activation counts=' . wp_json_encode( array_map( 'count', $before ) ) );
+		$created = App::patientService()->create( $this->fields(), $this->staff );
+		$this->exists( 'cpms_patients', (int) $created['id'] );
+		self::assertSame( 11, $this->countRows( 'cpms_patients' ) );
+		$appointment = $this->staffBook( $patient );
+		$this->exists( 'cpms_appointments', (int) $appointment['appointment_id'] );
+		self::assertSame( 21, $this->countRows( 'cpms_appointments' ) );
+	}
+
+	public function testDemoNoticeRenders(): void {
+		ob_start();
+		DemoNotice::render();
+		$html = (string) ob_get_clean();
+		self::assertStringContainsString( 'نسخهٔ نمایشی — برای ادامه، کلید مجوز وارد کنید', $html );
+	}
+
+	public function testLicensedNoticeIsEmpty(): void {
+		$this->activate();
+		ob_start();
+		DemoNotice::render();
+		self::assertSame( '', (string) ob_get_clean() );
+	}
+
+	public function testRestrictedPatientCapKeepsLicenseRefusalFirst(): void {
+		$this->patientsTo( 9 );
+		$row = App::patientService()->create( $this->fields(), $this->staff );
+		$this->restrictWindow();
+		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', (int) $row['id'], 503, 'CLINIC_LICENSE_BLOCKED' );
+	}
+
+	public function testRestrictedAppointmentCapKeepsLicenseRefusalFirst(): void {
+		$patient = $this->patient();
+		$this->appointmentsTo( 19, $patient );
+		$row = $this->staffBook( $patient );
+		$this->restrictWindow();
+		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
+	}
+
+	public function testPublicShortcodeShowsDemoNotice(): void {
+		$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );
+		self::assertStringContainsString( 'cpms-demo-notice', $html );
+	}
+
+	public function testPublicShortcodeHidesLicensedNotice(): void {
+		$this->activate();
+		$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );
+		self::assertStringNotContainsString( 'cpms-demo-notice', $html );
+	}
+
+	public function testAdminHeaderShowsDemoNotice(): void {
+		$previous = $_GET;
+		$_GET['page'] = 'cpms-patients';
+		ob_start();
+		try {
+			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			$html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+			$_GET = $previous;
+		}
+		self::assertStringContainsString( 'cpms-demo-notice', $html );
+	}
+
+	public function testAdminHeaderHidesLicensedNotice(): void {
+		$this->activate();
+		$previous = $_GET;
+		$_GET['page'] = 'cpms-patients';
+		ob_start();
+		try {
+			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			$html = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+			$_GET = $previous;
+		}
+		self::assertStringNotContainsString( 'cpms-demo-notice', $html );
+	}
+
+	private function restrictWindow(): void {
+		App::db()->update( 'cpms_license_install', [ 'activation_window_started_at' => gmdate( 'Y-m-d H:i:s', time() - 20 * DAY_IN_SECONDS ) ], [ 'id' => 1 ] );
+	}
+
+	private function activate( int $expiry = 4102444800, ?string $domain = null ): void {
+		$pair = sodium_crypto_sign_keypair();
+		$public = base64_encode( sodium_crypto_sign_publickey( $pair ) );
+		remove_all_filters( 'cpms_license_public_key' );
+		add_filter( 'cpms_license_public_key', static fn (): string => $public );
+		$payload = [ 'product' => 'cpms', 'license_id' => 'demo-regression', 'install_id' => App::licenseService()->installId(), 'issued_at' => 1, 'expires_at' => $expiry, 'revoked' => false, 'suspended' => false ];
+		if ( null !== $domain ) {
+			$payload['domain'] = $domain;
+		}
+		$json = LicenseSignature::canonicalJson( $payload );
+		App::licenseService()->activateWithDocument( $json, base64_encode( sodium_crypto_sign_detached( $json, sodium_crypto_sign_secretkey( $pair ) ) ) );
+		$this->exists( 'cpms_license_state', 1 );
+	}
+
+	/** @return array{first_name:string,last_name:string,mobile:string} */
+	private function fields(): array {
+		++$this->sequence;
+		return [ 'first_name' => 'Demo', 'last_name' => 'Patient', 'mobile' => sprintf( '091299%05d', $this->sequence ) ];
+	}
+
+	private function patient( ?int $clinic = null ): int {
+		$db = App::db();
+		$fields = $this->fields();
+		$inserted = $db->insert( 'cpms_patients', $fields + [ 'clinic_id' => $clinic ?? $this->clinic, 'mrn' => 'DEMO-' . $this->sequence, 'national_id' => PatientTwoProofTestHelper::next_valid_national_id(), 'birth_date' => '1990-01-01', 'status' => 'active', 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
+		self::assertTrue( (bool) $inserted, 'patient fixture SQL: ' . $db->wpdb()->last_error );
+		$id = $db->wpdb_last_insert_id();
+		$this->exists( 'cpms_patients', $id );
+		return $id;
+	}
+
+	private function patientsTo( int $target ): void {
+		while ( $this->countRows( 'cpms_patients' ) < $target ) {
+			$this->patient();
+		}
+		self::assertSame( $target, $this->countRows( 'cpms_patients' ), 'seed patient count' );
+	}
+
+	/** @return array{id:int,date:string,time:string} */
+	private function slot(): array {
+		$db = App::db();
+		++$this->sequence;
+		$date = gmdate( 'Y-m-d', time() + 5 * DAY_IN_SECONDS );
+		$time = sprintf( '%02d:%02d:00', 8 + intdiv( $this->sequence, 12 ), ( $this->sequence % 12 ) * 5 );
+		$db->insert( 'cpms_schedule_slots', [ 'clinic_id' => $this->clinic, 'location_id' => $this->location, 'clinician_id' => $this->clinician, 'slot_date' => $date, 'slot_time' => $time, 'duration_min' => 20, 'capacity' => 1, 'booked_count' => 0, 'held_count' => 0, 'is_open' => 1, 'generated_from' => 'manual', 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
+		$id = $db->wpdb_last_insert_id();
+		$this->exists( 'cpms_schedule_slots', $id );
+		return [ 'id' => $id, 'date' => $date, 'time' => $time ];
+	}
+
+	private function appointmentsTo( int $target, int $patient ): void {
+		$db = App::db();
+		while ( $this->countRows( 'cpms_appointments' ) < $target ) {
+			$slot = $this->slot();
+			$inserted = $db->insert( 'cpms_appointments', [ 'clinic_id' => $this->clinic, 'location_id' => $this->location, 'reference_code' => 'DEMO-' . $this->sequence, 'patient_id' => $patient, 'clinician_id' => $this->clinician, 'slot_id' => $slot['id'], 'slot_date' => $slot['date'], 'slot_time' => $slot['time'], 'duration_min' => 20, 'slot_end_time' => '23:00:00', 'status' => 'cancelled', 'is_walkin_express' => 0, 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
+			self::assertTrue( (bool) $inserted, 'appointment fixture SQL: ' . $db->wpdb()->last_error );
+			$this->exists( 'cpms_appointments', $db->wpdb_last_insert_id() );
+		}
+		self::assertSame( $target, $this->countRows( 'cpms_appointments' ), 'seed appointment count' );
+	}
+
+	/** @return array<string,mixed> */
+	private function staffBook( int $patient ): array {
+		wp_set_current_user( $this->staff );
+		$slot = $this->slot();
+		return App::bookingService()->createByStaff( $this->staff, $patient, $this->clinician, $slot['date'], $slot['time'], null, $slot['id'] );
+	}
+
+	/** @return array<string,mixed> */
+	private function confirmBooking( int $user, int $patient ): array {
+		$db = App::db();
+		$slot = $this->slot();
+		$db->update( 'cpms_schedule_slots', [ 'held_count' => 1 ], [ 'id' => $slot['id'] ] );
+		$token = wp_generate_uuid4();
+		$mobile = (string) $db->fetchValue( 'SELECT mobile FROM ' . $db->table( 'cpms_patients' ) . ' WHERE id = %d', [ $patient ] );
+		$db->insert( 'cpms_slot_holds', [ 'clinic_id' => $this->clinic, 'slot_id' => $slot['id'], 'patient_id' => $patient, 'holder_wp_user_id' => $user, 'holder_mobile' => $mobile, 'token' => $token, 'status' => 'active', 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + 600 ), 'created_at' => $db->nowUtcSql() ] );
+		$this->exists( 'cpms_slot_holds', $db->wpdb_last_insert_id() );
+		return App::bookingService()->confirm( $token, $user, null, wp_generate_uuid4() );
+	}
+
+	/** @return array<string,mixed> */
+	private function registerPatient(): array {
+		$fields = $this->fields();
+		$user = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		wp_set_current_user( $user );
+		( new PatientLoginRepository( App::db() ) )->insert_pending_account( $user, $fields['mobile'] );
+		$token = \WP_Session_Tokens::get_instance( $user )->create( time() + 3600 );
+		App::patient_session_scope()->set_in_process_session_token( $user, $token );
+		self::assertTrue( ( new PatientSessionProofStore() )->record_registration_mobile_proof( $user, $this->clinic, $fields['mobile'], null, $token ) );
+		return App::patient_registration_service()->register( $user, $this->clinic, $fields['mobile'], 'Demo', 'Registration', PatientTwoProofTestHelper::next_valid_national_id(), '1990-01-01', '127.0.0.1', null, $token );
+	}
+
+	private function exists( string $table, int $id ): void {
+		self::assertGreaterThan( 0, $id, 'fixture id for ' . $table );
+		self::assertSame( $id, (int) App::db()->fetchValue( 'SELECT id FROM ' . App::db()->table( $table ) . ' WHERE id = %d', [ $id ] ), 'fixture existence ' . $table . ':' . $id );
+	}
+
+	private function countRows( string $table ): int {
+		return (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( $table ) );
+	}
+
+	/** @return array<string,array<int,int>> */
+	private function rowIds(): array {
+		$result = [];
+		foreach ( [ 'cpms_patients', 'cpms_appointments' ] as $table ) {
+			$result[$table] = array_map( static fn ( array $row ): int => (int) $row['id'], App::db()->fetchAll( 'SELECT id FROM ' . App::db()->table( $table ) . ' ORDER BY id' ) );
+		}
+		return $result;
+	}
+
+	private function refused( callable $operation, string $table, int $fixture, int $status = 403, string $code = 'CLINIC_DEMO_CAP_REACHED' ): void {
+		$this->exists( $table, $fixture );
+		$before = $this->countRows( $table );
+		try {
+			$operation();
+			self::fail( 'status=200 code=success count=' . $this->countRows( $table ) );
+		} catch ( BookingException $exception ) {
+			$detail = 'status=' . $exception->httpStatus . ' code=' . $exception->errorCode . ' count=' . $this->countRows( $table );
+			self::assertSame( $status, $exception->httpStatus, $detail );
+			self::assertSame( $code, $exception->errorCode, $detail );
+			if ( 'CLINIC_DEMO_CAP_REACHED' === $code ) {
+				self::assertSame( self::MESSAGE, $exception->getMessage(), $detail );
+			}
+			$this->exists( $table, $fixture );
+			self::assertSame( $before, $this->countRows( $table ), $detail );
+		}
+	}
+}
