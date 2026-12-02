@@ -9564,8 +9564,8 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 - OBSERVED: tests-only additions cover OTP REST response flows through rest_do_request() and a twelve-cell role matrix on prescription finalize and visit record.
 - OBSERVED: OTP REST fixtures install the recording provider before rebuilding the REST server; SMS settings, provider registrations, current IP, patient fixture and new rate-limit rows are restored or cleaned in teardown.
-- OBSERVED: role denial cases check their target fixture before dispatch; the fixture resets `PatientTwoProofTestHelper` cookie state and uses its merged `acting_as()` pattern, logged-in requests carry a REST nonce, anonymous requests omit it, and doctor controls verify response identity.
+- OBSERVED: role denial cases check their target fixture before dispatch; the fixture resets helper cookie state, creates logged-in session cookies before nonces, omits nonces for anonymous calls, and keeps doctor identity controls.
 - OBSERVED: anonymous denials exercise nonce validation, not role separation.
 - INFERENCE: PHP was not run locally; CI is the runtime source.
-- OBSERVED: E1 Integration completed its terminal summary (3,315 tests, 114,048 assertions, 7 failures); the seven failures were in the restored OTP fixture at its recording-provider assertion, prompting the REST-server reset fixture now present.
+- OBSERVED: E1 Integration finished with 3,315 tests, 114,048 assertions and 7 OTP capture failures; E2 finished with 3,327 tests, 114,212 assertions and 7 failures (six role error-code assertions and one OTP session-issued expectation). E3 fixture edits follow those failures and the live authorization/OTP paths.
 - DEFERRED: T-L26 (restore work overlaps PR #41), T-L28 (record-only owner decision), T-L31 (no deterministic worker barrier), and T-L32 (served HTTP/JSONP is outside response-object tests). Criteria 2 and 3 remain open.

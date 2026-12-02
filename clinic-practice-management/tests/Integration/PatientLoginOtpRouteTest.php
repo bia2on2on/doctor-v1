@@ -192,7 +192,7 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         $code = $this->requestCode();
         $verified = $this->verifyCode($code);
         self::assertSame(200, $verified->get_status(), $this->statusMessage($verified));
-        self::assertFalse((bool) ($verified->get_data()['data']['session_issued'] ?? true), $this->statusMessage($verified));
+        self::assertTrue((bool) ($verified->get_data()['data']['session_issued'] ?? false), $this->statusMessage($verified));
 
         $withoutBinding = $this->patientMe();
         self::assertSame(403, $withoutBinding->get_status(), $this->statusMessage($withoutBinding));

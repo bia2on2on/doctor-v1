@@ -29,6 +29,8 @@ final class PatientRolesSharedFinalizeTest extends WP_UnitTestCase
 
     /** @var list<int> */
     private array $users = [];
+    /** @var array<int, string> */
+    private array $sessionCookies = [];
 
     protected function setUp(): void
     {
@@ -327,6 +329,9 @@ final class PatientRolesSharedFinalizeTest extends WP_UnitTestCase
         App::resetScope();
         ScopeContext::clear();
         PatientTwoProofTestHelper::acting_as($userId);
+        if (isset($this->sessionCookies[$userId])) {
+            $_COOKIE[LOGGED_IN_COOKIE] = $this->sessionCookies[$userId];
+        }
         $request = new WP_REST_Request($method, $path);
         foreach ($params as $key => $value) {
             $request->set_param($key, $value);
@@ -351,6 +356,9 @@ final class PatientRolesSharedFinalizeTest extends WP_UnitTestCase
         $id = (int) self::factory()->user->create(['role' => $role]);
         self::assertGreaterThan(0, $id);
         $this->users[] = $id;
+        $expiration = time() + 3600;
+        $token = \WP_Session_Tokens::get_instance($id)->create($expiration);
+        $this->sessionCookies[$id] = wp_generate_auth_cookie($id, $expiration, 'logged_in', $token);
         return $id;
     }
 }
