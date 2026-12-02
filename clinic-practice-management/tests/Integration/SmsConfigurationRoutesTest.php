@@ -410,6 +410,7 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
         $this->assert_patient_fixture();
         $this->assert_response( 200, $this->config_post( 'send-to-patient', $this->manual_body() ) );
         self::assertCount( 1, $this->recorder->textSends );
+        App::replaceExplicitScope( \ClinicCore\Application\Scope\ClinicScope::forClinic( 1 ) );
         Settings::flushCache();
         $fired = false;
         $fault = static function ( $query ) use ( &$fired ) {
