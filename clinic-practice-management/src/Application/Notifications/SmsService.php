@@ -322,7 +322,7 @@ final class SmsService
         ?int $contextId = null,
         bool $inline = false,
         int $priority = 5,
-        ?string $overrideText = null,
+        ?string $overrideText = null, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- published parameter name kept unchanged.
         ?\DateTimeImmutable $run_after = null
     ): array {
         $isTest = in_array( $event, [ self::EVENT_TEST, self::EVENT_MANUAL ], true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established local used by the existing dispatch path.
@@ -451,7 +451,7 @@ final class SmsService
                 $this->live_text = null;
             }
         } else {
-            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], $run_after, priority: $priority, maxAttempts: $maxAttempts);
+            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], $run_after, priority: $priority, maxAttempts: $maxAttempts); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing locals of the dispatch path; only $run_after is new here.
         }
 
         $row = $this->fetchMessage($messageId);

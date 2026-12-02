@@ -417,7 +417,7 @@ final class VisitService
         // شکست اعلان هرگز گردش‌کار صف را نمی‌شکند (قاعده کارفرما).
         $this->publishQueueNotification($event, $visit, $actorUserId, $meta);
 
-        if ( 'checked_out' === $toStatus ) {
+        if ( 'checked_out' === $toStatus ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing local of applyTransition().
             $this->publish_visit_thank_you_sms( $visit );
         }
 
