@@ -9594,21 +9594,12 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - OBSERVED: recorded Integration runs: 3,315 tests / 114,048 assertions / 7 OTP failures (E1); 3,327 tests / 114,215 assertions / 6 role failures (E3); 3,387 tests / 114,463 assertions / 48 failures including the temporary probe, which is deleted before the final push. CI of the final push is the authority for its own totals.
 - DEFERRED: T-L26 (restore work overlaps PR #41), T-L28 (record-only owner decision), T-L31 (no deterministic worker barrier), and T-L32 (served HTTP/JSONP is outside response-object tests). Criteria 2 and 3 remain open.
 
-### [2026-12-02 UTC] — UNINSTALL-TWO-MODES-1 — two uninstall modes, typed confirmation, and path-guarded file removal
+### [2026-12-02 UTC] — UNINSTALL-TWO-MODES-1 — uninstall modes
 
-- OBSERVED: `DeleteModeResolver::resolve()` is pure and ordered — unexpired armed value, then `cpms_delete_mode`, then keep; the string `full` is the solitary full-mode value (UninstallDeleteModeResolverTest, 8 methods).
-- OBSERVED: `cpms_wipe_on_uninstall` no longer authorises removal; it is a documented legacy name (UninstallEntryGuardTest::testLegacyWipeFlagIsNoLongerConsultedForDeletion) and survives keep mode as a fixture (UninstallExecutorKeepModeTest).
-- OBSERVED: `is_multisite()` resolves to keep; this PR ships no multisite work (UninstallDeleteModeResolverTest::testMultisiteResolvesToKeep).
-- OBSERVED: keep mode unschedules hooks by prefix (recurring plus a one-off carrying args), deletes plugin transients with their timeout rows, clears the armed value, and leaves a fixture table, option, look-alike option, user, page, private file and the legacy flag (UninstallExecutorKeepModeTest).
-- OBSERVED: full mode reuses the PR #34 escaped LIKE stem; a fixture FK pair drops, look-alikes differing by one character survive, and `@@SESSION.foreign_key_checks` is back at its prior value (UninstallExecutorTablesTest).
-- OBSERVED: option removal covers `cpms_` names and the `_transient_`/`_transient_timeout_` forms of the injected prefix only (UninstallExecutorOptionsTest).
-- OBSERVED: file removal passes `DeletePathGuard` first — empty, relative, `..`, symlink, unresolvable, FS root, and forbidden-root equal/ancestor cases are refused with their own reason codes (UninstallDeletePathGuardTest); a default root goes wholesale, a configured root loses only `cpms-private`, `cpms-backups` and `clinic-files` (UninstallExecutorFilesTest).
-- OBSERVED: user removal needs the `cpms_p_` login plus `.invalid` patient domain marker, CPMS-only roles, no current/super-admin/administrator, and no authored content; other CPMS-touched accounts are stripped and a recorded previous role is restored (UninstallExecutorUsersTest).
-- OBSERVED: portal pages are force-deleted only when the option points at a published page whose slug is a plugin slug; foreign and draft pages survive (UninstallExecutorPagesTest).
-- OBSERVED: five CPMS roles are removed and CPMS caps are stripped from each role that carries them while unrelated caps stay (UninstallRolesCapsTest).
-- OBSERVED: the settings handler and the dialog endpoint share `DeleteModeIntake::decide()` — nonce, `cpms_config`, `delete_plugins` for full, and a server-side comparison of the typed word (UninstallDeleteModeIntakeTest); the armed value expires after 900 seconds (UninstallModeAdminTest).
-- FROM CODE READING, NOT ASSERTED BY A TEST: the handlers themselves (`save()` uses `wp_safe_redirect` + `exit`, `arm()` uses `wp_send_json_*`) and the plugins.php dialog script; no browser was run.
-- FROM CODE READING, NOT ASSERTED BY A TEST: `uninstall.php` exits without `WP_UNINSTALL_PLUGIN` and loads its classes with `require_once` (UninstallEntryGuardTest asserts the source ordering only; executing that file ends the PHPUnit process).
-- OBSERVED: the plugin has no backup download route, so the settings section states that full removal takes server backups with it and that a copy must be saved outside the plugin.
-- UNKNOWN: PHP was not executed locally in this sandbox (CI supplies runtime evidence); phpcs was not executable here, so the collapsed changed-file list from `bin/wpcs-changed-lines.py` is the local evidence and style was reviewed by reading.
-- NOT COVERED: release criteria 1-10 stay open; this PR closes the uninstall feature only.
+- CODE READING, NOT ASSERTED BY A TEST: the settings screen, plugins dialog, and uninstall entry connect the mode setting, armed choice, and executor. The dialog needs an owner check on a real site.
+- TEST SOURCE, runtime status not established here: `UninstallDeleteModeResolverTest`, `UninstallDeleteModeIntakeTest`, and `UninstallDeletePathGuardTest` specify decision assertions.
+- TEST SOURCE, runtime status not established here: the integration fixture classes cover keep, tables, options, files, users, pages, roles and the admin registration.
+- CODE READING, NOT ASSERTED BY A TEST: multisite uses keep, and the legacy wipe flag does not authorise full removal.
+- CODE READING, NOT ASSERTED BY A TEST: no backup download route was found; the UI points to the existing backup feature and a separate copy.
+- CODE READING, NOT ASSERTED BY A TEST: the entry guard runs before class loading; `UninstallEntryGuardTest` checks source structure, not runtime.
+- PHP and phpcs were not executed locally. Release criteria 1–10 remain open.

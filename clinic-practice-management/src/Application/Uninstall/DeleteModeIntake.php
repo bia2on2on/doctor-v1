@@ -16,8 +16,7 @@ namespace ClinicCore\Application\Uninstall;
  *    `delete_plugins()` با `current_user_can( 'delete_plugins' )`).
  *  - و کلمهٔ تأیید تایپ‌شده که همین‌جا سمتِ سرور مقایسه می‌شود.
  */
-final class DeleteModeIntake
-{
+final class DeleteModeIntake {
     /** کلمهٔ تأیید حالت کامل — مقایسهٔ سمتِ سرور. */
     public const CONFIRM_WORD = 'حذف کامل';
 
@@ -62,13 +61,11 @@ final class DeleteModeIntake
         return ['ok' => true, 'mode' => $mode, 'error' => ''];
     }
 
-    public static function wordMatches(string $word): bool
-    {
+    public static function wordMatches(string $word): bool {
         return trim($word) === self::CONFIRM_WORD;
     }
 
-    private static function modeOf(string $requested): string
-    {
+    private static function modeOf(string $requested): string {
         if ($requested === DeleteModeResolver::MODE_FULL) {
             return DeleteModeResolver::MODE_FULL;
         }
@@ -83,8 +80,7 @@ final class DeleteModeIntake
     /**
      * @return array{ok:false, mode:string, error:string}
      */
-    private static function failure(string $error): array
-    {
+    private static function failure(string $error): array {
         return ['ok' => false, 'mode' => '', 'error' => $error];
     }
 }

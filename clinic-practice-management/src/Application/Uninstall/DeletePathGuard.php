@@ -12,8 +12,7 @@ namespace ClinicCore\Application\Uninstall;
  * هر مسیری که برابر یا والدِ یکی از ریشه‌های ممنوعه باشد (ABSPATH،
  * WP_CONTENT_DIR، پوشهٔ آپلودها، ریشهٔ فایل‌سیستم).
  */
-final class DeletePathGuard
-{
+final class DeletePathGuard {
     public const OK           = 'ok';
     public const EMPTY_PATH   = 'empty';
     public const RELATIVE     = 'relative';
@@ -27,8 +26,7 @@ final class DeletePathGuard
      *
      * @return array{allowed:bool, reason:string, real:string}
      */
-    public static function classify(string $path, array $forbiddenRoots): array
-    {
+    public static function classify(string $path, array $forbiddenRoots): array {
         $path = trim($path);
         if ($path === '') {
             return self::verdict(false, self::EMPTY_PATH);
@@ -76,8 +74,7 @@ final class DeletePathGuard
     /**
      * آیا `$candidate` برابر یا والدِ `$target` است؟
      */
-    public static function sameOrAncestor(string $candidate, string $target): bool
-    {
+    public static function sameOrAncestor(string $candidate, string $target): bool {
         $candidate = rtrim(str_replace('\\', '/', $candidate), '/');
         $target    = rtrim(str_replace('\\', '/', $target), '/');
 
@@ -94,16 +91,15 @@ final class DeletePathGuard
      *
      * @return list<string>
      */
-    public static function knownSubdirectories(): array
-    {
+    public static function knownSubdirectories(): array {
         return ['cpms-private', 'cpms-backups', 'clinic-files'];
     }
 
     /**
+     * @param false $allowed
      * @return array{allowed:false, reason:string, real:string}
      */
-    private static function verdict(bool $allowed, string $reason): array
-    {
+    private static function verdict(bool $allowed, string $reason): array {
         return ['allowed' => $allowed, 'reason' => $reason, 'real' => ''];
     }
 }

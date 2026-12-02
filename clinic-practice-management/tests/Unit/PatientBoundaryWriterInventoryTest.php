@@ -72,6 +72,7 @@ final class PatientBoundaryWriterInventoryTest extends TestCase
         'src/Application/Onboarding/FacilitySetupService.php'               => 'GUARDED: target-account patient check before clinician/staff membership writes.',
         'src/Application/Onboarding/FirstPracticeSetupService.php'          => 'GUARDED: G8 actor-is-target check before both manager-membership writes.',
         'src/Application/Onboarding/OrganizationClinicProvisioningService.php' => 'GUARDED: manager designation, set_manager() GRANT and bootstrap_owner() check the target.',
+        'src/Application/Uninstall/UninstallExecutor.php'                   => 'NOT NEEDED: uninstall cleanup removes CPMS access and restores recorded roles.',
         'src/Application/Roles/CustomRoleManagementService.php'             => 'NOT NEEDED: changes role DEFINITIONS only; it never writes a membership or an account (G9 residual risk is documented).',
         'src/Infrastructure/Repository/CustomRoleRepository.php'            => 'NOT NEEDED: storage layer for role definitions only.',
         'src/Infrastructure/Repository/MembershipRepository.php'            => 'NOT NEEDED: storage layer; no authorization decision lives here.',

@@ -9,7 +9,7 @@ namespace ClinicCore\Application\Uninstall;
  *
  * دو حالت حذف (تصمیم مالک):
  *  - `keep` («حذف موقت»، پیش‌فرض): فقط اقلام موقت (Transientها، WP-Cron، مقدار armed).
- *  - `full` («حذف کامل»): افزونه هیچ اثری باقی نمی‌گذارد.
+ *  - `full` («حذف کامل»): اجرای گام‌های پاک‌سازی افزونه.
  *
  * ترتیب تصمیم:
  *  ۱. مقدار armedِ منقضی‌نشده (`cpms_delete_mode_armed`) — لایهٔ راحتیِ دیالوگ.
@@ -22,8 +22,7 @@ namespace ClinicCore\Application\Uninstall;
  *
  * Multisite: بدون کار چندسایتی در این PR، همیشه `keep` (تصمیم صریح و مستند).
  */
-final class DeleteModeResolver
-{
+final class DeleteModeResolver {
     public const MODE_KEEP = 'keep';
     public const MODE_FULL = 'full';
 
@@ -39,8 +38,7 @@ final class DeleteModeResolver
     /**
      * فقط رشتهٔ دقیق `full` حالت کامل است.
      */
-    public static function normalizeSetting(mixed $value): string
-    {
+    public static function normalizeSetting(mixed $value): string {
         return $value === self::MODE_FULL ? self::MODE_FULL : self::MODE_KEEP;
     }
 
@@ -48,8 +46,7 @@ final class DeleteModeResolver
      * @param mixed $armed   مقدار خام Option `cpms_delete_mode_armed`.
      * @param mixed $setting مقدار خام Option `cpms_delete_mode`.
      */
-    public static function resolve(mixed $armed, mixed $setting, int $now, bool $multisite): string
-    {
+    public static function resolve(mixed $armed, mixed $setting, int $now, bool $multisite): string {
         if ($multisite) {
             return self::MODE_KEEP;
         }
@@ -68,8 +65,7 @@ final class DeleteModeResolver
      *
      * @param mixed $armed
      */
-    private static function armedMode(mixed $armed, int $now): ?string
-    {
+    private static function armedMode(mixed $armed, int $now): ?string {
         if (!is_array($armed)) {
             return null;
         }
@@ -101,8 +97,7 @@ final class DeleteModeResolver
      *
      * @return array{mode:string, expires_at:int, user_id:int}
      */
-    public static function armValue(string $mode, int $userId, int $now): array
-    {
+    public static function armValue(string $mode, int $userId, int $now): array {
         return [
             'mode'       => self::normalizeSetting($mode),
             'expires_at' => $now + self::ARMED_TTL_SECONDS,

@@ -22,16 +22,14 @@ use ClinicCore\Auth\RolesAndCapabilities;
  * دیالوگ فقط «راحتی» است: مقامِ تصمیم همان دو Option است و `uninstall.php`
  * مستقل از مرورگر آن‌ها را می‌خواند (D1).
  */
-final class UninstallModeAdmin
-{
+final class UninstallModeAdmin {
     public const AJAX_ACTION = 'cpms_uninstall_arm';
     public const AJAX_NONCE = 'cpms_uninstall_arm_nonce';
     public const POST_ACTION = 'cpms_save_delete_mode';
     public const POST_NONCE = '_wpnonce';
     public const NOTICE_QUERY = 'cpms_delete_mode_notice';
 
-    public static function register(): void
-    {
+    public static function register(): void {
         add_action('admin_post_' . self::POST_ACTION, [self::class, 'save']);
         add_action('wp_ajax_' . self::AJAX_ACTION, [self::class, 'arm']);
         add_action('admin_enqueue_scripts', [self::class, 'enqueue']);
@@ -42,8 +40,7 @@ final class UninstallModeAdmin
     /**
      * فقط در فهرست افزونه‌ها و فقط برای کسی که می‌تواند افزونه حذف کند.
      */
-    public static function enqueue(string $hook = ''): void
-    {
+    public static function enqueue(string $hook = ''): void {
         if ($hook !== 'plugins.php') {
             return;
         }
@@ -83,8 +80,7 @@ final class UninstallModeAdmin
     /**
      * نام پوشه/فایلِ همین افزونه در فهرست افزونه‌ها (basename دایرکتوری).
      */
-    public static function pluginFile(): string
-    {
+    public static function pluginFile(): string {
         if (\defined('CPMS_PLUGIN_DIR')) {
             return basename(rtrim((string) CPMS_PLUGIN_DIR, '/')) . '/clinic-practice-management.php';
         }
@@ -94,8 +90,7 @@ final class UninstallModeAdmin
 
     // ================= admin-ajax: arm =================
 
-    public static function arm(): void
-    {
+    public static function arm(): void {
         check_ajax_referer(self::AJAX_ACTION, 'nonce');
 
         $requested = isset($_POST['mode']) ? sanitize_text_field(wp_unslash((string) $_POST['mode'])) : '';
@@ -125,8 +120,7 @@ final class UninstallModeAdmin
 
     // ================= admin-post: setting =================
 
-    public static function save(): void
-    {
+    public static function save(): void {
         if (
             !isset($_POST[self::POST_NONCE])
             || wp_verify_nonce(sanitize_text_field(wp_unslash((string) $_POST[self::POST_NONCE])), self::POST_ACTION) === false
@@ -156,8 +150,7 @@ final class UninstallModeAdmin
         self::redirect('saved');
     }
 
-    private static function redirect(string $notice): void
-    {
+    private static function redirect(string $notice): void {
         $target = admin_url('admin.php?page=cpms-settings&' . self::NOTICE_QUERY . '=' . rawurlencode($notice));
         wp_safe_redirect($target);
         exit;
@@ -168,8 +161,7 @@ final class UninstallModeAdmin
     /**
      * بخشِ «حالت حذف» — درست پیش از بستهٔ `</div>` صفحهٔ «فنی و لاگ».
      */
-    public static function renderSection(): void
-    {
+    public static function renderSection(): void {
         if (!current_user_can(RolesAndCapabilities::CONFIG)) {
             return;
         }
