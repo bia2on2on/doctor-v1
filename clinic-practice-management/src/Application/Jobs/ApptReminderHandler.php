@@ -524,14 +524,21 @@ final class ApptReminderHandler
                 (string) ($row['location_timezone'] ?? ''),
                 $referenceUtc
             )) {
-                $this->sms->sendEvent(
-                    (int) $row['clinic_id'],
-                    SmsEvents::APPT_REMINDER,
-                    (string) $row['mobile'],
-                    $vars,
-                    'appointment',
-                    (int) $row['id']
-                );
+                try {
+                    $this->sms->sendEvent(
+                        (int) $row['clinic_id'],
+                        SmsEvents::APPT_REMINDER,
+                        (string) $row['mobile'],
+                        $vars,
+                        'appointment',
+                        (int) $row['id']
+                    );
+                } catch ( \ClinicCore\Domain\Sms\SmsTemplateException $error ) {
+                    if ( 'CLINIC_SMS_SETTINGS_UNAVAILABLE' !== $error->apiCode() ) {
+                        throw $error;
+                    }
+                    $this->op->warning( 'appt.sms_settings_unavailable', [] );
+                }
             }
 
             return $notifications->publishToPatient(

@@ -182,7 +182,7 @@ final class Settings
      *
      * @var list<string>
      */
-    private const REDACTED_VALUE_KEYS = ['sms.auth'];
+    private const REDACTED_VALUE_KEYS = ['sms.auth', 'sms.templates'];
 
     private const REDACTED_PLACEHOLDER = '[redacted:credentials]';
 

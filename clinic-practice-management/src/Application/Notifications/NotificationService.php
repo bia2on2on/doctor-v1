@@ -334,10 +334,12 @@ final class NotificationService
         $zoneName = $timezone === null ? $this->currentSettings()->clinicTimezone() : trim($timezone);
 
         try {
-            return (int) $now->setTimezone(new \DateTimeZone($zoneName))->format('G');
+            $local = $now->setTimezone( new \DateTimeZone( $zoneName ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established timezone local.
+            return (int) $local->format( 'G' ) * 60 + (int) $local->format( 'i' );
         } catch (\Exception) {
             // Preserve the old fail-safe: malformed timezone falls back to UTC hour.
-            return (int) $now->setTimezone(new \DateTimeZone('UTC'))->format('G');
+            $utc = $now->setTimezone( new \DateTimeZone( 'UTC' ) );
+            return (int) $utc->format( 'G' ) * 60 + (int) $utc->format( 'i' );
         }
     }
 
@@ -645,11 +647,11 @@ final class NotificationService
 
     private function parseHour(string $hhmm): ?int
     {
-        if (preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', $hhmm) !== 1) {
+        if ( preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)$/', $hhmm, $parts ) !== 1 ) {
             return null;
         }
 
-        return (int) substr($hhmm, 0, 2);
+        return (int) $parts[1] * 60 + (int) $parts[2];
     }
 
     /**

@@ -60,7 +60,7 @@
 | `booking.hold_ttl_sec` | `600` | ثانیه | مهلت نگهداری Hold Slot در جریان رزرو آنلاین. |
 | `booking.buffer_pre_default_min` | `0` | دقیقه | Buffer پیش از ویزیت (V2؛ V1 غیرفعال). |
 | `booking.buffer_post_default_min` | `0` | دقیقه | Buffer بعد از ویزیت (V2؛ V1 غیرفعال). |
-| `appt.reminder_before_hours` | `24` | ساعت | ارسال یادآوری نوبت (Job). |
+| `appt.reminder_before_hours` | `24` | ساعت | مقدار قدیمیِ قابل ذخیره از POST /sms/sending-window، عدد صحیح ۱ تا ۱۶۸؛ ذخیره می‌شود ولی در انتخاب اعمال نمی‌شود. انتخاب بر پایهٔ روز تقویمی Location و بازهٔ مجاز ارسال است؛ ورودی فاصلهٔ ساعتی در فرم وجود ندارد. |
 | `queue.no_show_grace_minutes` | `30` | دقیقه | فاصله بعد از Slot برای علامت no-show خودکار. |
 | `queue.auto_enqueue` | `true` | bool | ورود خودکار به صف بعد از Check-in. |
 | `queue.max_recalls` | `3` | بار | حداکثر Recall یک Visit. |
@@ -73,7 +73,7 @@
 | `files.storage_path` | `` | مسیر مطلق | ریشهٔ فعالِ فایل‌های پزشکی. **خالی = پیش‌فرضِ خصوصیِ بیرون از DocumentRoot** (`CPMS_PRIVATE_STORAGE_DIR` اگر تعریف شده باشد، وگرنه `dirname(ABSPATH)/cpms-private/clinic-files`) — پیش‌فرضِ قدیمی داخلِ `wp-content` دیگر پذیرفته نمی‌شود و فقط به‌عنوان **مبدأ فقط‌خواندنی** برای مهاجرت خوانده می‌شود. مسیر داخل DocumentRoot (شاملِ symlink که با `realpath` به داخل برسد) با `CLINIC_STORAGE_INSIDE_WEBROOT` رد می‌شود؛ پوشه با `0750` ساخته و گاردهای `.htaccess`/`web.config`/`index.php`/`README-SECURITY.txt` نوشته و **دوباره خوانده** می‌شوند؛ هیچ پوشهٔ موجودی پاک/جابه‌جا نمی‌شود و هیچ `chmod 777`ای اجرا نمی‌شود. راه‌اندازی سطحِ نصب است (بدون ClinicScope) و از `admin_post_cpms_storage_init` (capability `cpms_config` + nonce `cpms_storage_init`) یا خودکار در فعال‌سازی انجام می‌شود؛ وضعیت در ردیفِ `storage.files` سلامت به‌صورت **مسدودکننده** گزارش می‌شود، نه پیکربندی اختیاری. تغییر در هر Request خوانده می‌شود (بدون کش). |
 | `files.max_upload_bytes` | `10485760` | بایت | سقف حجم آپلود E16/C3 — پیشفرض 10 MB؛ اعملای سرور (F-3) با خطای `CLINIC_FILE_INVALID` 400. |
 | `clinical.require_chief_complaint` | `true` | bool | الزام ثبت شکایت اصلی قبل از Complete (FR-8.7 — E14). |
-| `notif.quiet_hours_start` | `08:00` | `HH:MM` محلی | شروع بازه ارسال SMS غیرتعاملی (یادآوری‌ها — F8 notifications §5؛ OTP مستثنا). **فاز ۲:** در مسیرهای قابل‌دسترسِ `appt.reminder`/`fu.reminder` این ساعتِ محلی از **تایم‌زونِ صریح و ماندگارِ Location** ردیفِ عملیاتی (`cpms_locations.timezone`) در همان لحظهٔ مرجعِ کنترل‌شدهٔ پردازشِ یادآوری محاسبه می‌شود — تایم‌زونِ کلینیک جایگزینِ Location نمی‌شود (فقط وقتی هیچ تایم‌زونِ صریحی داده نشود قراردادِ قدیمیِ کلینیک‌محور حفظ می‌شود). نبود/خرابیِ تایم‌زونِ Location پیش از ارزیابی، ردیف را به‌صورتِ شکستِ بسته رد می‌کند. |
+| `notif.quiet_hours_start` | `08:00` | `HH:MM` محلی | شروع بازه ارسال SMS غیرتعاملی (ذخیره از POST /sms/sending-window با مجوز تنظیم پیامک؛ HH:MM معتبر، شروع متفاوت از پایان؛ شروع شامل و پایان خارج از بازه، دقت دقیقه) (یادآوری‌ها — F8 notifications §5؛ OTP مستثنا). **فاز ۲:** در مسیرهای قابل‌دسترسِ `appt.reminder`/`fu.reminder` این ساعتِ محلی از **تایم‌زونِ صریح و ماندگارِ Location** ردیفِ عملیاتی (`cpms_locations.timezone`) در همان لحظهٔ مرجعِ کنترل‌شدهٔ پردازشِ یادآوری محاسبه می‌شود — تایم‌زونِ کلینیک جایگزینِ Location نمی‌شود (فقط وقتی هیچ تایم‌زونِ صریحی داده نشود قراردادِ قدیمیِ کلینیک‌محور حفظ می‌شود). نبود/خرابیِ تایم‌زونِ Location پیش از ارزیابی، ردیف را به‌صورتِ شکستِ بسته رد می‌کند. |
 | `notif.quiet_hours_end` | `21:00` | `HH:MM` محلی | پایان بازه Quiet Hours (پشتیبانی بازهٔ شب‌گذر/overnight). **فاز ۲:** منطقه‌زمانیِ مرجع در مسیرهای یادآوری = تایم‌زونِ صریحِ Location (نه کلینیک؛ جزئیات در سطرِ `notif.quiet_hours_start`). خودِ کلیدها همچنان در `cpms_settings` همان Clinic ذخیره می‌شوند — فقط منبعِ منطقه‌زمانی/لحظهٔ مرجعِ ارزیابی تغییر کرده است. |
 | `notif.archive_days` | `90` | روز | Retention اعلان‌های Internal — حذف ارسال‌شده/خوانده‌شده‌های قدیمی در `notif.dispatch`. **به‌روزرسانی فاز ۲ (ادغام‌شده روی main):** این کلید **سطح نصب** است و از `InstallationSettings::getNotifArchiveDays()` (Option وردپرس `cpms_notif_archive_days`، بدونِ autoload، پیش‌فرض مؤثر `90`، مقدارِ خراب/زیرِ یک → `90`) خوانده می‌شود — نه از `cpms_settings` یک Clinic. |
 | `reports.max_range_days` | `366` | روز | سقف بازه گزارش/Export — بزرگ‌تر → 422 `CLINIC_VALIDATION_FAILED`. |
@@ -88,11 +88,13 @@
 | `sms.sender` | `` | string (≤20) | شماره ارسال (Sender) — فقط اگر Provider پشتیبانی کند. |
 | `sms.advanced.timeout_sec` | `5` | ثانیه (1–30) | Timeout اجباری Call به API Provider. |
 | `sms.advanced.retry_count` | `3` | بار (1–10) | حداکثر Attempt هر Message (فقط خطاهای Retryable). |
-| `sms.templates` | `{}` | JSON per-event | `{event: {template_id, updated_at}}` — Template/Pattern پنل برای هر رویداد (خالی = متن پیش‌فرض داخلی). |
+| `sms.templates` | `{}` | JSON per-event | `{event: {template_id, enabled, local_text, updated_at}}` — نبود enabled یعنی فعال؛ otp قابل غیرفعال‌سازی نیست. متن محلی اختیاری تا ۱۰۰۰ نویسه با متغیرهای مجاز و ضروری؛ اولویت: غیرفعال، الگوی پنلِ پشتیبانی‌شده، متن محلی، متن پیش‌فرض. ذخیره از POST /sms/templates با مجوز تنظیم پیامک؛ مقادیر این کلید در Audit به placeholder تبدیل می‌شوند. پیام دستی از POST /sms/send-to-patient با patient_id و message در بدنه، مجوز cpms_patient_update و سقف ۳۵۰ نویسه؛ شماره از رکورد همان درمانگاه خوانده می‌شود؛ Audit پیام دستی فقط شناسهٔ بیمار، نام رویداد، طول متن و نتیجه را همراه actor ثبت می‌کند؛ متن در Audit ذخیره نمی‌شود. |
 | `sms.generic.*` | … | JSON | تنظیمات Generic API Provider: `endpoint`, `http_method` (GET/POST), `auth_header`, `auth_format` (`{key}`), `request_json` (Template با `{mobile} {message} {template_id} {vars} {sender}`), `response.{success_field,success_values,id_field,error_field}`, `extra_headers`. **بدون Code/eval + SSRF Guard.** |
 | `sms.last_test` | `{}` | JSON | `{status: ok\|failed, at, provider, message}` — برای وضعیت `VERIFIED`/`ERROR` (بدون Secret). |
 | `rt.poll_sec_secretary` | `3` | ثانیه | بازه Polling داشبورد منشی. |
 | `rt.poll_sec_doctor` | `5` | ثانیه | بازه Polling داشبورد پزشک. |
+
+Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. From code reading, not asserted by a test: disabled non-OTP events return SUPPRESSED before SMS-row insertion; confirmation, reschedule and cancellation notifications originate in booking actions, with no replay triggered by enabling an event; appointment and follow-up reminders use periodic scans, so a reminder still due after re-enable can be sent by a later scan.
 
 
 **تبصرهٔ `otp.ip_hourly_max` (مرور ۲۰۲۶-۱۱-۰۵):**
