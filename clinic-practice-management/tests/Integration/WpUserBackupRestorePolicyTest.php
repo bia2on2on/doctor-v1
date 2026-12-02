@@ -31,13 +31,13 @@ use WP_User;
  * - T2   | BackupService + WpUserSnapshotExporter | Planted secrets verified in DB before export; snapshot excludes them and retains allowlisted fields & CPMS roles.
  * - T3   | WpUserRestorePolicy                    | Missing target users with seeded orphan credential meta created with preserved IDs, `!` pass, zero sessions/app passwords, valid cpms_* roles.
  * - T4   | WpUserRestorePolicy                    | Matching existing user (`already_same_person`) succeeds without overwriting login, email, role, password, or display_name.
- * - T5a  | WpUserRestorePolicy                    | ID collision ("old user id now belongs to someone else") fails closed with explicit error code; no partial creation.
+ * - T5a  | WpUserRestorePolicy                    | `WpUserRestorePolicy::plan()` refuses ID collision (`RESTORE_USER_ID_COLLISION`) and leaves existing user row and uncreated ID unchanged; `apply_plan()` is not called by this test.
  * - T5b  | WpUserRestorePolicy                    | Login/email collisions on different IDs fail closed (`RESTORE_USER_LOGIN_COLLISION`, `RESTORE_USER_EMAIL_COLLISION`).
  * - T5c  | WpUserRestorePolicy                    | Malformed snapshot entry fails closed (`RESTORE_USER_SNAPSHOT_INVALID`); valid entry passes positive control.
  * - T5d  | WpUserRestorePolicy                    | Duplicate snapshot ID, login, email, or case-insensitive login/email fails closed (`RESTORE_USER_SNAPSHOT_DUPLICATE`); distinct entries pass positive controls.
  * - T6   | WpUserRestorePolicy                    | `administrator` and non-`cpms_*` roles are refused (`RESTORE_USER_DISALLOWED_ROLE`); the 5 `cpms_*` roles pass positive control.
- * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
- * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar file passes verification when intact and refuses (`RESTORE_WP_USERS_SNAPSHOT_INVALID`) when tampered on disk.
+ * - T7   | WpUserSnapshotExporter + BackupService | Old backup lacking `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `read_and_verify_snapshot()` refuses (`RESTORE_WP_USERS_SNAPSHOT_MISSING`); tampered in-memory manifest array fails embedded count/structure check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
+ * - T7b  | WpUserSnapshotExporter                 | Legacy `wp-users.json` sidecar passes when intact, rejects malformed `{"tampered":true}` (digest check at lines 382-388 and structure check at lines 390-401), and rejects non-structural `display_name` tamper solely via the SHA-256 digest check (`RESTORE_WP_USERS_SNAPSHOT_INVALID`).
  * - T8a  | RestorePatientLoginKeyValidator        | Validator-level `account_key != wp_user_id` and missing WP user refuse (`RESTORE_ACCOUNT_KEY_MISMATCH`, `RESTORE_PATIENT_LOGIN_USER_MISSING`) with unchanged rows.
  * - T8b  | RestorePatientLoginKeyValidator        | Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings.
  * - T8c  | RestorePatientLoginKeyValidator        | Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control.
@@ -526,7 +526,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( [ RolesAndCapabilities::ROLE_DOCTOR ], array_values( $after->roles ), 'existing role must not be overwritten or demoted' );
     }
 
-    /** T5a: ID collision ("old user id now belongs to someone else") fails closed with no partial writes. */
+    /** T5a: `WpUserRestorePolicy::plan()` refuses with `RESTORE_USER_ID_COLLISION` and the existing user row is unchanged; the apply step is not called by this test. */
     public function testT5IdCollisionOldIdBelongsToSomeoneElseFailsClosed(): void {
         $db           = App::db();
         $target_login = 'wb1_t5_target_' . $this->next_token();
@@ -590,7 +590,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( $target_email, $after->user_email );
         self::assertSame( $before_pass, $after->user_pass );
         self::assertSame( [ RolesAndCapabilities::ROLE_MANAGER ], array_values( $after->roles ) );
-        self::assertFalse( get_userdata( $clean_id ), 'all-or-nothing plan refusal must not create earlier clean users' );
+        self::assertFalse( get_userdata( $clean_id ), 'plan() refusal leaves clean_id uncreated; apply_plan() is not called by this test' );
     }
 
     /** T5b: Login or email collision on a different ID fails closed; distinct user passes positive control. */
@@ -1034,7 +1034,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         }
     }
 
-    /** T7: Old backup without `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `WpUserSnapshotExporter::read_and_verify_snapshot()` refuses; tampered in-memory manifest array refuses. */
+    /** T7: Old backup without `wp_users` stays verifiable and `BackupService::restorePreflight()`-readable while `WpUserSnapshotExporter::read_and_verify_snapshot()` refuses; tampered in-memory manifest array is rejected by the embedded count/structure check before digest verification. */
     public function testT7OldBackupWithoutSnapshotIsReadableButRefusedOnRestore(): void {
         $meta       = $this->backups->createBackup( 'wb1-t7' );
         $backup_id  = (string) $meta['backup_id'];
@@ -1047,7 +1047,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         $verified = $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
         self::assertArrayHasKey( 'users', $verified );
 
-        // Tampered in-memory manifest array refuses at component level with RESTORE_WP_USERS_SNAPSHOT_INVALID.
+        // Tampered in-memory manifest array (1 user vs count=0) is rejected at the embedded count/structure check (lines 335-346) before SHA-256 digest verification (lines 347-353).
         $tampered_manifest                                  = $fresh_manifest;
         $tampered_manifest['wp_users']['snapshot']['users'] = [ [ 'ID' => 999999 ] ];
         $tamper_code                                        = '';
@@ -1089,21 +1089,52 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         );
     }
 
-    /** T7b: Legacy `wp-users.json` sidecar file passes verification when intact and refuses when tampered on disk. */
+    /** T7b: Legacy `wp-users.json` sidecar passes when intact, rejects malformed `{"tampered":true}` (digest check and structure check), and rejects non-structural `display_name` tamper solely via the SHA-256 digest check. */
     public function testT7bLegacyWpUsersSidecarFileVerification(): void {
-        $sidecar_dir = $this->tmp_base . '/legacy-sidecar';
+        $db  = App::db();
+        $now = $db->nowUtcSql();
+
+        $doc_id = (int) self::factory()->user->create(
+            [
+                'user_login'   => 'wb1_t7b_doc_' . $this->next_token(),
+                'user_email'   => 'wb1_t7b_doc_' . $this->next_token() . '@example.test',
+                'display_name' => 'Legacy Sidecar Doctor',
+                'role'         => RolesAndCapabilities::ROLE_DOCTOR,
+            ]
+        );
+        self::assertGreaterThan( 0, $doc_id, 'fixture precondition: doctor WP user for legacy sidecar' );
+        self::assertTrue(
+            $db->insert(
+                'cpms_clinicians',
+                [
+                    'clinic_id'  => $this->clinic_id,
+                    'wp_user_id' => $doc_id,
+                    'full_name'  => 'Dr T7b',
+                    'is_active'  => 1,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]
+            )
+        );
+
+        $sidecar_dir  = $this->tmp_base . '/legacy-sidecar';
+        $sidecar_path = $sidecar_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE;
         @mkdir( $sidecar_dir, 0750, true );
 
-        $exporter   = new WpUserSnapshotExporter( App::db() );
-        $descriptor = $exporter->export_to_file( $sidecar_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE );
+        $exporter   = new WpUserSnapshotExporter( $db );
+        $descriptor = $exporter->export_to_file( $sidecar_path );
         $manifest   = [ 'wp_users' => $descriptor ];
+        $intact_raw = (string) file_get_contents( $sidecar_path );
+        self::assertNotSame( '', $intact_raw, 'fixture read-back: intact wp-users.json sidecar written' );
 
         // Positive control: intact sidecar passes read_and_verify_snapshot().
         $decoded = $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
         self::assertArrayHasKey( 'users', $decoded );
+        self::assertCount( 1, $decoded['users'] );
+        self::assertSame( 'Legacy Sidecar Doctor', $decoded['users'][0]['display_name'] );
 
-        // Tampered wp-users.json on disk refuses with RESTORE_WP_USERS_SNAPSHOT_INVALID.
-        file_put_contents( $sidecar_dir . '/' . WpUserSnapshotExporter::SNAPSHOT_FILE, '{"tampered":true}' );
+        // Case 1 (structure-rejection + digest mismatch): {"tampered":true} hits the SHA-256 check at lines 382-388 first and also lacks valid schema_version/users shape at lines 390-401.
+        file_put_contents( $sidecar_path, '{"tampered":true}' );
         $tamper_code = '';
         try {
             $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
@@ -1115,6 +1146,39 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             'RESTORE_WP_USERS_SNAPSHOT_INVALID',
             $tamper_code,
             sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID; got errorCode=%s', $tamper_code )
+        );
+
+        // Case 2 (digest-only rejection): schema_version (1), users array type, and user count (1) match $manifest['wp_users'];
+        // WpUserSnapshotExporter::read_and_verify_snapshot() lines 390-401 do not inspect display_name, so structure validation
+        // accepts this JSON and only the SHA-256 digest check (lines 382-388) rejects it.
+        $tampered_payload = json_decode( $intact_raw, true );
+        self::assertIsArray( $tampered_payload, 'fixture precondition: intact sidecar JSON decodes to array' );
+        self::assertArrayHasKey( 'users', $tampered_payload );
+        self::assertCount( 1, $tampered_payload['users'] );
+        $tampered_payload['users'][0]['display_name'] = 'Tampered Sidecar Doctor';
+        $tampered_json                                = wp_json_encode( $tampered_payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE );
+        self::assertIsString( $tampered_json );
+        self::assertNotSame( '', $tampered_json );
+        file_put_contents( $sidecar_path, $tampered_json );
+
+        $digest_code = '';
+        $digest_msg  = '';
+        try {
+            $exporter->read_and_verify_snapshot( $sidecar_dir, $manifest );
+            self::fail( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID for display_name-tampered wp-users.json sidecar.' );
+        } catch ( BackupException $e ) {
+            $digest_code = $e->getErrorCode();
+            $digest_msg  = $e->getMessage();
+        }
+        self::assertSame(
+            'RESTORE_WP_USERS_SNAPSHOT_INVALID',
+            $digest_code,
+            sprintf( 'Expected RESTORE_WP_USERS_SNAPSHOT_INVALID on non-structural display_name tamper; got errorCode=%s message=%s', $digest_code, $digest_msg )
+        );
+        self::assertSame(
+            'WP user snapshot integrity mismatch.',
+            $digest_msg,
+            sprintf( 'Expected digest mismatch message; got errorCode=%s message=%s', $digest_code, $digest_msg )
         );
     }
 
