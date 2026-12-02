@@ -71,12 +71,12 @@ final class UninstallModeAdmin {
             'cpms-uninstall-mode',
             'CpmsUninstallModeData',
             [
-                'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
-                'action'     => self::AJAX_ACTION,
-                'nonce'      => wp_create_nonce( self::AJAX_ACTION ),
-                'pluginFile' => self::pluginFile(),
-                'fullWord'   => DeleteModeIntake::CONFIRM_WORD,
-                'setting'    => ( new DeleteModeStore() )->setting(),
+                'ajaxUrl'     => admin_url( 'admin-ajax.php' ),
+                'action'      => self::AJAX_ACTION,
+                'nonce'       => wp_create_nonce( self::AJAX_ACTION ),
+                'plugin_file' => self::plugin_file(),
+                'fullWord'    => DeleteModeIntake::CONFIRM_WORD,
+                'setting'     => ( new DeleteModeStore() )->setting(),
             ]
         );
     }
@@ -84,7 +84,7 @@ final class UninstallModeAdmin {
     /**
      * نام پوشه/فایلِ همین افزونه در فهرست افزونه‌ها (basename دایرکتوری).
      */
-    public static function pluginFile(): string {
+    public static function plugin_file(): string {
         if ( \defined( 'CPMS_PLUGIN_DIR' ) ) {
             return basename( rtrim( (string) CPMS_PLUGIN_DIR, '/' ) ) . '/clinic-practice-management.php';
         }
@@ -152,7 +152,7 @@ final class UninstallModeAdmin {
             return;
         }
 
-        ( new DeleteModeStore() )->saveSetting( $decision['mode'] );
+        ( new DeleteModeStore() )->save_setting( $decision['mode'] );
         self::redirect( 'saved' );
     }
 
@@ -167,7 +167,7 @@ final class UninstallModeAdmin {
     /**
      * بخشِ «حالت حذف» — درست پیش از بستهٔ `</div>` صفحهٔ «فنی و لاگ».
      */
-    public static function renderSection(): void {
+    public static function render_section(): void {
         if ( ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
             return;
         }

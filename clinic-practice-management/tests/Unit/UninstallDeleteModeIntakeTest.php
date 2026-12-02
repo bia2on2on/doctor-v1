@@ -98,7 +98,7 @@ final class UninstallDeleteModeIntakeTest extends TestCase
     public function testConfirmWordConstant(): void
     {
         self::assertSame('حذف کامل', DeleteModeIntake::CONFIRM_WORD, 'the typed confirmation word');
-        self::assertTrue(DeleteModeIntake::wordMatches(DeleteModeIntake::CONFIRM_WORD), 'word matches itself');
-        self::assertFalse(DeleteModeIntake::wordMatches(''), 'the empty string is not the word');
+        self::assertTrue(DeleteModeIntake::word_matches(DeleteModeIntake::CONFIRM_WORD), 'word matches itself');
+        self::assertFalse(DeleteModeIntake::word_matches(''), 'the empty string is not the word');
     }
 }

@@ -41,7 +41,7 @@ final class DeleteTargets {
      *
      * @param callable(string):string $escape_like
      */
-    public static function tableLikePattern( string $physical_prefix, callable $escape_like ): string {
+    public static function table_like_pattern( string $physical_prefix, callable $escape_like ): string {
         return $escape_like( $physical_prefix ) . '%';
     }
 
@@ -50,7 +50,7 @@ final class DeleteTargets {
      *
      * @param callable(string):string $escape_like
      */
-    public static function optionLikePattern( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): string {
+    public static function option_like_pattern( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): string {
         return $escape_like( $option_prefix ) . '%';
     }
 
@@ -61,7 +61,7 @@ final class DeleteTargets {
      *
      * @return list<string>
      */
-    public static function transientLikePatterns( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): array {
+    public static function transient_like_patterns( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): array {
         return [
             $escape_like( '_transient_' . $option_prefix ) . '%',
             $escape_like( '_transient_timeout_' . $option_prefix ) . '%',
@@ -72,7 +72,7 @@ final class DeleteTargets {
      * نشانگر قابل‌اتکا برای «کاربرِ ساختهٔ افزونه»: نام کاربری با الگوی
      * `cpms_p_` و ایمیلِ همان نام روی دامنهٔ `.invalid`.
      */
-    public static function isPluginCreatedLogin( string $login, string $email ): bool {
+    public static function is_plugin_created_login( string $login, string $email ): bool {
         if ( preg_match( self::PATIENT_LOGIN_PATTERN, $login ) !== 1 ) {
             return false;
         }
@@ -83,7 +83,7 @@ final class DeleteTargets {
     /**
      * نامِ Optionهای هدف (خودِ cpms_*، Transientِ cpms_* و timeout آن).
      */
-    public static function isPluginOptionName( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
+    public static function is_plugin_option_name( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
         if ( $option_prefix === '' ) {
             return false;
         }

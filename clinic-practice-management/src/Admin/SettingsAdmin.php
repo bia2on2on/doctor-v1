@@ -202,7 +202,7 @@ final class SettingsAdmin
                 </tr>
             </table>
             <?php endif; ?>
-            <?php UninstallModeAdmin::renderSection(); ?>
+            <?php UninstallModeAdmin::render_section(); ?>
             <p class="description">
                 یادآوری: این بخش صرفاً فنی است. دسترسی به PHI/Audit نیازمند Capability صریح
                 (cpms_medical_read / cpms_audit_read) روی کاربر خاص است — نه صرفاً نقش مدیر وردپرس.

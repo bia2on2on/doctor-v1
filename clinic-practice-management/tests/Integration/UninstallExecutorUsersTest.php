@@ -144,6 +144,13 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         $unknownLogin = 'stranger' . $this->unique;
         $unknown = $this->makeUser($unknownLogin, $unknownLogin . '@example.test', ['cpms_patient']);
 
+        $unlinkedLogin = 'unlinked' . $this->unique;
+        $unlinked = $this->makeUser($unlinkedLogin, $unlinkedLogin . '@example.test', ['cpms_patient']);
+        $capsKey = $wpdb->get_blog_prefix() . 'capabilities';
+        $unlinkedCapsBefore = get_user_meta($unlinked, $capsKey, true);
+        self::assertIsArray($unlinkedCapsBefore, 'unlinked capabilities fixture: ' . var_export($unlinkedCapsBefore, true));
+        self::assertArrayHasKey('cpms_patient', $unlinkedCapsBefore, 'unlinked capabilities fixture: ' . var_export($unlinkedCapsBefore, true));
+
         $ownerLogin = $this->patientLogin();
         $owner = $this->makeUser($ownerLogin, $ownerLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
         $postId = self::factory()->post->create(['post_author' => $owner, 'post_title' => 'Owned ' . $this->unique]);
@@ -155,14 +162,14 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         wp_set_current_user($current);
 
         // پیش‌شرط‌ها.
-        foreach ([$patientOnly, $outside, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused] as $id) {
+        foreach ([$patientOnly, $outside, $admin, $adminWithCpms, $mixed, $current, $unknown, $unlinked, $owner, $reused] as $id) {
             self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user fixture ' . $id . ' must exist');
         }
         self::assertInstanceOf(\WP_Post::class, get_post($postId), 'authored post fixture must exist');
         self::assertSame(true, in_array('cpms_patient', $this->rolesOf($unknown), true), 'unknown role fixture: ' . var_export($this->rolesOf($unknown), true));
         self::assertSame('subscriber', (string) get_user_meta($reused, 'cpms_previous_role', true), 'previous-role marker');
 
-        $report = $this->withRealTables(function () use ($wpdb, $reused, $unknown, $patientOnly, $admin, $adminWithCpms, $mixed, $current, $owner): array {
+        $report = $this->withRealTables(function () use ($wpdb, $reused, $unknown, $unlinked, $patientOnly, $admin, $adminWithCpms, $mixed, $current, $owner): array {
             $clinicians = $this->tablePrefix . 'clinicians';
             self::assertNotFalse(
                 $wpdb->query('CREATE TABLE `' . $clinicians . '` (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, wp_user_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB'),
@@ -194,7 +201,7 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
                 return (new UninstallExecutor($wpdb, new DeleteModeStore(), [
                     'table_prefix'     => $this->tablePrefix,
                     'option_prefix'    => $this->optionPrefix,
-                    'allowed_user_ids' => [$patientOnly, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused],
+                    'allowed_user_ids' => [$patientOnly, $admin, $adminWithCpms, $mixed, $current, $unknown, $unlinked, $owner, $reused],
                     'cron_prefix'      => 'cpms_un' . $this->unique . '_',
                     'file_roots'       => [],
                     'page_options'     => [],
@@ -221,6 +228,10 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         );
 
         self::assertInstanceOf(\WP_User::class, get_userdata($current), 'the current user must be kept');
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($unlinked), 'unlinked user must be kept');
+        $unlinkedCapsAfter = get_user_meta($unlinked, $capsKey, true);
+        self::assertSame($unlinkedCapsBefore, $unlinkedCapsAfter, 'unlinked capabilities actual: ' . var_export($unlinkedCapsAfter, true));
 
         self::assertInstanceOf(\WP_User::class, get_userdata($unknown), 'a user without a reliable marker must be kept');
         self::assertSame(false, in_array('cpms_patient', $this->rolesOf($unknown), true), 'unknown user roles: ' . var_export($this->rolesOf($unknown), true));

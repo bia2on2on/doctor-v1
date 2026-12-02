@@ -14,7 +14,7 @@
     'use strict';
 
     var data = window.CpmsUninstallModeData;
-    if (!data || !data.ajaxUrl || !data.pluginFile) {
+    if (!data || !data.ajaxUrl || !data.plugin_file) {
         return;
     }
 
@@ -97,7 +97,7 @@
             return false;
         }
         var plugin = row.getAttribute('data-plugin');
-        return !!plugin && plugin === data.pluginFile;
+        return !!plugin && plugin === data.plugin_file;
     }
 
     function rowOf(link) {
@@ -145,7 +145,7 @@
         var boxes = form.querySelectorAll('input[name="checked[]"]:checked');
         var ours = false;
         for (var i = 0; i < boxes.length; i += 1) {
-            if (boxes[i].value === data.pluginFile) {
+            if (boxes[i].value === data.plugin_file) {
                 ours = true;
                 break;
             }

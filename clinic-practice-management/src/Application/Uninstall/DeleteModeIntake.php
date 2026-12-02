@@ -53,7 +53,7 @@ final class DeleteModeIntake {
                 return self::failure( self::ERROR_CAPABILITY );
             }
 
-            if ( ! self::wordMatches( $word ) ) {
+            if ( ! self::word_matches( $word ) ) {
                 return self::failure( self::ERROR_WORD );
             }
         }
@@ -61,7 +61,7 @@ final class DeleteModeIntake {
         return ['ok' => true, 'mode' => $mode, 'error' => ''];
     }
 
-    public static function wordMatches( string $word ): bool {
+    public static function word_matches( string $word ): bool {
         return trim( $word ) === self::CONFIRM_WORD;
     }
 

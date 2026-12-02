@@ -88,14 +88,14 @@ final class UninstallModeAdminTest extends WP_UnitTestCase
             'at the armed expiry time the fallback (keep) applies'
         );
 
-        $store->saveSetting(DeleteModeResolver::MODE_FULL);
+        $store->save_setting(DeleteModeResolver::MODE_FULL);
         self::assertSame(
             DeleteModeResolver::MODE_FULL,
             $store->resolve(1900, false),
             'after the armed value expires the persisted full setting applies'
         );
 
-        $store->saveSetting('nonsense');
+        $store->save_setting('nonsense');
         self::assertSame(
             DeleteModeResolver::MODE_KEEP,
             get_option(DeleteModeResolver::OPTION_SETTING, null),
@@ -167,7 +167,7 @@ final class UninstallModeAdminTest extends WP_UnitTestCase
     {
         self::assertSame(
             'clinic-practice-management/clinic-practice-management.php',
-            UninstallModeAdmin::pluginFile(),
+            UninstallModeAdmin::plugin_file(),
             'the plugin file basename used by the dialog'
         );
         self::assertFileExists(

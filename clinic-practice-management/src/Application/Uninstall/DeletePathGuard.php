@@ -63,7 +63,7 @@ final class DeletePathGuard {
                 continue;
             }
 
-            if ( self::sameOrAncestor( $real, $normalized ) ) {
+            if ( self::same_or_ancestor( $real, $normalized ) ) {
                 return self::verdict( false, self::FORBIDDEN );
             }
         }
@@ -74,7 +74,7 @@ final class DeletePathGuard {
     /**
      * آیا `$candidate` برابر یا والدِ `$target` است؟
      */
-    public static function sameOrAncestor( string $candidate, string $target ): bool {
+    public static function same_or_ancestor( string $candidate, string $target ): bool {
         $candidate = rtrim( str_replace( '\\', '/', $candidate ), '/' );
         $target    = rtrim( str_replace( '\\', '/', $target ), '/' );
 
@@ -91,7 +91,7 @@ final class DeletePathGuard {
      *
      * @return list<string>
      */
-    public static function knownSubdirectories(): array {
+    public static function known_subdirectories(): array {
         return ['cpms-private', 'cpms-backups', 'clinic-files'];
     }
 

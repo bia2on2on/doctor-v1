@@ -123,7 +123,7 @@ final class UninstallDeleteModeResolverTest extends TestCase
 
     public function testArmValueCarriesFifteenMinuteExpiry(): void
     {
-        $value = DeleteModeResolver::armValue('full', 9, self::NOW);
+        $value = DeleteModeResolver::arm_value('full', 9, self::NOW);
 
         self::assertSame('full', $value['mode'], 'armed mode');
         self::assertSame(self::NOW + 900, $value['expires_at'], 'armed expiry must be now + 900');
@@ -140,7 +140,7 @@ final class UninstallDeleteModeResolverTest extends TestCase
         );
         self::assertSame(
             DeleteModeResolver::MODE_KEEP,
-            DeleteModeResolver::normalizeSetting(DeleteModeResolver::LEGACY_WIPE_OPTION),
+            DeleteModeResolver::normalize_setting(DeleteModeResolver::LEGACY_WIPE_OPTION),
             'the legacy option name must not normalize to full'
         );
     }

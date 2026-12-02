@@ -38,7 +38,7 @@ final class DeleteModeResolver {
     /**
      * فقط رشتهٔ دقیق `full` حالت کامل است.
      */
-    public static function normalizeSetting( mixed $value ): string {
+    public static function normalize_setting( mixed $value ): string {
         return $value === self::MODE_FULL ? self::MODE_FULL : self::MODE_KEEP;
     }
 
@@ -56,7 +56,7 @@ final class DeleteModeResolver {
             return $armed_mode;
         }
 
-        return self::normalizeSetting( $setting );
+        return self::normalize_setting( $setting );
     }
 
     /**
@@ -97,9 +97,9 @@ final class DeleteModeResolver {
      *
      * @return array{mode:string, expires_at:int, user_id:int}
      */
-    public static function armValue( string $mode, int $user_id, int $now ): array {
+    public static function arm_value( string $mode, int $user_id, int $now ): array {
         return [
-            'mode'       => self::normalizeSetting( $mode ),
+            'mode'       => self::normalize_setting( $mode ),
             'expires_at' => $now + self::ARMED_TTL_SECONDS,
             'user_id'    => $user_id,
         ];

@@ -12,7 +12,7 @@ namespace ClinicCore\Application\Uninstall;
  */
 final class DeleteModeStore {
     public function setting(): string {
-        return DeleteModeResolver::normalizeSetting(
+        return DeleteModeResolver::normalize_setting(
             get_option( DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP )
         );
     }
@@ -20,8 +20,8 @@ final class DeleteModeStore {
     /**
      * ذخیرهٔ تنظیم ماندگار (مرجع اصلی). مقدار ناشناخته به `keep` نرمال می‌شود.
      */
-    public function saveSetting( string $mode ): string {
-        $normalized = DeleteModeResolver::normalizeSetting( $mode );
+    public function save_setting( string $mode ): string {
+        $normalized = DeleteModeResolver::normalize_setting( $mode );
         update_option( DeleteModeResolver::OPTION_SETTING, $normalized, false );
 
         return $normalized;
@@ -40,13 +40,13 @@ final class DeleteModeStore {
      * @return array{mode:string, expires_at:int, user_id:int}
      */
     public function arm( string $mode, int $user_id, int $now ): array {
-        $value = DeleteModeResolver::armValue( $mode, $user_id, $now );
+        $value = DeleteModeResolver::arm_value( $mode, $user_id, $now );
         update_option( DeleteModeResolver::OPTION_ARMED, $value, false );
 
         return $value;
     }
 
-    public function clearArmed(): void {
+    public function clear_armed(): void {
         delete_option( DeleteModeResolver::OPTION_ARMED );
     }
 

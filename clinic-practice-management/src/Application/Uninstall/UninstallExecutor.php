@@ -96,7 +96,7 @@ final class UninstallExecutor {
     public function run( int $now = 0 ): array {
         $mode = $this->store->resolve( $now );
 
-        return $mode === DeleteModeResolver::MODE_FULL ? $this->executeFull( $now ) : $this->executeKeep();
+        return $mode === DeleteModeResolver::MODE_FULL ? $this->execute_full( $now ) : $this->execute_keep();
     }
 
     // ================= KEEP =================
@@ -104,7 +104,7 @@ final class UninstallExecutor {
     /**
      * @return array<string, mixed>
      */
-    public function executeKeep(): array {
+    public function execute_keep(): array {
         $counts = [
             'mode'       => DeleteModeResolver::MODE_KEEP,
             'transients' => 0,
@@ -118,7 +118,7 @@ final class UninstallExecutor {
         $counts['armed']      = $this->guard(
             function (): int {
                 $had = $this->store->armed() !== null;
-                $this->store->clearArmed();
+                $this->store->clear_armed();
 
                 return $had ? 1 : 0;
             },
@@ -133,7 +133,7 @@ final class UninstallExecutor {
     /**
      * @return array<string, mixed>
      */
-    public function executeFull( int $now = 0 ): array {
+    public function execute_full( int $now = 0 ): array {
         $counts = [
             'mode'           => DeleteModeResolver::MODE_FULL,
             'users_deleted'  => 0,
@@ -152,7 +152,7 @@ final class UninstallExecutor {
 
         // (1) بازبینی دوبارهٔ حالت با همان زمان — تصمیم پیش از هر حذف.
         if ( $this->store->resolve( $now ) !== DeleteModeResolver::MODE_FULL ) {
-            return $this->executeKeep();
+            return $this->execute_keep();
         }
 
         // (2) COLLECT — پیش از هر drop.
@@ -234,7 +234,7 @@ final class UninstallExecutor {
             $id    = (int) ( $row['ID'] ?? 0 );
             $login = (string) ( $row['user_login'] ?? '' );
             $email = (string) ( $row['user_email'] ?? '' );
-            if ( $id > 0 && DeleteTargets::isPluginCreatedLogin( $login, $email ) ) {
+            if ( $id > 0 && DeleteTargets::is_plugin_created_login( $login, $email ) ) {
                 $ids[ $id ] = $id;
             }
         }
@@ -355,7 +355,7 @@ final class UninstallExecutor {
             return 'keep';
         }
 
-        $created_by_plugin = DeleteTargets::isPluginCreatedLogin( (string) $user->user_login, (string) $user->user_email );
+        $created_by_plugin = DeleteTargets::is_plugin_created_login( (string) $user->user_login, (string) $user->user_email );
 
         if ( $created_by_plugin && $roles !== [] && array_diff( $roles, $this->role_names ) === [] ) {
             return 'delete';
@@ -495,7 +495,7 @@ final class UninstallExecutor {
                 continue;
             }
 
-            foreach ( DeletePathGuard::knownSubdirectories() as $name ) {
+            foreach ( DeletePathGuard::known_subdirectories() as $name ) {
                 $child = rtrim( $target, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . $name;
                 if ( is_dir( $child ) && ! is_link( $child ) ) {
                     $this->remove_tree( $child );
@@ -572,7 +572,7 @@ final class UninstallExecutor {
     // ================= TABLES =================
 
     private function drop_plugin_tables(): int {
-        $pattern = DeleteTargets::tableLikePattern( $this->table_prefix, [$this->db, 'esc_like'] );
+        $pattern = DeleteTargets::table_like_pattern( $this->table_prefix, [$this->db, 'esc_like'] );
 
         $names = $this->db->get_col(
             $this->db->prepare(
@@ -607,8 +607,8 @@ final class UninstallExecutor {
 
     private function delete_plugin_options(): int {
         $patterns = array_merge(
-            [DeleteTargets::optionLikePattern( [$this->db, 'esc_like'], $this->option_prefix )],
-            DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->option_prefix )
+            [DeleteTargets::option_like_pattern( [$this->db, 'esc_like'], $this->option_prefix )],
+            DeleteTargets::transient_like_patterns( [$this->db, 'esc_like'], $this->option_prefix )
         );
 
         $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
@@ -622,7 +622,7 @@ final class UninstallExecutor {
         $deleted = 0;
         foreach ( (array) $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::isPluginOptionName( $option, $this->option_prefix ) ) {
+            if ( ! DeleteTargets::is_plugin_option_name( $option, $this->option_prefix ) ) {
                 continue;
             }
 
@@ -634,7 +634,7 @@ final class UninstallExecutor {
     }
 
     private function delete_plugin_transients(): int {
-        $patterns = DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->option_prefix );
+        $patterns = DeleteTargets::transient_like_patterns( [$this->db, 'esc_like'], $this->option_prefix );
 
         $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
         $names        = $this->db->get_col(
@@ -647,7 +647,7 @@ final class UninstallExecutor {
         $deleted = 0;
         foreach ( (array) $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::isPluginOptionName( $option, $this->option_prefix ) ) {
+            if ( ! DeleteTargets::is_plugin_option_name( $option, $this->option_prefix ) ) {
                 continue;
             }
 

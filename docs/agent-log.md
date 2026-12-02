@@ -9596,14 +9596,10 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 ### [2026-12-02 UTC] — UNINSTALL-TWO-MODES-1 — uninstall modes
 
-- CODE READING, NOT ASSERTED BY A TEST: the settings screen, plugins dialog, and uninstall entry connect the mode setting, armed choice, and executor. The dialog needs an owner check on a real site.
-- TEST SOURCE, runtime status not established here: `UninstallDeleteModeResolverTest`, `UninstallDeleteModeIntakeTest`, and `UninstallDeletePathGuardTest` specify decision assertions.
-- TEST SOURCE, runtime status not established here: the integration fixture classes cover keep, tables, options, files, users, pages, roles and the admin registration.
-- CODE READING, NOT ASSERTED BY A TEST: multisite uses keep, and the legacy wipe flag does not authorise full removal.
-- CODE READING, NOT ASSERTED BY A TEST: no backup download route was found; the UI points to the existing backup feature and a separate copy.
-- CODE READING, NOT ASSERTED BY A TEST: the entry guard runs before class loading; `UninstallEntryGuardTest` checks source structure, not runtime.
-- CI run 46861243443 recorded 11 successful checks, WPCS failure and five integration failures.
-- TEST SOURCE, runtime status pending: shared mode options are saved and restored; synthetic page options and an explicit user-id restriction isolate fixtures.
-- CODE READING, NOT ASSERTED BY A TEST: public naming findings remain for methods used by existing callers.
-- CI run 46870526885 recorded integration success: 3425 tests, 115571 assertions, one skipped; WPCS recorded 43 findings.
+- CODE READING, NOT ASSERTED BY A TEST: plugins dialog, AJAX handler and uninstall entry guard; owner review on a real site remains open.
+- TEST SOURCE: UninstallExecutorKeepModeTest.php checks durable option preservation and temporary fixture removal; new fixture checks are not yet CI-verified.
+- Approved exception: testKeepModeRemovesTemporaryItemsAndLeavesDurableFixtures assertion changed because the old assertion contradicted the keep-mode design. Old: self::assertFalse(get_option($plainOption, false), 'option ' . $plainOption . ' must be removed'); New: self::assertSame('value', $actualOption, 'kept option actual: ' . var_export($actualOption, true));
+- TEST SOURCE: UninstallExecutorUsersTest.php checks a linked user and an unlinked user's capabilities; the unlinked fixture is not yet CI-verified.
+- CODE READING, NOT ASSERTED BY A TEST: renamed methods plugin_file, render_section, word_matches, normalize_setting, arm_value, save_setting, clear_armed, same_or_ancestor, known_subdirectories, table_like_pattern, option_like_pattern, transient_like_patterns, is_plugin_created_login, is_plugin_option_name, execute_keep and execute_full.
+- CI run 46872521398: 3425 tests, 115571 assertions, zero failures, zero errors and one skipped. WPCS recorded 16 naming findings on that head.
 - PHP and phpcs were not executed locally. Release criteria 1–10 remain open.

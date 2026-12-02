@@ -112,17 +112,17 @@ final class UninstallDeletePathGuardTest extends TestCase
 
     public function testSameOrAncestorHelper(): void
     {
-        self::assertTrue(DeletePathGuard::sameOrAncestor('/a/b', '/a/b'), 'equal paths');
-        self::assertTrue(DeletePathGuard::sameOrAncestor('/a/b', '/a/b/c'), 'direct ancestor');
-        self::assertFalse(DeletePathGuard::sameOrAncestor('/a/b', '/a/bc'), 'prefix but not a path ancestor');
-        self::assertFalse(DeletePathGuard::sameOrAncestor('/a/b', '/a'), 'descendant is not an ancestor');
+        self::assertTrue(DeletePathGuard::same_or_ancestor('/a/b', '/a/b'), 'equal paths');
+        self::assertTrue(DeletePathGuard::same_or_ancestor('/a/b', '/a/b/c'), 'direct ancestor');
+        self::assertFalse(DeletePathGuard::same_or_ancestor('/a/b', '/a/bc'), 'prefix but not a path ancestor');
+        self::assertFalse(DeletePathGuard::same_or_ancestor('/a/b', '/a'), 'descendant is not an ancestor');
     }
 
     public function testKnownSubdirectoryList(): void
     {
         self::assertSame(
             ['cpms-private', 'cpms-backups', 'clinic-files'],
-            DeletePathGuard::knownSubdirectories(),
+            DeletePathGuard::known_subdirectories(),
             'the custom-root subdirectory list'
         );
     }

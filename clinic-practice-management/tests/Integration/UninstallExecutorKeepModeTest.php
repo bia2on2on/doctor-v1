@@ -112,6 +112,8 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         update_option(DeleteModeResolver::LEGACY_WIPE_OPTION, '1', false);
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
 
+        (new DeleteModeStore())->arm(DeleteModeResolver::MODE_KEEP, (int) get_current_user_id(), time());
+
         set_transient($transient, 'value', 3600);
         $this->createdOptions[] = '_transient_' . $transient;
         $this->createdOptions[] = '_transient_timeout_' . $transient;
@@ -134,9 +136,14 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', get_option($lookalike, null), 'look-alike fixture actual: ' . var_export(get_option($lookalike, null), true));
         self::assertSame('value', get_option($probe, null), 'probe fixture actual: ' . var_export(get_option($probe, null), true));
         self::assertSame('1', get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), 'legacy fixture actual: ' . var_export(get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), true));
-        self::assertTrue(get_option($plainOption, null) === 'value', 'option fixture must exist');
-        self::assertNotFalse(get_transient($transient), 'transient fixture must exist');
-        self::assertNotFalse(wp_next_scheduled($recurring), 'recurring cron fixture must exist');
+        $optionBefore = get_option($plainOption, null);
+        self::assertSame('value', $optionBefore, 'option fixture actual: ' . var_export($optionBefore, true));
+        $transientBefore = get_transient($transient);
+        self::assertSame('value', $transientBefore, 'transient fixture actual: ' . var_export($transientBefore, true));
+        $cronBefore = wp_next_scheduled($recurring);
+        self::assertNotFalse($cronBefore, 'recurring cron fixture actual: ' . var_export($cronBefore, true));
+        $armedBefore = get_option(DeleteModeResolver::OPTION_ARMED, null);
+        self::assertIsArray($armedBefore, 'armed fixture actual: ' . var_export($armedBefore, true));
         self::assertNotFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off cron fixture must exist');
         self::assertNotFalse(wp_next_scheduled($foreign, [['job_id' => 9]]), 'foreign cron fixture must exist');
         self::assertInstanceOf(\WP_User::class, get_userdata($userId), 'user fixture must exist');
@@ -180,7 +187,10 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         $actualOption = get_option($plainOption, null);
         self::assertSame('value', $actualOption, 'kept option actual: ' . var_export($actualOption, true));
-        self::assertFalse(get_transient($transient), 'transient ' . $transient . ' must be removed');
+        $transientAfter = get_transient($transient);
+        self::assertFalse($transientAfter, 'transient actual: ' . var_export($transientAfter, true));
+        $armedAfter = get_option(DeleteModeResolver::OPTION_ARMED, null);
+        self::assertNull($armedAfter, 'armed option actual: ' . var_export($armedAfter, true));
         self::assertFalse(
             get_option('_transient_timeout_' . $transient, false),
             'the transient timeout row must be removed'
@@ -188,7 +198,8 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', get_option($lookalike, null), 'look-alike option ' . $lookalike . ' must stay');
         self::assertSame('value', get_option($probe, null), 'a cpms_-prefixed option outside the synthetic prefix must stay');
 
-        self::assertFalse(wp_next_scheduled($recurring), 'recurring hook ' . $recurring . ' must be unscheduled');
+        $cronAfter = wp_next_scheduled($recurring);
+        self::assertFalse($cronAfter, 'recurring cron actual: ' . var_export($cronAfter, true));
         self::assertFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off hook ' . $oneOff . ' must be unscheduled');
         self::assertNotFalse(wp_next_scheduled($foreign, [['job_id' => 9]]), 'foreign hook ' . $foreign . ' must stay scheduled');
 
