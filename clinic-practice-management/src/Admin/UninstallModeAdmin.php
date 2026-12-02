@@ -127,14 +127,22 @@ final class UninstallModeAdmin
 
     public static function save(): void
     {
-        $nonce = isset($_POST[self::POST_NONCE]) ? (string) wp_unslash((string) $_POST[self::POST_NONCE]) : '';
-        $word  = isset($_POST['cpms_delete_mode_word']) ? sanitize_text_field(wp_unslash((string) $_POST['cpms_delete_mode_word'])) : '';
-        $raw   = isset($_POST['cpms_delete_mode']) ? sanitize_text_field(wp_unslash((string) $_POST['cpms_delete_mode'])) : '';
+        if (
+            !isset($_POST[self::POST_NONCE])
+            || wp_verify_nonce(sanitize_text_field(wp_unslash((string) $_POST[self::POST_NONCE])), self::POST_ACTION) === false
+        ) {
+            self::redirect(DeleteModeIntake::ERROR_NONCE);
+
+            return;
+        }
+
+        $word = isset($_POST['cpms_delete_mode_word']) ? sanitize_text_field(wp_unslash((string) $_POST['cpms_delete_mode_word'])) : '';
+        $raw  = isset($_POST['cpms_delete_mode']) ? sanitize_text_field(wp_unslash((string) $_POST['cpms_delete_mode'])) : '';
 
         $decision = DeleteModeIntake::decide(
             $raw,
             $word,
-            wp_verify_nonce($nonce, self::POST_ACTION) !== false,
+            true,
             current_user_can(RolesAndCapabilities::CONFIG),
             current_user_can('delete_plugins')
         );
