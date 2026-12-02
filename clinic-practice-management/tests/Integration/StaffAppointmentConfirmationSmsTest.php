@@ -232,6 +232,11 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         $smsRowB = $this->smsRowForAppointment($apptBId);
         self::assertNotNull($smsRowB, 'T1 reception route queued appointment_confirmed SMS row');
         self::assertSame(SmsEvents::APPT_CONFIRMED, (string) $smsRowB['event']);
+
+        $notifB = $this->notificationRowForAppointment($apptBId, $patientB['id']);
+        self::assertNotNull($notifB, 'T1 reception route queued internal appt_confirmed notice');
+        self::assertSame('appt_confirmed', (string) $notifB['template'], 'T1 reception notice template=' . $notifB['template']);
+
         App::smsService()->dispatchMessage((int) $smsRowB['id']);
         self::assertCount(2, $this->recorder->textSends, 'T1 total delivered count=' . count($this->recorder->textSends));
         self::assertStringContainsString('رضا مرادی', $this->recorder->textSends[1]['message']);
@@ -558,7 +563,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         self::assertSame($apptsBefore2, $this->totalAppointments(), 'T6 Stage 2 wrote 0 appointment rows');
         self::assertSame($smsBefore2, $this->totalSmsRows(), 'T6 Stage 2 wrote 0 SMS rows');
 
-        // Stage 3 (T0 + T1): booking refused with 503 CLINIC_LICENSE_BLOCKED and 0 new SMS rows.
+        // Stage 3 ($t1 = LicenseStagePolicy::t1($t0)): booking refused with 503 CLINIC_LICENSE_BLOCKED and 0 new SMS rows.
         $slot3 = $this->insertSlot($this->clinicId, $this->locationId, $this->clinicianId, 4, '14:00:00');
         [$booking3] = $this->bookingAndSmsAt($t1);
         $denied3 = null;
@@ -730,6 +735,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
 
             $smsAfter = $this->smsRowForAppointment($apptId);
             $notifRow = $this->notificationRowForAppointment($apptId, $patient['id']);
+            self::assertNotNull($notifRow, 'T8 internal notification row exists for appointment=' . $apptId);
             $auditRows = App::db()->fetchAll('SELECT * FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE id > %d', [$auditStart]);
             $opRows = App::db()->fetchAll('SELECT * FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE id > %d', [$opStart]);
 
@@ -859,6 +865,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         }
         self::assertNotNull($dupRejected, 'T10 repeat same-slot createByStaff rejected');
         self::assertSame('CLINIC_DUPLICATE_APPOINTMENT', $dupRejected->errorCode, 'T10 dup code=' . $dupRejected->errorCode);
+        self::assertSame(409, $dupRejected->httpStatus, 'T10 dup status=' . $dupRejected->httpStatus);
         self::assertSame(1, $this->smsCountForAppointment($appt1Id), 'T10 still 1 SMS row after duplicate booking refusal');
 
         // Same-day retry of sendEvent for the same appointment while QUEUED returns existing row without inserting a second row.
