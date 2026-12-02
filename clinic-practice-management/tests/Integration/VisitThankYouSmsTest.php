@@ -299,7 +299,10 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $paid, null )['status'] );
         self::assertCount( 2, $this->messageRows(), 'the check_out path wrote its own single row; rows=' . count( $this->messageRows() ) );
 
-        // An in-flight generation for the same visit is returned, never duplicated.
+        // A QUEUED (in-flight) generation for the same visit is returned instead of
+        // a second row. Reuse of SENT/DELIVERED rows is code reading only: the
+        // scan below covers those statuses in SmsService.php:186-192, no cell here
+        // leaves a row SENT/DELIVERED and retries.
         $waivedRow = $this->messageRowForVisit( $waived );
         $again = App::smsService()->sendEvent(
             $this->clinicId,
@@ -339,14 +342,20 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         self::assertSame( 64, strlen( $later_key ), 'the later generation still fits CHAR(64)' );
         self::assertNotSame( $base_key, $later_key, 'the later generation is a distinct key' );
         self::assertSame( 0, preg_match( '/[^0-9a-f]/', $later_key ), 'the later generation is hex only' );
+        // RECORD-ONLY: the regenerated row is not dispatched in this cell, so a
+        // repeated FAILED generation can queue another row each time and the
+        // provider may deliver more than one of them.
         self::assertCount( 0, $this->recorder->textSends, 'nothing was dispatched to the provider in this cell' );
     }
 
     // ---------------------------------------------------------------- T6 ---
 
     /**
-     * T6 — stage 1 sends for both Visit shapes; stage 2 and stage 3 suppress the
-     * SMS for both, while the check-out itself still closes the Visit.
+     * T6 — stage 1 queues a row for both Visit shapes (an appointment Visit and a
+     * walk-in); stage 2 and stage 3 write no row for either shape, while the
+     * check-out itself still closes the Visit. Not covered here: an unsigned or
+     * activation-window license state, and a deferred dispatch after expiry
+     * (both code reading only), and an injected queue-enqueue failure.
      */
     public function testStageOneSendsAndStageTwoOrThreeSuppressForBothVisitShapes(): void
     {
@@ -399,13 +408,14 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     // ---------------------------------------------------------------- T7 ---
 
     /**
-     * T7 — the sending window: a closed window defers the queued job to the next
-     * opening of the window, an open window leaves the job due at once.
+     * T7 — the sending window: a closed window queues the row with its job moved
+     * to the next opening of the window, an open window queues the row with its
+     * job due at once. Nothing is dispatched in either cell.
      *
      * The clock seam is pinned, so the "next opening" is an explicit instant
      * computed here in the Clinic zone (not by the production helper).
      */
-    public function testClosedWindowDefersToNextOpeningAndOpenWindowSends(): void
+    public function testDeferredWindowSetsRunAfterAndOpenWindowQueuesJobDueImmediately(): void
     {
         $this->enableEvent();
 
