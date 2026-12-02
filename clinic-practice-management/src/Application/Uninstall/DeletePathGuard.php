@@ -22,11 +22,11 @@ final class DeletePathGuard {
     public const FORBIDDEN    = 'forbidden_root';
 
     /**
-     * @param list<string> $forbiddenRoots
+     * @param list<string> $forbidden_roots
      *
      * @return array{allowed:bool, reason:string, real:string}
      */
-    public static function classify( string $path, array $forbiddenRoots ): array {
+    public static function classify( string $path, array $forbidden_roots ): array {
         $path = trim( $path );
         if ( $path === '' ) {
             return self::verdict( false, self::EMPTY_PATH );
@@ -53,10 +53,10 @@ final class DeletePathGuard {
             return self::verdict( false, self::FORBIDDEN );
         }
 
-        foreach ( $forbiddenRoots as $root ) {
-            $rootReal = realpath( $root );
-            $normalized = is_string( $rootReal ) && $rootReal !== ''
-                ? $rootReal
+        foreach ( $forbidden_roots as $root ) {
+            $root_real  = realpath( $root );
+            $normalized = is_string( $root_real ) && $root_real !== ''
+                ? $root_real
                 : rtrim( str_replace( '\\', '/', $root ), '/' );
 
             if ( $normalized === '' ) {

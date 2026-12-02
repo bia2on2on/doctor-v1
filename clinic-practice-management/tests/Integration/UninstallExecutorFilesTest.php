@@ -26,9 +26,44 @@ final class UninstallExecutorFilesTest extends WP_UnitTestCase
     private string $optionPrefix = '';
     private string $tablePrefix = '';
 
+    /** @var array<string, array<string, string>|null> */
+    private array $savedSharedOptions = [];
+
+    private function saveSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
+                $name
+            ), ARRAY_A);
+            $this->savedSharedOptions[$name] = is_array($row) ? $row : null;
+            delete_option($name);
+        }
+    }
+
+    private function restoreSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ($this->savedSharedOptions as $name => $row) {
+            delete_option($name);
+            if ($row !== null) {
+                $wpdb->insert($wpdb->options, [
+                    'option_name' => $name,
+                    'option_value' => $row['option_value'],
+                    'autoload' => $row['autoload'],
+                ]);
+            }
+            wp_cache_delete($name, 'options');
+        }
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saveSharedOptions();
 
         global $wpdb;
 
@@ -42,10 +77,9 @@ final class UninstallExecutorFilesTest extends WP_UnitTestCase
 
     protected function tearDown(): void
     {
-        delete_option(DeleteModeResolver::OPTION_SETTING);
-        delete_option(DeleteModeResolver::OPTION_ARMED);
         $this->removeTree($this->base);
 
+        $this->restoreSharedOptions();
         parent::tearDown();
     }
 

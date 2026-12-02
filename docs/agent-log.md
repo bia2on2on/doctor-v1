@@ -9602,4 +9602,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - CODE READING, NOT ASSERTED BY A TEST: multisite uses keep, and the legacy wipe flag does not authorise full removal.
 - CODE READING, NOT ASSERTED BY A TEST: no backup download route was found; the UI points to the existing backup feature and a separate copy.
 - CODE READING, NOT ASSERTED BY A TEST: the entry guard runs before class loading; `UninstallEntryGuardTest` checks source structure, not runtime.
+- CI run 46861243443 recorded 11 successful checks, WPCS failure and five integration failures.
+- TEST SOURCE, runtime status pending: shared mode options are saved and restored; synthetic page options and an explicit user-id restriction isolate fixtures.
+- CODE READING, NOT ASSERTED BY A TEST: public naming findings remain for methods used by existing callers.
 - PHP and phpcs were not executed locally. Release criteria 1–10 remain open.

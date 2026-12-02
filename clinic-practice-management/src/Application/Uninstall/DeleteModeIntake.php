@@ -31,25 +31,25 @@ final class DeleteModeIntake {
     public static function decide(
         string $requested,
         string $word,
-        bool $nonceOk,
-        bool $canConfig,
-        bool $canDeletePlugins
+        bool $nonce_ok,
+        bool $can_config,
+        bool $can_delete_plugins
     ): array {
-        $mode = self::modeOf( $requested );
+        $mode = self::mode_of( $requested );
         if ( $mode === '' ) {
             return self::failure( self::ERROR_MODE );
         }
 
-        if ( ! $nonceOk ) {
+        if ( ! $nonce_ok ) {
             return self::failure( self::ERROR_NONCE );
         }
 
-        if ( ! $canConfig ) {
+        if ( ! $can_config ) {
             return self::failure( self::ERROR_CAPABILITY );
         }
 
         if ( $mode === DeleteModeResolver::MODE_FULL ) {
-            if ( ! $canDeletePlugins ) {
+            if ( ! $can_delete_plugins ) {
                 return self::failure( self::ERROR_CAPABILITY );
             }
 
@@ -65,7 +65,7 @@ final class DeleteModeIntake {
         return trim( $word ) === self::CONFIRM_WORD;
     }
 
-    private static function modeOf( string $requested ): string {
+    private static function mode_of( string $requested ): string {
         if ( $requested === DeleteModeResolver::MODE_FULL ) {
             return DeleteModeResolver::MODE_FULL;
         }

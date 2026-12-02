@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * T12 — نگهبانِ ورودیِ `uninstall.php`.
  *
- * این تست **فایل را اجرا نمی‌کند**: `defined('WP_UNINSTALL_PLUGIN') || exit;`
+ * این تست **فایل را اجرا نمی‌کند**: `defined( 'WP_UNINSTALL_PLUGIN' ) || exit;`
  * هر فرآیندِ PHPUnit را خاتمه می‌دهد، پس بارگذاریِ امن ممکن نیست. آنچه این‌جا
  * سنجیده می‌شود یک ادعای متنی/ساختاری روی خودِ فایل است (منبع: خواندن فایل)،
  * نه اجرای آن. ادعای رفتاری («بدون ثابت هیچ کاری نمی‌کند») فقط با خواندن کد
@@ -29,7 +29,7 @@ final class UninstallEntryGuardTest extends TestCase
     {
         $source = $this->source();
 
-        $guard_pos = strpos($source, "defined('WP_UNINSTALL_PLUGIN') || exit;");
+        $guard_pos = strpos($source, "defined( 'WP_UNINSTALL_PLUGIN' ) || exit;");
         self::assertNotFalse($guard_pos, 'the WP_UNINSTALL_PLUGIN guard statement must be present');
 
         $first_require = strpos($source, 'require_once');

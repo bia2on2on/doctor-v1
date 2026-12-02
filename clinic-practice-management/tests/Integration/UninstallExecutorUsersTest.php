@@ -16,8 +16,7 @@ require_once __DIR__ . '/RealTableMigrations.php';
  * T7 — کاربران در حالت کامل (D5d).
  *
  * حذف فقط برای کاربری که نشانگرِ قابل‌اتکای ساختِ افزونه را دارد و هیچ نقشِ
- * غیرِ CPMS ندارد و محتوا ندارد. بقیه فقط «برهنه» می‌شوند. کاربر ناشناخته
- * (بدون نشانگر و بدون ردیفِ پیوند) دست‌نخورده می‌ماند.
+ * غیرِ CPMS ندارد و محتوا ندارد. بقیه فقط «برهنه» می‌شوند. کاربر ناشناخته با ردیف پیوند نگه داشته می‌شود و نقش افزونه از او برداشته می‌شود.
  */
 final class UninstallExecutorUsersTest extends WP_UnitTestCase
 {
@@ -29,9 +28,75 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
     private string $tablePrefix = '';
     private string $optionPrefix = '';
 
+    /** @var array<string, array<string, string>|null> */
+    private array $savedSharedOptions = [];
+
+    private function saveSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
+                $name
+            ), ARRAY_A);
+            $this->savedSharedOptions[$name] = is_array($row) ? $row : null;
+            delete_option($name);
+        }
+    }
+
+    private function restoreSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ($this->savedSharedOptions as $name => $row) {
+            delete_option($name);
+            if ($row !== null) {
+                $wpdb->insert($wpdb->options, [
+                    'option_name' => $name,
+                    'option_value' => $row['option_value'],
+                    'autoload' => $row['autoload'],
+                ]);
+            }
+            wp_cache_delete($name, 'options');
+        }
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
+    }
+
+    /** @var array<string, string>|null */
+    private ?array $savedRoleRegistry = null;
+
+    private function saveRoleRegistry(): void
+    {
+        global $wpdb;
+        $this->savedRoleRegistry = $wpdb->get_row($wpdb->prepare(
+            "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
+            $wpdb->get_blog_prefix() . 'user_roles'
+        ), ARRAY_A);
+    }
+
+    private function restoreRoleRegistry(): void
+    {
+        global $wpdb;
+        $name = $wpdb->get_blog_prefix() . 'user_roles';
+        delete_option($name);
+        if ($this->savedRoleRegistry !== null) {
+            $wpdb->insert($wpdb->options, [
+                'option_name' => $name,
+                'option_value' => $this->savedRoleRegistry['option_value'],
+                'autoload' => $this->savedRoleRegistry['autoload'],
+            ]);
+        }
+        wp_cache_delete($name, 'options');
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
+        wp_roles()->for_site();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saveSharedOptions();
+        $this->saveRoleRegistry();
 
         global $wpdb;
 
@@ -49,9 +114,9 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
     protected function tearDown(): void
     {
         wp_set_current_user(0);
-        delete_option(DeleteModeResolver::OPTION_SETTING);
-        delete_option(DeleteModeResolver::OPTION_ARMED);
 
+        $this->restoreRoleRegistry();
+        $this->restoreSharedOptions();
         parent::tearDown();
     }
 
@@ -61,6 +126,8 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
         $patientLogin = $this->patientLogin();
         $patientOnly = $this->makeUser($patientLogin, $patientLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
+        $outsideLogin = $this->patientLogin();
+        $outside = $this->makeUser($outsideLogin, $outsideLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
 
         $adminLogin = 'siteadmin' . $this->unique;
         $admin = $this->makeUser($adminLogin, $adminLogin . '@example.test', ['administrator']);
@@ -88,13 +155,14 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         wp_set_current_user($current);
 
         // پیش‌شرط‌ها.
-        foreach ([$patientOnly, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused] as $id) {
+        foreach ([$patientOnly, $outside, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused] as $id) {
             self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user fixture ' . $id . ' must exist');
         }
         self::assertInstanceOf(\WP_Post::class, get_post($postId), 'authored post fixture must exist');
+        self::assertSame(true, in_array('cpms_patient', $this->rolesOf($unknown), true), 'unknown role fixture: ' . var_export($this->rolesOf($unknown), true));
         self::assertSame('subscriber', (string) get_user_meta($reused, 'cpms_previous_role', true), 'previous-role marker');
 
-        $report = $this->withRealTables(function () use ($wpdb, $reused): array {
+        $report = $this->withRealTables(function () use ($wpdb, $reused, $unknown, $patientOnly, $admin, $adminWithCpms, $mixed, $current, $owner): array {
             $clinicians = $this->tablePrefix . 'clinicians';
             self::assertNotFalse(
                 $wpdb->query('CREATE TABLE `' . $clinicians . '` (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, wp_user_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB'),
@@ -112,11 +180,21 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
                     'link row fixture must exist for user ' . $reused
                 );
 
+                self::assertNotFalse(
+                    $wpdb->query($wpdb->prepare('INSERT INTO `' . $clinicians . '` (wp_user_id) VALUES (%d)', $unknown)),
+                    'unknown-provenance link row insert: ' . (string) $wpdb->last_error
+                );
+                self::assertSame(
+                    '1',
+                    (string) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM `' . $clinicians . '` WHERE wp_user_id = %d', $unknown)),
+                    'unknown-provenance link fixture for user ' . $unknown
+                );
                 update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
                 return (new UninstallExecutor($wpdb, new DeleteModeStore(), [
                     'table_prefix'     => $this->tablePrefix,
                     'option_prefix'    => $this->optionPrefix,
+                    'allowed_user_ids' => [$patientOnly, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused],
                     'cron_prefix'      => 'cpms_un' . $this->unique . '_',
                     'file_roots'       => [],
                     'page_options'     => [],
@@ -131,6 +209,7 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         });
 
         self::assertFalse(get_userdata($patientOnly), 'a plugin-created cpms-only user must be deleted');
+        self::assertInstanceOf(\WP_User::class, get_userdata($outside), 'user outside the allowed fixture ids must stay');
         self::assertInstanceOf(\WP_User::class, get_userdata($admin), 'an administrator must be kept');
         self::assertTrue(in_array('administrator', $this->rolesOf($admin), true), 'the administrator role must stay');
 
@@ -144,10 +223,9 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         self::assertInstanceOf(\WP_User::class, get_userdata($current), 'the current user must be kept');
 
         self::assertInstanceOf(\WP_User::class, get_userdata($unknown), 'a user without a reliable marker must be kept');
-        self::assertTrue(
-            in_array('cpms_patient', $this->rolesOf($unknown), true),
-            'a user without the plugin marker must be untouched, got ' . var_export($this->rolesOf($unknown), true)
-        );
+        self::assertSame(false, in_array('cpms_patient', $this->rolesOf($unknown), true), 'unknown user roles: ' . var_export($this->rolesOf($unknown), true));
+        $unknownCaps = (array) get_user_meta($unknown, $wpdb->get_blog_prefix() . 'capabilities', true);
+        self::assertArrayNotHasKey('cpms_patient', $unknownCaps, 'unknown user capabilities: ' . var_export($unknownCaps, true));
 
         self::assertInstanceOf(\WP_User::class, get_userdata($owner), 'a user who owns content must be kept');
         self::assertFalse(

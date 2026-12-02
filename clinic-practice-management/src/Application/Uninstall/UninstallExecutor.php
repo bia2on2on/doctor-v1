@@ -22,32 +22,35 @@ use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
  * نصب دست نزنند.
  */
 final class UninstallExecutor {
-    private string $tablePrefix;
-    private string $optionPrefix;
-    private string $cronPrefix;
+    private string $table_prefix;
+    private string $option_prefix;
+    private string $cron_prefix;
+    /** @var list<int>|null */
+    private ?array $allowed_user_ids;
 
     /** @var list<array{path:string, wholesale:bool}> */
-    private array $fileRoots;
+    private array $file_roots;
 
     /** @var array<string, string> */
-    private array $pageOptions;
+    private array $page_options;
 
-    private bool $deleteUsers;
-
-    /** @var list<string> */
-    private array $userLinkTables;
+    private bool $delete_users;
 
     /** @var list<string> */
-    private array $roleNames;
+    private array $user_link_tables;
 
     /** @var list<string> */
-    private array $capNames;
+    private array $role_names;
+
+    /** @var list<string> */
+    private array $cap_names;
 
     /**
      * @param array{
      *   table_prefix?:string,
      *   option_prefix?:string,
      *   cron_prefix?:string,
+     *   allowed_user_ids?:list<int>,
      *   file_roots?:list<array{path:string, wholesale:bool}>,
      *   page_options?:array<string,string>,
      *   user_link_tables?:list<string>,
@@ -61,25 +64,28 @@ final class UninstallExecutor {
         private readonly DeleteModeStore $store,
         array $config = []
     ) {
-        $this->tablePrefix  = (string) ( $config['table_prefix'] ?? ( $this->db->prefix . DeleteTargets::OPTION_PREFIX ) );
-        $this->optionPrefix = (string) ( $config['option_prefix'] ?? DeleteTargets::OPTION_PREFIX );
-        $this->cronPrefix   = (string) ( $config['cron_prefix'] ?? DeleteTargets::CRON_HOOK_PREFIX );
-        $this->fileRoots    = isset( $config['file_roots'] ) && is_array( $config['file_roots'] )
+        $this->table_prefix         = (string) ( $config['table_prefix'] ?? ( $this->db->prefix . DeleteTargets::OPTION_PREFIX ) );
+        $this->option_prefix        = (string) ( $config['option_prefix'] ?? DeleteTargets::OPTION_PREFIX );
+        $this->cron_prefix          = (string) ( $config['cron_prefix'] ?? DeleteTargets::CRON_HOOK_PREFIX );
+        $this->allowed_user_ids = isset( $config['allowed_user_ids'] ) && is_array( $config['allowed_user_ids'] )
+            ? array_map( 'intval', array_values( $config['allowed_user_ids'] ) )
+            : null;
+        $this->file_roots           = isset( $config['file_roots'] ) && is_array( $config['file_roots'] )
             ? array_values( $config['file_roots'] )
-            : self::defaultFileRoots();
-        $this->pageOptions  = isset( $config['page_options'] ) && is_array( $config['page_options'] )
+            : self::default_file_roots();
+        $this->page_options  = isset( $config['page_options'] ) && is_array( $config['page_options'] )
             ? $config['page_options']
             : DeleteTargets::PAGE_OPTIONS;
-        $this->deleteUsers  = (bool) ( $config['delete_users'] ?? true );
-        $this->userLinkTables = isset( $config['user_link_tables'] ) && is_array( $config['user_link_tables'] )
+        $this->delete_users     = (bool) ( $config['delete_users'] ?? true );
+        $this->user_link_tables = isset( $config['user_link_tables'] ) && is_array( $config['user_link_tables'] )
             ? array_values( $config['user_link_tables'] )
-            : self::defaultUserLinkTables();
-        $this->roleNames = isset( $config['role_names'] ) && is_array( $config['role_names'] )
+            : self::default_user_link_tables();
+        $this->role_names = isset( $config['role_names'] ) && is_array( $config['role_names'] )
             ? array_values( $config['role_names'] )
-            : self::cpmsRoles();
-        $this->capNames = isset( $config['cap_names'] ) && is_array( $config['cap_names'] )
+            : self::cpms_roles();
+        $this->cap_names = isset( $config['cap_names'] ) && is_array( $config['cap_names'] )
             ? array_values( $config['cap_names'] )
-            : self::cpmsCaps();
+            : self::cpms_caps();
     }
 
     /**
@@ -100,21 +106,24 @@ final class UninstallExecutor {
      */
     public function executeKeep(): array {
         $counts = [
-            'mode'        => DeleteModeResolver::MODE_KEEP,
-            'transients'  => 0,
-            'cron'        => 0,
-            'armed'       => 0,
-            'errors'      => [],
+            'mode'       => DeleteModeResolver::MODE_KEEP,
+            'transients' => 0,
+            'cron'       => 0,
+            'armed'      => 0,
+            'errors'     => [],
         ];
 
-        $counts['transients'] = $this->guard( fn (): int => $this->deletePluginTransients(), $counts['errors'] );
-        $counts['cron']       = $this->guard( fn (): int => $this->deletePluginCronEvents(), $counts['errors'] );
-        $counts['armed']      = $this->guard( function (): int {
-            $had = $this->store->armed() !== null;
-            $this->store->clearArmed();
+        $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'] );
+        $counts['cron']       = $this->guard( fn (): int => $this->delete_plugin_cron_events(), $counts['errors'] );
+        $counts['armed']      = $this->guard(
+            function (): int {
+                $had = $this->store->armed() !== null;
+                $this->store->clearArmed();
 
-            return $had ? 1 : 0;
-        }, $counts['errors'] );
+                return $had ? 1 : 0;
+            },
+            $counts['errors']
+        );
 
         return $counts;
     }
@@ -126,19 +135,19 @@ final class UninstallExecutor {
      */
     public function executeFull( int $now = 0 ): array {
         $counts = [
-            'mode'          => DeleteModeResolver::MODE_FULL,
-            'users_deleted' => 0,
+            'mode'           => DeleteModeResolver::MODE_FULL,
+            'users_deleted'  => 0,
             'users_stripped' => 0,
-            'pages'         => 0,
-            'files'         => 0,
-            'roots_skipped' => 0,
-            'tables'        => 0,
-            'options'       => 0,
-            'transients'    => 0,
-            'roles'         => 0,
-            'caps'          => 0,
-            'cron'          => 0,
-            'errors'        => [],
+            'pages'          => 0,
+            'files'          => 0,
+            'roots_skipped'  => 0,
+            'tables'         => 0,
+            'options'        => 0,
+            'transients'     => 0,
+            'roles'          => 0,
+            'caps'           => 0,
+            'cron'           => 0,
+            'errors'         => [],
         ];
 
         // (1) بازبینی دوبارهٔ حالت با همان زمان — تصمیم پیش از هر حذف.
@@ -147,30 +156,30 @@ final class UninstallExecutor {
         }
 
         // (2) COLLECT — پیش از هر drop.
-        $collection = $this->collectTargets();
+        $collection = $this->collect_targets();
 
         // (3) کاربران.
-        $users = $this->guard( fn (): array => $this->removePluginUsers( $collection['user_ids'] ), $counts['errors'], [] );
+        $users                    = $this->guard( fn (): array => $this->remove_plugin_users( $collection['user_ids'] ), $counts['errors'], [] );
         $counts['users_deleted']  = (int) ( $users['deleted'] ?? 0 );
         $counts['users_stripped'] = (int) ( $users['stripped'] ?? 0 );
 
         // (4) صفحه‌ها.
-        $counts['pages'] = $this->guard( fn (): int => $this->deletePortalPages( $collection['page_ids'] ), $counts['errors'], 0 );
+        $counts['pages'] = $this->guard( fn (): int => $this->delete_portal_pages( $collection['page_ids'] ), $counts['errors'], 0 );
 
         // (5) فایل‌ها و بکاپ‌ها.
-        $files = $this->guard( fn (): array => $this->deleteFileRoots( $collection['file_roots'] ), $counts['errors'], [] );
+        $files                   = $this->guard( fn (): array => $this->delete_file_roots( $collection['file_roots'] ), $counts['errors'], [] );
         $counts['files']         = (int) ( $files['removed'] ?? 0 );
         $counts['roots_skipped'] = (int) ( $files['skipped'] ?? 0 );
 
         // (6) جدول‌ها.
-        $counts['tables'] = $this->guard( fn (): int => $this->dropPluginTables(), $counts['errors'], 0 );
+        $counts['tables'] = $this->guard( fn (): int => $this->drop_plugin_tables(), $counts['errors'], 0 );
 
         // (7) گزینه‌ها، Transientها، نقش‌ها/قابلیت‌ها، کرون.
-        $counts['options']    = $this->guard( fn (): int => $this->deletePluginOptions(), $counts['errors'], 0 );
-        $roles = $this->guard( fn (): array => $this->removePluginRolesAndCaps(), $counts['errors'], [] );
-        $counts['roles'] = (int) ( $roles['roles'] ?? 0 );
-        $counts['caps']  = (int) ( $roles['caps'] ?? 0 );
-        $counts['cron']  = $this->guard( fn (): int => $this->deletePluginCronEvents(), $counts['errors'], 0 );
+        $counts['options'] = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
+        $roles             = $this->guard( fn (): array => $this->remove_plugin_roles_and_caps(), $counts['errors'], [] );
+        $counts['roles']   = (int) ( $roles['roles'] ?? 0 );
+        $counts['caps']    = (int) ( $roles['caps'] ?? 0 );
+        $counts['cron']    = $this->guard( fn (): int => $this->delete_plugin_cron_events(), $counts['errors'], 0 );
 
         return $counts;
     }
@@ -180,25 +189,25 @@ final class UninstallExecutor {
     /**
      * @return array{user_ids:list<int>, page_ids:array<string,int>, file_roots:list<array{path:string, wholesale:bool}>}
      */
-    private function collectTargets(): array {
+    private function collect_targets(): array {
         $errors = [];
 
         return [
-            'user_ids'   => $this->guard( fn (): array => $this->collectUserIds(), $errors, [] ),
-            'page_ids'   => $this->guard( fn (): array => $this->collectPageIds(), $errors, [] ),
-            'file_roots' => $this->collectFileRoots(),
+            'user_ids'   => $this->guard( fn (): array => $this->collect_user_ids(), $errors, [] ),
+            'page_ids'   => $this->guard( fn (): array => $this->collect_page_ids(), $errors, [] ),
+            'file_roots' => $this->collect_file_roots(),
         ];
     }
 
     /**
      * @return list<int>
      */
-    private function collectUserIds(): array {
+    private function collect_user_ids(): array {
         $ids = [];
 
-        foreach ( $this->userLinkTables as $suffix ) {
-            $table = $this->tablePrefix . $suffix;
-            if ( ! $this->tableExists( $table ) ) {
+        foreach ( $this->user_link_tables as $suffix ) {
+            $table = $this->table_prefix . $suffix;
+            if ( ! $this->table_exists( $table ) ) {
                 continue;
             }
 
@@ -230,15 +239,19 @@ final class UninstallExecutor {
             }
         }
 
+        if ( $this->allowed_user_ids !== null ) {
+            $ids = array_intersect_key( $ids, array_fill_keys( $this->allowed_user_ids, true ) );
+        }
+
         return array_values( $ids );
     }
 
     /**
      * @return array<string, int>
      */
-    private function collectPageIds(): array {
+    private function collect_page_ids(): array {
         $found = [];
-        foreach ( $this->pageOptions as $option => $slug ) {
+        foreach ( $this->page_options as $option => $slug ) {
             $id = (int) get_option( $option, 0 );
             if ( $id > 0 ) {
                 $found[ $option ] = $id;
@@ -251,8 +264,8 @@ final class UninstallExecutor {
     /**
      * @return list<array{path:string, wholesale:bool}>
      */
-    private function collectFileRoots(): array {
-        $roots = $this->fileRoots;
+    private function collect_file_roots(): array {
+        $roots = $this->file_roots;
 
         $configured = get_option( 'cpms_backup_storage_path', '' );
         if ( is_string( $configured ) && trim( $configured ) !== '' ) {
@@ -260,8 +273,8 @@ final class UninstallExecutor {
         }
 
         // `files.storage_path` سطح Clinic در جدول settings — پیش از drop خوانده می‌شود.
-        $settings_table = $this->tablePrefix . 'settings';
-        if ( $this->tableExists( $settings_table ) ) {
+        $settings_table = $this->table_prefix . 'settings';
+        if ( $this->table_exists( $settings_table ) ) {
             $rows = $this->db->get_col(
                 $this->db->prepare(
                     'SELECT DISTINCT value_json FROM %i WHERE `key` IN (%s, %s)',
@@ -284,15 +297,15 @@ final class UninstallExecutor {
     // ================= USERS =================
 
     /**
-     * @param list<int> $candidateIds
+     * @param list<int> $candidate_ids
      *
      * @return array{deleted:int, stripped:int}
      */
-    private function removePluginUsers( array $candidateIds ): array {
+    private function remove_plugin_users( array $candidate_ids ): array {
         $deleted  = 0;
         $stripped = 0;
 
-        if ( ! $this->deleteUsers ) {
+        if ( ! $this->delete_users ) {
             return ['deleted' => 0, 'stripped' => 0];
         }
 
@@ -300,29 +313,29 @@ final class UninstallExecutor {
             require_once ABSPATH . 'wp-admin/includes/user.php'; // @phpstan-ignore requireOnce.fileNotFound
         }
 
-        foreach ( $candidateIds as $userId ) {
-            $user = get_userdata( (int) $userId );
+        foreach ( $candidate_ids as $user_id ) {
+            $user = get_userdata( (int) $user_id );
             if ( ! $user instanceof \WP_User ) {
                 continue;
             }
 
-            $decision = $this->userDecision( $user );
+            $decision = $this->user_decision( $user );
             if ( $decision === 'delete' ) {
                 if ( wp_delete_user( (int) $user->ID ) ) {
-                    $deleted++;
+                    ++$deleted;
                 }
                 continue;
             }
 
-            if ( $this->stripPluginUser( $user ) ) {
-                $stripped++;
+            if ( $this->strip_plugin_user( $user ) ) {
+                ++$stripped;
             }
         }
 
         return ['deleted' => $deleted, 'stripped' => $stripped];
     }
 
-    private function userDecision( \WP_User $user ): string {
+    private function user_decision( \WP_User $user ): string {
         $id = (int) $user->ID;
 
         if ( $id <= 0 || $id === get_current_user_id() ) {
@@ -338,60 +351,60 @@ final class UninstallExecutor {
             return 'keep';
         }
 
-        if ( $this->userOwnsContent( $id ) ) {
+        if ( $this->user_owns_content( $id ) ) {
             return 'keep';
         }
 
-        $createdByPlugin = DeleteTargets::isPluginCreatedLogin( (string) $user->user_login, (string) $user->user_email );
+        $created_by_plugin = DeleteTargets::isPluginCreatedLogin( (string) $user->user_login, (string) $user->user_email );
 
-        if ( $createdByPlugin && $roles !== [] && array_diff( $roles, $this->roleNames ) === [] ) {
+        if ( $created_by_plugin && $roles !== [] && array_diff( $roles, $this->role_names ) === [] ) {
             return 'delete';
         }
 
         return 'strip';
     }
 
-    private function userOwnsContent( int $userId ): bool {
+    private function user_owns_content( int $user_id ): bool {
         $posts = (int) $this->db->get_var(
-            $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->posts . ' WHERE post_author = %d', $userId )
+            $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->posts . ' WHERE post_author = %d', $user_id )
         );
         if ( $posts > 0 ) {
             return true;
         }
 
         $comments = (int) $this->db->get_var(
-            $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->comments . ' WHERE user_id = %d', $userId )
+            $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->comments . ' WHERE user_id = %d', $user_id )
         );
 
         return $comments > 0;
     }
 
-    private function stripPluginUser( \WP_User $user ): bool {
+    private function strip_plugin_user( \WP_User $user ): bool {
         $touched = false;
         $id      = (int) $user->ID;
 
         $previous = get_user_meta( $id, 'cpms_previous_role', true );
 
-        foreach ( $this->roleNames as $role ) {
+        foreach ( $this->role_names as $role ) {
             if ( in_array( $role, (array) $user->roles, true ) ) {
                 $user->remove_role( $role );
                 $touched = true;
             }
         }
 
-        foreach ( $this->capNames as $cap ) {
+        foreach ( $this->cap_names as $cap ) {
             if ( $user->has_cap( $cap ) ) {
                 $user->remove_cap( $cap );
                 $touched = true;
             }
         }
 
-        foreach ( $this->pluginUserMetaKeys( $id ) as $key ) {
+        foreach ( $this->plugin_user_meta_keys( $id ) as $key ) {
             delete_user_meta( $id, $key );
             $touched = true;
         }
 
-        if ( is_string( $previous ) && $previous !== '' && ! in_array( $previous, $this->roleNames, true ) && get_role( $previous ) !== null ) {
+        if ( is_string( $previous ) && $previous !== '' && ! in_array( $previous, $this->role_names, true ) && get_role( $previous ) !== null ) {
             $fresh = get_userdata( $id );
             if ( $fresh instanceof \WP_User && (array) $fresh->roles === [] ) {
                 $fresh->set_role( $previous );
@@ -405,8 +418,8 @@ final class UninstallExecutor {
     /**
      * @return list<string>
      */
-    private function pluginUserMetaKeys( int $userId ): array {
-        $keys = get_user_meta( $userId, '', false );
+    private function plugin_user_meta_keys( int $user_id ): array {
+        $keys = get_user_meta( $user_id, '', false );
         if ( ! is_array( $keys ) ) {
             return [];
         }
@@ -425,13 +438,13 @@ final class UninstallExecutor {
     // ================= PAGES =================
 
     /**
-     * @param array<string, int> $pageIds option => post id
+     * @param array<string, int> $page_ids option => post id
      */
-    private function deletePortalPages( array $pageIds ): int {
+    private function delete_portal_pages( array $page_ids ): int {
         $deleted = 0;
 
-        foreach ( array_values( $pageIds ) as $postId ) {
-            $post = get_post( (int) $postId );
+        foreach ( array_values( $page_ids ) as $post_id ) {
+            $post = get_post( (int) $post_id );
             if ( ! $post instanceof \WP_Post ) {
                 continue;
             }
@@ -440,13 +453,13 @@ final class UninstallExecutor {
                 continue;
             }
 
-            $slug = array_search( (string) $post->post_name, $this->pageOptions, true );
+            $slug = array_search( (string) $post->post_name, $this->page_options, true );
             if ( $slug === false ) {
                 continue;
             }
 
             if ( wp_delete_post( (int) $post->ID, true ) ) {
-                $deleted++;
+                ++$deleted;
             }
         }
 
@@ -460,15 +473,15 @@ final class UninstallExecutor {
      *
      * @return array{removed:int, skipped:int}
      */
-    private function deleteFileRoots( array $roots ): array {
+    private function delete_file_roots( array $roots ): array {
         $removed = 0;
         $skipped = 0;
 
         foreach ( $roots as $root ) {
-            $path = (string) ( $root['path'] ?? '' );
-            $verdict = DeletePathGuard::classify( $path, $this->forbiddenRoots() );
+            $path    = (string) ( $root['path'] ?? '' );
+            $verdict = DeletePathGuard::classify( $path, $this->forbidden_roots() );
             if ( ! $verdict['allowed'] ) {
-                $skipped++;
+                ++$skipped;
                 continue;
             }
 
@@ -477,16 +490,16 @@ final class UninstallExecutor {
                 if ( ! is_dir( $target ) ) {
                     continue;
                 }
-                $this->removeTree( $target );
-                $removed++;
+                $this->remove_tree( $target );
+                ++$removed;
                 continue;
             }
 
             foreach ( DeletePathGuard::knownSubdirectories() as $name ) {
                 $child = rtrim( $target, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . $name;
                 if ( is_dir( $child ) && ! is_link( $child ) ) {
-                    $this->removeTree( $child );
-                    $removed++;
+                    $this->remove_tree( $child );
+                    ++$removed;
                 }
             }
         }
@@ -494,7 +507,7 @@ final class UninstallExecutor {
         return ['removed' => $removed, 'skipped' => $skipped];
     }
 
-    private function removeTree( string $path ): void {
+    private function remove_tree( string $path ): void {
         if ( is_link( $path ) ) {
             unlink( $path );
 
@@ -521,7 +534,7 @@ final class UninstallExecutor {
                 }
 
                 if ( is_dir( $child ) ) {
-                    $this->removeTree( $child );
+                    $this->remove_tree( $child );
                 }
             }
         }
@@ -532,7 +545,7 @@ final class UninstallExecutor {
     /**
      * @return list<string>
      */
-    private function forbiddenRoots(): array {
+    private function forbidden_roots(): array {
         $roots = [];
 
         foreach ( ['ABSPATH', 'WP_CONTENT_DIR'] as $constant ) {
@@ -558,8 +571,8 @@ final class UninstallExecutor {
 
     // ================= TABLES =================
 
-    private function dropPluginTables(): int {
-        $pattern = DeleteTargets::tableLikePattern( $this->tablePrefix, [$this->db, 'esc_like'] );
+    private function drop_plugin_tables(): int {
+        $pattern = DeleteTargets::tableLikePattern( $this->table_prefix, [$this->db, 'esc_like'] );
 
         $names = $this->db->get_col(
             $this->db->prepare(
@@ -580,7 +593,7 @@ final class UninstallExecutor {
                 }
 
                 $this->db->query( $this->db->prepare( 'DROP TABLE IF EXISTS %i', $table ) );
-                $dropped++;
+                ++$dropped;
             }
         } finally {
             $restore = is_numeric( $previous ) && (int) $previous === 0 ? 0 : 1;
@@ -592,14 +605,14 @@ final class UninstallExecutor {
 
     // ================= OPTIONS =================
 
-    private function deletePluginOptions(): int {
+    private function delete_plugin_options(): int {
         $patterns = array_merge(
-            [DeleteTargets::optionLikePattern( [$this->db, 'esc_like'], $this->optionPrefix )],
-            DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->optionPrefix )
+            [DeleteTargets::optionLikePattern( [$this->db, 'esc_like'], $this->option_prefix )],
+            DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->option_prefix )
         );
 
         $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
-        $names = $this->db->get_col(
+        $names        = $this->db->get_col(
             $this->db->prepare(
                 'SELECT option_name FROM ' . $this->db->options . ' WHERE ' . $placeholders,
                 $patterns
@@ -609,22 +622,22 @@ final class UninstallExecutor {
         $deleted = 0;
         foreach ( (array) $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::isPluginOptionName( $option, $this->optionPrefix ) ) {
+            if ( ! DeleteTargets::isPluginOptionName( $option, $this->option_prefix ) ) {
                 continue;
             }
 
             delete_option( $option );
-            $deleted++;
+            ++$deleted;
         }
 
         return $deleted;
     }
 
-    private function deletePluginTransients(): int {
-        $patterns = DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->optionPrefix );
+    private function delete_plugin_transients(): int {
+        $patterns = DeleteTargets::transientLikePatterns( [$this->db, 'esc_like'], $this->option_prefix );
 
         $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
-        $names = $this->db->get_col(
+        $names        = $this->db->get_col(
             $this->db->prepare(
                 'SELECT option_name FROM ' . $this->db->options . ' WHERE ' . $placeholders,
                 $patterns
@@ -634,12 +647,12 @@ final class UninstallExecutor {
         $deleted = 0;
         foreach ( (array) $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::isPluginOptionName( $option, $this->optionPrefix ) ) {
+            if ( ! DeleteTargets::isPluginOptionName( $option, $this->option_prefix ) ) {
                 continue;
             }
 
             delete_option( $option );
-            $deleted++;
+            ++$deleted;
         }
 
         return $deleted;
@@ -650,41 +663,41 @@ final class UninstallExecutor {
     /**
      * @return array{roles:int, caps:int}
      */
-    private function removePluginRolesAndCaps(): array {
-        $removedRoles = 0;
+    private function remove_plugin_roles_and_caps(): array {
+        $removed_roles = 0;
 
-        foreach ( $this->roleNames as $role ) {
+        foreach ( $this->role_names as $role ) {
             if ( get_role( $role ) !== null ) {
                 remove_role( $role );
-                $removedRoles++;
+                ++$removed_roles;
             }
         }
 
-        $removedCaps = 0;
+        $removed_caps = 0;
         if ( function_exists( 'wp_roles' ) ) {
-            $wpRoles = wp_roles();
-            foreach ( array_keys( (array) $wpRoles->roles ) as $roleName ) {
-                $role = get_role( (string) $roleName );
+            $wp_roles = wp_roles();
+            foreach ( array_keys( (array) $wp_roles->roles ) as $role_name ) {
+                $role = get_role( (string) $role_name );
                 if ( $role === null ) {
                     continue;
                 }
 
-                foreach ( $this->capNames as $cap ) {
+                foreach ( $this->cap_names as $cap ) {
                     if ( $role->has_cap( $cap ) ) {
                         $role->remove_cap( $cap );
-                        $removedCaps++;
+                        ++$removed_caps;
                     }
                 }
             }
         }
 
-        return ['roles' => $removedRoles, 'caps' => $removedCaps];
+        return ['roles' => $removed_roles, 'caps' => $removed_caps];
     }
 
     /**
      * @return list<string>
      */
-    private static function cpmsRoles(): array {
+    private static function cpms_roles(): array {
         return [
             RolesAndCapabilities::ROLE_PATIENT,
             RolesAndCapabilities::ROLE_SECRETARY,
@@ -697,16 +710,20 @@ final class UninstallExecutor {
     /**
      * @return list<string>
      */
-    private static function cpmsCaps(): array {
-        return array_values( array_unique( array_merge(
-            RolesAndCapabilities::ALL_CAPS,
-            [RolesAndCapabilities::CONFIG, RolesAndCapabilities::SMS_CONFIG]
-        ) ) );
+    private static function cpms_caps(): array {
+        return array_values(
+            array_unique(
+                array_merge(
+                    RolesAndCapabilities::ALL_CAPS,
+                    [RolesAndCapabilities::CONFIG, RolesAndCapabilities::SMS_CONFIG]
+                )
+            )
+        );
     }
 
     // ================= CRON =================
 
-    private function deletePluginCronEvents(): int {
+    private function delete_plugin_cron_events(): int {
         if ( ! function_exists( '_get_cron_array' ) || ! function_exists( 'wp_unschedule_event' ) ) {
             return 0;
         }
@@ -724,14 +741,14 @@ final class UninstallExecutor {
 
             foreach ( $hooks as $hook => $events ) {
                 $name = (string) $hook;
-                if ( ! str_starts_with( $name, $this->cronPrefix ) ) {
+                if ( ! str_starts_with( $name, $this->cron_prefix ) ) {
                     continue;
                 }
 
                 foreach ( (array) $events as $event ) {
                     $args = is_array( $event ) && isset( $event['args'] ) ? (array) $event['args'] : [];
                     wp_unschedule_event( (int) $timestamp, $name, $args );
-                    $removed++;
+                    ++$removed;
                 }
             }
         }
@@ -741,7 +758,7 @@ final class UninstallExecutor {
 
     // ================= HELPERS =================
 
-    private function tableExists( string $table ): bool {
+    private function table_exists( string $table ): bool {
         $found = $this->db->get_var(
             $this->db->prepare(
                 'SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s LIMIT 1',
@@ -755,13 +772,13 @@ final class UninstallExecutor {
     /**
      * اجرای یک گام؛ خطا در لیست خطاها ثبت می‌شود و گام‌های بعدی ادامه می‌یابند.
      */
-    private function guard( callable $fn, array &$errors, mixed $default = 0 ): mixed {
+    private function guard( callable $callback, array &$errors, mixed $fallback = 0 ): mixed {
         try {
-            return $fn();
+            return $callback();
         } catch ( \Throwable $e ) {
             $errors[] = get_class( $e ) . ':' . $e->getMessage();
 
-            return $default;
+            return $fallback;
         }
     }
 
@@ -770,7 +787,7 @@ final class UninstallExecutor {
      *
      * @return list<string>
      */
-    private static function defaultUserLinkTables(): array {
+    private static function default_user_link_tables(): array {
         return [
             'patient_logins',
             'patient_user_links',
@@ -786,7 +803,7 @@ final class UninstallExecutor {
      *
      * @return list<array{path:string, wholesale:bool}>
      */
-    private static function defaultFileRoots(): array {
+    private static function default_file_roots(): array {
         $roots = [];
 
         if ( class_exists( PrivateStorageLocation::class ) ) {

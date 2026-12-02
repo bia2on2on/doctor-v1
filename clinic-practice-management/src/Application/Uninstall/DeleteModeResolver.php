@@ -51,9 +51,9 @@ final class DeleteModeResolver {
             return self::MODE_KEEP;
         }
 
-        $armedMode = self::armedMode( $armed, $now );
-        if ( $armedMode !== null ) {
-            return $armedMode;
+        $armed_mode = self::armed_mode( $armed, $now );
+        if ( $armed_mode !== null ) {
+            return $armed_mode;
         }
 
         return self::normalizeSetting( $setting );
@@ -65,7 +65,7 @@ final class DeleteModeResolver {
      *
      * @param mixed $armed
      */
-    private static function armedMode( mixed $armed, int $now ): ?string {
+    private static function armed_mode( mixed $armed, int $now ): ?string {
         if ( ! is_array( $armed ) ) {
             return null;
         }
@@ -97,11 +97,11 @@ final class DeleteModeResolver {
      *
      * @return array{mode:string, expires_at:int, user_id:int}
      */
-    public static function armValue( string $mode, int $userId, int $now ): array {
+    public static function armValue( string $mode, int $user_id, int $now ): array {
         return [
             'mode'       => self::normalizeSetting( $mode ),
             'expires_at' => $now + self::ARMED_TTL_SECONDS,
-            'user_id'    => $userId,
+            'user_id'    => $user_id,
         ];
     }
 }

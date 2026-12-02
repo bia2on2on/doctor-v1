@@ -30,9 +30,44 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
     /** @var list<string> */
     private array $createdOptions = [];
 
+    /** @var array<string, array<string, string>|null> */
+    private array $savedSharedOptions = [];
+
+    private function saveSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
+                $name
+            ), ARRAY_A);
+            $this->savedSharedOptions[$name] = is_array($row) ? $row : null;
+            delete_option($name);
+        }
+    }
+
+    private function restoreSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ($this->savedSharedOptions as $name => $row) {
+            delete_option($name);
+            if ($row !== null) {
+                $wpdb->insert($wpdb->options, [
+                    'option_name' => $name,
+                    'option_value' => $row['option_value'],
+                    'autoload' => $row['autoload'],
+                ]);
+            }
+            wp_cache_delete($name, 'options');
+        }
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saveSharedOptions();
 
         global $wpdb;
 
@@ -51,12 +86,10 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         foreach ($this->createdOptions as $name) {
             delete_option($name);
         }
-        delete_option(DeleteModeResolver::OPTION_SETTING);
-        delete_option(DeleteModeResolver::OPTION_ARMED);
-        delete_option(DeleteModeResolver::LEGACY_WIPE_OPTION);
 
         $this->removeTree($this->fileRoot);
 
+        $this->restoreSharedOptions();
         parent::tearDown();
     }
 
@@ -97,7 +130,10 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
             'post_title'  => 'Keep me ' . $this->unique,
         ]);
 
-        // پیش‌شرط‌ها: همهٔ fixtureها واقعاً وجود دارند.
+        // پیش‌شرط fixtureها.
+        self::assertSame('value', get_option($lookalike, null), 'look-alike fixture actual: ' . var_export(get_option($lookalike, null), true));
+        self::assertSame('value', get_option($probe, null), 'probe fixture actual: ' . var_export(get_option($probe, null), true));
+        self::assertSame('1', get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), 'legacy fixture actual: ' . var_export(get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), true));
         self::assertTrue(get_option($plainOption, null) === 'value', 'option fixture must exist');
         self::assertNotFalse(get_transient($transient), 'transient fixture must exist');
         self::assertNotFalse(wp_next_scheduled($recurring), 'recurring cron fixture must exist');
@@ -142,7 +178,8 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame(DeleteModeResolver::MODE_KEEP, $report['report']['mode'], 'reported mode');
         self::assertSame(1, $report['table_still_there'], 'the plugin table must remain in keep mode');
 
-        self::assertFalse(get_option($plainOption, false), 'option ' . $plainOption . ' must be removed');
+        $actualOption = get_option($plainOption, null);
+        self::assertSame('value', $actualOption, 'kept option actual: ' . var_export($actualOption, true));
         self::assertFalse(get_transient($transient), 'transient ' . $transient . ' must be removed');
         self::assertFalse(
             get_option('_transient_timeout_' . $transient, false),

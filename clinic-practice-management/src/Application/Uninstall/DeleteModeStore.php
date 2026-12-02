@@ -39,8 +39,8 @@ final class DeleteModeStore {
     /**
      * @return array{mode:string, expires_at:int, user_id:int}
      */
-    public function arm( string $mode, int $userId, int $now ): array {
-        $value = DeleteModeResolver::armValue( $mode, $userId, $now );
+    public function arm( string $mode, int $user_id, int $now ): array {
+        $value = DeleteModeResolver::armValue( $mode, $user_id, $now );
         update_option( DeleteModeResolver::OPTION_ARMED, $value, false );
 
         return $value;
@@ -54,14 +54,14 @@ final class DeleteModeStore {
      * حالت مؤثر برای اجرای حذف — با زمان و وضعیت multisite قابل تزریق.
      */
     public function resolve( int $now = 0, ?bool $multisite = null ): string {
-        $moment = $now > 0 ? $now : time();
-        $isMulti = $multisite ?? ( function_exists( 'is_multisite' ) && is_multisite() );
+        $moment   = $now > 0 ? $now : time();
+        $is_multi = $multisite ?? ( function_exists( 'is_multisite' ) && is_multisite() );
 
         return DeleteModeResolver::resolve(
             $this->armed(),
             get_option( DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP ),
             $moment,
-            $isMulti
+            $is_multi
         );
     }
 }

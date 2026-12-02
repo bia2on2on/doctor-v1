@@ -39,32 +39,32 @@ final class DeleteTargets {
     /**
      * الگوی LIKE برای جدول‌های دقیقِ افزونه — زیرخط باید escape شود (PR #34).
      *
-     * @param callable(string):string $escapeLike
+     * @param callable(string):string $escape_like
      */
-    public static function tableLikePattern( string $physicalPrefix, callable $escapeLike ): string {
-        return $escapeLike( $physicalPrefix ) . '%';
+    public static function tableLikePattern( string $physical_prefix, callable $escape_like ): string {
+        return $escape_like( $physical_prefix ) . '%';
     }
 
     /**
      * الگوی LIKE برای Optionهای افزونه.
      *
-     * @param callable(string):string $escapeLike
+     * @param callable(string):string $escape_like
      */
-    public static function optionLikePattern( callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX ): string {
-        return $escapeLike( $optionPrefix ) . '%';
+    public static function optionLikePattern( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): string {
+        return $escape_like( $option_prefix ) . '%';
     }
 
     /**
      * الگوهای LIKE برای Transientهای افزونه (خودِ ردیف و ردیف timeout).
      *
-     * @param callable(string):string $escapeLike
+     * @param callable(string):string $escape_like
      *
      * @return list<string>
      */
-    public static function transientLikePatterns( callable $escapeLike, string $optionPrefix = self::OPTION_PREFIX ): array {
+    public static function transientLikePatterns( callable $escape_like, string $option_prefix = self::OPTION_PREFIX ): array {
         return [
-            $escapeLike( '_transient_' . $optionPrefix ) . '%',
-            $escapeLike( '_transient_timeout_' . $optionPrefix ) . '%',
+            $escape_like( '_transient_' . $option_prefix ) . '%',
+            $escape_like( '_transient_timeout_' . $option_prefix ) . '%',
         ];
     }
 
@@ -83,13 +83,13 @@ final class DeleteTargets {
     /**
      * نامِ Optionهای هدف (خودِ cpms_*، Transientِ cpms_* و timeout آن).
      */
-    public static function isPluginOptionName( string $name, string $optionPrefix = self::OPTION_PREFIX ): bool {
-        if ( $optionPrefix === '' ) {
+    public static function isPluginOptionName( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
+        if ( $option_prefix === '' ) {
             return false;
         }
 
-        return str_starts_with( $name, $optionPrefix )
-            || str_starts_with( $name, '_transient_' . $optionPrefix )
-            || str_starts_with( $name, '_transient_timeout_' . $optionPrefix );
+        return str_starts_with( $name, $option_prefix )
+            || str_starts_with( $name, '_transient_' . $option_prefix )
+            || str_starts_with( $name, '_transient_timeout_' . $option_prefix );
     }
 }

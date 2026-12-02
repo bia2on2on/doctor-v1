@@ -21,7 +21,7 @@
  * @package ClinicCore
  */
 
-defined('WP_UNINSTALL_PLUGIN') || exit;
+defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 $cpms_uninstall_dir = __DIR__ . '/src/';
 
@@ -37,18 +37,18 @@ try {
     global $wpdb;
 
     $cpms_mode_store = new \ClinicCore\Application\Uninstall\DeleteModeStore();
-    $cpms_executor   = new \ClinicCore\Application\Uninstall\UninstallExecutor($wpdb, $cpms_mode_store);
+    $cpms_executor   = new \ClinicCore\Application\Uninstall\UninstallExecutor( $wpdb, $cpms_mode_store );
     $cpms_report     = $cpms_executor->run();
 
     // هیچ داده پزشکی یا مسیری چاپ نمی‌شود؛ فقط شمارش‌ها برای لاگِ ادمین.
-    if (defined('WP_DEBUG') && WP_DEBUG) {
-        error_log('CPMS uninstall: ' . wp_json_encode($cpms_report)); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+    if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+        error_log( 'CPMS uninstall: ' . wp_json_encode( $cpms_report ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
     }
-} catch (\Throwable $cpms_uninstall_error) {
+} catch ( \Throwable $cpms_uninstall_error ) {
     // حذف هرگز به‌خاطر خطا متوقف نمی‌شود؛ فقط ثبت می‌شود.
-    if (defined('WP_DEBUG') && WP_DEBUG) {
-        error_log('CPMS uninstall error: ' . get_class($cpms_uninstall_error)); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+    if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+        error_log( 'CPMS uninstall error: ' . get_class( $cpms_uninstall_error ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
     }
 }
 
-unset($cpms_uninstall_dir, $cpms_mode_store, $cpms_executor, $cpms_report, $cpms_uninstall_error);
+unset( $cpms_uninstall_dir, $cpms_mode_store, $cpms_executor, $cpms_report, $cpms_uninstall_error );

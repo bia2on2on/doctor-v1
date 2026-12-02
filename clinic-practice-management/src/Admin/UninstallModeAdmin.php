@@ -67,14 +67,18 @@ final class UninstallModeAdmin {
             true
         );
 
-        wp_localize_script( 'cpms-uninstall-mode', 'CpmsUninstallModeData', [
-            'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
-            'action'     => self::AJAX_ACTION,
-            'nonce'      => wp_create_nonce( self::AJAX_ACTION ),
-            'pluginFile' => self::pluginFile(),
-            'fullWord'   => DeleteModeIntake::CONFIRM_WORD,
-            'setting'    => ( new DeleteModeStore() )->setting(),
-        ] );
+        wp_localize_script(
+            'cpms-uninstall-mode',
+            'CpmsUninstallModeData',
+            [
+                'ajaxUrl'    => admin_url( 'admin-ajax.php' ),
+                'action'     => self::AJAX_ACTION,
+                'nonce'      => wp_create_nonce( self::AJAX_ACTION ),
+                'pluginFile' => self::pluginFile(),
+                'fullWord'   => DeleteModeIntake::CONFIRM_WORD,
+                'setting'    => ( new DeleteModeStore() )->setting(),
+            ]
+        );
     }
 
     /**
@@ -112,18 +116,20 @@ final class UninstallModeAdmin {
         $store = new DeleteModeStore();
         $armed = $store->arm( $decision['mode'], (int) get_current_user_id(), time() );
 
-        wp_send_json_success( [
-            'mode'       => $decision['mode'],
-            'expires_at' => (int) $armed['expires_at'],
-        ] );
+        wp_send_json_success(
+            [
+                'mode'       => $decision['mode'],
+                'expires_at' => (int) $armed['expires_at'],
+            ]
+        );
     }
 
     // ================= admin-post: setting =================
 
     public static function save(): void {
         if (
-            ! isset( $_POST[self::POST_NONCE] )
-            || wp_verify_nonce( sanitize_text_field( wp_unslash( (string) $_POST[self::POST_NONCE] ) ), self::POST_ACTION ) === false
+            ! isset( $_POST[ self::POST_NONCE ] )
+            || wp_verify_nonce( sanitize_text_field( wp_unslash( (string) $_POST[ self::POST_NONCE ] ) ), self::POST_ACTION ) === false
         ) {
             self::redirect( DeleteModeIntake::ERROR_NONCE );
 
@@ -166,24 +172,24 @@ final class UninstallModeAdmin {
             return;
         }
 
-        $store   = new DeleteModeStore();
-        $current = $store->setting();
-        $armed   = $store->armed();
-        $notice  = isset( $_GET[self::NOTICE_QUERY] ) ? sanitize_key( (string) wp_unslash( (string) $_GET[self::NOTICE_QUERY] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط پیامِ نمایشی
-        $canFull = current_user_can( 'delete_plugins' );
+        $store    = new DeleteModeStore();
+        $current  = $store->setting();
+        $armed    = $store->armed();
+        $notice   = isset( $_GET[ self::NOTICE_QUERY ] ) ? sanitize_key( (string) wp_unslash( (string) $_GET[ self::NOTICE_QUERY ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط پیامِ نمایشی
+        $can_full = current_user_can( 'delete_plugins' );
 
         $messages = [
-            'saved'                => 'حالت حذف ذخیره شد.',
-            'invalid_mode'         => 'حالت درخواستی نامعتبر بود؛ چیزی تغییر نکرد.',
-            'invalid_nonce'        => 'اعتبارسنجی فرم ناموفق بود؛ چیزی تغییر نکرد.',
+            'saved'                   => 'حالت حذف ذخیره شد.',
+            'invalid_mode'            => 'حالت درخواستی نامعتبر بود؛ چیزی تغییر نکرد.',
+            'invalid_nonce'           => 'اعتبارسنجی فرم ناموفق بود؛ چیزی تغییر نکرد.',
             'insufficient_capability' => 'برای «حذف کامل» این حساب به مجوز حذفِ افزونه‌ها در وردپرس نیاز دارد؛ چیزی تغییر نکرد.',
-            'confirm_word_mismatch' => 'کلمهٔ تأیید مطابقت نداشت؛ چیزی تغییر نکرد.',
+            'confirm_word_mismatch'   => 'کلمهٔ تأیید مطابقت نداشت؛ چیزی تغییر نکرد.',
         ];
         ?>
         <h2 id="cpms-delete-mode">حالت حذف افزونه</h2>
-        <?php if ( isset( $messages[$notice] ) ) : ?>
+        <?php if ( isset( $messages[ $notice ] ) ) : ?>
             <div class="notice notice-info inline" data-cpms-delete-mode-notice="<?php echo esc_attr( $notice ); ?>">
-                <p><?php echo esc_html( $messages[$notice] ); ?></p>
+                <p><?php echo esc_html( $messages[ $notice ] ); ?></p>
             </div>
         <?php endif; ?>
         <p class="description">
@@ -204,13 +210,13 @@ final class UninstallModeAdmin {
             <?php wp_nonce_field( self::POST_ACTION ); ?>
             <p>
                 <label><input type="radio" name="cpms_delete_mode" value="<?php echo esc_attr( DeleteModeResolver::MODE_KEEP ); ?>" <?php checked( $current, DeleteModeResolver::MODE_KEEP ); ?> /> حذف موقت (پیش‌فرض)</label><br />
-                <label><input type="radio" name="cpms_delete_mode" value="<?php echo esc_attr( DeleteModeResolver::MODE_FULL ); ?>" <?php checked( $current, DeleteModeResolver::MODE_FULL ); ?> <?php disabled( ! $canFull ); ?> /> حذف کامل</label>
+                <label><input type="radio" name="cpms_delete_mode" value="<?php echo esc_attr( DeleteModeResolver::MODE_FULL ); ?>" <?php checked( $current, DeleteModeResolver::MODE_FULL ); ?> <?php disabled( ! $can_full ); ?> /> حذف کامل</label>
             </p>
             <p>
                 <label for="cpms-delete-mode-word">برای ذخیرهٔ «حذف کامل» این عبارت را تایپ کنید: <code><?php echo esc_html( DeleteModeIntake::CONFIRM_WORD ); ?></code></label><br />
-                <input type="text" id="cpms-delete-mode-word" name="cpms_delete_mode_word" value="" autocomplete="off" <?php disabled( ! $canFull ); ?> />
+                <input type="text" id="cpms-delete-mode-word" name="cpms_delete_mode_word" value="" autocomplete="off" <?php disabled( ! $can_full ); ?> />
             </p>
-            <?php if ( ! $canFull ) : ?>
+            <?php if ( ! $can_full ) : ?>
                 <p class="description">حساب فعلی مجوز <code>delete_plugins</code> وردپرس را ندارد؛ «حذف کامل» از این صفحه قابل انتخاب نیست.</p>
             <?php endif; ?>
             <button type="submit" class="button button-secondary">ذخیرهٔ حالت حذف</button>

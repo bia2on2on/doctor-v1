@@ -30,9 +30,44 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
     /** @var list<string> */
     private array $createdOptions = [];
 
+    /** @var array<string, array<string, string>|null> */
+    private array $savedSharedOptions = [];
+
+    private function saveSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
+                $name
+            ), ARRAY_A);
+            $this->savedSharedOptions[$name] = is_array($row) ? $row : null;
+            delete_option($name);
+        }
+    }
+
+    private function restoreSharedOptions(): void
+    {
+        global $wpdb;
+        foreach ($this->savedSharedOptions as $name => $row) {
+            delete_option($name);
+            if ($row !== null) {
+                $wpdb->insert($wpdb->options, [
+                    'option_name' => $name,
+                    'option_value' => $row['option_value'],
+                    'autoload' => $row['autoload'],
+                ]);
+            }
+            wp_cache_delete($name, 'options');
+        }
+        wp_cache_delete('alloptions', 'options');
+        wp_cache_delete('notoptions', 'options');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        $this->saveSharedOptions();
 
         global $wpdb;
 
@@ -46,9 +81,8 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
         foreach ($this->createdOptions as $name) {
             delete_option($name);
         }
-        delete_option(DeleteModeResolver::OPTION_SETTING);
-        delete_option(DeleteModeResolver::OPTION_ARMED);
 
+        $this->restoreSharedOptions();
         parent::tearDown();
     }
 
@@ -56,8 +90,9 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
     {
         global $wpdb;
 
-        $portalOption = 'cpms_patient_portal_page_id';
-        $staffOption = 'cpms_staff_portal_page_id';
+        $portalOption = $this->optionPrefix . 'patient_portal_page_id';
+        $staffOption = $this->optionPrefix . 'staff_portal_page_id';
+        $draftOption = $this->optionPrefix . 'doctor_portal_page_id';
         $this->createdOptions[] = $portalOption;
         $this->createdOptions[] = $staffOption;
 
@@ -84,8 +119,8 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
 
         update_option($portalOption, $portalId, false);
         update_option($staffOption, $foreignId, false);
-        update_option('cpms_doctor_portal_page_id', $draftId, false);
-        $this->createdOptions[] = 'cpms_doctor_portal_page_id';
+        update_option($draftOption, $draftId, false);
+        $this->createdOptions[] = $draftOption;
 
         self::assertInstanceOf(\WP_Post::class, get_post($portalId), 'portal page fixture must exist');
         self::assertInstanceOf(\WP_Post::class, get_post($foreignId), 'foreign page fixture must exist');
@@ -95,24 +130,38 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
-            'table_prefix'     => $this->tablePrefix,
-            'option_prefix'    => $this->optionPrefix,
-            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
-            'file_roots'       => [],
-            'page_options'     => DeleteTargets::PAGE_OPTIONS,
-            'user_link_tables' => [],
-            'delete_users'     => false,
-            'role_names'       => [],
-            'cap_names'        => [],
-        ]))->run();
+        $trashed = 0;
+        $onTrash = static function ($postId) use (&$trashed, $portalId): void {
+            if ((int) $postId === $portalId) {
+                ++$trashed;
+            }
+        };
+        add_action('wp_trash_post', $onTrash);
+        try {
+            $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                'table_prefix'     => $this->tablePrefix,
+                'option_prefix'    => $this->optionPrefix,
+                'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+                'file_roots'       => [],
+                'page_options'     => [
+                    $portalOption => 'cpms-patient-portal',
+                    $staffOption => 'cpms-staff-portal',
+                    $draftOption => 'cpms-doctor-portal',
+                ],
+                'user_link_tables' => [],
+                'delete_users'     => false,
+                'role_names'       => [],
+                'cap_names'        => [],
+            ]))->run();
+        } finally {
+            remove_action('wp_trash_post', $onTrash);
+        }
+        self::assertSame(0, $trashed, 'trash hook count: ' . $trashed);
 
         self::assertSame(1, (int) $report['pages'], 'exactly the matching portal page must be deleted');
         self::assertNull(get_post($portalId), 'the portal page must be force-deleted');
-        self::assertFalse(
-            get_post_meta($portalId, '_wp_trash_meta_status', true),
-            'the portal page must not be trashed first'
-        );
+        $trashMeta = get_post_meta($portalId, '_wp_trash_meta_status', true);
+        self::assertSame('', $trashMeta, 'trash meta actual: ' . var_export($trashMeta, true));
         self::assertInstanceOf(\WP_Post::class, get_post($foreignId), 'a page with a foreign slug must stay');
         self::assertInstanceOf(\WP_Post::class, get_post($draftId), 'an unpublished page must stay');
     }
