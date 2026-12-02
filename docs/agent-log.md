@@ -9583,6 +9583,16 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - RECORD-ONLY, from code reading, not asserted by a test: queued-then-disabled messages become FAILED without an operational failure entry. S3 staff-created appointment confirmation stays withdrawn.
 - UNKNOWN: real-provider pattern mapping; no release criterion is closed.
 
+## PATIENT-ROLES-3 — 2026-12-01
+
+- OBSERVED: tests-only additions cover OTP REST response flows through rest_do_request() and a twelve-cell role matrix on prescription finalize and visit record.
+- OBSERVED: OTP REST fixtures install the recording provider before rebuilding the REST server; SMS settings, provider registrations, current IP, patient fixture and new rate-limit rows are restored or cleaned in teardown.
+- OBSERVED: role denial cases check their target fixture before dispatch; staff actors hold an active membership of the target clinic, they log in with a session cookie and a nonce created for that actor, anonymous calls carry no nonce, and doctor identity controls run on the same fixture.
+- OBSERVED: anonymous denials exercise nonce validation, not role separation.
+- INFERENCE: PHP was not run locally; CI is the runtime source.
+- OBSERVED: the six role-cell failures came from a fixture gap, not from the route: WordPress 7.1.3 applies rest_request_before_callbacks before the endpoint permission_callback (class-wp-rest-server.php:1256 then :1259), so the staff-scoped trusted-clinic gate (RestClinicContext.php:310) refused a staff actor without a membership via TrustedClinicEstablisher::unavailable('membership') (TrustedClinicEstablisher.php:275) as 403 CLINIC_SCOPE_UNAVAILABLE ahead of the capability check. With the membership seeded the gate passes and the capability gate answers 403 CLINIC_PERMISSION_DENIED; the merged RoleManagementGTest staff cells seed the same memberships and assert the same 403.
+- OBSERVED: recorded Integration runs: 3,315 tests / 114,048 assertions / 7 OTP failures (E1); 3,327 tests / 114,215 assertions / 6 role failures (E3); 3,387 tests / 114,463 assertions / 48 failures including the temporary probe, which is deleted before the final push. CI of the final push is the authority for its own totals.
+- DEFERRED: T-L26 (restore work overlaps PR #41), T-L28 (record-only owner decision), T-L31 (no deterministic worker barrier), and T-L32 (served HTTP/JSONP is outside response-object tests). Criteria 2 and 3 remain open.
 ### [2026-12-02 UTC] — EOT-SMS-1 — End-of-treatment thank-you SMS on check-out
 
 - Scope: one SMS on `checked_out` only (`checkout()` waive path and the `paid`→`check_out` path); no send on complete/invoice_ready/paid/reopen/cancel/skip/no-show. New event `visit_thank_you` (`SmsEvents::VISIT_THANK_YOU`) with `DEFAULT_DISABLED` = OFF by default; default Persian text has `{{patient_name}}`/`{{clinic_name}}` only, no medical or financial content.
