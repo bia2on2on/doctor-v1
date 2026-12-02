@@ -339,7 +339,7 @@ final class NotificationService
      */
     // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established camelCase public API in this file.
     public function nextSmsWindowOpeningUtc( ?string $timezone = null, ?\DateTimeImmutable $now_utc = null ): ?\DateTimeImmutable
-    {
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
         $start = $this->parseHour( (string) $this->currentSettings()->get( 'notif.quiet_hours_start', '08:00' ) );
         $end   = $this->parseHour( (string) $this->currentSettings()->get( 'notif.quiet_hours_end', '21:00' ) );
         if ( null === $start || null === $end ) {

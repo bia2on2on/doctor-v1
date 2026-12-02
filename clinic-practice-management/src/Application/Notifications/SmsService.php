@@ -175,7 +175,7 @@ final class SmsService
      * @return array{duplicate: array{message_id: int, status: string}|null, key: string}
      */
     private function once_per_visit_key( int $clinic_id, string $event, string $context_type, int $context_id ): array
-    {
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
         $key  = hash( 'sha256', $clinic_id . '|' . $event . '|' . $context_type . '|' . $context_id );
         $rows = $this->db->fetchAll(
             'SELECT id, status FROM ' . $this->db->table( 'cpms_sms_messages' ) . ' WHERE clinic_id = %d AND event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
@@ -207,7 +207,7 @@ final class SmsService
      * به همین دلیل همیشه ۶۴ نویسه می‌ماند.
      */
     private function next_generation_key( string $key, int $previous_id ): string
-    {
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
         return hash( 'sha256', $key . '|' . $previous_id );
     }
 
@@ -451,7 +451,7 @@ final class SmsService
                 $this->live_text = null;
             }
         } else {
-            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], $run_after, priority: $priority, maxAttempts: $maxAttempts); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing locals of the dispatch path; only $run_after is new here.
+            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], $run_after, priority: $priority, maxAttempts: $maxAttempts); // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established compact call style; only $run_after is new here.
         }
 
         $row = $this->fetchMessage($messageId);

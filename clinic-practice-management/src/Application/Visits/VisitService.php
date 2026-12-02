@@ -518,7 +518,7 @@ final class VisitService
      * @param array<string, mixed> $visit Persisted/merged cpms_visits row.
      */
     private function publish_visit_thank_you_sms( array $visit ): void
-    {
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
         $clinic_id = (int) ( $visit['clinic_id'] ?? 0 );
         $visit_id  = (int) ( $visit['id'] ?? 0 );
         if ( $clinic_id <= 0 || $visit_id <= 0 ) {
@@ -530,7 +530,7 @@ final class VisitService
                 'SELECT mobile, first_name, last_name FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
                 [ (int) ( $visit['patient_id'] ?? 0 ), $clinic_id ]
             );
-            $mobile = trim( (string) ( $patient['mobile'] ?? '' ) );
+            $mobile  = trim( (string) ( $patient['mobile'] ?? '' ) );
             if ( null === $patient || '' === $mobile || null === MobileValidator::normalize( $mobile ) ) {
                 // D7 — no usable mobile number: no SMS, no failure.
                 return;
@@ -589,9 +589,9 @@ final class VisitService
                 $run_after
             );
         } catch ( SmsTemplateException $e ) {
-            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'code' => $e->apiCode() ] );
+            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'code' => $e->apiCode() ] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style, established contract
         } catch ( Throwable $e ) {
-            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'error' => $e->getMessage() ] );
+            $this->opLog?->warning( 'visit.thank_you_sms_failed', [ 'visit_id' => $visit_id, 'error' => $e->getMessage() ] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style, established contract
         }
     }
 
