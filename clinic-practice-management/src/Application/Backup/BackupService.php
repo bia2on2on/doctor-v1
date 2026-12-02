@@ -10,6 +10,9 @@ use ClinicCore\Infrastructure\Audit\AuditLogger;
 use ClinicCore\Infrastructure\Backup\BackupException;
 use ClinicCore\Infrastructure\Backup\BackupSqlDumper;
 use ClinicCore\Infrastructure\Backup\ProtectedBackupStore;
+use ClinicCore\Infrastructure\Backup\RestorePatientLoginKeyValidator;
+use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
+use ClinicCore\Infrastructure\Backup\WpUserSnapshotExporter;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Storage\LocalFileStorage;
@@ -103,6 +106,9 @@ final class BackupService
         // ۲) Mirror فایل‌های پزشکی از **تمام** ریشه‌های فعال (multi-clinic)
         $files = $this->mirrorActiveStorages($storageDir);
 
+        // ۲.۵) Snapshot غیرامنیتی کاربران وردپرس ارجاع‌شده در جدول‌های CPMS.
+        $wp_users_meta = ( new WpUserSnapshotExporter( $this->db ) )->export_manifest_section();
+
         // ۳) مانیفست
         $manifest = [
             'schema_version' => BackupManifest::SCHEMA_VERSION,
@@ -118,6 +124,7 @@ final class BackupService
                 'count' => $files['count'],
                 'bytes' => $files['bytes'],
             ],
+            'wp_users'       => $wp_users_meta,
             'meta' => [
                 'wp_version' => function_exists('get_bloginfo') ? (string) get_bloginfo('version') : '',
                 'php_version' => PHP_VERSION,
@@ -344,6 +351,11 @@ final class BackupService
         $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
         $this->require_restore_host();
 
+        $wp_user_exporter = new WpUserSnapshotExporter( $this->db );
+        $wp_user_snapshot = $wp_user_exporter->read_and_verify_snapshot( $dir, is_array( $raw ) ? $raw : [] );
+        $wp_user_policy   = new WpUserRestorePolicy( $this->db );
+        $wp_user_plan     = $wp_user_policy->plan( $wp_user_snapshot );
+
         [ $safety_destination, $safety ] = $this->create_restore_safety_backup( $pre['backup_id'] );
 
         $applied = 0;
@@ -364,6 +376,11 @@ final class BackupService
             }
             $this->db->query('SET FOREIGN_KEY_CHECKS = 1');
         });
+
+        $wp_user_policy->apply_plan( $wp_user_plan );
+        $login_validator = new RestorePatientLoginKeyValidator( $this->db );
+        $login_validator->validate_and_recompute();
+        $login_validator->clear_all_wp_sessions();
 
         if ($includeFiles && is_dir($dir . '/storage')) {
             $this->restoreFiles($dir . '/storage', (array) ($raw['storage']['files'] ?? []));
