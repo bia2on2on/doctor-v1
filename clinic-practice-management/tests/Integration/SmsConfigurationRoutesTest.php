@@ -516,7 +516,7 @@ final class SmsConfigurationRoutesTest extends WP_UnitTestCase {
             $clinician = $db->wpdb_last_insert_id();
             self::assertTrue( $db->insert( 'cpms_schedule_slots', [ 'clinic_id' => 1, 'location_id' => $location, 'clinician_id' => $clinician, 'slot_date' => '2037-02-02', 'slot_time' => '14:00:00', 'duration_min' => 20, 'capacity' => 1, 'booked_count' => 1, 'held_count' => 0, 'is_open' => 1, 'created_at' => $now, 'updated_at' => $now ] ) );
             $slot = $db->wpdb_last_insert_id();
-            self::assertTrue( $db->insert( 'cpms_appointments', [ 'clinic_id' => 1, 'location_id' => $location, 'reference_code' => 'SMS4-' . substr( wp_generate_uuid4(), 0, 20 ), 'clinician_id' => $clinician, 'patient_id' => $this->patient, 'slot_id' => $slot, 'slot_date' => '2037-02-02', 'slot_time' => '14:00:00', 'duration_min' => 20, 'slot_end_time' => '14:20:00', 'status' => 'confirmed', 'created_at' => $now, 'updated_at' => $now ] ) );
+            self::assertTrue( $db->insert( 'cpms_appointments', [ 'clinic_id' => 1, 'location_id' => $location, 'reference_code' => 'SMS4-' . substr( wp_generate_uuid4(), 0, 18 ), 'clinician_id' => $clinician, 'patient_id' => $this->patient, 'slot_id' => $slot, 'slot_date' => '2037-02-02', 'slot_time' => '14:00:00', 'duration_min' => 20, 'slot_end_time' => '14:20:00', 'status' => 'confirmed', 'created_at' => $now, 'updated_at' => $now ] ) );
             $appointment = $db->wpdb_last_insert_id();
             self::assertNotNull( $db->fetchRow( 'SELECT id FROM ' . $db->table( 'cpms_appointments' ) . ' WHERE id = %d', [ $appointment ] ) );
             $make_handler = static fn ( string $reference ): \ClinicCore\Application\Jobs\ApptReminderHandler => new \ClinicCore\Application\Jobs\ApptReminderHandler(
