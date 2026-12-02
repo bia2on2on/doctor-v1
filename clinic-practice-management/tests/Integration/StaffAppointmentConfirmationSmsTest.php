@@ -17,7 +17,7 @@ use ClinicCore\Domain\Licensing\LicenseStagePolicy;
 use ClinicCore\Domain\Licensing\SignedLicenseGate;
 use ClinicCore\Domain\Sms\SmsEvents;
 use ClinicCore\Domain\Sms\SmsMessageStatus;
-use ClinicCore\Domain\Sms\SmsProviderInterface;
+use ClinicCore\Infrastructure\Sms\SmsProviderInterface;
 use ClinicCore\Infrastructure\Repository\AppointmentRepository;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
 use ClinicCore\Infrastructure\Repository\NotificationRepository;
