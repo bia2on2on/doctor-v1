@@ -28,6 +28,9 @@ final class SettingsAdmin
     {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_cpms_save_settings', [self::class, 'save']);
+        // UNINSTALL-TWO-MODES — بخش «حالت حذف» در همین صفحه و endpointهای آن
+        // (admin-post + admin-ajax) با هم ثبت می‌شوند.
+        UninstallModeAdmin::register();
     }
 
     public static function menu(): void
@@ -199,6 +202,7 @@ final class SettingsAdmin
                 </tr>
             </table>
             <?php endif; ?>
+            <?php UninstallModeAdmin::renderSection(); ?>
             <p class="description">
                 یادآوری: این بخش صرفاً فنی است. دسترسی به PHI/Audit نیازمند Capability صریح
                 (cpms_medical_read / cpms_audit_read) روی کاربر خاص است — نه صرفاً نقش مدیر وردپرس.

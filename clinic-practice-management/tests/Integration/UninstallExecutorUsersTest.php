@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+namespace ClinicCore\Tests\Integration;
+
+use ClinicCore\Application\Uninstall\DeleteModeResolver;
+use ClinicCore\Application\Uninstall\DeleteModeStore;
+use ClinicCore\Application\Uninstall\DeleteTargets;
+use ClinicCore\Application\Uninstall\UninstallExecutor;
+use WP_UnitTestCase;
+
+require_once __DIR__ . '/RealTableMigrations.php';
+
+/**
+ * T7 — کاربران در حالت کامل (D5d).
+ *
+ * حذف فقط برای کاربری که نشانگرِ قابل‌اتکای ساختِ افزونه را دارد و هیچ نقشِ
+ * غیرِ CPMS ندارد و محتوا ندارد. بقیه فقط «برهنه» می‌شوند. کاربر ناشناخته
+ * (بدون نشانگر و بدون ردیفِ پیوند) دست‌نخورده می‌ماند.
+ */
+final class UninstallExecutorUsersTest extends WP_UnitTestCase
+{
+    use RealTableMigrations;
+
+    private const CPMS_ROLES = ['cpms_patient', 'cpms_secretary', 'cpms_doctor', 'cpms_accountant', 'cpms_manager'];
+
+    private string $unique = '';
+    private string $tablePrefix = '';
+    private string $optionPrefix = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        global $wpdb;
+
+        $this->unique       = bin2hex(random_bytes(6));
+        $this->tablePrefix  = $wpdb->prefix . 'un' . $this->unique . '_cpms_';
+        $this->optionPrefix = 'cpms_' . $this->unique . '_';
+
+        foreach (self::CPMS_ROLES as $role) {
+            if (get_role($role) === null) {
+                add_role($role, $role, []);
+            }
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        wp_set_current_user(0);
+        delete_option(DeleteModeResolver::OPTION_SETTING);
+        delete_option(DeleteModeResolver::OPTION_ARMED);
+
+        parent::tearDown();
+    }
+
+    public function testDeletionKeepsEveryUserThatThePluginCannotProveItCreatedAlone(): void
+    {
+        global $wpdb;
+
+        $patientLogin = $this->patientLogin();
+        $patientOnly = $this->makeUser($patientLogin, $patientLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
+
+        $adminLogin = 'siteadmin' . $this->unique;
+        $admin = $this->makeUser($adminLogin, $adminLogin . '@example.test', ['administrator']);
+
+        $adminCpmsLogin = $this->patientLogin();
+        $adminWithCpms = $this->makeUser($adminCpmsLogin, $adminCpmsLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['administrator', 'cpms_patient']);
+
+        $mixedLogin = $this->patientLogin();
+        $mixed = $this->makeUser($mixedLogin, $mixedLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['subscriber', 'cpms_patient']);
+
+        $currentLogin = $this->patientLogin();
+        $current = $this->makeUser($currentLogin, $currentLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
+
+        $unknownLogin = 'stranger' . $this->unique;
+        $unknown = $this->makeUser($unknownLogin, $unknownLogin . '@example.test', ['cpms_patient']);
+
+        $ownerLogin = $this->patientLogin();
+        $owner = $this->makeUser($ownerLogin, $ownerLogin . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
+        $postId = self::factory()->post->create(['post_author' => $owner, 'post_title' => 'Owned ' . $this->unique]);
+
+        $reusedLogin = 'reusedstaff' . $this->unique;
+        $reused = $this->makeUser($reusedLogin, $reusedLogin . '@example.test', ['cpms_doctor']);
+        update_user_meta($reused, 'cpms_previous_role', 'subscriber');
+
+        wp_set_current_user($current);
+
+        // پیش‌شرط‌ها.
+        foreach ([$patientOnly, $admin, $adminWithCpms, $mixed, $current, $unknown, $owner, $reused] as $id) {
+            self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user fixture ' . $id . ' must exist');
+        }
+        self::assertInstanceOf(\WP_Post::class, get_post($postId), 'authored post fixture must exist');
+        self::assertSame('subscriber', (string) get_user_meta($reused, 'cpms_previous_role', true), 'previous-role marker');
+
+        $report = $this->withRealTables(function () use ($wpdb, $reused): array {
+            $clinicians = $this->tablePrefix . 'clinicians';
+            self::assertNotFalse(
+                $wpdb->query('CREATE TABLE `' . $clinicians . '` (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, wp_user_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB'),
+                'link table creation: ' . (string) $wpdb->last_error
+            );
+
+            try {
+                self::assertNotFalse(
+                    $wpdb->query($wpdb->prepare('INSERT INTO `' . $clinicians . '` (wp_user_id) VALUES (%d)', $reused)),
+                    'link row insert: ' . (string) $wpdb->last_error
+                );
+                self::assertSame(
+                    '1',
+                    (string) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM `' . $clinicians . '` WHERE wp_user_id = %d', $reused)),
+                    'link row fixture must exist for user ' . $reused
+                );
+
+                update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+                return (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                    'table_prefix'     => $this->tablePrefix,
+                    'option_prefix'    => $this->optionPrefix,
+                    'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+                    'file_roots'       => [],
+                    'page_options'     => [],
+                    'user_link_tables' => ['clinicians'],
+                    'delete_users'     => true,
+                    'role_names'       => self::CPMS_ROLES,
+                    'cap_names'        => [],
+                ]))->run();
+            } finally {
+                $wpdb->query('DROP TABLE IF EXISTS `' . $clinicians . '`');
+            }
+        });
+
+        self::assertFalse(get_userdata($patientOnly), 'a plugin-created cpms-only user must be deleted');
+        self::assertInstanceOf(\WP_User::class, get_userdata($admin), 'an administrator must be kept');
+        self::assertTrue(in_array('administrator', $this->rolesOf($admin), true), 'the administrator role must stay');
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($adminWithCpms), 'an administrator with a CPMS role must be kept');
+        self::assertTrue(in_array('administrator', $this->rolesOf($adminWithCpms), true), 'administrator role must stay');
+        self::assertFalse(
+            in_array('cpms_patient', $this->rolesOf($adminWithCpms), true),
+            'the CPMS role must be stripped from the administrator, got ' . var_export($this->rolesOf($adminWithCpms), true)
+        );
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($current), 'the current user must be kept');
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($unknown), 'a user without a reliable marker must be kept');
+        self::assertTrue(
+            in_array('cpms_patient', $this->rolesOf($unknown), true),
+            'a user without the plugin marker must be untouched, got ' . var_export($this->rolesOf($unknown), true)
+        );
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($owner), 'a user who owns content must be kept');
+        self::assertFalse(
+            in_array('cpms_patient', $this->rolesOf($owner), true),
+            'the CPMS role must be stripped from the author, got ' . var_export($this->rolesOf($owner), true)
+        );
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($reused), 'a reused staff account must be kept');
+        self::assertTrue(
+            in_array('subscriber', $this->rolesOf($reused), true),
+            'the recorded previous role must be restored, got ' . var_export($this->rolesOf($reused), true)
+        );
+        self::assertSame('', (string) get_user_meta($reused, 'cpms_previous_role', true), 'the CPMS meta must be removed');
+
+        self::assertSame(1, (int) $report['users_deleted'], 'deleted user count');
+        self::assertGreaterThanOrEqual(2, (int) $report['users_stripped'], 'stripped user count');
+    }
+
+    /**
+     * @param list<string> $roles
+     */
+    private function makeUser(string $login, string $email, array $roles): int
+    {
+        $id = self::factory()->user->create([
+            'user_login' => $login,
+            'user_email' => $email,
+            'user_pass'  => 'fixture-pass-' . $this->unique,
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('');
+        foreach ($roles as $role) {
+            $user->add_role($role);
+        }
+
+        return $id;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function rolesOf(int $userId): array
+    {
+        $user = get_userdata($userId);
+
+        return $user instanceof \WP_User ? array_values($user->roles) : [];
+    }
+
+    private function patientLogin(): string
+    {
+        return 'cpms_p_' . bin2hex(random_bytes(8));
+    }
+}
