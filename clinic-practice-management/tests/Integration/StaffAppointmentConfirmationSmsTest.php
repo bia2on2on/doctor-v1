@@ -55,14 +55,14 @@ require_once __DIR__ . '/Fixtures/RecordingSmsProvider.php';
  *       factory `cpms_patient` + `PatientTwoProofTestHelper::seed_patient_proof` (Clinic 1).
  * - T4  (`testStaffCreateWithMissingMobileCreatesAppointmentWithoutSmsOrError`):
  *       factory `cpms_secretary` + Clinic 1 membership, explicit `ClinicScope::forClinic(1)`.
- * - T5  (`testStaffCreateNeverFailsOnProviderFailureOrSettingsUnavailable`):
+ * - T5  (`testStaffCreateSucceedsOnProviderFailureOrSettingsUnavailable`):
  *       factory `cpms_secretary` + Clinic 1 membership, explicit `ClinicScope::forClinic(1)`.
  * - T6  (`testLicenseStagesOneSendsAndTwoThreeRefuseWithoutSms`):
  *       factory `cpms_secretary` + Clinic 1 membership, explicit `ClinicScope::forClinic(1)`
- *       with injected `SignedLicenseGate` clocks at `T0-1s`, `T0`, and `T0+T1`.
- * - T7  (`testMultiClinicIsolationUsesTargetClinicTemplateWindowAndCredentials`):
+ *       with injected `SignedLicenseGate` clocks at `T0-1s`, `T0`, and `$t1` (`LicenseStagePolicy::t1($t0)`).
+ * - T7  (`testMultiClinicIsolationUsesTargetClinicTemplateAndCredentials`):
  *       two dynamic Clinics (`clinicA`, `clinicB`), separate `cpms_secretary` memberships
- *       per clinic, distinct `sms.sender`, `sms.auth`, `sms.templates`, and timezones.
+ *       per clinic, distinct `sms.sender`, `sms.auth`, `sms.templates`, and stored `notif.quiet_hours_*`.
  * - T8  (`testRoutePrivacyExcludesNidAndMedicalSentinelsFromSmsLogsAuditNotificationsAndResponse`):
  *       factory `cpms_secretary` + Clinic 1 membership, `X-CPMS-Clinic-Id`, `X-WP-Nonce`.
  * - T9  (`testRoutePatientSelfBookingConfirmationSmsControlRemainsUnchanged`):
@@ -208,7 +208,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         self::assertStringContainsString('تأیید شد', $deliveredA, 'T1 delivered message includes confirmation wording');
         self::assertStringNotContainsString('تشخیص بالینی محرمانه', $deliveredA, 'T1 delivered message excludes appointment reason');
 
-        // Reception portal route delegates to BookingService::createByStaff() as well.
+        // Reception portal route delegates to BookingService::createByStaff(); delivered text is asserted on the staff route above, while SMS row plus non-null internal notice are asserted for the reception route below.
         $patientB = $this->insertPatient($this->clinicId, 't1b', '09121110002', 'رضا', 'مرادی');
         $slotB = $this->insertSlot($this->clinicId, $this->locationId, $this->clinicianId, 3, '11:00:00');
         $resReception = $this->dispatch(
@@ -300,7 +300,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         $settings = App::settingsFactory()->forClinic($this->clinicId);
         $notifications = App::notificationService();
 
-        // Construct a 1-hour future window so the current UTC minute is guaranteed closed.
+        // Construct a 1-hour future window from the live UTC hour so the current UTC minute falls outside the window (precondition asserted below).
         $nowHour = (int) gmdate('G');
         $closedStart = sprintf('%02d:00', ($nowHour + 2) % 24);
         $closedEnd = sprintf('%02d:00', ($nowHour + 3) % 24);
@@ -405,7 +405,7 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
 
     // ================= T5 — Provider failure & settings unavailable =================
 
-    public function testStaffCreateNeverFailsOnProviderFailureOrSettingsUnavailable(): void
+    public function testStaffCreateSucceedsOnProviderFailureOrSettingsUnavailable(): void
     {
         global $wpdb;
         App::replaceExplicitScope(ClinicScope::forClinic($this->clinicId));
@@ -519,8 +519,13 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         App::replaceExplicitScope(ClinicScope::forClinic($this->clinicId));
         $patient = $this->insertPatient($this->clinicId, 't6', '09126660001');
 
-        // Stage 1 (T0 - 1s): booking succeeds and sends 1 confirmation SMS.
+        // Stage 1 (T0 - 1s): createByStaff() itself queues 1 appointment_confirmed SMS row before manual dispatchMessage().
         $slot1 = $this->insertSlot($this->clinicId, $this->locationId, $this->clinicianId, 2, '14:00:00');
+        $preStage1ApptConfirmed = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_sms_messages') . ' WHERE clinic_id = %d AND event = %s AND context_type = %s',
+            [$this->clinicId, SmsEvents::APPT_CONFIRMED, 'appointment']
+        );
+        self::assertSame(0, $preStage1ApptConfirmed, 'T6 precondition: 0 appointment_confirmed SMS rows before createByStaff; actual=' . $preStage1ApptConfirmed);
         [$booking1, $sms1] = $this->bookingAndSmsAt($t0 - 1);
         $created = $booking1->createByStaff(
             $this->secretaryUserId,
@@ -533,12 +538,16 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         );
         $appt1Id = (int) ($created['appointment_id'] ?? 0);
         self::assertGreaterThan(0, $appt1Id, 'T6 Stage 1 created appointment');
+        $preDispatchCount = $this->smsCountForAppointment($appt1Id);
+        self::assertSame(1, $preDispatchCount, 'T6 Stage 1 createByStaff queued 1 SMS row before dispatch; count=' . $preDispatchCount);
         $smsRow1 = $this->smsRowForAppointment($appt1Id);
         self::assertNotNull($smsRow1, 'T6 Stage 1 queued confirmation SMS');
+        self::assertSame(SmsEvents::APPT_CONFIRMED, (string) $smsRow1['event'], 'T6 Stage 1 pre-dispatch event=' . $smsRow1['event']);
+        self::assertSame(SmsMessageStatus::QUEUED, (string) $smsRow1['status'], 'T6 Stage 1 pre-dispatch status=' . $smsRow1['status']);
         $sms1->dispatchMessage((int) $smsRow1['id']);
         self::assertCount(1, $this->recorder->textSends, 'T6 Stage 1 delivered 1 SMS');
 
-        // Stage 2 (T0): booking refused with 503 CLINIC_LICENSE_BLOCKED and 0 new SMS rows.
+        // Stage 2 (T0): service-level BookingException with code CLINIC_LICENSE_BLOCKED and httpStatus property 503 (direct service call, not a REST dispatch) and 0 new SMS rows.
         $slot2 = $this->insertSlot($this->clinicId, $this->locationId, $this->clinicianId, 3, '14:00:00');
         $apptsBefore2 = $this->totalAppointments();
         $smsBefore2 = $this->totalSmsRows();
@@ -557,13 +566,13 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         } catch (BookingException $e) {
             $denied2 = $e;
         }
-        self::assertNotNull($denied2, 'T6 Stage 2 booking refused');
-        self::assertSame('CLINIC_LICENSE_BLOCKED', $denied2->errorCode, 'T6 Stage 2 code=' . $denied2->errorCode);
-        self::assertSame(503, $denied2->httpStatus, 'T6 Stage 2 status=' . $denied2->httpStatus);
+        self::assertNotNull($denied2, 'T6 Stage 2 BookingException thrown');
+        self::assertSame('CLINIC_LICENSE_BLOCKED', $denied2->errorCode, 'T6 Stage 2 BookingException code=' . $denied2->errorCode);
+        self::assertSame(503, $denied2->httpStatus, 'T6 Stage 2 BookingException httpStatus=' . $denied2->httpStatus);
         self::assertSame($apptsBefore2, $this->totalAppointments(), 'T6 Stage 2 wrote 0 appointment rows');
         self::assertSame($smsBefore2, $this->totalSmsRows(), 'T6 Stage 2 wrote 0 SMS rows');
 
-        // Stage 3 ($t1 = LicenseStagePolicy::t1($t0)): booking refused with 503 CLINIC_LICENSE_BLOCKED and 0 new SMS rows.
+        // Stage 3 ($t1 = LicenseStagePolicy::t1($t0)): service-level BookingException with code CLINIC_LICENSE_BLOCKED and httpStatus property 503 (direct service call, not a REST dispatch) and 0 new SMS rows.
         $slot3 = $this->insertSlot($this->clinicId, $this->locationId, $this->clinicianId, 4, '14:00:00');
         [$booking3] = $this->bookingAndSmsAt($t1);
         $denied3 = null;
@@ -580,16 +589,16 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         } catch (BookingException $e) {
             $denied3 = $e;
         }
-        self::assertNotNull($denied3, 'T6 Stage 3 booking refused');
-        self::assertSame('CLINIC_LICENSE_BLOCKED', $denied3->errorCode, 'T6 Stage 3 code=' . $denied3->errorCode);
-        self::assertSame(503, $denied3->httpStatus, 'T6 Stage 3 status=' . $denied3->httpStatus);
+        self::assertNotNull($denied3, 'T6 Stage 3 BookingException thrown');
+        self::assertSame('CLINIC_LICENSE_BLOCKED', $denied3->errorCode, 'T6 Stage 3 BookingException code=' . $denied3->errorCode);
+        self::assertSame(503, $denied3->httpStatus, 'T6 Stage 3 BookingException httpStatus=' . $denied3->httpStatus);
         self::assertSame($apptsBefore2, $this->totalAppointments(), 'T6 Stage 3 wrote 0 appointment rows');
         self::assertSame($smsBefore2, $this->totalSmsRows(), 'T6 Stage 3 wrote 0 SMS rows');
     }
 
     // ================= T7 — Two-clinic isolation =================
 
-    public function testMultiClinicIsolationUsesTargetClinicTemplateWindowAndCredentials(): void
+    public function testMultiClinicIsolationUsesTargetClinicTemplateAndCredentials(): void
     {
         $clinicA = $this->insertClinic('Clinic A Isolation', 'Europe/Berlin');
         $clinicB = $this->insertClinic('Clinic B Isolation', 'Asia/Tokyo');
@@ -679,8 +688,9 @@ final class StaffAppointmentConfirmationSmsTest extends WP_UnitTestCase
         self::assertSame('SENDER-A', (string) ($invA['opts']['sender'] ?? ''), 'T7 Clinic A used its own sender');
         self::assertStringContainsString('قالب-الف', (string) $invA['message'], 'T7 Clinic A used its own template');
         self::assertStringNotContainsString('قالب-ب', (string) $invA['message'], 'T7 Clinic A did not bleed Clinic B template');
-        self::assertSame('01:00', (string) $settingsA->get('notif.quiet_hours_start'), 'T7 Clinic A window isolated from B');
-        self::assertSame('00:00', (string) $settingsB->get('notif.quiet_hours_start'), 'T7 Clinic B window isolated from A');
+        // Stored-value check only (appointment_confirmed skips quiet-hours window enforcement).
+        self::assertSame('01:00', (string) $settingsA->get('notif.quiet_hours_start'), 'T7 stored-value check: Clinic A notif.quiet_hours_start isolated from B');
+        self::assertSame('00:00', (string) $settingsB->get('notif.quiet_hours_start'), 'T7 stored-value check: Clinic B notif.quiet_hours_start isolated from A');
     }
 
     // ================= T8 — Privacy sinks =================
