@@ -58,6 +58,7 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         App::settings()->set('sms.provider', RecordingSmsProvider::ID);
         App::settings()->set('sms.templates', []);
         Settings::flushCache();
+        $GLOBALS['wp_rest_server'] = null;
     }
 
     protected function tearDown(): void
@@ -67,6 +68,7 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         $providerProperty = new \ReflectionProperty(App::providers(), 'providers');
         $providerProperty->setValue(App::providers(), $this->originalProviders);
         Settings::flushCache();
+        $GLOBALS['wp_rest_server'] = null;
         if ($this->originalRemoteAddr === null) {
             unset($_SERVER['REMOTE_ADDR']);
         } else {
