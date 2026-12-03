@@ -31,13 +31,16 @@ final class UninstallExecutor {
      */
     private const PATIENT_PROVENANCE_TABLE_SUFFIXES = ['patient_logins', 'patient_user_links', 'patient_identity_links'];
 
+    /** الگوی دقیق نامِ پوشهٔ بکاپِ افزونه — منبع: BackupService::createBackupTo. */
+    private const BACKUP_DIR_PATTERN = '/\Acpms-backup-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\z/';
+
     private string $table_prefix;
     private string $option_prefix;
     private string $cron_prefix;
     /** @var list<int>|null */
     private ?array $allowed_user_ids;
 
-    /** @var list<array{path:string, wholesale:bool}> */
+    /** @var list<array{path:string, kind?:string}> */
     private array $file_roots;
 
     /** @var array<string, string> */
@@ -60,7 +63,7 @@ final class UninstallExecutor {
      *   option_prefix?:string,
      *   cron_prefix?:string,
      *   allowed_user_ids?:list<int>,
-     *   file_roots?:list<array{path:string, wholesale:bool}>,
+     *   file_roots?:list<array{path:string, kind?:string}>,
      *   page_options?:array<string,string>,
      *   user_link_tables?:list<string>,
      *   role_names?:list<string>,
@@ -142,6 +145,7 @@ final class UninstallExecutor {
             'pages_kept'     => [],
             'files'          => 0,
             'roots_skipped'  => 0,
+            'files_kept'     => [],
             'tables'         => 0,
             'options'        => 0,
             'transients'     => 0,
@@ -152,12 +156,23 @@ final class UninstallExecutor {
         ];
 
         // (1) بازبینی دوبارهٔ حالت با همان زمان — تصمیم پیش از هر حذف.
-        if ( $this->store->resolve( $now ) !== DeleteModeResolver::MODE_FULL ) {
+        // F5: اگر بازبینی خطا بدهد، fail-closed به حالت keep برمی‌گردیم.
+        $rechecked = $this->guard(
+            fn (): string => $this->store->resolve( $now ),
+            $counts['errors'],
+            DeleteModeResolver::MODE_KEEP
+        );
+        if ( $rechecked !== DeleteModeResolver::MODE_FULL ) {
             return $this->execute_keep();
         }
 
-        // (2) COLLECT — پیش از هر drop.
-        $collection = $this->collect_targets();
+        // (2) COLLECT — پیش از هر drop. F5: هر مجموعه دروازهٔ Throwable خودش را
+        // دارد؛ خطای یک مجموعه گام‌های بعدی را متوقف نمی‌کند و در errors ثبت می‌شود.
+        $collection = [
+            'user_ids'   => $this->guard( fn (): array => $this->collect_user_ids(), $counts['errors'], [] ),
+            'page_ids'   => $this->guard( fn (): array => $this->collect_page_ids(), $counts['errors'], [] ),
+            'file_roots' => $this->guard( fn (): array => $this->collect_file_roots(), $counts['errors'], [] ),
+        ];
 
         // (3) کاربران.
         $users                    = $this->guard( fn (): array => $this->remove_plugin_users( $collection['user_ids'] ), $counts['errors'], [] );
@@ -174,6 +189,7 @@ final class UninstallExecutor {
         $files                   = $this->guard( fn (): array => $this->delete_file_roots( $collection['file_roots'] ), $counts['errors'], [] );
         $counts['files']         = (int) ( $files['removed'] ?? 0 );
         $counts['roots_skipped'] = (int) ( $files['skipped'] ?? 0 );
+        $counts['files_kept']    = array_values( array_map( 'strval', (array) ( $files['kept'] ?? [] ) ) );
 
         // (6) جدول‌ها.
         $counts['tables'] = $this->guard( fn (): int => $this->drop_plugin_tables(), $counts['errors'], 0 );
@@ -189,19 +205,6 @@ final class UninstallExecutor {
     }
 
     // ================= COLLECT =================
-
-    /**
-     * @return array{user_ids:list<int>, page_ids:array<string,int>, file_roots:list<array{path:string, wholesale:bool}>}
-     */
-    private function collect_targets(): array {
-        $errors = [];
-
-        return [
-            'user_ids'   => $this->guard( fn (): array => $this->collect_user_ids(), $errors, [] ),
-            'page_ids'   => $this->guard( fn (): array => $this->collect_page_ids(), $errors, [] ),
-            'file_roots' => $this->collect_file_roots(),
-        ];
-    }
 
     /**
      * @return list<int>
@@ -291,32 +294,53 @@ final class UninstallExecutor {
     }
 
     /**
-     * @return list<array{path:string, wholesale:bool}>
+     * ریشه‌های فایل: تزریق‌شده یا پیش‌فرض + ریشه‌های پیکربندی‌شده (Option و
+     * تنظیمات Clinic). F2: هر ریشه با kind برچسب می‌خورد؛ خودِ ریشه هرگز
+     * هدفِ حذف نیست.
+     *
+     * @return list<array{path:string, kind:string}>
      */
     private function collect_file_roots(): array {
-        $roots = $this->file_roots;
+        $roots = [];
+        foreach ( $this->file_roots as $root ) {
+            $path = (string) ( $root['path'] ?? '' );
+            if ( trim( $path ) === '' ) {
+                continue;
+            }
+            $roots[] = [
+                'path' => $path,
+                'kind' => isset( $root['kind'] ) ? (string) $root['kind'] : 'private',
+            ];
+        }
 
         $configured = get_option( 'cpms_backup_storage_path', '' );
         if ( is_string( $configured ) && trim( $configured ) !== '' ) {
-            $roots[] = ['path' => trim( $configured ), 'wholesale' => false];
+            $roots[] = ['path' => trim( $configured ), 'kind' => 'backups'];
         }
 
-        // `files.storage_path` سطح Clinic در جدول settings — پیش از drop خوانده می‌شود.
+        // `files.storage_path` و `backup.storage_path` سطح Clinic در جدول
+        // settings — پیش از drop خوانده می‌شوند.
         $settings_table = $this->table_prefix . 'settings';
         if ( $this->table_exists( $settings_table ) ) {
-            $rows = $this->db->get_col(
+            $rows = $this->db->get_results(
                 $this->db->prepare(
-                    'SELECT DISTINCT value_json FROM %i WHERE `key` IN (%s, %s)',
+                    'SELECT DISTINCT `key`, value_json FROM %i WHERE `key` IN (%s, %s)',
                     $settings_table,
                     'files.storage_path',
                     'backup.storage_path'
-                )
+                ),
+                ARRAY_A
             );
-            foreach ( (array) $rows as $raw ) {
-                $decoded = json_decode( (string) $raw, true );
-                if ( is_string( $decoded ) && trim( $decoded ) !== '' ) {
-                    $roots[] = ['path' => trim( $decoded ), 'wholesale' => false];
+            foreach ( (array) $rows as $row ) {
+                $key     = (string) ( $row['key'] ?? '' );
+                $decoded = json_decode( (string) ( $row['value_json'] ?? '' ), true );
+                if ( ! is_string( $decoded ) || trim( $decoded ) === '' ) {
+                    continue;
                 }
+                $roots[] = [
+                    'path' => trim( $decoded ),
+                    'kind' => $key === 'backup.storage_path' ? 'backups' : 'files',
+                ];
             }
         }
 
@@ -566,42 +590,211 @@ final class UninstallExecutor {
     // ================= FILES =================
 
     /**
-     * @param list<array{path:string, wholesale:bool}> $roots
+     * F2 — حذف فایل‌ها فقط هدف‌های «ثابتاً افزونه‌ساخته» را می‌گیرد:
+     *  - خودِ ریشهٔ پیکربندی‌شده/پیش‌فرض هرگز حذف نمی‌شود و بیرون از آن چیزی
+     *    حذف نمی‌شود؛ هر هدف اول از DeletePathGuard عبور می‌کند و بعد از
+     * realpath اکیداً داخل همان ریشه باشد و خودِ ریشه نباشد.
+     *  - فقط پوشه‌های per-clinic که نامشان دقیقاً شناسهٔ درمانگاهِ خوانده‌شده
+     *    از پایگاه داده است، و پوشه‌های بکاپ که نامشان با الگوی ساختِ افزونه
+     *    می‌خواند و (وقتی manifest.json دارند) backup_id مانیفست با نام پوشه
+     *    یکی است.
+     *  - ورودی‌های ناشناس/بیگانه می‌مانند و در kept فهرست می‌شوند.
      *
-     * @return array{removed:int, skipped:int}
+     * @param list<array{path:string, kind?:string}> $roots
+     *
+     * @return array{removed:int, skipped:int, kept:list<string>}
      */
     private function delete_file_roots( array $roots ): array {
         $removed = 0;
         $skipped = 0;
+        $kept    = [];
+
+        $clinic_ids = $this->collect_clinic_ids();
 
         foreach ( $roots as $root ) {
             $path    = (string) ( $root['path'] ?? '' );
+            $kind    = isset( $root['kind'] ) ? (string) $root['kind'] : 'private';
             $verdict = DeletePathGuard::classify( $path, $this->forbidden_roots() );
             if ( ! $verdict['allowed'] ) {
                 ++$skipped;
                 continue;
             }
 
-            $target = (string) $verdict['real'];
-            if ( (bool) ( $root['wholesale'] ?? true ) ) {
-                if ( ! is_dir( $target ) ) {
-                    continue;
+            $root_real = (string) $verdict['real'];
+
+            if ( $kind === 'files' || $kind === 'private' ) {
+                $files_bases = $kind === 'private' ? [ $root_real . '/clinic-files' ] : [ $root_real ];
+                foreach ( $files_bases as $base ) {
+                    $deleted = [];
+                    foreach ( $clinic_ids as $clinic_id ) {
+                        if ( $this->remove_recorded_directory( $base . '/' . $clinic_id, $root_real ) ) {
+                            ++$removed;
+                            $deleted[] = $clinic_id;
+                        }
+                    }
+                    $kept = array_merge( $kept, $this->unrecorded_entries( $base, $deleted ) );
                 }
-                $this->remove_tree( $target );
-                ++$removed;
-                continue;
             }
 
-            foreach ( DeletePathGuard::known_subdirectories() as $name ) {
-                $child = rtrim( $target, DIRECTORY_SEPARATOR ) . DIRECTORY_SEPARATOR . $name;
-                if ( is_dir( $child ) && ! is_link( $child ) ) {
-                    $this->remove_tree( $child );
-                    ++$removed;
+            if ( $kind === 'backups' || $kind === 'private' ) {
+                $backup_bases = $kind === 'private' ? [ $root_real . '/cpms-backups' ] : [ $root_real ];
+                foreach ( $backup_bases as $base ) {
+                    $deleted = [];
+                    foreach ( $this->recorded_backup_dirs( $base ) as $dir ) {
+                        if ( $this->remove_recorded_directory( $dir, $root_real ) ) {
+                            ++$removed;
+                            $deleted[] = basename( $dir );
+                        }
+                    }
+                    $kept = array_merge( $kept, $this->unrecorded_entries( $base, $deleted ) );
+                }
+            }
+
+            if ( $kind === 'private' ) {
+                foreach ( $this->dir_entries( $root_real ) as $entry ) {
+                    if ( $entry !== 'clinic-files' && $entry !== 'cpms-backups' ) {
+                        $kept[] = $root_real . '/' . $entry;
+                    }
                 }
             }
         }
 
-        return ['removed' => $removed, 'skipped' => $skipped];
+        return ['removed' => $removed, 'skipped' => $skipped, 'kept' => $kept];
+    }
+
+    /**
+     * F2 — شناسه‌های درمانگاه از پایگاه داده خوانده می‌شوند؛ فقط پوشه‌هایی که
+     * نامشان دقیقاً یکی از این شناسه‌هاست هدف حذف‌اند. جدول ناموجود یا خوانش
+     * ناموفق یعنی «هیچ شناسه‌ای» (fail-closed: چیزی حذف نمی‌شود).
+     *
+     * @return list<string>
+     */
+    private function collect_clinic_ids(): array {
+        $table = $this->table_prefix . 'clinics';
+        if ( ! $this->table_exists( $table ) ) {
+            return [];
+        }
+
+        $rows = $this->db->get_col( $this->db->prepare( 'SELECT id FROM %i', $table ) );
+
+        $ids = [];
+        foreach ( (array) $rows as $row ) {
+            $id = trim( (string) $row );
+            if ( preg_match( '/\A[1-9][0-9]*\z/', $id ) === 1 ) {
+                $ids[] = $id;
+            }
+        }
+
+        return array_values( array_unique( $ids ) );
+    }
+
+    /**
+     * F2 — پوشه‌های بکاپِ «به نام شناسهٔ ثبت‌شده»: نام پوشه با الگوی ساختِ
+     * افزونه می‌خواند و اگر manifest.json داخلش باشد، backup_id مانیفست باید
+     * با نام پوشه یکی باشد؛ در غیر این صورت پوشه می‌ماند.
+     *
+     * @return list<string>
+     */
+    private function recorded_backup_dirs( string $base ): array {
+        $dirs = [];
+
+        foreach ( $this->dir_entries( $base ) as $entry ) {
+            $path = $base . '/' . $entry;
+            if ( ! is_dir( $path ) || is_link( $path ) ) {
+                continue;
+            }
+
+            if ( preg_match( self::BACKUP_DIR_PATTERN, $entry ) !== 1 ) {
+                continue;
+            }
+
+            $manifest = $path . '/manifest.json';
+            if ( is_file( $manifest ) ) {
+                $raw     = file_get_contents( $manifest ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local backup manifest read (same sniff+use as WpUserSnapshotExporter.php:374).
+                $decoded = is_string( $raw ) ? json_decode( $raw, true ) : null;
+                if ( ! is_array( $decoded ) || (string) ( $decoded['backup_id'] ?? '' ) !== $entry ) {
+                    continue; // شناسهٔ ثبت‌شده نمی‌خواند → می‌ماند.
+                }
+            }
+
+            $dirs[] = $path;
+        }
+
+        return $dirs;
+    }
+
+    /**
+     * F2 — هر هدف فقط وقتی حذف می‌شود که پوشهٔ واقعی و غیر-link باشد،
+     * realpath آن اکیداً داخل ریشهٔ پاس‌شده باشد (خودِ ریشه هرگز حذف نمی‌شود)
+     * و از دروازهٔ DeletePathGuard عبور کند.
+     */
+    private function remove_recorded_directory( string $dir, string $root_real ): bool {
+        if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+            return false;
+        }
+
+        $real = realpath( $dir );
+        if ( ! is_string( $real ) || $real === '' ) {
+            return false;
+        }
+
+        $root_normalized = rtrim( $root_real, '/' );
+        $real_normalized = rtrim( $real, '/' );
+        if ( $real_normalized === $root_normalized || ! DeletePathGuard::same_or_ancestor( $root_normalized, $real_normalized ) ) {
+            return false;
+        }
+
+        $verdict = DeletePathGuard::classify( $dir, $this->forbidden_roots() );
+        if ( ! $verdict['allowed'] ) {
+            return false;
+        }
+
+        $this->remove_tree( (string) $verdict['real'] );
+
+        return true;
+    }
+
+    /**
+     * F2 — ورودی‌های زیرِ ریشه که هدفِ حذف نبودند می‌مانند و فهرست می‌شوند
+     * (فقط نام مسیر، بدون محتوای پزشکی).
+     *
+     * @param list<string> $deleted_names
+     *
+     * @return list<string>
+     */
+    private function unrecorded_entries( string $base, array $deleted_names ): array {
+        $kept = [];
+
+        foreach ( $this->dir_entries( $base ) as $entry ) {
+            if ( ! in_array( $entry, $deleted_names, true ) ) {
+                $kept[] = $base . '/' . $entry;
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function dir_entries( string $dir ): array {
+        if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+            return [];
+        }
+
+        $entries = scandir( $dir );
+        if ( ! is_array( $entries ) ) {
+            return [];
+        }
+
+        $out = [];
+        foreach ( $entries as $entry ) {
+            if ( $entry !== '.' && $entry !== '..' ) {
+                $out[] = (string) $entry;
+            }
+        }
+
+        return $out;
     }
 
     private function remove_tree( string $path ): void {
@@ -896,9 +1089,11 @@ final class UninstallExecutor {
     }
 
     /**
-     * ریشه‌های پیش‌فرضِ ساختهٔ افزونه.
+     * ریشهٔ پیش‌فرضِ خصوصی (OD-7) — F2: خودِ ریشه هرگز حذف نمی‌شود؛ فقط
+     * پوشه‌های per-clinic و پوشه‌های بکاپِ ثبت‌شده زیر آن هدف‌اند. ریشه‌های
+     * قدیمی داخل wp-content عمداً در این فهرست نیستند (ردپای کوچک، پذیرفته).
      *
-     * @return list<array{path:string, wholesale:bool}>
+     * @return list<array{path:string, kind:string}>
      */
     private static function default_file_roots(): array {
         $roots = [];
@@ -906,16 +1101,7 @@ final class UninstallExecutor {
         if ( class_exists( PrivateStorageLocation::class ) ) {
             $private = PrivateStorageLocation::root();
             if ( $private !== '' ) {
-                $roots[] = ['path' => $private, 'wholesale' => true];
-                $roots[] = ['path' => rtrim( $private, '/' ) . '/cpms-backups', 'wholesale' => true];
-            }
-        }
-
-        if ( defined( 'WP_CONTENT_DIR' ) ) {
-            $content = (string) WP_CONTENT_DIR;
-            if ( $content !== '' ) {
-                $roots[] = ['path' => rtrim( $content, '/' ) . '/clinic-files', 'wholesale' => true];
-                $roots[] = ['path' => rtrim( $content, '/' ) . '/cpms-backups', 'wholesale' => true];
+                $roots[] = ['path' => $private, 'kind' => 'private'];
             }
         }
 
