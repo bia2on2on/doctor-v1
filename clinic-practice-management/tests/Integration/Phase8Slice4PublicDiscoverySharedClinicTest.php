@@ -609,7 +609,14 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
         $unknown = $this->without_surface_id( $this->render( (string) PHP_INT_MAX ) );
         PatientTwoProofTestHelper::acting_as( $this->patientUserId );
         self::assertSame( $unknown, $this->without_surface_id( $this->render( (string) $this->clinicB ) ) );
-        self::assertSame( $unknown, $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) ) );
+        $fragment = $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) );
+        $notice = \ClinicCore\Application\Licensing\DemoNotice::markup();
+        $detail = 'normal length=' . strlen( $unknown ) . ' fragment length=' . strlen( $fragment ) . ' notices=' . substr_count( $unknown, 'cpms-demo-notice' );
+        self::assertNotSame( '', $unknown, $detail );
+        self::assertNotSame( '', $fragment, $detail );
+        self::assertNotSame( '', $notice, $detail );
+        self::assertSame( 1, substr_count( $unknown, 'cpms-demo-notice' ), $detail );
+        self::assertSame( $notice . $fragment, $unknown, $detail );
 
         $html = PublicBookingShortcode::render_for_patient_portal( $this->clinicB );
         self::assertStringContainsString( 'Clinic B P8S4 ' . $this->uid, $html );

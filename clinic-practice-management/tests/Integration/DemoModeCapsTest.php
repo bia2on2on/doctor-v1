@@ -314,24 +314,21 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 	}
 
 	public function testPatientShellOneClinicHasOneNotice(): void {
-		App::db()->update( 'cpms_clinics', [ 'status' => 'suspended' ], [ 'id' => $this->destination ] );
-		$user = $this->completePortalPatient();
+		$user = $this->portalPatientWithClinics( false );
 		$html = $this->renderPatientShell( $user );
-		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section fixture' );
-		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary booking fixture' );
-		self::assertSame( 1, substr_count( $html, 'id="cpms-public-booking-' ), 'booking roots=' . substr_count( $html, 'id="cpms-public-booking-' ) );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section html length=' . strlen( $html ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary=' . $this->clinic . ' html length=' . strlen( $html ) );
+		self::assertSame( 1, preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ), 'booking roots=' . preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ) );
 		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
 	}
 
 	public function testPatientShellTwoClinicsHaveOneNotice(): void {
-		$user = $this->completePortalPatient();
-		$row = App::patientService()->enroll_current_patient( $this->destination, $this->fields() );
-		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		$user = $this->portalPatientWithClinics( true );
 		$html = $this->renderPatientShell( $user );
-		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section fixture' );
-		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary booking fixture' );
-		self::assertStringContainsString( 'data-clinic-id="' . $this->destination . '"', $html, 'destination booking fixture' );
-		self::assertSame( 2, substr_count( $html, 'id="cpms-public-booking-' ), 'booking roots=' . substr_count( $html, 'id="cpms-public-booking-' ) );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section html length=' . strlen( $html ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary=' . $this->clinic . ' html length=' . strlen( $html ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->destination . '"', $html, 'destination=' . $this->destination . ' html length=' . strlen( $html ) );
+		self::assertSame( 2, preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ), 'booking roots=' . preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ) );
 		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
 	}
 
@@ -348,6 +345,53 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
 		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'shortcode fixture' );
 		self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testPortalFixtureRegistrationIsComplete(): void {
+		$user = $this->portalPatientWithClinics( false );
+		$state = App::patient_access()->registration_completion_state( $user );
+		self::assertFalse( $state['incomplete'], 'registration=' . wp_json_encode( $state ) );
+	}
+
+	public function testPortalFixtureSelectsBookingSection(): void {
+		$user = $this->portalPatientWithClinics( false );
+		$html = $this->renderPatientShell( $user );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'html length=' . strlen( $html ) );
+	}
+
+	public function testPortalFixtureHasOneEligibleClinic(): void {
+		$user = $this->portalPatientWithClinics( false );
+		$ids = array_column( App::patientService()->booking_clinics( $user ), 'id' );
+		self::assertSame( [ $this->clinic ], $ids, 'eligible=' . wp_json_encode( $ids ) );
+	}
+
+	public function testPortalFixtureHasTwoEligibleClinics(): void {
+		$user = $this->portalPatientWithClinics( true );
+		$ids = array_column( App::patientService()->booking_clinics( $user ), 'id' );
+		$expected = [ $this->clinic, $this->destination ];
+		sort( $ids );
+		sort( $expected );
+		self::assertSame( $expected, $ids, 'eligible=' . wp_json_encode( $ids ) );
+	}
+
+	public function testPortalFixtureRendersBothClinicMarkers(): void {
+		$user = $this->portalPatientWithClinics( true );
+		$html = $this->renderPatientShell( $user );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'html length=' . strlen( $html ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary=' . $this->clinic . ' html length=' . strlen( $html ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->destination . '"', $html, 'destination=' . $this->destination . ' html length=' . strlen( $html ) );
+	}
+
+	private function portalPatientWithClinics( bool $two ): int {
+		$user = $this->completePortalPatient();
+		if ( $two ) {
+			$row = App::patientService()->enroll_current_patient( $this->destination, $this->fields() );
+			$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+			PatientTwoProofTestHelper::seed_patient_proof( $user, $this->destination, (int) $row['patient_id'], [ 'full_identity' => false, 'is_primary' => false ] );
+		} else {
+			App::db()->update( 'cpms_clinics', [ 'status' => 'suspended' ], [ 'id' => $this->destination ] );
+		}
+		return $user;
 	}
 
 	private function completePortalPatient(): int {
