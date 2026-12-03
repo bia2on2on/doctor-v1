@@ -1073,8 +1073,9 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             [ SmsEvents::APPT_CONFIRMED, 'appointment', $appointment ]
         );
         self::assertCount( 1, (array) $rows, 'no second generation is stored for a row whose suffixed key exceeds the column; rows=' . wp_json_encode( $rows ) . ' sql_mode=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
-        self::assertSame( $first_id, (int) ( (array) $rows[0]['id'] ?? 0 ), 'the surviving row is the failed generation; rows=' . wp_json_encode( $rows ) );
-        self::assertSame( 'FAILED', (string) ( (array) $rows[0]['status'] ?? '' ), 'the surviving row keeps its status; rows=' . wp_json_encode( $rows ) );
+        $surviving = (array) $rows[0];
+        self::assertSame( $first_id, (int) ( $surviving['id'] ?? 0 ), 'the surviving row is the failed generation; rows=' . wp_json_encode( $rows ) );
+        self::assertSame( 'FAILED', (string) ( $surviving['status'] ?? '' ), 'the surviving row keeps its status; rows=' . wp_json_encode( $rows ) );
     }
 
     // --------------------------------------------------------------- T23 ---
