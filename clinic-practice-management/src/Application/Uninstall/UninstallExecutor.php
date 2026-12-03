@@ -197,12 +197,12 @@ final class UninstallExecutor {
         $counts['tables_left_behind'] = array_values( array_map( 'strval', (array) ( $tables['left_behind'] ?? [] ) ) );
 
         // (7) گزینه‌ها، Transientها، نقش‌ها/قابلیت‌ها، کرون.
-        $registered_options   = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
+        $registered_options = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
         // نام‌های صریحِ فقط-حالتِ کامل به‌اضافهٔ ردیف‌های Option صفحه‌های
         // پورتال؛ ردیفِ Option مستقل از نشانِ صفحه حذف می‌شود و خودِ صفحه‌ها
         // در گام (4) طبق قاعدهٔ نشانِ موجود حذف یا نگه داشته می‌شوند.
-        $full_mode_options    = $this->guard( fn (): int => $this->delete_full_mode_options(), $counts['errors'], 0 );
-        $counts['options']    = (int) $registered_options + (int) $full_mode_options;
+        $full_mode_options = $this->guard( fn (): int => $this->delete_full_mode_options(), $counts['errors'], 0 );
+        $counts['options'] = (int) $registered_options + (int) $full_mode_options;
         // فهرستِ مشترکِ Transientها — همان تابعِ گام keep، با شمارشِ واقعی؛
         // delete_transient هر دو ردیف _transient_ و _transient_timeout_ را می‌برد.
         $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'], 0 );
