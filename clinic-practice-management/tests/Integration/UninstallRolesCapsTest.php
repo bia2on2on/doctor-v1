@@ -33,7 +33,7 @@ final class UninstallRolesCapsTest extends WP_UnitTestCase
     private function saveSharedOptions(): void
     {
         global $wpdb;
-        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
             $row = $wpdb->get_row($wpdb->prepare(
                 "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
                 $name

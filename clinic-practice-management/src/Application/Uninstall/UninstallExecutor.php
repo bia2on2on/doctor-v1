@@ -10,8 +10,8 @@ use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
 /**
  * UNINSTALL-TWO-MODES — اجراکنندهٔ حذف با دو حالت.
  *
- * D4 (keep): فقط اقلام موقت — Transientهای cpms_*، رویدادهای WP-Cron با پیشوند
- * `cpms_`، و مقدار armed. جدول‌ها، دفتر مهاجرت، تنظیم‌ها، اسرار، نقش‌ها،
+ * D4 (keep): فقط اقلام موقت — Transientهای cpms_* و رویدادهای WP-Cron با
+ * پیشوند `cpms_`. جدول‌ها، دفتر مهاجرت، تنظیم‌ها، اسرار، نقش‌ها،
  * کاربران، صفحه‌ها، فایل‌ها و بکاپ‌ها دست‌نخورده می‌مانند.
  *
  * D5 (full): ترتیب کاربر/صفحه/فایل/جدول/گزینه‌ها-نقش‌ها-کرون؛ هر گام مستقل و
@@ -109,21 +109,11 @@ final class UninstallExecutor {
             'mode'       => DeleteModeResolver::MODE_KEEP,
             'transients' => 0,
             'cron'       => 0,
-            'armed'      => 0,
             'errors'     => [],
         ];
 
         $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'] );
         $counts['cron']       = $this->guard( fn (): int => $this->delete_plugin_cron_events(), $counts['errors'] );
-        $counts['armed']      = $this->guard(
-            function (): int {
-                $had = $this->store->armed() !== null;
-                $this->store->clear_armed();
-
-                return $had ? 1 : 0;
-            },
-            $counts['errors']
-        );
 
         return $counts;
     }

@@ -36,7 +36,7 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
     private function saveSharedOptions(): void
     {
         global $wpdb;
-        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::OPTION_ARMED, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
+        foreach ([DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::LEGACY_WIPE_OPTION] as $name) {
             $row = $wpdb->get_row($wpdb->prepare(
                 "SELECT option_value, autoload FROM {$wpdb->options} WHERE option_name = %s",
                 $name
@@ -112,8 +112,6 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         update_option(DeleteModeResolver::LEGACY_WIPE_OPTION, '1', false);
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
 
-        (new DeleteModeStore())->arm(DeleteModeResolver::MODE_KEEP, (int) get_current_user_id(), time());
-
         set_transient($transient, 'value', 3600);
         $this->createdOptions[] = '_transient_' . $transient;
         $this->createdOptions[] = '_transient_timeout_' . $transient;
@@ -142,8 +140,6 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', $transientBefore, 'transient fixture actual: ' . var_export($transientBefore, true));
         $cronBefore = wp_next_scheduled($recurring);
         self::assertNotFalse($cronBefore, 'recurring cron fixture actual: ' . var_export($cronBefore, true));
-        $armedBefore = get_option(DeleteModeResolver::OPTION_ARMED, null);
-        self::assertIsArray($armedBefore, 'armed fixture actual: ' . var_export($armedBefore, true));
         self::assertNotFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off cron fixture must exist');
         self::assertNotFalse(wp_next_scheduled($foreign, [['job_id' => 9]]), 'foreign cron fixture must exist');
         self::assertInstanceOf(\WP_User::class, get_userdata($userId), 'user fixture must exist');
@@ -189,8 +185,6 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', $actualOption, 'kept option actual: ' . var_export($actualOption, true));
         $transientAfter = get_transient($transient);
         self::assertFalse($transientAfter, 'transient actual: ' . var_export($transientAfter, true));
-        $armedAfter = get_option(DeleteModeResolver::OPTION_ARMED, null);
-        self::assertNull($armedAfter, 'armed option actual: ' . var_export($armedAfter, true));
         self::assertFalse(
             get_option('_transient_timeout_' . $transient, false),
             'the transient timeout row must be removed'
@@ -210,53 +204,6 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         self::assertGreaterThanOrEqual(2, (int) $report['report']['cron'], 'cron removals reported');
         self::assertGreaterThanOrEqual(2, (int) $report['report']['transients'], 'transient removals reported');
-    }
-
-    public function testArmedKeepBeatsPersistedFullAndNoTableIsDropped(): void
-    {
-        global $wpdb;
-
-        $table = $this->tablePrefix . 'armed_table';
-        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
-
-        $store = new DeleteModeStore();
-        $store->arm(DeleteModeResolver::MODE_KEEP, (int) get_current_user_id(), time());
-
-        $outcome = $this->withRealTables(function () use ($wpdb, $table): array {
-            self::assertNotFalse(
-                $wpdb->query('CREATE TABLE `' . $table . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
-                'table fixture creation: ' . (string) $wpdb->last_error
-            );
-
-            try {
-                $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
-                    'table_prefix'     => $this->tablePrefix,
-                    'option_prefix'    => $this->optionPrefix,
-                    'cron_prefix'      => $this->cronPrefix,
-                    'file_roots'       => [],
-                    'page_options'     => [],
-                    'user_link_tables' => [],
-                    'delete_users'     => false,
-                    'role_names'       => [],
-                    'cap_names'        => [],
-                ]);
-
-                $result = $executor->run();
-
-                $still = $wpdb->get_var($wpdb->prepare(
-                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
-                    $table
-                ));
-
-                return ['report' => $result, 'table_still_there' => (int) $still];
-            } finally {
-                $wpdb->query('DROP TABLE IF EXISTS `' . $table . '`');
-            }
-        });
-
-        self::assertSame(DeleteModeResolver::MODE_KEEP, $outcome['report']['mode'], 'the armed keep must win over persisted full');
-        self::assertSame(1, $outcome['table_still_there'], 'no plugin table must be dropped');
-        self::assertNull((new DeleteModeStore())->armed(), 'the armed value must be cleared by keep mode');
     }
 
     private function removeTree(string $path): void
