@@ -436,7 +436,9 @@ final class SmsService
                     return ['message_id' => (int) $existing['id'], 'status' => $status];
                 }
                 // رکورد قبلی FAILED است → Re-send: نسل جدید (جلوگیری از برخورد UNIQUE)
-                $dedupeKey = $this->next_generation_key( $dedupeKey, (int) $existing['id'] );
+                // Other events keep main's failed-generation rule verbatim: the row id
+                // is appended to the day-scoped key, exactly as before this PR.
+                $dedupeKey = $dedupeKey . '-' . (int) $existing['id'];
             }
         }
         // phpcs:enable
@@ -556,10 +558,12 @@ final class SmsService
         }
 
         // Send-time side of the sending window (EOT-SMS-1 D5), for the thank-you
-        // event only: a job that runs after the window closed, or a later retry of
-        // a FAILED row, waits for the next opening instead of calling a provider
-        // outside the window. One instant feeds both the open check and the next
-        // opening, so the send is judged against the window it lands in.
+        // event only: a job that runs after the window closed re-arms itself for
+        // the next opening instead of calling a provider outside the window. A
+        // terminal row returns above, before this check; a regenerated generation
+        // arrives here as a new QUEUED row. One instant feeds both the open check
+        // and the next opening, so the send is judged against the window it lands
+        // in.
         if ( SmsEvents::VISIT_THANK_YOU === (string) $row['event'] ) {
             $defer_to = $this->thank_you_window_deferral( $row );
             if ( null !== $defer_to ) {

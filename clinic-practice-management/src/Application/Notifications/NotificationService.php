@@ -321,7 +321,8 @@ final class NotificationService
      *
      * Record time and dispatch time share this single computation, so a message
      * queued inside the window and a worker that runs later are judged by the
-     * same rule and the same clock value.
+     * same rule. Each caller passes its own instant, and one call uses that one
+     * instant for the open check and for the next opening.
      *
      * @return array{open: bool, opening: ?\DateTimeImmutable} `opening` is the next
      *         instant the window opens, in UTC; null when the window is open now
@@ -350,11 +351,11 @@ final class NotificationService
         }
 
         $now = $now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
-        if ( $timezone === null || '' === trim( $timezone ) ) {
-            $zone_name = $settings->clinicTimezone();
-        } else {
-            $zone_name = trim( $timezone );
-        }
+        // Only a null zone means "the Clinic's own zone" (main's `$timezone === null`
+        // test in quietHoursHour()). An explicit value, including an empty string, is
+        // used as given: an unusable one falls to UTC below, which is main's
+        // behaviour for that input class as well.
+        $zone_name = null === $timezone ? $settings->clinicTimezone() : trim( $timezone );
         try {
             $zone = new \DateTimeZone( $zone_name );
         } catch ( \Exception ) {

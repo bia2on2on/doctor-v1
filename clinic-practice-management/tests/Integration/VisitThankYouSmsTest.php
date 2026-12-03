@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Notifications\NotificationService;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Visits\VisitService;
@@ -19,7 +20,12 @@ use WP_UnitTestCase;
 
 /**
  * EOT-SMS-1 — one end-of-treatment thank-you SMS when the secretary closes a
- * Visit (`checked_out`), and nothing anywhere else.
+ * Visit (`checked_out`), and no message on the earlier transitions this class
+ * drives. Outside these cells, the authorised staff template-test route can
+ * still send this event without a Visit (`SmsController.php:83-95`, `:365-395`,
+ * `SmsService::testTemplate()` at `SmsService.php:1042-1051`), so what these cells
+ * claim is the absence of an automatic send, not a statement about a send that a
+ * staff member starts through that route.
  *
  * ACTOR table (each cell names the actor it stands for):
  *  - secretary (membership `cpms_secretary` in the Clinic under test) performs
@@ -360,8 +366,8 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     /**
      * T6 — the record-time side of the licence rule: stage 1 queues a row for both
      * Visit shapes (an appointment Visit and a walk-in), stage 2 and stage 3 write
-     * no row for either shape, and the check-out still closes the Visit in all
-     * three stages. The dispatch side has its own cells, which call the provider.
+     * no row for either shape, and the check-out still closes the Visit in each of
+     * the three stages. The dispatch side has its own cells, which call the provider.
      * Not covered in this class: an unsigned or activation-window licence state,
      * and an injected queue-enqueue failure.
      */
@@ -738,6 +744,7 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         );
 
         $appointment = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        $date_before_appointment_send = gmdate( 'Y-m-d' );
         $appointment_send = App::smsService()->sendEvent(
             $this->clinicId,
             SmsEvents::APPT_CONFIRMED,
@@ -752,27 +759,42 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             'appointment',
             $appointment
         );
+        $date_after_appointment_send = gmdate( 'Y-m-d' );
         self::assertGreaterThan( 0, (int) $appointment_send['message_id'], 'fixture: the appointment message exists; id=' . (string) $appointment_send['message_id'] );
         $appointment_row = App::db()->fetchRow(
             'SELECT * FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
             [ (int) $appointment_send['message_id'] ]
         );
         self::assertNotNull( $appointment_row, 'fixture: the appointment row is readable' );
-        $expected_appointment_key = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . gmdate( 'Y-m-d' ) );
-        self::assertSame(
-            $expected_appointment_key,
-            (string) $appointment_row['dedupe_key'],
-            'the appointment key carries the UTC date; stored=' . (string) $appointment_row['dedupe_key'] . ' expected=' . $expected_appointment_key
-        );
-        self::assertNotSame( $expected_visit_key, (string) $appointment_row['dedupe_key'], 'the two keys are different shapes' );
+        // The production formula reads the UTC date once. Both dates observed
+        // around that call are candidates, so a UTC midnight crossing between them
+        // does not turn the cell red, while a key built without a date still fails
+        // the first assertion.
+        $stored_appointment_key = (string) $appointment_row['dedupe_key'];
+        $candidates             = [];
+        foreach ( [ $date_before_appointment_send, $date_after_appointment_send ] as $candidate_date ) {
+            $candidates[ hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date ) ] = $candidate_date;
+        }
+        $without_date_key = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment );
+        self::assertNotSame( $without_date_key, $stored_appointment_key, 'the appointment key is not the date-free formula; stored=' . $stored_appointment_key );
+        self::assertArrayHasKey( $stored_appointment_key, $candidates, 'the appointment key is the date-bearing formula for an observed date; stored=' . $stored_appointment_key . ' candidates=' . implode( ',', $candidates ) );
+        self::assertNotSame( $expected_visit_key, $stored_appointment_key, 'the two keys are different shapes' );
     }
 
     // --------------------------------------------------------------- T14 ---
 
     /**
      * T14 — dispatch time, window closed: the send job runs after the window
-     * closed, so the provider is not called, the row stays QUEUED and the job is
-     * re-armed for the opening computed here from explicit times.
+     * closed, so the provider is not called, the row is put back to QUEUED and the
+     * job is re-armed for the opening computed here from explicit times.
+     *
+     * The row is moved to RETRYING before the dispatch on purpose. The deferral
+     * branch rewrites the status to QUEUED (`SmsService.php:566`), so a row that
+     * already read QUEUED would satisfy the status assertion from its own fixture
+     * and the cell would not depend on that line. RETRYING is a legal in-flight
+     * status that is not terminal, so the dispatch proceeds past the terminal
+     * guard at `SmsService.php:548-550`, and the assertion below fails if :566 is
+     * removed.
      */
     public function testDispatchWhileWindowClosedKeepsRowQueuedAndRearmsJobForNextOpening(): void
     {
@@ -786,6 +808,11 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         $row = $this->messageRowForVisit( $visit );
         self::assertSame( 'QUEUED', (string) $row['status'], 'fixture: the record-time window was open; status=' . (string) $row['status'] );
         self::assertCount( 0, $this->recorder->textSends, 'fixture: nothing was dispatched at record time' );
+        App::db()->update( 'cpms_sms_messages', [ 'status' => 'RETRYING' ], [ 'id' => (int) $row['id'] ] );
+        self::assertSame( 'RETRYING', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
+            [ (int) $row['id'] ]
+        ), 'fixture: the row is in flight, not QUEUED, before the dispatch' );
         $jobs_before = $this->countJobs();
 
         // 21:30 Asia/Tehran — after the window closed on the same day.
@@ -799,7 +826,7 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         self::assertCount( 0, $this->recorder->textSends, 'no provider call while the window is closed; calls=' . count( $this->recorder->textSends ) );
         $after = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ (int) $row['id'] ] );
         self::assertNotNull( $after, 'fixture: the row is still readable' );
-        self::assertSame( 'QUEUED', (string) $after['status'], 'the row stays queued; status=' . (string) $after['status'] );
+        self::assertSame( 'QUEUED', (string) $after['status'], 'the deferral puts the row back to queued; status=' . (string) $after['status'] );
         self::assertSame( $jobs_before + 1, $this->countJobs(), 'the deferral re-arms exactly one job' );
         $rearmed = $this->lastSmsJob();
         self::assertNotNull( $rearmed, 'fixture: the re-armed job is readable' );
@@ -899,8 +926,14 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
 
     /**
      * T17 — both Visit shapes at dispatch time in stage 1: each reaches the
-     * provider once, with the placeholders rendered and no medical or identity
-     * content. The shapes are the ones the record-time licence cell uses.
+     * provider once, with the patient and clinic placeholders rendered and no
+     * medical or identity content. The shapes are the ones the record-time licence
+     * cell uses.
+     *
+     * The patient really carries an NID and the Visit really carries a diagnosis
+     * note with the medical sentinel, so the two negative assertions are about
+     * text that exists in the database. A body that copied either would fail the
+     * assertion that names the stored sentinel.
      */
     public function testStageOneDispatchReachesProviderForBothVisitShapes(): void
     {
@@ -909,11 +942,45 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         App::settings()->set( 'notif.quiet_hours_end', '21:00' );
         Settings::flushCache();
 
-        $appointment = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
-        $scheduled = $this->visitRow( $this->clinicId, $this->patientId, 'scheduled', $appointment, 'awaiting_payment' );
+        $dispatch_nid = '0099123456';
+        $patient = $this->makePatient( $this->clinicId, '09127000404', 'Eot', 'Dispatch', $dispatch_nid );
+        $appointment = $this->appointmentRow( $this->clinicId, $patient, $this->clinicianId );
+        $scheduled = $this->visitRow( $this->clinicId, $patient, 'scheduled', $appointment, 'awaiting_payment' );
         self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $scheduled, 'معافیت' )['status'], 'stage 1: the appointment Visit closes' );
-        $walkIn = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        $walkIn = $this->visitRow( $this->clinicId, $patient, 'walk_in', null, 'awaiting_payment' );
         self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $walkIn, 'معافیت' )['status'], 'stage 1: the walk-in Visit closes' );
+
+        // Fixture existence for the two sentinels the assertions below deny.
+        self::assertSame( $dispatch_nid, (string) App::db()->fetchValue(
+            'SELECT national_id FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d',
+            [ $patient ]
+        ), 'fixture: the NID is really stored for this patient; nid=' . (string) App::db()->fetchValue(
+            'SELECT national_id FROM ' . App::db()->table( 'cpms_patients' ) . ' WHERE id = %d',
+            [ $patient ]
+        ) );
+        // The medical sentinel is stored as a real clinical note of the walk-in
+        // Visit (cpms_visits has no free-text column; the clinical table does).
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $wpdb->query( $wpdb->prepare(
+            'INSERT INTO ' . $wpdb->prefix . 'cpms_clinical_notes
+                 (clinic_id, visit_id, patient_id, clinician_id, category, visibility, content_text, version, is_archived, created_by_wp_user_id, created_at, updated_at)
+             VALUES (%d, %d, %d, %d, %s, %s, %s, 1, 0, %d, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $this->clinicId,
+            $walkIn,
+            $patient,
+            $this->clinicianId,
+            'diagnosis',
+            'patient_visible',
+            self::MEDICAL_TEXT,
+            $this->doctorUserId,
+            $now,
+            $now
+        ) );
+        self::assertSame( 1, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinical_notes' ) . ' WHERE visit_id = %d AND content_text = %s',
+            [ $walkIn, self::MEDICAL_TEXT ]
+        ), 'fixture: the medical sentinel is really stored for the walk-in Visit; visit_id=' . (string) $walkIn );
 
         $scheduledRow = $this->messageRowForVisit( $scheduled );
         $walkInRow    = $this->messageRowForVisit( $walkIn );
@@ -930,10 +997,11 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
 
         self::assertCount( 2, $this->recorder->textSends, 'one provider call per Visit shape; calls=' . count( $this->recorder->textSends ) );
         foreach ( $this->recorder->textSends as $sent ) {
-            self::assertSame( self::MOBILE_ONE, $sent['mobile'], 'provider mobile=' . $sent['mobile'] );
+            self::assertSame( '09127000404', $sent['mobile'], 'provider mobile=' . $sent['mobile'] );
+            self::assertStringContainsString( 'Eot Dispatch', $sent['message'], 'the patient placeholder result is in the dispatched text; text=' . $sent['message'] );
             self::assertStringContainsString( 'کلینیک پیش‌فرض', $sent['message'], 'the clinic placeholder is rendered; text=' . $sent['message'] );
-            foreach ( [ 'DIAG-SENTINEL', self::NID_DIGITS ] as $forbidden ) {
-                self::assertStringNotContainsString( $forbidden, $sent['message'], 'no medical or identity content in the dispatched text' );
+            foreach ( [ 'DIAG-SENTINEL', $dispatch_nid ] as $forbidden ) {
+                self::assertStringNotContainsString( $forbidden, $sent['message'], 'no medical or identity content in the dispatched text; forbidden=' . $forbidden );
             }
         }
         self::assertSame( 'SENT', (string) App::db()->fetchValue(
@@ -946,15 +1014,210 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         ), 'the walk-in Visit row is SENT' );
     }
 
+    // --------------------------------------------------------------- T22 ---
+
+    /**
+     * T22 — the failed-generation rule of the OTHER events is main's rule: the row
+     * id is appended to the day-scoped key (`SmsService.php:440`). The expectation
+     * is computed here from main's own formula, independent of the helper that
+     * serves the visit event.
+     *
+     * The appended key is longer than the `CHAR(64)` column, so the observable
+     * outcome depends on the server's SQL mode, and the cell derives its
+     * expectation from the mode it reads. With a strict mode the over-long value is
+     * rejected and the second send returns no message id; without one the value is
+     * stored as a prefix. The visit lane's derivation is exactly 64 characters and
+     * would have produced a second row in either mode, so the two shapes are
+     * distinguishable.
+     */
+    public function testOtherEventsKeepMainsFailedGenerationSuffix(): void
+    {
+        $this->enableEvent();
+        App::smsService()->saveTemplate( SmsEvents::APPT_CONFIRMED, '', $this->secretaryUserId, true );
+        $appointment = $this->appointmentRow( $this->clinicId, $this->patientId, $this->clinicianId );
+        $vars        = [
+            'patient_name'     => 'Eot Patient',
+            'doctor_name'      => 'Dr EOT',
+            'appointment_date' => '1405/09/10',
+            'appointment_time' => '12:30',
+            'clinic_name'      => 'کلینیک پیش‌فرض',
+        ];
+        $first    = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
+        $first_id = (int) $first['message_id'];
+        self::assertGreaterThan( 0, $first_id, 'fixture: the first generation exists; id=' . (string) $first_id );
+        App::db()->update( 'cpms_sms_messages', [ 'status' => 'FAILED' ], [ 'id' => $first_id ] );
+        self::assertSame( 'FAILED', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
+            [ $first_id ]
+        ), 'fixture: the first generation is FAILED' );
+
+        $sql_mode = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
+        $strict   = str_contains( $sql_mode, 'STRICT' );
+        $dates    = [ gmdate( 'Y-m-d' ) ];
+        $second   = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
+        $dates[]  = gmdate( 'Y-m-d' );
+
+        $suffix_candidates = [];
+        foreach ( $dates as $candidate_date ) {
+            $base = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date );
+            $suffix_candidates[] = $base . '-' . $first_id;
+        }
+        $rows_for_event = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d',
+            [ SmsEvents::APPT_CONFIRMED, 'appointment', $appointment ]
+        );
+
+        if ( $strict ) {
+            self::assertSame( 0, (int) $second['message_id'], 'a strict server rejects main\'s over-long generation key, so no second row is created; message_id=' . (string) $second['message_id'] . ' sql_mode=' . $sql_mode );
+            self::assertSame( 1, $rows_for_event, 'the FAILED row is the only row for this event; rows=' . (string) $rows_for_event . ' sql_mode=' . $sql_mode );
+            return;
+        }
+
+        self::assertGreaterThan( 0, (int) $second['message_id'], 'a non-strict server stores the second generation; message_id=' . (string) $second['message_id'] . ' sql_mode=' . $sql_mode );
+        $stored = (string) App::db()->fetchValue(
+            'SELECT dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
+            [ (int) $second['message_id'] ]
+        );
+        $matched_prefix = false;
+        foreach ( $suffix_candidates as $candidate_key ) {
+            if ( str_starts_with( $candidate_key, $stored ) ) {
+                $matched_prefix = true;
+            }
+        }
+        self::assertTrue( $matched_prefix, 'the stored key is a prefix of main\'s base key plus -<previous id>; stored=' . $stored . ' candidates=' . implode( ',', $suffix_candidates ) );
+        $pipe_form = hash( 'sha256', hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $dates[0] ) . '|' . $first_id );
+        self::assertNotSame( $pipe_form, $stored, 'the stored key is not the visit-lane derivation; stored=' . $stored );
+    }
+
+    // --------------------------------------------------------------- T23 ---
+
+    /**
+     * T23 — the window helper's zone contract: a null zone reads the Clinic row's
+     * own zone, an explicit empty string is used as given and falls back to UTC
+     * when the parser rejects it, and an explicit zone is honoured.
+     *
+     * Expected values are literal strings computed here from an instant that is in
+     * the window in one zone and outside it in the other, so a helper that ignored
+     * the argument would fail the comparison.
+     */
+    public function testWindowHelperZoneContract(): void
+    {
+        $instant = new \DateTimeImmutable( '2026-03-10 22:30:00', new \DateTimeZone( 'UTC' ) );
+        $settings = App::settings();
+        // Fixture existence: the clinic really carries a zone of its own, and it is
+        // not UTC, so the null case is distinguishable from the explicit-empty case.
+        self::assertSame( 'Asia/Tehran', $settings->clinicTimezone(), 'fixture: the Clinic zone is Asia/Tehran; zone=' . $settings->clinicTimezone() );
+
+        $from_clinic = NotificationService::sms_window_at( $settings, null, $instant );
+        self::assertSame( false, $from_clinic['open'], 'null reads the Clinic zone (Asia/Tehran 02:00, closed); open=' . var_export( $from_clinic['open'], true ) );
+        self::assertSame(
+            '2026-03-11 04:30:00',
+            $from_clinic['opening']->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' ),
+            'the next opening in the Clinic zone is 08:00 Asia/Tehran (04:30 UTC) the following local day; opening=' . $from_clinic['opening']->format( 'Y-m-d H:i:s' )
+        );
+
+        $explicit_zone = NotificationService::sms_window_at( $settings, 'Asia/Tehran', $instant );
+        self::assertSame( $from_clinic['open'], $explicit_zone['open'], 'the explicit Clinic zone matches the null default; open=' . var_export( $explicit_zone['open'], true ) );
+
+        $empty_zone = NotificationService::sms_window_at( $settings, '', $instant );
+        self::assertSame( false, $empty_zone['open'], 'an explicit empty zone falls back to UTC, where 22:30 is closed; open=' . var_export( $empty_zone['open'], true ) );
+        self::assertSame(
+            '2026-03-11 08:00:00',
+            $empty_zone['opening']->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' ),
+            'the UTC fallback opens at 08:00 UTC, unlike the Clinic zone; opening=' . $empty_zone['opening']->format( 'Y-m-d H:i:s' )
+        );
+
+        $utc_zone = NotificationService::sms_window_at( $settings, 'UTC', $instant );
+        self::assertSame( $empty_zone['open'], $utc_zone['open'], 'the explicit-empty result matches an explicit UTC zone; open=' . var_export( $utc_zone['open'], true ) );
+        self::assertSame(
+            $utc_zone['opening']->format( 'Y-m-d H:i:s' ),
+            $empty_zone['opening']->format( 'Y-m-d H:i:s' ),
+            'the explicit-empty opening matches the UTC opening; empty=' . $empty_zone['opening']->format( 'Y-m-d H:i:s' ) . ' utc=' . $utc_zone['opening']->format( 'Y-m-d H:i:s' )
+        );
+    }
+
+    // --------------------------------------------------------------- T21 ---
+
+    /**
+     * T21 — the licence refusal at dispatch time comes before the window branch:
+     * with the term in stage 2 (view-only for this event, no care linkage for a
+     * `visit` context), a row dispatched while the window is closed is refused by
+     * the licence gate, not deferred.
+     *
+     * Distinguishing outcome: a deferral would re-arm the job (`SmsService.php:567`)
+     * and leave the row QUEUED; the licence branch at `SmsService.php:553-556`
+     * writes FAILED with `CLINIC_LICENSE_BLOCKED` and returns before the window
+     * branch is reached. If the two branches were swapped, the row would stay
+     * QUEUED with a fresh job and this cell would fail on the status and on the
+     * job count.
+     */
+    public function testLicenseRefusalAtDispatchPrecedesTheWindowBranch(): void
+    {
+        $this->enableEvent();
+        App::settings()->set( 'notif.quiet_hours_start', '08:00' );
+        App::settings()->set( 'notif.quiet_hours_end', '21:00' );
+        Settings::flushCache();
+
+        $visit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
+        self::assertSame( 'checked_out', (string) App::visitService()->checkout( $this->secretaryUserId, $visit, 'معافیت' )['status'] );
+        $row = $this->messageRowForVisit( $visit );
+        self::assertSame( 'QUEUED', (string) $row['status'], 'fixture: the row is queued; status=' . (string) $row['status'] );
+        self::assertCount( 0, $this->recorder->textSends, 'fixture: nothing was dispatched at record time' );
+        $jobs_before = $this->countJobs();
+
+        // Stage 2: T0 passed, inside the continuity window.
+        $t0 = time() - 5 * 86400;
+        $this->installSignedExpiration( $t0 );
+        self::assertSame(
+            LicenseStagePolicy::STAGE_CONTINUITY,
+            LicenseStagePolicy::stage( $t0, time() ),
+            'fixture: the installed term resolves to stage 2'
+        );
+
+        // 21:30 Asia/Tehran — the window is closed at this dispatch instant.
+        self::pinDispatchNow( '2026-03-10 18:00:00' );
+        // Fixture existence: the window really reads closed at that instant, so the
+        // two branches are both evaluated and the order is the only variable.
+        $window = NotificationService::sms_window_at(
+            App::settings(),
+            'Asia/Tehran',
+            new \DateTimeImmutable( '2026-03-10 18:00:00', new \DateTimeZone( 'UTC' ) )
+        );
+        self::assertFalse( $window['open'], 'fixture: the window is closed at the dispatch instant' );
+        try {
+            $this->dispatchThroughTheHandler( (int) $row['id'] );
+        } finally {
+            self::pinDispatchNow( self::PINNED_UTC );
+        }
+
+        self::assertCount( 0, $this->recorder->textSends, 'no provider call; calls=' . count( $this->recorder->textSends ) );
+        $after = App::db()->fetchRow( 'SELECT * FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d', [ (int) $row['id'] ] );
+        self::assertNotNull( $after, 'fixture: the row is still readable' );
+        self::assertSame( 'FAILED', (string) $after['status'], 'the licence refusal wins over the window branch; status=' . (string) $after['status'] );
+        self::assertSame( 'CLINIC_LICENSE_BLOCKED', (string) $after['failure_code'], 'failure_code=' . (string) $after['failure_code'] );
+        self::assertSame( $jobs_before, $this->countJobs(), 'no deferral job is inserted for a licence refusal; jobs=' . $this->countJobs() . ' before=' . $jobs_before );
+    }
+
     // --------------------------------------------------------------- T18 ---
 
     /**
-     * T18 — no notification service means no window and therefore no message:
-     * the check-out still closes the Visit, and no row and no job are written.
+     * T18 — no notification service means no window and therefore no message: the
+     * check-out still closes the Visit, and no row and no job are written.
+     *
+     * The failure-entry assertion is what makes this cell discriminating. Without
+     * the null guard in `VisitService.php:543-545`, the next use of
+     * `$notifications` raises a PHP error that the `Throwable` arm at `:610-611`
+     * turns into a `visit.thank_you_sms_failed` entry, while the row, job and
+     * provider assertions still pass. The entry is absent here, so the guard — not
+     * the catch — is what ends the path. The positive control for the entry is the
+     * injected-settings-failure cell.
      */
     public function testServiceBuiltWithoutNotificationFactoryWritesNothing(): void
     {
         $this->enableEvent();
+        // Fixture existence: the switch reads ON, so the missing service is the
+        // only reason for silence.
+        self::assertTrue( App::smsService()->templates()['events'][ SmsEvents::VISIT_THANK_YOU ]['enabled'], 'fixture: the event is ON' );
         $visit = $this->visitRow( $this->clinicId, $this->patientId, 'walk_in', null, 'awaiting_payment' );
 
         // The eighth constructor argument stays at its default (null), which is the
@@ -975,9 +1238,10 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             'SELECT status FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d',
             [ $visit ]
         ), 'the Visit is checked_out' );
-        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'no message row without a notification service' );
-        self::assertSame( 0, $this->countJobs(), 'no send job without a notification service' );
-        self::assertCount( 0, $this->recorder->textSends, 'no provider call without a notification service' );
+        self::assertSame( 0, $this->countRows( 'cpms_sms_messages' ), 'no message row without a notification service; rows=' . $this->countRows( 'cpms_sms_messages' ) );
+        self::assertSame( 0, $this->countJobs(), 'no send job without a notification service; jobs=' . $this->countJobs() );
+        self::assertCount( 0, $this->recorder->textSends, 'no provider call without a notification service; calls=' . count( $this->recorder->textSends ) );
+        self::assertSame( 0, $this->failureEntriesForVisit( $visit ), 'the null-service path writes no failure entry; visit_id=' . (string) $visit );
     }
 
     // --------------------------------------------------------------- T19 ---
@@ -1013,10 +1277,12 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
      * T20 — a queue-insert failure: the check-out still closes and commits the
      * Visit, no send job exists, and no provider was called.
      *
-     * The message row itself is not asserted here: it is written by the SMS
-     * service inside the same enclosing transaction, so its fate after a failed
-     * job insert depends on that transaction rather than on this method. Recorded
-     * as a known limitation in the PR body.
+     * The message row is asserted as OBSERVED: it exists and stays QUEUED with no
+     * job behind it. That is the silent-skip shape the docblock of
+     * `VisitService::publish_visit_thank_you_sms()` describes from code reading —
+     * `JobQueue::enqueue()` (`JobQueue.php:55-67`) discards the insert result and
+     * the connection is not strict (`CpmsDb.php:26`). The row is not asserted to be
+     * absent and no production line is asked to change.
      */
     public function testQueueInsertFailureLeavesCheckOutCommitted(): void
     {
@@ -1047,8 +1313,10 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             'SELECT status FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d',
             [ $visit ]
         ), 'the Visit is committed as checked_out' );
-        self::assertSame( 0, $this->countJobs(), 'no job row exists after the failed insert' );
-        self::assertCount( 0, $this->recorder->textSends, 'no provider call' );
+        self::assertSame( 0, $this->countJobs(), 'no job row exists after the failed insert; jobs=' . $this->countJobs() );
+        self::assertCount( 0, $this->recorder->textSends, 'no provider call; calls=' . count( $this->recorder->textSends ) );
+        $row = $this->messageRowForVisit( $visit );
+        self::assertSame( 'QUEUED', (string) $row['status'], 'the row stays QUEUED without a job; status=' . (string) $row['status'] );
     }
 
     // ============================ Helpers ============================

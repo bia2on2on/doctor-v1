@@ -521,10 +521,16 @@ final class VisitService
      *
      * Scenarios covered by tests: a missing mobile number, an unreadable settings
      * read, a provider failure, a closed and an open window at record time, and a
-     * closed window at dispatch time. An SMS-row or job-queue insert failure is
-     * code reading, not asserted by a test: the two inserts have no nested
-     * savepoint of their own, so a failure there surfaces through the enclosing
-     * transaction rather than being turned into a silent skip.
+     * closed window at dispatch time. A failing job insert is covered by a test that
+     * asserts the check-out still completes, no job row exists and the message row
+     * is left QUEUED; the row insert runs in the same enclosing transaction as the
+     * job insert, and the observed outcome is the one the test records.
+     *
+     * Code reading, not asserted by a test: the connection runs with strict mode
+     * off (`CpmsDb.php:26`, `:84-91`), so a failing insert returns false instead of
+     * throwing, and `JobQueue::enqueue()` (`JobQueue.php:55-67`) discards that
+     * result. A failed row or job insert is therefore a silent skip while the
+     * check-out completes; the message row can stay QUEUED with no job behind it.
      *
      * @param array<string, mixed> $visit Persisted/merged cpms_visits row.
      */
