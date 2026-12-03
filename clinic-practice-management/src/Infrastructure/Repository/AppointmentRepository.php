@@ -95,6 +95,9 @@ final class AppointmentRepository
         // any other SQL error still rolls back the complete booking/audit unit.
         for ( $attempt = 0; $attempt < 12; $attempt++ ) {
             try {
+                if ( empty( $data['rescheduled_from'] ) && ( new \ClinicCore\Application\Licensing\DemoLimits( $this->db ) )->appointmentCapReached() ) {
+                    throw \ClinicCore\Application\Licensing\DemoLimits::refusal();
+                }
                 $inserted = $this->db->insert( 'cpms_appointments', $data );
             } catch ( RuntimeException $e ) {
                 if ( ! $this->is_reference_collision( (string) $this->db->wpdb()->last_error, $data ) ) {

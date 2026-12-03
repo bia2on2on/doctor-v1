@@ -313,34 +313,86 @@ final class NotificationService
      */
     public function smsQuietHoursOpen(?string $timezone = null, ?\DateTimeImmutable $nowUtc = null): bool
     {
-        $start = $this->parseHour((string) $this->currentSettings()->get('notif.quiet_hours_start', '08:00'));
-        $end = $this->parseHour((string) $this->currentSettings()->get('notif.quiet_hours_end', '21:00'));
-        if ($start === null || $end === null) {
-            return true; // تنظیم نامعتبر → بازه باز (Fail-open عمدی: اعلان مهم‌تر از سکوت)
-        }
-
-        $nowHour = $this->quietHoursHour($timezone, $nowUtc);
-        if ($start <= $end) {
-            return $nowHour >= $start && $nowHour < $end;
-        }
-
-        // بازه شب‌گذرنده (مثلاً 20:00–06:00)
-        return $nowHour >= $start || $nowHour < $end;
+        return $this->smsSendingWindow( $timezone, $nowUtc )['open']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- $nowUtc is the published parameter name of this method.
     }
 
-    private function quietHoursHour(?string $timezone, ?\DateTimeImmutable $nowUtc): int
-    {
-        $now = $nowUtc ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
-        $zoneName = $timezone === null ? $this->currentSettings()->clinicTimezone() : trim($timezone);
+    /**
+     * One reading of the SMS sending window for one Clinic at one instant.
+     *
+     * Record time and dispatch time share this single computation, so a message
+     * queued inside the window and a worker that runs later are judged by the
+     * same rule. Each caller passes its own instant, and one call uses that one
+     * instant for the open check and for the next opening.
+     *
+     * @return array{open: bool, opening: ?\DateTimeImmutable} `opening` is the next
+     *         instant the window opens, in UTC; null when the window is open now
+     *         or when no opening can be computed.
+     */
+    public function smsSendingWindow( ?string $timezone = null, ?\DateTimeImmutable $nowUtc = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established camelCase public API and parameter names in this file.
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        return self::sms_window_at( $this->currentSettings(), $timezone, $nowUtc ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- published parameter name.
+    }
 
-        try {
-            $local = $now->setTimezone( new \DateTimeZone( $zoneName ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established timezone local.
-            return (int) $local->format( 'G' ) * 60 + (int) $local->format( 'i' );
-        } catch (\Exception) {
-            // Preserve the old fail-safe: malformed timezone falls back to UTC hour.
-            $utc = $now->setTimezone( new \DateTimeZone( 'UTC' ) );
-            return (int) $utc->format( 'G' ) * 60 + (int) $utc->format( 'i' );
+    /**
+     * The sending window of one Clinic configuration, evaluated once.
+     *
+     * An unparsable window setting reads as open (deliberate fail-open: a notice
+     * outranks silence), so a caller that defers only on a closed window gets no
+     * opening from that case.
+     *
+     * @return array{open: bool, opening: ?\DateTimeImmutable}
+     */
+    public static function sms_window_at( Settings $settings, ?string $timezone, ?\DateTimeImmutable $now_utc = null ): array
+    {
+        $start = self::parse_hour( (string) $settings->get( 'notif.quiet_hours_start', '08:00' ) );
+        $end   = self::parse_hour( (string) $settings->get( 'notif.quiet_hours_end', '21:00' ) );
+        if ( null === $start || null === $end ) {
+            return [ 'open' => true, 'opening' => null ];
         }
+
+        $now = $now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+        // Only a null zone means "the Clinic's own zone" (main's `$timezone === null`
+        // test in quietHoursHour()). An explicit value, including an empty string, is
+        // used as given: an unusable one falls to UTC below, which is main's
+        // behaviour for that input class as well.
+        $zone_name = null === $timezone ? $settings->clinicTimezone() : trim( $timezone );
+        try {
+            $zone = new \DateTimeZone( $zone_name );
+        } catch ( \Exception ) {
+            $zone = new \DateTimeZone( 'UTC' );
+        }
+
+        $local  = $now->setTimezone( $zone );
+        $minute = (int) $local->format( 'G' ) * 60 + (int) $local->format( 'i' );
+        $open   = $start <= $end
+            ? ( $minute >= $start && $minute < $end )
+            : ( $minute >= $start || $minute < $end );
+
+        $opens = $local->setTime( intdiv( $start, 60 ), $start % 60, 0 );
+        if ( $opens <= $local ) {
+            $opens = $opens->modify( '+1 day' );
+        }
+
+        return [
+            'open'    => $open,
+            'opening' => $open ? null : $opens->setTimezone( new \DateTimeZone( 'UTC' ) ),
+        ];
+    }
+
+    /**
+     * The next instant the SMS sending window opens, in UTC — for callers that
+     * must not send inside quiet hours but can schedule the send for the
+     * opening of the window (EOT-SMS-1, D5). Returns null when the window is
+     * open already: an unparsable window reads as open, so callers that defer
+     * only on a closed window get no opening from that case.
+     *
+     * `$timezone` is the operational zone supplied by the caller (the Location
+     * row of the same Clinic); null keeps the Clinic-level contract.
+     */
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established camelCase public API in this file.
+    public function nextSmsWindowOpeningUtc( ?string $timezone = null, ?\DateTimeImmutable $now_utc = null ): ?\DateTimeImmutable
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        return $this->smsSendingWindow( $timezone, $now_utc )['opening'];
     }
 
     // =========================================================
@@ -645,7 +697,7 @@ final class NotificationService
         ];
     }
 
-    private function parseHour(string $hhmm): ?int
+    private static function parse_hour( string $hhmm ): ?int
     {
         if ( preg_match( '/^([01]?\d|2[0-3]):([0-5]\d)$/', $hhmm, $parts ) !== 1 ) {
             return null;

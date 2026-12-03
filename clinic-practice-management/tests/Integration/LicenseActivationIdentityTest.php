@@ -64,6 +64,7 @@ final class LicenseActivationIdentityTest extends WP_UnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
         App::migrations()->migrate();
         \ClinicCore\Settings\Settings::flushCache();
 

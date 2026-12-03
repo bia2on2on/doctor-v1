@@ -19,6 +19,16 @@ final class SmsEvents
     public const APPT_RESCHEDULED = 'appointment_rescheduled';
     public const FOLLOW_UP = 'follow_up_reminder';
     public const PATIENT_BINDING_VERIFIED = 'patient_binding_verified';
+    public const VISIT_THANK_YOU = 'visit_thank_you'; // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- the neighbouring constants keep their existing spacing.
+
+    /**
+     * Events that stay disabled until a Clinic enables them explicitly.
+     * The shared `sms.templates` switch defaults to enabled; these events
+     * default to disabled so a new event is not auto-enabled.
+     *
+     * @var list<string>
+     */
+    public const DEFAULT_DISABLED = [ self::VISIT_THANK_YOU ];
 
     /**
      * متغیرهای داخلی استاندارد (الزام §12).
@@ -84,6 +94,12 @@ final class SmsEvents
                 'variables'    => ['clinic_name'],
                 'required'     => ['clinic_name'],
                 'default_text' => 'حساب شما در مرکز «{{clinic_name}}» با موفقیت تأیید و متصل شد.',
+            ],
+            self::VISIT_THANK_YOU => [ // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the neighbouring registry entries keep their existing spacing.
+                'label'        => 'تشکر پس از پایان ویزیت',
+                'variables'    => ['patient_name', 'clinic_name'],
+                'required'     => ['patient_name', 'clinic_name'],
+                'default_text' => '{{patient_name}} عزیز، از اعتماد شما به {{clinic_name}} سپاسگزاریم. برایتان سلامتی و بهبودی کامل آرزومندیم.',
             ],
         ];
     }

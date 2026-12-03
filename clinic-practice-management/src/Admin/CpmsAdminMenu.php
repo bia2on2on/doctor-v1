@@ -383,6 +383,7 @@ final class CpmsAdminMenu {
 			return;
 		}
 
+		\ClinicCore\Application\Licensing\DemoNotice::render();
 		$groups = self::accessible_sections();
 		if ( array() === $groups ) {
 			return;

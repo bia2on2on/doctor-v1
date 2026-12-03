@@ -492,6 +492,13 @@ final class PatientService
         $clinic_id = $clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
         $id        = $this->db->transactional(
             function () use ( $data, $clinic_id, $mobile, $verified_user, $expected_identity, $reception, $actor_user_id ): int {
+                $demo_limits = new \ClinicCore\Application\Licensing\DemoLimits( $this->db );
+                if ( $demo_limits->isDemo() ) {
+                    $this->assert_license( LicenseGate::OP_PATIENT_CREATE, [ 'clinic_id' => $clinic_id, 'reception' => $reception ] );
+                    if ( $demo_limits->patientCapReached() ) {
+                        throw \ClinicCore\Application\Licensing\DemoLimits::refusal();
+                    }
+                }
                 $id = $this->patients->create( $data );
                 if ( $this->db->wpdb()->last_error !== '' || $id <= 0 ) {
                     // Map the known same-Clinic national-ID uniqueness collision to a

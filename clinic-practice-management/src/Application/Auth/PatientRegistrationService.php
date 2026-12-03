@@ -320,6 +320,9 @@ final class PatientRegistrationService {
                             $wpdb       = $this->db->wpdb();
                             $prev_supp  = $wpdb->suppress_errors( true );
                             try {
+                                if ( ( new \ClinicCore\Application\Licensing\DemoLimits( $this->db ) )->patientCapReached() ) {
+                                    throw \ClinicCore\Application\Licensing\DemoLimits::refusal();
+                                }
                                 $inserted = $this->db->insert(
                                     'cpms_patients',
                                     [
@@ -464,7 +467,7 @@ final class PatientRegistrationService {
                 }
             );
         } catch ( BookingException $e ) {
-            if ( 'CLINIC_LICENSE_BLOCKED' === $e->errorCode ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Established BookingException property.
+            if ( in_array( $e->errorCode, [ 'CLINIC_LICENSE_BLOCKED', 'CLINIC_DEMO_CAP_REACHED' ], true ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Established BookingException property.
                 $this->log_failure( 'license_blocked', $clinic_id );
                 throw $e;
             }

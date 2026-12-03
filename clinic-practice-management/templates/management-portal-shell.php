@@ -323,6 +323,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 </style>
 </head>
 <body data-cpms-portal="management">
+<?php \ClinicCore\Application\Licensing\DemoNotice::render(); ?>
 <div class="cpms-mgmt-shell">
 
 	<header class="cpms-mgmt-header">
