@@ -460,7 +460,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($fxSingle['clinic'], $locInactive)
         );
         $this->gate(403, $rInactiveLoc, 'G3.F: inactive explicit Location fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rInactiveLoc), 'G3.F: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rInactiveLoc), 'G3.F: uniform 403 for foreign clinic membership');
 
         // G. Location-scoped membership, explicit Location NOT assigned to the doctor => fail closed.
         $fxUnassigned = $this->makePortalStage('g3u');

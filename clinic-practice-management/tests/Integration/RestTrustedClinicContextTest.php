@@ -226,7 +226,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
             'X-CPMS-Location-Id' => (string) $this->locB,
         ]);
         $this->assertSame(403, $res->get_status());
-        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($res));
+        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($res));
     }
 
     public function testLocationWithoutClinicIdDoesNotInferClinic(): void
