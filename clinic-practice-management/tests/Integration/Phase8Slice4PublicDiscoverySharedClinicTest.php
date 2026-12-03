@@ -84,6 +84,7 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
 
         App::migrations()->migrate();
         Settings::flushCache();
@@ -603,13 +604,25 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
     }
 
     public function test_only_private_portal_variant_publishes_unlisted_linked_clinic(): void {
+        App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+        $license_rows = (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_license_state' ) );
+        self::assertSame( 0, $license_rows, 'unsigned fixture license rows=' . $license_rows );
         $this->assign_shared_clinician_to_location_b();
         App::settingsFactory()->forClinic( $this->clinicA )->set( 'public.listing_opt_in', false );
         App::settingsFactory()->forClinic( $this->clinicB )->set( 'public.listing_opt_in', false );
         $unknown = $this->without_surface_id( $this->render( (string) PHP_INT_MAX ) );
         PatientTwoProofTestHelper::acting_as( $this->patientUserId );
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
         self::assertSame( $unknown, $this->without_surface_id( $this->render( (string) $this->clinicB ) ) );
-        self::assertSame( $unknown, $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) ) );
+        $fragment = $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) );
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
+        $notice = \ClinicCore\Application\Licensing\DemoNotice::markup();
+        $detail = 'normal length=' . strlen( $unknown ) . ' fragment length=' . strlen( $fragment ) . ' notices=' . substr_count( $unknown, 'cpms-demo-notice' );
+        self::assertNotSame( '', $unknown, $detail );
+        self::assertNotSame( '', $fragment, $detail );
+        self::assertNotSame( '', $notice, $detail );
+        self::assertSame( 1, substr_count( $unknown, 'cpms-demo-notice' ), $detail );
+        self::assertSame( $notice . $fragment, $unknown, $detail );
 
         $html = PublicBookingShortcode::render_for_patient_portal( $this->clinicB );
         self::assertStringContainsString( 'Clinic B P8S4 ' . $this->uid, $html );

@@ -131,6 +131,7 @@ echo $cpms_dialog_scripts_html;
 ?>
 </head>
 <body class="<?php echo esc_attr( $cpms_body_class ); ?>">
+<?php \ClinicCore\Application\Licensing\DemoNotice::render(); ?>
 <div
 	id="cpms-patient-portal-shell"
 	class="cpms-patient-portal-shell"

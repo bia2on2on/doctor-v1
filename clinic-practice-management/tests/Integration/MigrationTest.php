@@ -58,6 +58,8 @@ final class MigrationTest extends WP_UnitTestCase
             $this->withRealTables(static fn (): array => App::migrations()->migrate()); // بازیابی برای تست‌های بعد
         } finally {
             parent::tearDown();
+            cpms_install_demo_test_license();
+            self::commit_transaction();
         }
     }
 
