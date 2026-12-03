@@ -289,14 +289,14 @@ final class QueueController extends RestBase {
 		}
 		$user = wp_get_current_user();
 		if ( ! ( $user instanceof \WP_User ) || (int) $user->ID <= 0 ) {
-			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید' );
+			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$clinician_id = App::db()->fetchValue(
 			'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE wp_user_id = %d AND is_active = 1 LIMIT 1',
 			[ (int) $user->ID ]
 		);
 		if ( null === $clinician_id || (int) $clinician_id <= 0 ) {
-			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'Doctor not linked to active clinician' );
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'Doctor not linked to active clinician', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 
 		$selector_error = $this->requireExplicitPortalClinic( $r );

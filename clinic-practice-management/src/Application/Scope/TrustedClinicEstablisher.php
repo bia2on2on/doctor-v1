@@ -272,10 +272,14 @@ final class TrustedClinicEstablisher {
 	 * @throws ScopeRequiredException
 	 */
 	private function unavailable( string $reason ): never {
+		$data = [ 'reason' => $reason ];
+		if ( 'location' !== $reason ) {
+			$data['_cpms_uniform_403'] = true;
+		}
 		throw new ScopeRequiredException(
 			'CLINIC_SCOPE_UNAVAILABLE',
 			'Trusted clinic context is not available.',
-			[ 'reason' => $reason ],
+			$data,
 			403
 		);
 	}

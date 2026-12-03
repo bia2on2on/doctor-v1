@@ -1566,7 +1566,7 @@ final class FinancePortalController extends RestBase {
 		$user_id = (int) get_current_user_id();
 		$user    = $user_id > 0 ? get_userdata( $user_id ) : false;
 		if ( false === $user || ! $user->exists() ) {
-			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید.' );
+			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید.', array( RestClinicContext::UNIFORM_403_MARKER => true ) );
 		}
 		// The Clinic-scoped authority decided below is the ONLY authority for
 		// these Staff Portal finance routes: an ACTIVE Clinic-local custom role
@@ -1582,7 +1582,7 @@ final class FinancePortalController extends RestBase {
 		$clinic_id = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
 		foreach ( $caps as $capability ) {
 			if ( ! App::authorization_service()->can( $user_id, $clinic_id, $capability ) ) {
-				return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید.' );
+				return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید.', array( RestClinicContext::UNIFORM_403_MARKER => true ) );
 			}
 		}
 		return true;
