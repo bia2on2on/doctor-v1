@@ -204,9 +204,9 @@ final class Uniform403StaffRestTest extends WP_UnitTestCase
         self::assertSame('CLINIC_NOT_FOUND', $data['code'] ?? null, $msg);
     }
 
-    // --- U3: Audit before normalisation ---
+    // --- U3: Audit row written before normalisation ---
 
-    public function test_u3_audit_records_true_reason_before_normalisation(): void
+    public function test_u3_denial_writes_one_forbidden_access_audit_row(): void
     {
         self::assertGreaterThan(0, $this->patientUserId, 'Fixture: patient user must exist');
         global $wpdb;
@@ -216,7 +216,7 @@ final class Uniform403StaffRestTest extends WP_UnitTestCase
         $this->assertUniform403($this->dispatch('GET', '/clinic/v1/queue', $this->patientUserId), 'U3 audit');
 
         $after = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table} WHERE action = 'FORBIDDEN_ACCESS_ATTEMPT'"); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        self::assertGreaterThan($before, $after, 'Audit log must record FORBIDDEN_ACCESS_ATTEMPT before normalisation');
+        self::assertGreaterThan($before, $after, 'One FORBIDDEN_ACCESS_ATTEMPT audit row is written; the reason is not asserted by this test');
     }
 
     // --- U4: Marker stripped ---
