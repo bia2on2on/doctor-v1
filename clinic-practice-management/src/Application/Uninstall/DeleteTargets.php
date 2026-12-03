@@ -22,6 +22,15 @@ final class DeleteTargets {
     public const PATIENT_EMAIL_SUFFIX = '@patient.cpms.invalid';
 
     /**
+     * متای پستی که پوسته‌های پورتال فقط وقتی خودشان صفحه را می‌سازند می‌نویسند
+     * (مقدار '1'، از طریق meta_input). حذف در حالت کامل فقط صفحه‌ای را برمی‌دارد
+     * که این نشان را داشته باشد و شناسه‌اش در Option صفحه ثبت شده باشد.
+     * پوسته‌ها رشتهٔ ثابت را می‌نویسند (بدون وابستگی بارگذاری کلاس)؛ این ثابت
+     * منبع اجراکننده و تست‌هاست.
+     */
+    public const PAGE_CREATED_META = 'cpms_created_page';
+
+    /**
      * Option صفحهٔ پورتال => اسلاگ همان صفحه.
      *
      * منبع: PatientPortalShell::PAGE_OPTION/PAGE_SLUG، StaffPortalShell،

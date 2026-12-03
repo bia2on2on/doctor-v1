@@ -129,6 +129,7 @@ final class UninstallExecutor {
             'users_deleted'  => 0,
             'users_stripped' => 0,
             'pages'          => 0,
+            'pages_kept'     => [],
             'files'          => 0,
             'roots_skipped'  => 0,
             'tables'         => 0,
@@ -154,7 +155,9 @@ final class UninstallExecutor {
         $counts['users_stripped'] = (int) ( $users['stripped'] ?? 0 );
 
         // (4) صفحه‌ها.
-        $counts['pages'] = $this->guard( fn (): int => $this->delete_portal_pages( $collection['page_ids'] ), $counts['errors'], 0 );
+        $pages                = $this->guard( fn (): array => $this->delete_portal_pages( $collection['page_ids'] ), $counts['errors'], [] );
+        $counts['pages']      = (int) ( $pages['deleted'] ?? 0 );
+        $counts['pages_kept'] = array_values( array_map( 'intval', (array) ( $pages['kept'] ?? [] ) ) );
 
         // (5) فایل‌ها و بکاپ‌ها.
         $files                   = $this->guard( fn (): array => $this->delete_file_roots( $collection['file_roots'] ), $counts['errors'], [] );
@@ -428,32 +431,56 @@ final class UninstallExecutor {
     // ================= PAGES =================
 
     /**
+     * F3: صفحه فقط وقتی حذف می‌شود که هر سه شرط برقرار باشد — شناسه در Option
+     * صفحه ثبت شده، post_type آن page است، و نشانِ ساخت cpms_created_page مقدار
+     * '1' را دارد. صفحه‌های ثبت‌شده ولی بی‌نشان (از جمله صفحهٔ سرکن‌گرفته/adopted)
+     * می‌مانند و در فهرست kept گزارش می‌شوند.
+     *
      * @param array<string, int> $page_ids option => post id
+     *
+     * @return array{deleted:int, kept:list<int>}
      */
-    private function delete_portal_pages( array $page_ids ): int {
+    private function delete_portal_pages( array $page_ids ): array {
         $deleted = 0;
+        $kept    = [];
 
         foreach ( array_values( $page_ids ) as $post_id ) {
             $post = get_post( (int) $post_id );
             if ( ! $post instanceof \WP_Post ) {
+                $kept[] = (int) $post_id;
                 continue;
             }
 
-            if ( $post->post_type !== 'page' || $post->post_status !== 'publish' ) {
+            if ( $post->post_type !== 'page' ) {
+                $kept[] = (int) $post->ID;
+                continue;
+            }
+
+            if ( get_post_meta( $post->ID, DeleteTargets::PAGE_CREATED_META, true ) !== '1' ) {
+                $kept[] = (int) $post->ID;
+                continue;
+            }
+
+            if ( $post->post_status !== 'publish' ) {
+                $kept[] = (int) $post->ID;
                 continue;
             }
 
             $slug = array_search( (string) $post->post_name, $this->page_options, true );
             if ( $slug === false ) {
+                $kept[] = (int) $post->ID;
                 continue;
             }
 
             if ( wp_delete_post( (int) $post->ID, true ) ) {
                 ++$deleted;
+                continue;
             }
+
+            $kept[] = (int) $post->ID;
         }
 
-        return $deleted;
+        return ['deleted' => $deleted, 'kept' => $kept];
     }
 
     // ================= FILES =================

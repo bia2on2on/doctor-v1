@@ -145,6 +145,8 @@ final class ManagementPortalShell {
 				'post_name'    => self::PAGE_SLUG,
 				'post_content' => '',
 				'post_author'  => max( 1, $author ),
+				// F3: نشانگر صفحهٔ ساخته‌شده — معادل DeleteTargets::PAGE_CREATED_META؛ فقط شاخهٔ ساخت می‌نویسد.
+				'meta_input'   => ['cpms_created_page' => '1'],
 			),
 			true
 		);

@@ -13,11 +13,13 @@ use WP_UnitTestCase;
 require_once __DIR__ . '/RealTableMigrations.php';
 
 /**
- * T8 — صفحه‌های پورتال در حالت کامل (D5e).
+ * T8 — صفحه‌های پورتال در حالت کامل (D5e) + نشانِ ساخت (F3).
  *
- * فقط صفحه‌ای حذف می‌شود که Option به آن اشاره دارد، منتشرشده است و اسلاگش با
- * اسلاگِ ثبت‌شدهٔ افزونه یکی است. صفحهٔ بیگانه (اسلاگ دیگر) و صفحهٔ منتشرنشده
- * می‌مانند.
+ * فقط صفحه‌ای حذف می‌شود که Option به آن اشاره دارد، post_type آن page است،
+ * نشانِ ساخت cpms_created_page='1' را دارد، منتشرشده است و اسلاگش با اسلاگِ
+ * ثبت‌شدهٔ افزونه یکی است. صفحهٔ ثبت‌شده ولی بی‌نشان (سرکن‌گرفته)، صفحهٔ
+ * بیگانه (اسلاگ دیگر) و صفحهٔ منتشرنشده می‌مانند و در pages_kept گزارش
+ * می‌شوند.
  */
 final class UninstallExecutorPagesTest extends WP_UnitTestCase
 {
@@ -102,6 +104,8 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
             'post_title'  => 'Patient Portal ' . $this->unique,
             'post_name'   => 'cpms-patient-portal',
         ]);
+        // F3: شاخهٔ ساختِ پوسته‌ها این نشان را می‌نویسد؛ بدون آن صفحه حذف نمی‌شود.
+        update_post_meta($portalId, DeleteTargets::PAGE_CREATED_META, '1');
 
         $foreignId = self::factory()->post->create([
             'post_type'   => 'page',
@@ -164,5 +168,107 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
         self::assertSame('', $trashMeta, 'trash meta actual: ' . var_export($trashMeta, true));
         self::assertInstanceOf(\WP_Post::class, get_post($foreignId), 'a page with a foreign slug must stay');
         self::assertInstanceOf(\WP_Post::class, get_post($draftId), 'an unpublished page must stay');
+    }
+
+    public function testRecordedButUnmarkedPageSurvivesFullMode(): void
+    {
+        $option = $this->optionPrefix . 'patient_portal_page_id';
+        $this->createdOptions[] = $option;
+
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'publish',
+            'post_title'  => 'Unmarked Portal ' . $this->unique,
+            'post_name'   => 'cpms-patient-portal',
+        ]);
+
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+        self::assertSame(
+            '',
+            get_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, true),
+            'fixture must start unmarked, actual: ' . var_export(get_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, true), true)
+        );
+        update_option($option, $pageId, false);
+
+        $report = $this->runFullModeWithPages([$option => 'cpms-patient-portal']);
+
+        self::assertSame(0, (int) $report['pages'], 'deleted pages actual: ' . var_export($report['pages'], true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'a recorded but unmarked page must survive');
+        self::assertContains($pageId, (array) $report['pages_kept'], 'kept list actual: ' . var_export($report['pages_kept'], true));
+    }
+
+    public function testMarkedButUnrecordedPageSurvivesTheRecordedIdGate(): void
+    {
+        $option = $this->optionPrefix . 'staff_portal_page_id';
+        $this->createdOptions[] = $option;
+
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'publish',
+            'post_title'  => 'Marked Unrecorded Portal ' . $this->unique,
+            'post_name'   => 'cpms-staff-portal',
+        ]);
+        update_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, '1');
+
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+        self::assertSame(
+            '1',
+            get_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, true),
+            'marked fixture actual: ' . var_export(get_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, true), true)
+        );
+        // شناسه در هیچ Option ثبت نمی‌شود — دروازهٔ «شناسهٔ ثبت‌شده» باید نگهبان باشد.
+
+        $report = $this->runFullModeWithPages([$option => 'cpms-staff-portal']);
+
+        self::assertSame(0, (int) $report['pages'], 'deleted pages actual: ' . var_export($report['pages'], true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'a marked but unrecorded page must survive');
+        self::assertNotContains($pageId, (array) $report['pages_kept'], 'kept list actual: ' . var_export($report['pages_kept'], true));
+    }
+
+    public function testRecordedAndMarkedPageIsDeleted(): void
+    {
+        $option = $this->optionPrefix . 'management_portal_page_id';
+        $this->createdOptions[] = $option;
+
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'publish',
+            'post_title'  => 'Recorded Marked Portal ' . $this->unique,
+            'post_name'   => 'cpms-management-portal',
+        ]);
+        update_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, '1');
+
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+        update_option($option, $pageId, false);
+
+        $report = $this->runFullModeWithPages([$option => 'cpms-management-portal']);
+
+        self::assertSame(1, (int) $report['pages'], 'deleted pages actual: ' . var_export($report['pages'], true));
+        self::assertNull(get_post($pageId), 'a recorded and marked page must be force-deleted');
+        self::assertSame([], (array) $report['pages_kept'], 'kept list actual: ' . var_export($report['pages_kept'], true));
+    }
+
+    /**
+     * @param array<string, string> $page_options
+     *
+     * @return array<string, mixed>
+     */
+    private function runFullModeWithPages(array $page_options): array
+    {
+        global $wpdb;
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        return (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => $page_options,
+            'user_link_tables' => [],
+            'delete_users'     => false,
+            'role_names'       => [],
+            'cap_names'        => [],
+        ]))->run();
     }
 }
