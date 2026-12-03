@@ -91,20 +91,20 @@ final class SmsService
      * the wall clock. The job carries no clock of its own, so tests (and the
      * queue worker's own unit tests) need one seam instead of waiting.
      */
-    private static ?\DateTimeImmutable $testNowUtc = null;
+    private static ?\DateTimeImmutable $test_now_utc = null;
 
     /**
      * Test seam: pin the instant dispatch-time window checks are evaluated at.
      * Pass null to read the wall clock again.
      */
-    public static function setTestNowUtc( ?\DateTimeImmutable $now ): void
-    {
-        self::$testNowUtc = $now === null ? null : $now->setTimezone( new \DateTimeZone( 'UTC' ) );
+    public static function setTestNowUtc( ?\DateTimeImmutable $now ): void // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established seam name; tests call it as App::smsService()::setTestNowUtc().
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        self::$test_now_utc = $now === null ? null : $now->setTimezone( new \DateTimeZone( 'UTC' ) );
     }
 
-    private function nowUtc(): \DateTimeImmutable
+    private function now_utc(): \DateTimeImmutable
     {
-        return self::$testNowUtc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+        return self::$test_now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
     }
 
     /**
@@ -500,8 +500,8 @@ final class SmsService
             return null;
         }
         try {
-            $settings = $this->settingsForClinic( $clinic_id );
-            $timezone = null;
+            $settings     = $this->settingsForClinic( $clinic_id );
+            $timezone     = null;
             $context_type = (string) ( $row['context_type'] ?? '' );
             $context_id   = (int) ( $row['context_id'] ?? 0 );
             if ( 'visit' === $context_type && $context_id > 0 ) {
@@ -515,7 +515,7 @@ final class SmsService
                     $timezone = $zone;
                 }
             }
-            $window = NotificationService::sms_window_at( $settings, $timezone, $this->nowUtc() );
+            $window = NotificationService::sms_window_at( $settings, $timezone, $this->now_utc() );
 
             return $window['open'] ? null : $window['opening'];
         } catch ( \Throwable $e ) {
@@ -523,7 +523,7 @@ final class SmsService
             // message and let a later run try again.
             $this->op->warning( 'sms.window_unreadable', [ 'message_id' => (int) ( $row['id'] ?? 0 ), 'error' => $e->getMessage() ] );
 
-            return $this->nowUtc()->modify( '+1 hour' );
+            return $this->now_utc()->modify( '+1 hour' );
         }
     }
 

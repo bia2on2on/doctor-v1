@@ -64,6 +64,7 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         $this->withRealTables( static fn () => App::migrations()->migrate() );
         App::resetScope();
         Settings::flushCache();
+        $this->purgeEarlierSmsJobs();
 
         $this->clinicId = $this->migratedDefaultClinicId();
         $this->previousScope = ScopeContext::tryGet();
@@ -1132,6 +1133,20 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     {
         return (int) App::db()->fetchValue(
             'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_jobs' ) . ' WHERE type = %s',
+            [ 'sms.send' ]
+        );
+    }
+
+    /**
+     * `cpms_jobs` is installation-wide (no Clinic column), the migrations commit
+     * implicitly, and the queue suite leaves its rows behind between classes, so
+     * a `sms.send` count is only meaningful relative to this class's own start.
+     * The sibling suites that assert absolute counts purge the same rows first.
+     */
+    private function purgeEarlierSmsJobs(): void
+    {
+        App::db()->query(
+            'DELETE FROM ' . App::db()->table( 'cpms_jobs' ) . ' WHERE type = %s',
             [ 'sms.send' ]
         );
     }

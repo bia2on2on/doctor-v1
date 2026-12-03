@@ -313,7 +313,7 @@ final class NotificationService
      */
     public function smsQuietHoursOpen(?string $timezone = null, ?\DateTimeImmutable $nowUtc = null): bool
     {
-        return $this->smsSendingWindow($timezone, $nowUtc)['open'];
+        return $this->smsSendingWindow( $timezone, $nowUtc )['open']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- $nowUtc is the published parameter name of this method.
     }
 
     /**
@@ -327,9 +327,9 @@ final class NotificationService
      *         instant the window opens, in UTC; null when the window is open now
      *         or when no opening can be computed.
      */
-    public function smsSendingWindow(?string $timezone = null, ?\DateTimeImmutable $nowUtc = null): array
-    {
-        return self::sms_window_at($this->currentSettings(), $timezone, $nowUtc);
+    public function smsSendingWindow( ?string $timezone = null, ?\DateTimeImmutable $nowUtc = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established camelCase public API and parameter names in this file.
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        return self::sms_window_at( $this->currentSettings(), $timezone, $nowUtc ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- published parameter name.
     }
 
     /**
@@ -341,7 +341,7 @@ final class NotificationService
      *
      * @return array{open: bool, opening: ?\DateTimeImmutable}
      */
-    public static function sms_window_at( Settings $settings, ?string $timezone, ?\DateTimeImmutable $nowUtc = null ): array
+    public static function sms_window_at( Settings $settings, ?string $timezone, ?\DateTimeImmutable $now_utc = null ): array
     {
         $start = self::parse_hour( (string) $settings->get( 'notif.quiet_hours_start', '08:00' ) );
         $end   = self::parse_hour( (string) $settings->get( 'notif.quiet_hours_end', '21:00' ) );
@@ -349,7 +349,7 @@ final class NotificationService
             return [ 'open' => true, 'opening' => null ];
         }
 
-        $now = $nowUtc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+        $now = $now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
         if ( $timezone === null || '' === trim( $timezone ) ) {
             $zone_name = $settings->clinicTimezone();
         } else {
@@ -361,9 +361,9 @@ final class NotificationService
             $zone = new \DateTimeZone( 'UTC' );
         }
 
-        $local   = $now->setTimezone( $zone );
-        $minute  = (int) $local->format( 'G' ) * 60 + (int) $local->format( 'i' );
-        $open    = $start <= $end
+        $local  = $now->setTimezone( $zone );
+        $minute = (int) $local->format( 'G' ) * 60 + (int) $local->format( 'i' );
+        $open   = $start <= $end
             ? ( $minute >= $start && $minute < $end )
             : ( $minute >= $start || $minute < $end );
 
