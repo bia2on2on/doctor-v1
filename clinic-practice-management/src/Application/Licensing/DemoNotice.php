@@ -28,7 +28,7 @@ final class DemoNotice {
 			return '';
 		}
 
-		$markup = '<div class="cpms-demo-notice" role="status" dir="rtl" style="padding:12px;margin:12px 0;background:#fff3cd;color:#382a13;border:2px solid #a66b15">'
+		$markup         = '<div class="cpms-demo-notice" role="status" dir="rtl" style="padding:12px;margin:12px 0;background:#fff3cd;color:#382a13;border:2px solid #a66b15">'
 			. esc_html__( 'نسخهٔ نمایشی — برای ادامه، کلید مجوز وارد کنید', 'cpms' ) . '</div>';
 		self::$rendered = true;
 		return $markup;
