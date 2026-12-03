@@ -189,6 +189,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$row = $this->staffBook( $patient );
 		$slot = $this->slot();
 		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
+		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'precondition count=' . $this->countRows( 'cpms_appointments' ) );
 		$result = App::bookingService()->rescheduleByStaff( $this->staff, (int) $row['appointment_id'], $this->clinician, $slot['date'], $slot['time'], wp_generate_uuid4(), $slot['id'] );
 		$this->exists( 'cpms_appointments', (int) $result['appointment_id'] );
 		self::assertSame( 21, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
@@ -258,6 +259,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 	public function testRestrictedPatientCapKeepsLicenseRefusalFirst(): void {
 		$this->patientsTo( 9 );
 		$row = App::patientService()->create( $this->fields(), $this->staff );
+		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'precondition count=' . $this->countRows( 'cpms_patients' ) );
 		$this->restrictWindow();
 		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', (int) $row['id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
@@ -266,6 +268,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$patient = $this->patient();
 		$this->appointmentsTo( 19, $patient );
 		$row = $this->staffBook( $patient );
+		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'precondition count=' . $this->countRows( 'cpms_appointments' ) );
 		$this->restrictWindow();
 		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
@@ -308,6 +311,67 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 			$_GET = $previous;
 		}
 		self::assertStringNotContainsString( 'cpms-demo-notice', $html );
+	}
+
+	public function testPatientShellOneClinicHasOneNotice(): void {
+		App::db()->update( 'cpms_clinics', [ 'status' => 'suspended' ], [ 'id' => $this->destination ] );
+		$user = $this->completePortalPatient();
+		$html = $this->renderPatientShell( $user );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section fixture' );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary booking fixture' );
+		self::assertSame( 1, substr_count( $html, 'id="cpms-public-booking-' ), 'booking roots=' . substr_count( $html, 'id="cpms-public-booking-' ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testPatientShellTwoClinicsHaveOneNotice(): void {
+		$user = $this->completePortalPatient();
+		$row = App::patientService()->enroll_current_patient( $this->destination, $this->fields() );
+		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
+		$html = $this->renderPatientShell( $user );
+		self::assertStringContainsString( 'data-role="booking-section"', $html, 'booking section fixture' );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary booking fixture' );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->destination . '"', $html, 'destination booking fixture' );
+		self::assertSame( 2, substr_count( $html, 'id="cpms-public-booking-' ), 'booking roots=' . substr_count( $html, 'id="cpms-public-booking-' ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testNormalShortcodeDemoHasOneNotice(): void {
+		$this->exists( 'cpms_clinics', $this->clinic );
+		$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'shortcode fixture' );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testNormalShortcodeLicensedHasNoNotice(): void {
+		$this->activate();
+		$this->exists( 'cpms_clinics', $this->clinic );
+		$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'shortcode fixture' );
+		self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	private function completePortalPatient(): int {
+		$patient = $this->patient();
+		$user = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
+		PatientTwoProofTestHelper::seed_patient_proof( $user, $this->clinic, $patient, [ 'seed_session_scope' => true ] );
+		$this->exists( 'cpms_patients', $patient );
+		self::assertFalse( App::patient_access()->registration_completion_state( $user )['incomplete'], 'registration incomplete' );
+		return $user;
+	}
+
+	private function renderPatientShell( int $user ): string {
+		PatientTwoProofTestHelper::acting_as( $user );
+		$this->go_to( \ClinicCore\Frontend\PatientPortalShell::portal_url() );
+		$template = (string) apply_filters( 'template_include', '/active-theme/page.php' );
+		self::assertSame( \ClinicCore\Frontend\PatientPortalShell::template_path(), $template, 'template=' . $template );
+		self::assertFileExists( $template, 'template=' . $template );
+		ob_start();
+		try {
+			include $template;
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
 	}
 
 	private function restrictWindow(): void {

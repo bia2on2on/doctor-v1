@@ -358,7 +358,7 @@ final class PublicBookingShortcode
 
     /** Render a bound Clinic inside the private Patient Portal, not via shortcode attributes. */
     public static function render_for_patient_portal( int $clinic_id ): string {
-        return \ClinicCore\Application\Licensing\DemoNotice::markup() . self::render_patient_booking( $clinic_id );
+        return self::render_patient_booking( $clinic_id );
     }
 
     /** Private booking content. */
