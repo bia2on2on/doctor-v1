@@ -22,6 +22,15 @@ use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
  * نصب دست نزنند.
  */
 final class UninstallExecutor {
+    /**
+     * F4 — جدول‌هایی که افزونه در زمانِ ساختِ حسابِ بیمار ردیف پیوند می‌نویسد
+     * (`PatientRegistrationService::provision_pending_account_in_tx` و
+     * `PatientBindingPromoter`). وجود چنین ردیفی، «منشأ» (provenance) یگانه‌ای است
+     * که حذف کاربر را مجاز می‌کند؛ الگوی نام کاربری یا دامنهٔ ایمیل به‌تنهایی
+     * منشأ نیست. پسوندها نسبت به table_prefix هستند.
+     */
+    private const PATIENT_PROVENANCE_TABLE_SUFFIXES = ['patient_logins', 'patient_user_links', 'patient_identity_links'];
+
     private string $table_prefix;
     private string $option_prefix;
     private string $cron_prefix;
@@ -128,6 +137,7 @@ final class UninstallExecutor {
             'mode'           => DeleteModeResolver::MODE_FULL,
             'users_deleted'  => 0,
             'users_stripped' => 0,
+            'users_kept'     => [],
             'pages'          => 0,
             'pages_kept'     => [],
             'files'          => 0,
@@ -153,6 +163,7 @@ final class UninstallExecutor {
         $users                    = $this->guard( fn (): array => $this->remove_plugin_users( $collection['user_ids'] ), $counts['errors'], [] );
         $counts['users_deleted']  = (int) ( $users['deleted'] ?? 0 );
         $counts['users_stripped'] = (int) ( $users['stripped'] ?? 0 );
+        $counts['users_kept']     = array_values( array_map( 'intval', (array) ( $users['kept'] ?? [] ) ) );
 
         // (4) صفحه‌ها.
         $pages                = $this->guard( fn (): array => $this->delete_portal_pages( $collection['page_ids'] ), $counts['errors'], [] );
@@ -232,6 +243,31 @@ final class UninstallExecutor {
             }
         }
 
+        // F4: کاربرانِ دارندهٔ نقش/قابلیتِ افزونه — حتی بدون ردیف پیوند یا لاگین
+        // cpms_p_ — نامزد می‌شوند؛ اما فقط برای کندن نقش/قابلیت/متای افزونه
+        // (حذف همچنان منشأِ ثبت‌شده می‌خواهد).
+        $cap_key = $this->capabilities_meta_key();
+        foreach ( array_unique( array_merge( $this->role_names, $this->cap_names ) ) as $name ) {
+            if ( $name === '' ) {
+                continue;
+            }
+
+            $rows = $this->db->get_results(
+                $this->db->prepare(
+                    'SELECT user_id FROM ' . $this->db->usermeta . ' WHERE meta_key = %s AND meta_value LIKE %s',
+                    $cap_key,
+                    '%' . $this->db->esc_like( '"' . $name . '"' ) . '%'
+                ),
+                ARRAY_A
+            );
+            foreach ( (array) $rows as $row ) {
+                $id = (int) ( $row['user_id'] ?? 0 );
+                if ( $id > 0 ) {
+                    $ids[ $id ] = $id;
+                }
+            }
+        }
+
         if ( $this->allowed_user_ids !== null ) {
             $ids = array_intersect_key( $ids, array_fill_keys( $this->allowed_user_ids, true ) );
         }
@@ -292,14 +328,15 @@ final class UninstallExecutor {
     /**
      * @param list<int> $candidate_ids
      *
-     * @return array{deleted:int, stripped:int}
+     * @return array{deleted:int, stripped:int, kept:list<int>}
      */
     private function remove_plugin_users( array $candidate_ids ): array {
         $deleted  = 0;
         $stripped = 0;
+        $kept     = [];
 
         if ( ! $this->delete_users ) {
-            return ['deleted' => 0, 'stripped' => 0];
+            return ['deleted' => 0, 'stripped' => 0, 'kept' => []];
         }
 
         if ( ! function_exists( 'wp_delete_user' ) ) {
@@ -312,20 +349,21 @@ final class UninstallExecutor {
                 continue;
             }
 
-            $decision = $this->user_decision( $user );
-            if ( $decision === 'delete' ) {
-                if ( wp_delete_user( (int) $user->ID ) ) {
-                    ++$deleted;
-                }
+            if ( $this->user_decision( $user ) === 'delete' && wp_delete_user( (int) $user->ID ) ) {
+                ++$deleted;
                 continue;
             }
 
+            // حذف نشد (منشأِ ثبت‌شده ندارد، مدیر است، کاربرِ جاری است، محتوا دارد
+            // یا حذف ناموفق بود): فقط نقش/قابلیت/متای افزونه کنده می‌شود و
+            // نقش قبلیِ ثبت‌شده برمی‌گردد؛ شناسه در فهرست kept می‌ماند.
+            $kept[] = (int) $user->ID;
             if ( $this->strip_plugin_user( $user ) ) {
                 ++$stripped;
             }
         }
 
-        return ['deleted' => $deleted, 'stripped' => $stripped];
+        return ['deleted' => $deleted, 'stripped' => $stripped, 'kept' => $kept];
     }
 
     private function user_decision( \WP_User $user ): string {
@@ -348,28 +386,70 @@ final class UninstallExecutor {
             return 'keep';
         }
 
-        $created_by_plugin = DeleteTargets::is_plugin_created_login( (string) $user->user_login, (string) $user->user_email );
+        // F4: حذف فقط با منشأِ ثبت‌شده توسط خودِ افزونه در زمانِ ساختِ حساب
+        // (ردیف پیوند در جدول‌های بیمار). الگوی لاگین یا دامنهٔ ایمیل به‌تنهایی
+        // منشأ نیست؛ بقیه فقط برهنه می‌شوند.
+        $provenance = $this->user_has_recorded_provenance( $id );
 
-        if ( $created_by_plugin && $roles !== [] && array_diff( $roles, $this->role_names ) === [] ) {
+        if ( $provenance && $roles !== [] && array_diff( $roles, $this->role_names ) === [] ) {
             return 'delete';
         }
 
         return 'strip';
     }
 
+    /**
+     * F4: خوانشِ ناموفق (false/NULL در حالت DB نرم) هرگز «بدون محتوا» حساب
+     * نمی‌شود و نباید به صفر تبدیل شود؛ در آن حالت کاربر نگه داشته می‌شود
+     * (و در فهرست kept گزارش می‌شود).
+     */
     private function user_owns_content( int $user_id ): bool {
-        $posts = (int) $this->db->get_var(
+        $posts = $this->db->get_var(
             $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->posts . ' WHERE post_author = %d', $user_id )
         );
-        if ( $posts > 0 ) {
+        if ( ! is_numeric( $posts ) ) {
+            return true;
+        }
+        if ( (int) $posts > 0 ) {
             return true;
         }
 
-        $comments = (int) $this->db->get_var(
+        $comments = $this->db->get_var(
             $this->db->prepare( 'SELECT COUNT(*) FROM ' . $this->db->comments . ' WHERE user_id = %d', $user_id )
         );
+        if ( ! is_numeric( $comments ) ) {
+            return true;
+        }
 
-        return $comments > 0;
+        return (int) $comments > 0;
+    }
+
+    /**
+     * F4 — منشأ: ردیفِ پیوندی که خودِ افزونه در زمانِ ساختِ حساب نوشته است.
+     * خوانشِ ناموفق یا جدولِ ناموجود هرگز منشأ حساب نمی‌شود (fail-closed).
+     */
+    private function user_has_recorded_provenance( int $user_id ): bool {
+        foreach ( self::PATIENT_PROVENANCE_TABLE_SUFFIXES as $suffix ) {
+            $table = $this->table_prefix . $suffix;
+            if ( ! $this->table_exists( $table ) ) {
+                continue;
+            }
+
+            $found = $this->db->get_var(
+                $this->db->prepare( 'SELECT 1 FROM %i WHERE wp_user_id = %d LIMIT 1', $table, $user_id )
+            );
+            if ( (string) $found === '1' ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function capabilities_meta_key(): string {
+        $prefix = function_exists( 'get_blog_prefix' ) ? (string) get_blog_prefix() : (string) $this->db->prefix;
+
+        return $prefix . 'capabilities';
     }
 
     private function strip_plugin_user( \WP_User $user ): bool {

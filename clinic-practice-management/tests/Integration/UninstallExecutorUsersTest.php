@@ -13,10 +13,13 @@ use WP_UnitTestCase;
 require_once __DIR__ . '/RealTableMigrations.php';
 
 /**
- * T7 — کاربران در حالت کامل (D5d).
+ * T7 — کاربران در حالت کامل (D5d) + منشأ (F4).
  *
- * حذف فقط برای کاربری که نشانگرِ قابل‌اتکای ساختِ افزونه را دارد و هیچ نقشِ
- * غیرِ CPMS ندارد و محتوا ندارد. بقیه فقط «برهنه» می‌شوند. کاربر ناشناخته با ردیف پیوند نگه داشته می‌شود و نقش افزونه از او برداشته می‌شود.
+ * حذف فقط برای کاربری که خودِ افزونه در زمانِ ساختِ حساب منشأ را ثبت کرده
+ * (ردیف پیوند در جدول بیمار)، فقط نقشِ افزونه دارد، مدیر یا کاربرِ جاری نیست
+ * و پرس‌وجوی محتوایش موفق و خالی است. الگوی لاگین یا دامنهٔ ایمیل به‌تنهایی
+ * منشأ نیست. بقیه (از جمله کاربرِ موجودِ بدونِ پیوند که کپِ افزونه دارد) فقط
+ * «برهنه» می‌شوند و در users_kept فهرست می‌شوند.
  */
 final class UninstallExecutorUsersTest extends WP_UnitTestCase
 {
@@ -176,6 +179,23 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
                 'link table creation: ' . (string) $wpdb->last_error
             );
 
+            // F4: منشأِ ثبت‌شده توسط افزونه در زمانِ ساختِ حسابِ بیمار —
+            // ردیف پیوند در cpms_patient_user_links (منبع: PatientRegistrationService).
+            $provenanceTable = $this->tablePrefix . 'patient_user_links';
+            self::assertNotFalse(
+                $wpdb->query('CREATE TABLE `' . $provenanceTable . '` (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, wp_user_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB'),
+                'provenance table creation: ' . (string) $wpdb->last_error
+            );
+            self::assertNotFalse(
+                $wpdb->query($wpdb->prepare('INSERT INTO `' . $provenanceTable . '` (wp_user_id) VALUES (%d)', $patientOnly)),
+                'provenance row insert: ' . (string) $wpdb->last_error
+            );
+            self::assertSame(
+                '1',
+                (string) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM `' . $provenanceTable . '` WHERE wp_user_id = %d', $patientOnly)),
+                'provenance fixture row must exist for patient ' . $patientOnly
+            );
+
             try {
                 self::assertNotFalse(
                     $wpdb->query($wpdb->prepare('INSERT INTO `' . $clinicians . '` (wp_user_id) VALUES (%d)', $reused)),
@@ -212,6 +232,7 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
                 ]))->run();
             } finally {
                 $wpdb->query('DROP TABLE IF EXISTS `' . $clinicians . '`');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $provenanceTable . '`');
             }
         });
 
@@ -231,7 +252,12 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
         self::assertInstanceOf(\WP_User::class, get_userdata($unlinked), 'unlinked user must be kept');
         $unlinkedCapsAfter = get_user_meta($unlinked, $capsKey, true);
-        self::assertSame($unlinkedCapsBefore, $unlinkedCapsAfter, 'unlinked capabilities actual: ' . var_export($unlinkedCapsAfter, true));
+        // استثنای مصوب F10-A (انتظارِ قابلیتِ کاربرِ بدونِ پیوند): کاربرِ موجودِ
+        // بدونِ پیوند که کپِ افزونه دارد، از طریق اسکن کپ‌ها (collect_user_ids)
+        // نامزدِ کندنِ نقش/کپ می‌شود؛ خودِ کاربر می‌ماند و کپِ افزونه برداشته می‌شود.
+        self::assertIsArray($unlinkedCapsAfter, 'unlinked capabilities actual: ' . var_export($unlinkedCapsAfter, true));
+        self::assertArrayNotHasKey('cpms_patient', (array) $unlinkedCapsAfter, 'unlinked capabilities actual: ' . var_export($unlinkedCapsAfter, true));
+        self::assertContains($unlinked, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
 
         self::assertInstanceOf(\WP_User::class, get_userdata($unknown), 'a user without a reliable marker must be kept');
         self::assertSame(false, in_array('cpms_patient', $this->rolesOf($unknown), true), 'unknown user roles: ' . var_export($this->rolesOf($unknown), true));
@@ -253,6 +279,42 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
         self::assertSame(1, (int) $report['users_deleted'], 'deleted user count');
         self::assertGreaterThanOrEqual(2, (int) $report['users_stripped'], 'stripped user count');
+    }
+
+    public function testLoginPagePatternWithoutRecordedProvenanceKeepsTheUser(): void
+    {
+        global $wpdb;
+
+        $login = $this->patientLogin();
+        $id    = $this->makeUser($login, $login . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
+        unset($wpdb);
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user fixture must exist');
+        self::assertTrue(
+            DeleteTargets::is_plugin_created_login($login, $login . DeleteTargets::PATIENT_EMAIL_SUFFIX),
+            'login fixture must match the plugin pattern'
+        );
+        self::assertSame(true, in_array('cpms_patient', $this->rolesOf($id), true), 'role fixture: ' . var_export($this->rolesOf($id), true));
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'allowed_user_ids' => [$id],
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => [],
+            'delete_users'     => true,
+            'role_names'       => self::CPMS_ROLES,
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'a login-pattern user without recorded provenance must be kept');
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+        self::assertFalse(in_array('cpms_patient', $this->rolesOf($id), true), 'the CPMS role must be stripped, got ' . var_export($this->rolesOf($id), true));
     }
 
     /**

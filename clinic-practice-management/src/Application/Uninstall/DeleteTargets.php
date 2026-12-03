@@ -78,8 +78,10 @@ final class DeleteTargets {
     }
 
     /**
-     * نشانگر قابل‌اتکا برای «کاربرِ ساختهٔ افزونه»: نام کاربری با الگوی
-     * `cpms_p_` و ایمیلِ همان نام روی دامنهٔ `.invalid`.
+     * الگویِ نامزد برای «کاربرِ احتمالاً-ساختهٔ-افزونه»: نام کاربری با الگوی
+     * `cpms_p_` و ایمیلِ همان نام روی دامنهٔ `.invalid`. F4: این الگو به‌تنهایی
+     * منشأ (provenance) نیست و حذف را مجاز نمی‌کند؛ منشأ، ردیف پیوندِ ثبت‌شده
+     * توسط خودِ افزونه است ({@see UninstallExecutor::user_has_recorded_provenance}).
      */
     public static function is_plugin_created_login( string $login, string $email ): bool {
         if ( preg_match( self::PATIENT_LOGIN_PATTERN, $login ) !== 1 ) {
