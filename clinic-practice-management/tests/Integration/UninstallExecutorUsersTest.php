@@ -116,7 +116,11 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
     protected function tearDown(): void
     {
+        global $wpdb;
+
         wp_set_current_user(0);
+
+        $wpdb->query('DROP TABLE IF EXISTS `' . $this->tablePrefix . 'patient_user_links`');
 
         $this->restoreRoleRegistry();
         $this->restoreSharedOptions();
@@ -314,6 +318,260 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
         self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
         self::assertFalse(in_array('cpms_patient', $this->rolesOf($id), true), 'the CPMS role must be stripped, got ' . var_export($this->rolesOf($id), true));
+    }
+
+    public function testAdministratorWithProvenanceIsKeptAndStripped(): void
+    {
+        // G7(a): دروازهٔ administrator — کاربرِ administrator حتی با منشأ و
+        // نقش‌های plugin حذف نمی‌شود (UninstallExecutor.php:403).
+        global $wpdb;
+
+        $id = self::factory()->user->create([
+            'user_login' => 'cpms_admin_' . $this->unique,
+            'user_email' => 'cpms_admin_' . $this->unique . '@example.invalid',
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('administrator');
+        $user->add_role('cpms_patient');
+
+        $this->insertProvenance($wpdb, $id);
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'allowed_user_ids' => [$id],
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => ['patient_user_links'],
+            'delete_users'     => true,
+            'role_names'       => self::CPMS_ROLES,
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'administrator must survive');
+        self::assertContains('administrator', $this->rolesOf($id), 'administrator role actual: ' . var_export($this->rolesOf($id), true));
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+        self::assertFalse(in_array('cpms_patient', $this->rolesOf($id), true), 'the plugin role must be stripped, actual: ' . var_export($this->rolesOf($id), true));
+    }
+
+    public function testCurrentUserWithProvenanceIsKept(): void
+    {
+        // G7(b): دروازهٔ current-user — کاربرِ جاری حذف نمی‌شود حتی با منشأ
+        // (UninstallExecutor.php:395).
+        global $wpdb;
+
+        $id = self::factory()->user->create([
+            'user_login' => 'cpms_current_' . $this->unique,
+            'user_email' => 'cpms_current_' . $this->unique . '@example.invalid',
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('cpms_patient');
+
+        $this->insertProvenance($wpdb, $id);
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $before = wp_set_current_user($id);
+        self::assertSame($id, get_current_user_id(), 'current user fixture actual: ' . var_export(get_current_user_id(), true));
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'allowed_user_ids' => [$id],
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => ['patient_user_links'],
+            'delete_users'     => true,
+            'role_names'       => self::CPMS_ROLES,
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'current user must survive');
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+
+        wp_set_current_user(0);
+        $this->dropProvenance($wpdb);
+    }
+
+    public function testSuperAdminWithProvenanceIsKept(): void
+    {
+        // G7(c): دروازهٔ super-admin — super-admin حذف نمی‌شود حتی با منشأ
+        // (UninstallExecutor.php:399).
+        global $wpdb;
+
+        $id = self::factory()->user->create([
+            'user_login' => 'cpms_super_' . $this->unique,
+            'user_email' => 'cpms_super_' . $this->unique . '@example.invalid',
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('cpms_patient');
+
+        $this->insertProvenance($wpdb, $id);
+
+        $granted = grant_super_admin($id);
+        self::assertTrue($granted, 'super-admin grant must succeed');
+        self::assertTrue(is_super_admin($id), 'super-admin fixture actual: ' . var_export(is_super_admin($id), true));
+
+        // super-admin در WP هم administrator role دارد؛ برای این‌که فقط
+        // دروازهٔ super-admin (:399) تصمیم‌گیر باشد، نقش administrator
+        // برچیده می‌شود (وگرنه دروازهٔ :403 هم کاربر را نگه می‌داشت).
+        $user->set_role('');
+        self::assertNotContains('administrator', $this->rolesOf($id), 'roles after clearing administrator: ' . var_export($this->rolesOf($id), true));
+        self::assertTrue(is_super_admin($id), 'super-admin must hold even without the administrator role');
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'allowed_user_ids' => [$id],
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => ['patient_user_links'],
+            'delete_users'     => true,
+            'role_names'       => self::CPMS_ROLES,
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'super-admin must survive');
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+    }
+
+    public function testUserWithForeignRoleIsKeptAndStripped(): void
+    {
+        // G7(d): دروازهٔ roles-subset — کاربری با نقش plugin و یک نقش بیگانه
+        // حذف نمی‌شود؛ فقط برهنه می‌شود (UninstallExecutor.php:418).
+        global $wpdb;
+
+        $id = self::factory()->user->create([
+            'user_login' => 'cpms_mixed_' . $this->unique,
+            'user_email' => 'cpms_mixed_' . $this->unique . '@example.invalid',
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('');
+        $user->add_role('cpms_patient');
+        $user->add_role('subscriber');
+
+        $this->insertProvenance($wpdb, $id);
+
+        // پیش‌شرط fixtureها.
+        self::assertContains('subscriber', $this->rolesOf($id), 'foreign role fixture actual: ' . var_export($this->rolesOf($id), true));
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'allowed_user_ids' => [$id],
+            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => ['patient_user_links'],
+            'delete_users'     => true,
+            'role_names'       => self::CPMS_ROLES,
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'mixed-role user must survive');
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+        self::assertContains('subscriber', $this->rolesOf($id), 'the foreign role must stay, actual: ' . var_export($this->rolesOf($id), true));
+        self::assertFalse(in_array('cpms_patient', $this->rolesOf($id), true), 'the plugin role must be stripped, actual: ' . var_export($this->rolesOf($id), true));
+    }
+
+    public function testFailedAuthoredContentQueryKeepsTheProvenancedUser(): void
+    {
+        // G7(e): خوانشِ ناموفق — وقتی کوئری محتوا false/NULL برمی‌گرداند
+        // (حالت DB نرم، CpmsDb.php:26) کاربر نگه داشته می‌شود
+        // (UninstallExecutor.php:407 + :434/:444). فیلترِ query فقط روی همین
+        // کوئری‌ها جواب false می‌دهد؛ بقیهٔ کوئری‌ها دست‌نخورده.
+        global $wpdb;
+
+        $id = self::factory()->user->create([
+            'user_login' => 'cpms_soft_' . $this->unique,
+            'user_email' => 'cpms_soft_' . $this->unique . '@example.invalid',
+        ]);
+
+        $user = new \WP_User($id);
+        $user->set_role('cpms_patient');
+
+        $this->insertProvenance($wpdb, $id);
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $postsQuery = 'SELECT COUNT(*) FROM ' . $wpdb->posts . ' WHERE post_author = ' . $id;
+        $commentsQuery = 'SELECT COUNT(*) FROM ' . $wpdb->comments . ' WHERE user_id = ' . $id;
+
+        $failing = static function ($result, $query) use ($postsQuery, $commentsQuery) {
+            if (is_string($query) && (str_contains($query, $postsQuery) || str_contains($query, $commentsQuery))) {
+                return false;
+            }
+
+            return $result;
+        };
+
+        add_filter('query', $failing, 10, 2);
+
+        try {
+            $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                'table_prefix'     => $this->tablePrefix,
+                'option_prefix'    => $this->optionPrefix,
+                'allowed_user_ids' => [$id],
+                'cron_prefix'      => 'cpms_un' . $this->unique . '_',
+                'file_roots'       => [],
+                'page_options'     => [],
+                'user_link_tables' => ['patient_user_links'],
+                'delete_users'     => true,
+                'role_names'       => self::CPMS_ROLES,
+                'cap_names'        => [],
+            ]))->run();
+        } finally {
+            remove_filter('query', $failing, 10);
+            $this->dropProvenance($wpdb);
+        }
+
+        self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user must survive a failed content query');
+        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+    }
+
+    /**
+     * @param int $wp_user_id
+     */
+    private function insertProvenance(\wpdb $wpdb, int $wp_user_id): void
+    {
+        $table = $this->tablePrefix . 'patient_user_links';
+
+        self::assertNotFalse(
+            $wpdb->query('CREATE TABLE IF NOT EXISTS `' . $table . '` (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, wp_user_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB'),
+            'provenance table creation: ' . (string) $wpdb->last_error
+        );
+        self::assertNotFalse(
+            $wpdb->query($wpdb->prepare('INSERT INTO `' . $table . '` (wp_user_id) VALUES (%d)', $wp_user_id)),
+            'provenance row insert: ' . (string) $wpdb->last_error
+        );
+        self::assertSame(
+            '1',
+            (string) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM `' . $table . '` WHERE wp_user_id = %d', $wp_user_id)),
+            'provenance fixture row must exist for user ' . $wp_user_id
+        );
+    }
+
+    private function dropProvenance(\wpdb $wpdb): void
+    {
+        $wpdb->query('DROP TABLE IF EXISTS `' . $this->tablePrefix . 'patient_user_links`');
     }
 
     /**

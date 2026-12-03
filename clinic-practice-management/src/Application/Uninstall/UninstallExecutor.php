@@ -147,6 +147,7 @@ final class UninstallExecutor {
             'roots_skipped'  => 0,
             'files_kept'     => [],
             'tables'         => 0,
+            'tables_left_behind' => [],
             'options'        => 0,
             'transients'     => 0,
             'roles'          => 0,
@@ -192,7 +193,9 @@ final class UninstallExecutor {
         $counts['files_kept']    = array_values( array_map( 'strval', (array) ( $files['kept'] ?? [] ) ) );
 
         // (6) جدول‌ها.
-        $counts['tables'] = $this->guard( fn (): int => $this->drop_plugin_tables(), $counts['errors'], 0 );
+        $tables                = $this->guard( fn (): array => $this->drop_plugin_tables(), $counts['errors'], [] );
+        $counts['tables']              = (int) ( $tables['dropped'] ?? 0 );
+        $counts['tables_left_behind']  = array_values( array_map( 'strval', (array) ( $tables['left_behind'] ?? [] ) ) );
 
         // (7) گزینه‌ها، Transientها، نقش‌ها/قابلیت‌ها، کرون.
         $counts['options'] = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
@@ -872,24 +875,18 @@ final class UninstallExecutor {
 
     // ================= TABLES =================
 
-    private function drop_plugin_tables(): int {
-        $pattern = DeleteTargets::table_like_pattern( $this->table_prefix, [$this->db, 'esc_like'] );
-
-        $names = $this->db->get_col(
-            $this->db->prepare(
-                'SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE %s',
-                $pattern
-            )
-        );
-
+    protected function drop_plugin_tables(): array {
         $previous = $this->db->get_var( 'SELECT @@SESSION.foreign_key_checks' );
         $this->db->query( 'SET FOREIGN_KEY_CHECKS=0' );
 
         $dropped = 0;
         try {
-            foreach ( (array) $names as $name ) {
-                $table = (string) $name;
-                if ( preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) !== 1 ) {
+            // G1: فقط جدول‌هایی که خودِ افزونه تعریف کرده (فهرستِ خوانده‌شده از
+            // src/Migrations/*.php) و واقعاً موجود. جدولِ بیگانه‌ای که فقط
+            // پیشوند را دارد هرگز DROP نمی‌شود و در فهرست left-behind می‌آید.
+            foreach ( DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix ) {
+                $table = $this->table_prefix . $suffix;
+                if ( preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) !== 1 || ! $this->table_exists( $table ) ) {
                     continue;
                 }
 
@@ -901,29 +898,60 @@ final class UninstallExecutor {
             $this->db->query( $this->db->prepare( 'SET FOREIGN_KEY_CHECKS=%d', $restore ) );
         }
 
-        return $dropped;
+        return ['dropped' => $dropped, 'left_behind' => $this->surviving_prefixed_tables()];
+    }
+
+    /**
+     * G1: جدول‌های موجود با پیشوندِ تزریق‌شده که در فهرستِ KNOWN_TABLE_SUFFIXES
+     * نیستند (ملکِ بیگانه) — هرگز DROP نمی‌شوند؛ فقط گزارش می‌شوند.
+     *
+     * @return list<string>
+     */
+    private function surviving_prefixed_tables(): array {
+        $pattern = DeleteTargets::table_like_pattern( $this->table_prefix, [$this->db, 'esc_like'] );
+
+        $names = $this->db->get_col(
+            $this->db->prepare(
+                'SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE %s',
+                $pattern
+            )
+        );
+
+        $survivors = [];
+        foreach ( (array) $names as $name ) {
+            $table = (string) $name;
+            if ( preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) === 1
+                && ! in_array( substr( $table, strlen( $this->table_prefix ) ), DeleteTargets::KNOWN_TABLE_SUFFIXES, true ) ) {
+                $survivors[] = $table;
+            }
+        }
+
+        return $survivors;
     }
 
     // ================= OPTIONS =================
 
     private function delete_plugin_options(): int {
-        $patterns = array_merge(
-            [DeleteTargets::option_like_pattern( [$this->db, 'esc_like'], $this->option_prefix )],
-            DeleteTargets::transient_like_patterns( [$this->db, 'esc_like'], $this->option_prefix )
+        // G3/B12: حذف فقط از فهرستِ صریحِ نام‌ها (DeleteTargets::KNOWN_OPTION_NAMES
+        // + الگوی cpms_facility_setup_plan_{org}). حذف دسته‌جمعیِ `cpms_`
+        // حذف شده است؛ نامِ بیگانه هرگز delete نمی‌شود.
+        $candidates = array_merge(
+            DeleteTargets::KNOWN_OPTION_NAMES,
+            [ $this->option_prefix . 'facility_setup_plan_0' ]
         );
 
-        $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
+        $placeholders = implode( ', ', array_fill( 0, count( $candidates ), '%s' ) );
         $names        = $this->db->get_col(
             $this->db->prepare(
-                'SELECT option_name FROM ' . $this->db->options . ' WHERE ' . $placeholders,
-                $patterns
+                'SELECT option_name FROM ' . $this->db->options . ' WHERE option_name IN (' . $placeholders . ')',
+                $candidates
             )
         );
 
         $deleted = 0;
         foreach ( (array) $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::is_plugin_option_name( $option, $this->option_prefix ) ) {
+            if ( ! DeleteTargets::is_owned_option_name( $option, $this->option_prefix ) ) {
                 continue;
             }
 
@@ -935,25 +963,58 @@ final class UninstallExecutor {
     }
 
     private function delete_plugin_transients(): int {
-        $patterns = DeleteTargets::transient_like_patterns( [$this->db, 'esc_like'], $this->option_prefix );
+        // G4/B7: حذف با کلیدِ صریح و delete_transient()/delete_site_transient()
+        // (امن در object-cache خارجی؛ بدون SQL مستقیم روی جدول options).
+        // فهرست از grepِ set_transient در src/ ساخته شده (کلاس‌های همسایه،
+        // فقط خوانده‌شده): notice/transientهای admin + throttles + update-check.
+        $actors = function_exists( 'get_users' ) ? array_map( 'intval', (array) get_users( [ 'fields' => 'ID' ] ) ) : [];
+        $actors[] = 0;
 
-        $placeholders = implode( ' OR ', array_fill( 0, count( $patterns ), 'option_name LIKE %s' ) );
-        $names        = $this->db->get_col(
-            $this->db->prepare(
-                'SELECT option_name FROM ' . $this->db->options . ' WHERE ' . $placeholders,
-                $patterns
-            )
-        );
+        $keys = [
+            'cpms_clinic_management_notice',
+            'cpms_reception_recovery_notice',
+            'cpms_clinic_notice',
+            'cpms_activation_redirect_uid',
+            'cpms_onboarding_seen',
+            'cpms_wizard_notice',
+            'cpms_custom_roles_notice',
+            'cpms_facility_notice_',
+            'cpms_finance_delegation_notice_',
+            'cpms_first_practice_setup_notice',
+            'cpms_location_notice',
+            'cpms_org_bootstrap_notice_',
+            'cpms_org_membership_notice_',
+            'cpms_patient_notice',
+            'cpms_roles_notice',
+            'cpms_staff_notice',
+            'cpms_sys_notice',
+            'cpms_cron_autorepair_seen',
+            'cpms_update_check_',
+            'cpms_db_engine_unsupported_throttle',
+            'cpms_db_engine_unreadable_throttle',
+            'cpms_migrate_lock',
+            'cpms_mp_form_state_',
+        ];
+        foreach ( $actors as $actor ) {
+            $keys[] = 'cpms_clinic_management_notice_' . $actor;
+            $keys[] = 'cpms_reception_recovery_notice_' . $actor;
+            $keys[] = 'cpms_custom_roles_notice_' . $actor;
+            $keys[] = 'cpms_facility_notice_' . $actor;
+            $keys[] = 'cpms_finance_delegation_notice_' . $actor;
+            $keys[] = 'cpms_first_practice_setup_notice_' . $actor;
+            $keys[] = 'cpms_org_bootstrap_notice_' . $actor;
+            $keys[] = 'cpms_org_membership_notice_' . $actor;
+            $keys[] = 'cpms_mp_form_state_' . $actor;
+        }
 
         $deleted = 0;
-        foreach ( (array) $names as $name ) {
-            $option = (string) $name;
-            if ( ! DeleteTargets::is_plugin_option_name( $option, $this->option_prefix ) ) {
-                continue;
+        foreach ( array_unique( $keys ) as $key ) {
+            if ( function_exists( 'delete_transient' ) && delete_transient( $key ) ) {
+                ++$deleted;
             }
-
-            delete_option( $option );
-            ++$deleted;
+            if ( function_exists( 'delete_site_transient' ) && delete_site_transient( $key ) ) {
+                ++$deleted;
+            }
         }
 
         return $deleted;

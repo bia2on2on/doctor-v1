@@ -103,4 +103,65 @@ final class DeleteTargets {
             || str_starts_with( $name, '_transient_' . $option_prefix )
             || str_starts_with( $name, '_transient_timeout_' . $option_prefix );
     }
+    /**
+     * فهرست نام‌های Option که کدِ production می‌نویسد — منبع: grepِ
+     * add_option/update_option در src/ (کلاس‌های همسایه، فقط خوانده‌شده).
+     * حذف در حالت کامل فقط از این فهرست (و جدول‌های زیر) انجام می‌شود؛
+     * حذف دسته‌جمعی با پیشوند `cpms_` حذف شده است.
+     *
+     * @var list<string>
+     */
+    public const KNOWN_OPTION_NAMES = [
+        'cpms_notif_archive_days',
+        'cpms_retention_oplog_days',
+        'cpms_backup_enabled',
+        'cpms_backup_interval_hours',
+        'cpms_backup_keep_count',
+        'cpms_backup_storage_path',
+        'cpms_backup_last_run_at',
+        'cpms_jobs_last_tick_at',
+        'cpms_role_caps_override',
+        'cpms_otp_pepper',
+        'cpms_nid_hmac_key',
+        'cpms_private_storage_state',
+        'cpms_private_storage_migrated',
+    ];
+
+    /**
+     * پسوند نقش‌های سفارشی که plugin_role_definitions ثبت می‌کند (خوانده‌شده از
+     * src/Auth/CustomRolePolicy.php و جدول cpms_custom_role_defs؛ Migrationها
+     * فقط خوانده می‌شوند).
+     */
+    public const CUSTOM_ROLE_KEY_PREFIX = 'cpms_custom_';
+
+    /**
+     * فهرست جدول‌های خودِ افزونه — نام فیزیکی `{wp_prefix}cpms_{suffix}`؛
+     * منبع: src/Migrations/*.php (تنها جایی که در کد CREATE TABLE دارد؛
+     * فقط خوانده‌شده). حذفِ حالت کامل فقط نام‌های این فهرست + جدولِ موجود.
+     *
+     * @var list<string>
+     */
+    public const KNOWN_TABLE_SUFFIXES = [
+'cpms_appointments',		'cpms_audit_logs',		'cpms_audit_seq',		'cpms_clinic_memberships',		'cpms_clinical_note_versions',		'cpms_clinical_notes',
+'cpms_clinician_locations',		'cpms_clinicians',		'cpms_clinics',		'cpms_custom_role_capabilities',		'cpms_custom_role_defs',		'cpms_doctor_consultation_fees',
+'cpms_drug_reference',		'cpms_follow_ups',		'cpms_handwriting_documents',		'cpms_handwriting_page_versions',		'cpms_handwriting_pages',		'cpms_idempotency_keys',
+'cpms_invoice_items',		'cpms_invoices',		'cpms_jobs',		'cpms_license_install',		'cpms_license_state',		'cpms_locations',
+'cpms_medical_attachments',		'cpms_membership_capabilities',		'cpms_membership_locations',		'cpms_message_participants',		'cpms_message_threads',		'cpms_messages',
+'cpms_notifications',		'cpms_ocr_jobs',		'cpms_operational_logs',		'cpms_organization_membership_capabilities',		'cpms_organization_memberships',		'cpms_organizations',
+'cpms_otp_tokens',		'cpms_patient_identities',		'cpms_patient_identity_links',		'cpms_patient_logins',		'cpms_patient_merges',		'cpms_patient_user_links',
+'cpms_patients',		'cpms_payment_adjustments',		'cpms_payments',		'cpms_prescription_items',		'cpms_prescriptions',		'cpms_rate_limits',
+'cpms_recommendations',		'cpms_schedule',		'cpms_schedule_exceptions',		'cpms_schedule_slots',		'cpms_schema_migrations',		'cpms_services',
+'cpms_settings',		'cpms_slot_holds',		'cpms_sms_messages',		'cpms_visit_charge_items',		'cpms_visit_consultation_fees',		'cpms_visit_fee_snapshot_failures',
+'cpms_visit_status_history',		'cpms_visits',
+    ];
+    /**
+     * الگوی نام Option برای حذف: دقیقاً یکی از KNOWN_OPTION_NAMES یا
+     * `{option_prefix}facility_setup_plan_{org}` (ساخت:
+     * FacilitySetupService.php:64+1792). نام‌های دیگر هرگز حذف نمی‌شوند
+     * (B12: حذف دسته‌جمعیِ `cpms_` ممنوع).
+     */
+    public static function is_owned_option_name( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
+        return in_array( $name, self::KNOWN_OPTION_NAMES, true )
+            || str_starts_with( $name, $option_prefix . 'facility_setup_plan_' );
+    }
 }

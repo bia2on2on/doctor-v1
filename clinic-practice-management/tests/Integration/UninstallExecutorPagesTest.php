@@ -253,6 +253,60 @@ final class UninstallExecutorPagesTest extends WP_UnitTestCase
      *
      * @return array<string, mixed>
      */
+    public function testRecordedAndMarkedPageOfWrongTypeSurvivesFullMode(): void
+    {
+        // G7(f): دروازهٔ post_type — صفحه‌ای با post_type غیرِ page حتی اگر
+        // ثبت و mark شده باشد حذف نمی‌شود (UninstallExecutor.php:557).
+        $option = $this->optionPrefix . 'doctor_portal_page_id';
+        $this->createdOptions[] = $option;
+
+        $postId = self::factory()->post->create([
+            'post_type'   => 'post',
+            'post_status' => 'publish',
+            'post_title'  => 'Wrong type portal ' . $this->unique,
+            'post_name'   => 'cpms-doctor-portal',
+        ]);
+
+        self::assertInstanceOf(\WP_Post::class, get_post($postId), 'post fixture must exist for ' . $postId);
+        self::assertSame('post', (string) get_post($postId)->post_type, 'post type fixture actual: ' . var_export(get_post($postId)->post_type, true));
+        update_post_meta($postId, DeleteTargets::PAGE_CREATED_META, '1');
+        self::assertSame('1', get_post_meta($postId, DeleteTargets::PAGE_CREATED_META, true), 'marked fixture actual');
+        update_option($option, $postId, false);
+
+        $report = $this->runFullModeWithPages([$option => 'cpms-doctor-portal']);
+
+        self::assertSame(0, (int) $report['pages'], 'deleted pages actual: ' . var_export($report['pages'], true));
+        self::assertInstanceOf(\WP_Post::class, get_post($postId), 'a recorded+marked post of the wrong type must survive');
+        self::assertContains($postId, (array) $report['pages_kept'], 'kept list actual: ' . var_export($report['pages_kept'], true));
+    }
+
+    public function testRecordedAndMarkedPageOfDraftStatusSurvivesFullMode(): void
+    {
+        // G7(f): دروازهٔ post_status — صفحهٔ ثبت‌شده و mark شده با وضعیت
+        // publish نیست حذف نمی‌شود (UninstallExecutor.php:568).
+        $option = $this->optionPrefix . 'patient_portal_page_id';
+        $this->createdOptions[] = $option;
+
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'draft',
+            'post_title'  => 'Draft portal ' . $this->unique,
+            'post_name'   => 'cpms-patient-portal',
+        ]);
+
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+        self::assertSame('draft', (string) get_post($pageId)->post_status, 'status fixture actual: ' . var_export(get_post($pageId)->post_status, true));
+        update_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, '1');
+        self::assertSame('1', get_post_meta($pageId, DeleteTargets::PAGE_CREATED_META, true), 'marked fixture actual');
+        update_option($option, $pageId, false);
+
+        $report = $this->runFullModeWithPages([$option => 'cpms-patient-portal']);
+
+        self::assertSame(0, (int) $report['pages'], 'deleted pages actual: ' . var_export($report['pages'], true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'a recorded+marked draft page must survive');
+        self::assertContains($pageId, (array) $report['pages_kept'], 'kept list actual: ' . var_export($report['pages_kept'], true));
+    }
+
     private function runFullModeWithPages(array $page_options): array
     {
         global $wpdb;

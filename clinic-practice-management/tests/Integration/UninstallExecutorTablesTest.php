@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Uninstall\DeleteModeResolver;
+use ClinicCore\Application\Uninstall\DeleteTargets;
 use ClinicCore\Application\Uninstall\DeleteModeStore;
 use ClinicCore\Application\Uninstall\UninstallExecutor;
 use WP_UnitTestCase;
@@ -25,6 +26,9 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     private string $tablePrefix = '';
     private string $optionPrefix = '';
     private string $cronPrefix = '';
+
+    /** @var list<string> */
+    private array $registryTables = [];
 
     /** @var array<string, array<string, string>|null> */
     private array $savedSharedOptions = [];
@@ -71,6 +75,51 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         $this->tablePrefix  = $wpdb->prefix . 'un' . $this->unique . '_cpms_';
         $this->optionPrefix = 'cpms_' . $this->unique . '_';
         $this->cronPrefix   = 'cpms_un' . $this->unique . '_';
+
+        // G1: جدول‌های رجیستریِ خودِ افزونه (فهرستِ خوانده‌شده از Migrations)
+        // با همان پیشوندِ تزریق‌شده ساخته می‌شوند تا «در فهرست + موجود»
+        // واقعاً صدق کند؛ حذفشان در finallyِ هر test.
+        $registry = self::registryTableNames();
+        $this->registryTables = $registry;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function registryTableNames(): array
+    {
+        global $wpdb;
+
+        $names = [];
+        foreach (DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix) {
+            $names[] = $this->tablePrefix . $suffix;
+        }
+
+        return $names;
+    }
+
+    /**
+     * ساختِ جدول‌های رجیستری داخل پنجرهٔ withRealTables (DDL هرگز بیرون نیست).
+     */
+    private function createRegistryTables(): void
+    {
+        global $wpdb;
+
+        foreach ($this->registryTables as $name) {
+            self::assertNotFalse(
+                $wpdb->query('CREATE TABLE IF NOT EXISTS `' . $name . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                'registry table creation ' . $name . ': ' . (string) $wpdb->last_error
+            );
+        }
+    }
+
+    private function dropRegistryTables(): void
+    {
+        global $wpdb;
+
+        foreach ($this->registryTables as $name) {
+            $wpdb->query('DROP TABLE IF EXISTS `' . $name . '`');
+        }
     }
 
     protected function tearDown(): void
@@ -123,6 +172,18 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
                     self::assertSame(1, (int) $exists, 'fixture table ' . $name . ' must exist before the run');
                 }
 
+                // G1: جدول‌های رجیستریِ خودِ افزونه (فقط اینها DROP می‌شوند).
+                $this->createRegistryTables();
+                $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[0];
+                self::assertSame(
+                    1,
+                    (int) $wpdb->get_var($wpdb->prepare(
+                        'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                        $registered
+                    )),
+                    'registered table fixture ' . $registered . ' must exist before the run'
+                );
+
                 // پیش‌شرط: FK واقعاً فعال است و ترتیبِ نام‌ها والد را اول می‌آورد.
                 self::assertSame('1', (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'), 'FK checks before');
 
@@ -156,32 +217,324 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
                     ));
                 }
 
+                $registered_after = (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                    $registered
+                ));
+
                 return [
                     'report'      => $report,
                     'remaining'   => $remaining,
                     'lookalikes'  => $lookalikes,
+                    'registered_after' => $registered_after,
                     'fk_after'    => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
                 ];
             } finally {
                 foreach ([$child, $parent, $plain, $underscoreLookalike, $stemLookalike] as $name) {
                     $wpdb->query('DROP TABLE IF EXISTS `' . $name . '`');
                 }
+                $this->dropRegistryTables();
             }
         });
 
         self::assertSame(DeleteModeResolver::MODE_FULL, $outcome['report']['mode'], 'reported mode');
-        self::assertGreaterThanOrEqual(3, (int) $outcome['report']['tables'], 'dropped table count');
+        self::assertSame(
+            count(DeleteTargets::KNOWN_TABLE_SUFFIXES),
+            (int) $outcome['report']['tables'],
+            'every existing registry table must drop, actual: ' . var_export($outcome['report']['tables'], true)
+        );
         self::assertSame(
             [],
             $outcome['report']['errors'],
             'the FK-linked drop must not raise an error: ' . var_export($outcome['report']['errors'], true)
         );
         foreach ($outcome['remaining'] as $name => $count) {
-            self::assertSame(0, $count, 'synthetic table ' . $name . ' must be dropped');
+            self::assertSame(1, $count, 'synthetic table ' . $name . ' is not in the plugin registry and must survive');
         }
         foreach ($outcome['lookalikes'] as $name => $count) {
             self::assertSame(1, $count, 'look-alike table ' . $name . ' must survive');
         }
+        self::assertSame(0, $outcome['registered_after'], 'registered table must be dropped: ' . var_export($outcome['registered_after'], true));
         self::assertSame('1', $outcome['fk_after'], 'FOREIGN_KEY_CHECKS must be restored to its previous value');
+        self::assertSame(
+            [],
+            (array) $outcome['report']['tables_left_behind'],
+            'look-alikes are outside the injected prefix and must not be listed, actual: ' . var_export($outcome['report']['tables_left_behind'], true)
+        );
+    }
+
+    public function testForeignTableWithPluginPrefixSurvivesAndIsListed(): void
+    {
+        global $wpdb;
+
+        $foreign = $this->tablePrefix . 'foreign_table';
+        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[1];
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $outcome = $this->withRealTables(function () use ($wpdb, $foreign, $registered): array {
+            try {
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $foreign . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'foreign table creation: ' . (string) $wpdb->last_error
+                );
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $registered . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'registered table creation: ' . (string) $wpdb->last_error
+                );
+
+                // پیش‌شرط fixture.
+                foreach ([$foreign, $registered] as $name) {
+                    self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                        'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                        $name
+                    )), 'fixture table ' . $name . ' must exist before the run');
+                }
+
+                $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                    'table_prefix'     => $this->tablePrefix,
+                    'option_prefix'    => $this->optionPrefix,
+                    'cron_prefix'      => $this->cronPrefix,
+                    'file_roots'       => [],
+                    'page_options'     => [],
+                    'user_link_tables' => [],
+                    'delete_users'     => false,
+                    'role_names'       => [],
+                    'cap_names'        => [],
+                ]);
+
+                $report = $executor->run();
+
+                return [
+                    'report'   => $report,
+                    'foreign_after' => (int) $wpdb->get_var($wpdb->prepare(
+                        'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                        $foreign
+                    )),
+                    'registered_after' => (int) $wpdb->get_var($wpdb->prepare(
+                        'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                        $registered
+                    )),
+                ];
+            } finally {
+                $wpdb->query('DROP TABLE IF EXISTS `' . $foreign . '`');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $registered . '`');
+            }
+        });
+
+        self::assertSame(
+            1,
+            $outcome['foreign_after'],
+            'foreign table ' . $foreign . ' must survive, actual: ' . var_export($outcome['foreign_after'], true)
+        );
+        self::assertSame(
+            0,
+            $outcome['registered_after'],
+            'registered table must be dropped, actual: ' . var_export($outcome['registered_after'], true)
+        );
+        self::assertContains(
+            $foreign,
+            (array) $outcome['report']['tables_left_behind'],
+            'left-behind list actual: ' . var_export($outcome['report']['tables_left_behind'], true)
+        );
+    }
+
+    public function testForeignKeyChecksAreDisabledAndRestoredWhenTheInitialValueIsZero(): void
+    {
+        global $wpdb;
+
+        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[2];
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $outcome = $this->withRealTables(function () use ($wpdb, $registered): array {
+            try {
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $registered . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'registered table creation: ' . (string) $wpdb->last_error
+                );
+                self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                    $registered
+                )), 'registered fixture must exist before the run');
+
+                // حالت اولیهٔ FK: خاموش.
+                self::assertNotFalse($wpdb->query('SET FOREIGN_KEY_CHECKS=0'), 'disabling FK checks: ' . (string) $wpdb->last_error);
+                self::assertSame('0', (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'), 'FK checks before must be 0');
+
+                $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                    'table_prefix'     => $this->tablePrefix,
+                    'option_prefix'    => $this->optionPrefix,
+                    'cron_prefix'      => $this->cronPrefix,
+                    'file_roots'       => [],
+                    'page_options'     => [],
+                    'user_link_tables' => [],
+                    'delete_users'     => false,
+                    'role_names'       => [],
+                    'cap_names'        => [],
+                ]);
+
+                $report = $executor->run();
+
+                return [
+                    'report'  => $report,
+                    'fk_after' => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
+                ];
+            } finally {
+                $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $registered . '`');
+            }
+        });
+
+        self::assertSame(1, (int) $outcome['report']['tables'], 'registered table must drop: ' . var_export($outcome['report']['tables'], true));
+        self::assertSame('0', $outcome['fk_after'], 'FK checks must be restored to their initial value 0, actual: ' . var_export($outcome['fk_after'], true));
+    }
+
+    public function testForeignKeyChecksAreRestoredEvenWhenTheDropStepThrows(): void
+    {
+        global $wpdb;
+
+        $child = $this->tablePrefix . 'aafk_child';
+        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[3];
+        // نامِ والد عمداً بعد از جدولِ رجیستری می‌آید تا ترتیبِ حذفِ این تست
+        // قطعی باشد: رجیستری اول، والدِ FKدار دوم.
+        $parent = $this->tablePrefix . 'zzfk_parent';
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        $outcome = $this->withRealTables(function () use ($wpdb, $child, $parent): array {
+            try {
+                // والد FIRST می‌آید (ترتیب alfabetیِ information_schema): در
+                // حالت FK=1 حذفِ والد با FK فعال errno 150 می‌دهد — مسیرِ
+                // خطا واقعی است و نباید از finally عبور کند بی‌بازگشتِ FK.
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $parent . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'parent table creation: ' . (string) $wpdb->last_error
+                );
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $child . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY, parent_id BIGINT UNSIGNED NOT NULL, '
+                        . 'CONSTRAINT fk_' . $this->unique . ' FOREIGN KEY (parent_id) REFERENCES `' . $parent . '` (id)) ENGINE=InnoDB'),
+                    'child table creation: ' . (string) $wpdb->last_error
+                );
+
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $registered . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'registered table creation: ' . (string) $wpdb->last_error
+                );
+
+                // پیش‌شرط fixtureها.
+                foreach ([$parent, $child, $registered] as $name) {
+                    self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                        'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                        $name
+                    )), 'fixture table ' . $name . ' must exist before the run');
+                }
+
+                self::assertSame('1', (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'), 'FK checks before must be 1');
+
+                $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                    'table_prefix'     => $this->tablePrefix,
+                    'option_prefix'    => $this->optionPrefix,
+                    'cron_prefix'      => $this->cronPrefix,
+                    'file_roots'       => [],
+                    'page_options'     => [],
+                    'user_link_tables' => [],
+                    'delete_users'     => false,
+                    'role_names'       => [],
+                    'cap_names'        => [],
+                ]);
+
+                $report = $executor->run();
+
+                return [
+                    'report'  => $report,
+                    'fk_after' => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
+                ];
+            } finally {
+                $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $child . '`');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $parent . '`');
+                $wpdb->query('DROP TABLE IF EXISTS `' . $registered . '`');
+            }
+        });
+
+        // مسیر خطا: DROP والد با FK=1 شکست می‌خورد، FK برمی‌گردد و خطا ثبت می‌شود.
+        self::assertNotEmpty(
+            (array) $outcome['report']['errors'],
+            'the failing drop must be listed, errors actual: ' . var_export($outcome['report']['errors'], true)
+        );
+        self::assertSame(
+            1,
+            (int) $outcome['report']['tables'],
+            'only the registered table may drop before the failure, actual: ' . var_export($outcome['report']['tables'], true)
+        );
+        self::assertSame('1', $outcome['fk_after'], 'FK checks must be restored to 1 even on the exception path, actual: ' . var_export($outcome['fk_after'], true));
+    }
+    public function testForcedStepFailureIsListedAndLaterStepsStillRun(): void
+    {
+        // G7(g)/F5: throw عمدی در گامِ حذفِ جدول‌ها (زیرکلاسِ تست) — خطا در
+        // errors ثبت می‌شود و گام‌های بعدی (options/roles/cron) اجرا می‌شوند
+        // (سازوکار guard()، UninstallExecutor.php:1137).
+        global $wpdb;
+
+        $option = 'cpms_backup_enabled';
+        $saved = get_option($option, null);
+        update_option($option, 'v-' . $this->unique, false);
+        self::assertSame('v-' . $this->unique, get_option($option, null), 'option fixture actual: ' . var_export(get_option($option, null), true));
+
+        $recurring = $this->cronPrefix . 'forced_tick';
+        wp_schedule_single_event(time() + 3600, $recurring, [['job_id' => 11]]);
+        self::assertNotFalse(wp_next_scheduled($recurring, [['job_id' => 11]]), 'cron fixture must exist');
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        try {
+            $executor = new ForcedThrowTablesExecutor($wpdb, new DeleteModeStore(), [
+                'table_prefix'     => $this->tablePrefix,
+                'option_prefix'    => $this->optionPrefix,
+                'cron_prefix'      => $this->cronPrefix,
+                'file_roots'       => [],
+                'page_options'     => [],
+                'user_link_tables' => [],
+                'delete_users'     => false,
+                'role_names'       => [],
+                'cap_names'        => [],
+            ]);
+
+            $report = $executor->run();
+        } finally {
+            if ($saved === null) {
+                delete_option($option);
+            } else {
+                update_option($option, $saved, false);
+            }
+            wp_unschedule_event(time() + 3600, $recurring, [['job_id' => 11]]);
+        }
+
+        self::assertSame(DeleteModeResolver::MODE_FULL, $report['mode'], 'reported mode');
+        self::assertNotEmpty(
+            (array) $report['errors'],
+            'the forced failure must be listed, errors actual: ' . var_export($report['errors'], true)
+        );
+        self::assertContains(
+            'RuntimeException:forced tables step failure',
+            (array) $report['errors'],
+            'errors actual: ' . var_export($report['errors'], true)
+        );
+        self::assertSame(0, (int) $report['options'], 'later steps must still run: options actual ' . var_export($report['options'], true));
+        self::assertFalse(get_option($option, false), 'the owned option must be deleted by the later options step');
+        self::assertSame(0, (int) $report['cron'], 'later steps must still run: cron actual ' . var_export($report['cron'], true));
+        self::assertFalse(wp_next_scheduled($recurring, [['job_id' => 11]]), 'the later cron step must unschedule the hook');
+    }
+}
+
+/**
+ * G7(g): زیرکلاسِ تستی که throw عمدی قبل از هر DDL در گامِ جدول‌ها می‌اندازد.
+ */
+final class ForcedThrowTablesExecutor extends UninstallExecutor
+{
+    protected function drop_plugin_tables(): array
+    {
+        throw new \RuntimeException('forced tables step failure');
     }
 }

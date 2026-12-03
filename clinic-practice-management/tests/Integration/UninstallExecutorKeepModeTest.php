@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Uninstall\DeleteModeResolver;
+use ClinicCore\Application\Uninstall\DeleteTargets;
 use ClinicCore\Application\Uninstall\DeleteModeStore;
 use ClinicCore\Application\Uninstall\UninstallExecutor;
 use WP_UnitTestCase;
@@ -81,6 +82,21 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         file_put_contents($this->fileRoot . '/nested/clinical.txt', 'x');
     }
 
+    /**
+     * G4: پاک‌سازیِ transientهای واقعی (کلیدهای صریحِ فهرستِ G4) در tearDown —
+     * چون حذف با delete_transient() انجام می‌شود، ردیفِ timeout هم می‌رود و
+     * چیزی در DB نمی‌ماند؛ اگر تستی fail شود، تست‌های بعد آلوده نمی‌شوند.
+     *
+     * @param list<string> $keys
+     */
+    private function cleanupTransients(array $keys): void
+    {
+        foreach ($keys as $key) {
+            delete_transient($key);
+            delete_site_transient($key);
+        }
+    }
+
     protected function tearDown(): void
     {
         foreach ($this->createdOptions as $name) {
@@ -91,6 +107,109 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         $this->restoreSharedOptions();
         parent::tearDown();
+    }
+
+    public function testLegacyFlagWithKeepModeDeletesNothing(): void
+    {
+        // G5/B15: پرچم قدیمی cpms_wipe_on_uninstall هیچ اختیاری برای حذف
+        // نمی‌دهد (DeleteModeResolver.php:31 فقط تعریف شده؛ هیچ production
+        // line آن را نمی‌خواند). fixtureها اول بررسی می‌شوند.
+        global $wpdb;
+
+        $plainOption = 'cpms_legacy_keep_' . $this->unique;
+        $transient = 'cpms_legacy_keep_tr_' . $this->unique;
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'publish',
+            'post_title'  => 'Legacy keep ' . $this->unique,
+        ]);
+
+        update_option($plainOption, 'value', false);
+        $this->createdOptions[] = $plainOption;
+        update_option(DeleteModeResolver::LEGACY_WIPE_OPTION, '1', false);
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
+        set_transient($transient, 'value', 3600);
+        $this->createdOptions[] = '_transient_' . $transient;
+
+        // پیش‌شرط fixtureها.
+        self::assertSame('value', get_option($plainOption, null), 'option fixture actual: ' . var_export(get_option($plainOption, null), true));
+        self::assertSame('value', get_transient($transient), 'transient fixture actual: ' . var_export(get_transient($transient), true));
+        self::assertSame('1', get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), 'legacy fixture actual: ' . var_export(get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'cron_prefix'      => $this->cronPrefix,
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => [],
+            'delete_users'     => false,
+            'role_names'       => [],
+            'cap_names'        => [],
+        ]))->run();
+
+        $this->cleanupTransients([$transient]);
+
+        // هیچ‌کدام از fixtureها حذف نشده‌اند؛ پرچم هم دست‌نخورده مانده.
+        self::assertSame(DeleteModeResolver::MODE_KEEP, $report['mode'], 'reported mode');
+        self::assertSame('value', get_option($plainOption, null), 'option must stay, actual: ' . var_export(get_option($plainOption, null), true));
+        self::assertSame('1', get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), 'legacy flag actual: ' . var_export(get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'the page must stay');
+        self::assertFalse(get_transient($transient), 'the plugin transient row is temporary and IS removed even in keep mode (UninstallExecutor.php keep branch); actual: ' . var_export(get_transient($transient), true));
+    }
+
+    public function testLegacyFlagDoesNotPreventDeletionInFullMode(): void
+    {
+        // G5/B15 positive control: همان fixtureها در حالت full واقعاً حذف
+        // می‌شوند؛ پرچم قدیمی نه مانعی است نه مسیری.
+        global $wpdb;
+
+        $plainOption = 'cpms_legacy_full_' . $this->unique;
+        $ownedOption = 'cpms_backup_enabled';
+        $savedOwned = get_option($ownedOption, null);
+        $pageId = self::factory()->post->create([
+            'post_type'   => 'page',
+            'post_status' => 'publish',
+            'post_title'  => 'Legacy full ' . $this->unique,
+        ]);
+
+        update_option($plainOption, 'value', false);
+        $this->createdOptions[] = $plainOption;
+        update_option($ownedOption, 'value', false);
+        update_option(DeleteModeResolver::LEGACY_WIPE_OPTION, '0', false);
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        // پیش‌شرط fixtureها.
+        self::assertSame('value', get_option($plainOption, null), 'option fixture actual: ' . var_export(get_option($plainOption, null), true));
+        self::assertSame('value', get_option($ownedOption, null), 'owned fixture actual: ' . var_export(get_option($ownedOption, null), true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'page fixture must exist for ' . $pageId);
+
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'cron_prefix'      => $this->cronPrefix,
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => [],
+            'delete_users'     => false,
+            'role_names'       => [],
+            'cap_names'        => [],
+        ]))->run();
+
+        self::assertSame(DeleteModeResolver::MODE_FULL, $report['mode'], 'reported mode');
+        self::assertSame(0, (int) $report['options'], 'options deleted actual: ' . var_export($report['options'], true));
+        self::assertFalse(get_option($ownedOption, false), 'the owned option must be deleted');
+        self::assertSame('value', get_option($plainOption, null), 'the non-owned option must stay, actual: ' . var_export(get_option($plainOption, null), true));
+        self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'the page must stay');
+        self::assertSame('0', get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), 'the legacy flag is not rewritten, actual: ' . var_export(get_option(DeleteModeResolver::LEGACY_WIPE_OPTION, null), true));
+
+        // بازگردانیِ Option اشتراکی که Executor حذف کرد.
+        if ($savedOwned === null) {
+            delete_option($ownedOption);
+        } else {
+            update_option($ownedOption, $savedOwned, false);
+        }
     }
 
     public function testKeepModeRemovesTemporaryItemsAndLeavesDurableFixtures(): void
@@ -204,6 +323,52 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         self::assertGreaterThanOrEqual(2, (int) $report['report']['cron'], 'cron removals reported');
         self::assertGreaterThanOrEqual(2, (int) $report['report']['transients'], 'transient removals reported');
+    }
+
+    public function testKeepModeTransientCleanupUsesDeleteTransientAndKeepsForeignKeys(): void
+    {
+        // G4/B7: حذف transientها با کلید صریح و delete_transient()/
+        // delete_site_transient() (امن با object-cache خارجی). کلیدهای واقعی
+        // از grepِ set_transient در src/ (کلاس‌های همسایه، فقط خوانده‌شده):
+        // noticeهای admin + throttles + update-check + form-state.
+        global $wpdb;
+
+        $realKey = 'cpms_clinic_management_notice_' . get_current_user_id();
+        $throttle = 'cpms_db_engine_unsupported_throttle';
+        $updateCheck = 'cpms_update_check_stable_fp123';
+        $foreign = 'cpms_foreign_transient_' . $this->unique;
+
+        set_transient($realKey, 'notice', 60);
+        set_transient($throttle, 1, 60);
+        set_transient($updateCheck, (object) ['checked' => 1], 60);
+        set_transient($foreign, 'foreign', 3600);
+
+        // پیش‌شرط fixtureها.
+        self::assertSame('notice', get_transient($realKey), 'real key fixture actual: ' . var_export(get_transient($realKey), true));
+        self::assertSame(1, (int) get_transient($throttle), 'throttle fixture actual: ' . var_export(get_transient($throttle), true));
+        self::assertIsObject(get_transient($updateCheck), 'update-check fixture actual: ' . var_export(get_transient($updateCheck), true));
+        self::assertSame('foreign', get_transient($foreign), 'foreign fixture actual: ' . var_export(get_transient($foreign), true));
+
+        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
+        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
+            'table_prefix'     => $this->tablePrefix,
+            'option_prefix'    => $this->optionPrefix,
+            'cron_prefix'      => $this->cronPrefix,
+            'file_roots'       => [],
+            'page_options'     => [],
+            'user_link_tables' => [],
+            'delete_users'     => false,
+            'role_names'       => [],
+            'cap_names'        => [],
+        ]))->run();
+
+        $this->cleanupTransients([$realKey, $throttle, $updateCheck, $foreign]);
+
+        self::assertFalse(get_transient($realKey), 'the real plugin transient must be removed, actual: ' . var_export(get_transient($realKey), true));
+        self::assertFalse(get_transient($throttle), 'the real plugin throttle must be removed, actual: ' . var_export(get_transient($throttle), true));
+        self::assertFalse(get_transient($updateCheck), 'the real update-check transient must be removed, actual: ' . var_export(get_transient($updateCheck), true));
+        self::assertSame('foreign', get_transient($foreign), 'cpms_foreign_transient must survive, actual: ' . var_export(get_transient($foreign), true));
+        self::assertGreaterThanOrEqual(3, (int) $report['transients'], 'plugin transient removals reported: ' . var_export($report['transients'], true));
     }
 
     private function removeTree(string $path): void
