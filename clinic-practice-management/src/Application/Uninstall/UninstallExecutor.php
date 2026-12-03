@@ -118,10 +118,23 @@ final class UninstallExecutor {
      */
     public function execute_keep(): array {
         $counts = [
-            'mode'       => DeleteModeResolver::MODE_KEEP,
-            'transients' => 0,
-            'cron'       => 0,
-            'errors'     => [],
+            'mode'     => DeleteModeResolver::MODE_FULL,
+            'users_deleted'              => 0,
+            'users_stripped'               => 0,
+            'users_kept'           => [],
+            'pages'      => 0,
+            'pages_kept'           => [],
+            'files'      => 0,
+            'roots_skipped'              => 0,
+            'files_kept'           => [],
+            'tables'       => 0,
+            'tables_left_behind'                   => [],
+            'options'        => 0,
+            'transients'           => 0,
+            'roles'      => 0,
+            'caps'     => 0,
+            'cron'     => 0,
+            'errors'       => [],
         ];
 
         $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'] );
@@ -195,7 +208,7 @@ final class UninstallExecutor {
         // (6) جدول‌ها.
         $tables = $this->guard( fn (): array => $this->drop_plugin_tables(), $counts['errors'], [] );
 
-        $counts['tables'] = (int) ( $tables['dropped'] ?? 0 );
+        $counts['tables']             = (int) ( $tables['dropped'] ?? 0 );
         $counts['tables_left_behind'] = array_values( array_map( 'strval', (array) ( $tables['left_behind'] ?? [] ) ) );
 
         // (7) گزینه‌ها، Transientها، نقش‌ها/قابلیت‌ها، کرون.
@@ -936,7 +949,10 @@ final class UninstallExecutor {
         // G3/B12: حذف فقط از فهرستِ صریحِ نام‌ها (DeleteTargets::KNOWN_OPTION_NAMES
         // + الگوی cpms_facility_setup_plan_{org}). حذف دسته‌جمعیِ `cpms_`
         // حذف شده است؛ نامِ بیگانه هرگز delete نمی‌شود.
-        $candidates       = array_merge(DeleteTargets::KNOWN_OPTION_NAMES, [$this->option_prefix . 'facility_setup_plan_0']);
+        $candidates = array_merge(
+            DeleteTargets::KNOWN_OPTION_NAMES,
+            [ $this->option_prefix . 'facility_setup_plan_0' ]
+        );
 
         $placeholders = implode( ', ', array_fill( 0, count( $candidates ), '%s' ) );
         $names        = $this->db->get_col(
