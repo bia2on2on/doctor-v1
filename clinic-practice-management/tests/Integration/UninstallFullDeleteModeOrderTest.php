@@ -177,9 +177,10 @@ final class UninstallFullDeleteModeOrderTest extends WP_UnitTestCase
         $position = array_search(DeleteModeResolver::OPTION_SETTING, $deletedRows, true);
         self::assertNotFalse($position, 'the mode setting row must appear in the deletion sequence; sequence actual: ' . var_export($deletedRows, true));
         self::assertSame(1, count(array_keys($deletedRows, DeleteModeResolver::OPTION_SETTING, true)), 'the mode setting must appear once; sequence actual: ' . var_export($deletedRows, true));
+        // آخرین عضوِ توالی = آخرین ایندکس؛ `$position` همان ایندکسِ نامِ حالت است.
         self::assertSame(
-            DeleteModeResolver::OPTION_SETTING,
-            (string) array_key_last($deletedRows),
+            count($deletedRows) - 1,
+            (int) $position,
             'the mode setting must be the last row deleted; sequence actual: ' . var_export($deletedRows, true)
         );
 
