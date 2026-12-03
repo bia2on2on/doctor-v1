@@ -84,6 +84,7 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
 
         App::migrations()->migrate();
         Settings::flushCache();
@@ -611,8 +612,10 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
         App::settingsFactory()->forClinic( $this->clinicB )->set( 'public.listing_opt_in', false );
         $unknown = $this->without_surface_id( $this->render( (string) PHP_INT_MAX ) );
         PatientTwoProofTestHelper::acting_as( $this->patientUserId );
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
         self::assertSame( $unknown, $this->without_surface_id( $this->render( (string) $this->clinicB ) ) );
         $fragment = $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) );
+        \ClinicCore\Application\Licensing\DemoNotice::reset();
         $notice = \ClinicCore\Application\Licensing\DemoNotice::markup();
         $detail = 'normal length=' . strlen( $unknown ) . ' fragment length=' . strlen( $fragment ) . ' notices=' . substr_count( $unknown, 'cpms-demo-notice' );
         self::assertNotSame( '', $unknown, $detail );

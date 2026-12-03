@@ -319,7 +319,8 @@ final class PublicBookingShortcode
             if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
                 return \ClinicCore\Bootstrap\RuntimeSchemaGate::shortcode_markup();
             }
-            return \ClinicCore\Application\Licensing\DemoNotice::markup() . self::render_booking( $atts, $content, $tag );
+            $booking = self::render_booking( $atts, $content, $tag );
+            return \ClinicCore\Application\Licensing\DemoNotice::markup() . $booking;
         } catch ( Throwable $exception ) {
             return self::renderClosed();
         }

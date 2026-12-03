@@ -8,8 +8,18 @@ use ClinicCore\Bootstrap\App;
 
 /** Demonstration notice. */
 final class DemoNotice {
+	private static bool $rendered = false;
+
+	/** Begin a new simulated request in tests. */
+	public static function reset(): void {
+		self::$rendered = false;
+	}
+
 	/** Escaped notice markup. */
 	public static function markup(): string {
+		if ( self::$rendered ) {
+			return '';
+		}
 		try {
 			if ( ! ( new DemoLimits( App::db() ) )->isDemo() ) {
 				return '';
@@ -18,8 +28,10 @@ final class DemoNotice {
 			return '';
 		}
 
-		return '<div class="cpms-demo-notice" role="status" dir="rtl" style="padding:12px;margin:12px 0;background:#fff3cd;color:#382a13;border:2px solid #a66b15">'
+		$markup = '<div class="cpms-demo-notice" role="status" dir="rtl" style="padding:12px;margin:12px 0;background:#fff3cd;color:#382a13;border:2px solid #a66b15">'
 			. esc_html__( 'نسخهٔ نمایشی — برای ادامه، کلید مجوز وارد کنید', 'cpms' ) . '</div>';
+		self::$rendered = true;
+		return $markup;
 	}
 
 	/** Print the notice. */

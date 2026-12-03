@@ -29,6 +29,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 
 	protected function setUp(): void {
 		parent::setUp();
+		DemoNotice::reset();
 		App::migrations()->migrate();
 		PatientTwoProofTestHelper::reset();
 		\ClinicCore\Settings\Settings::flushCache();
@@ -136,6 +137,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$second = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
 		PatientTwoProofTestHelper::seed_patient_proof( $second, $this->clinic, (int) $ids[1]['id'], [ 'seed_session_scope' => true ] );
 		$this->restrictWindow();
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'restricted', $state['status'], 'status=' . $state['status'] );
 		$this->refused( fn () => App::patientService()->enroll_current_patient( $this->destination, $this->fields() ), 'cpms_patients', (int) $row['patient_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
 
@@ -153,6 +156,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$this->exists( 'cpms_patients', (int) $row['patient_id'] );
 		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'status=200 code=success count=' . $this->countRows( 'cpms_patients' ) );
 		$this->restrictWindow();
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'restricted', $state['status'], 'status=' . $state['status'] );
 		$this->refused( fn () => $this->registerPatient(), 'cpms_patients', (int) $row['patient_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
 
@@ -185,6 +190,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$this->exists( 'cpms_appointments', (int) $row['appointment_id'] );
 		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'status=200 code=success count=' . $this->countRows( 'cpms_appointments' ) );
 		$this->restrictWindow();
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'restricted', $state['status'], 'status=' . $state['status'] );
 		$this->refused( fn () => $this->confirmBooking( $user, $patient ), 'cpms_appointments', (int) $row['appointment_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
 
@@ -266,6 +273,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$row = App::patientService()->create( $this->fields(), $this->staff );
 		self::assertSame( 10, $this->countRows( 'cpms_patients' ), 'precondition count=' . $this->countRows( 'cpms_patients' ) );
 		$this->restrictWindow();
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'restricted', $state['status'], 'status=' . $state['status'] );
 		$this->refused( fn () => App::patientService()->create( $this->fields(), $this->staff ), 'cpms_patients', (int) $row['id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
 
@@ -275,6 +284,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$row = $this->staffBook( $patient );
 		self::assertSame( 20, $this->countRows( 'cpms_appointments' ), 'precondition count=' . $this->countRows( 'cpms_appointments' ) );
 		$this->restrictWindow();
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'restricted', $state['status'], 'status=' . $state['status'] );
 		$this->refused( fn () => $this->staffBook( $patient ), 'cpms_appointments', (int) $row['appointment_id'], 503, 'CLINIC_LICENSE_BLOCKED' );
 	}
 
@@ -427,6 +438,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$db->setStrict( false );
 		$control = DemoNotice::markup();
 		self::assertSame( 1, substr_count( $control, 'cpms-demo-notice' ), 'control notices=' . substr_count( $control, 'cpms-demo-notice' ) );
+		DemoNotice::reset();
 		$hits = 0;
 		$table = $db->table( 'cpms_license_state' );
 		$filter = static function ( string $sql ) use ( $table, &$hits ): string {
@@ -458,6 +470,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		self::assertIsArray( $row, 'migration fixture=' . (string) $latest );
 		$control = DemoNotice::markup();
 		self::assertSame( 1, substr_count( $control, 'cpms-demo-notice' ), 'control notices=' . substr_count( $control, 'cpms-demo-notice' ) );
+		DemoNotice::reset();
 		$db->query( 'DELETE FROM ' . $db->table( 'cpms_schema_migrations' ) . ' WHERE version = %s', [ $latest ] );
 		App::set_db_compatibility_probe_for_tests( static fn (): array => \ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' ) );
 		try {
@@ -469,6 +482,70 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 			$db->insert( 'cpms_schema_migrations', $row );
 			App::reset_database_compatibility_state_for_tests();
 		}
+	}
+
+	public function testTwoShortcodesShareOneDemoNotice(): void {
+		App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$first = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		$second = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $first, 'first length=' . strlen( $first ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $second, 'second length=' . strlen( $second ) );
+		$html = $first . $second;
+		self::assertSame( 2, preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ), 'booking roots=' . preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testAdminHeaderThenShortcodeSharesOneDemoNotice(): void {
+		App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$previous = $_GET;
+		$_GET['page'] = 'cpms-patients';
+		ob_start();
+		try {
+			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			$header = (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+			$_GET = $previous;
+		}
+		$shortcode = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		self::assertSame( 1, substr_count( $header, 'cpms-demo-notice' ), 'header notices=' . substr_count( $header, 'cpms-demo-notice' ) );
+		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $shortcode, 'shortcode length=' . strlen( $shortcode ) );
+		$html = $header . $shortcode;
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'total notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testSignedShortcodesDoNotConsumeDemoNotice(): void {
+		$this->activate();
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 1, $rows, 'signed rows=' . $rows );
+		self::assertFalse( ( new DemoLimits( App::db() ) )->isDemo(), 'signed fixture' );
+		$first = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		$second = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => (string) $this->clinic ] );
+		$html = $first . $second;
+		self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'licensed notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+		self::assertSame( 2, preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ), 'booking roots=' . preg_match_all( '/id="cpms-public-booking-[0-9]+"/', $html ) );
+		App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned control rows=' . $rows );
+		$notice = DemoNotice::markup();
+		self::assertSame( 1, substr_count( $notice, 'cpms-demo-notice' ), 'unconsumed notices=' . substr_count( $notice, 'cpms-demo-notice' ) );
+	}
+
+	public function testResetAllowsDemoNoticeAgain(): void {
+		App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$first = DemoNotice::markup();
+		self::assertSame( 1, substr_count( $first, 'cpms-demo-notice' ), 'first notices=' . substr_count( $first, 'cpms-demo-notice' ) );
+		$second = DemoNotice::markup();
+		self::assertSame( '', $second, 'second length=' . strlen( $second ) );
+		DemoNotice::reset();
+		$again = DemoNotice::markup();
+		self::assertSame( 1, substr_count( $again, 'cpms-demo-notice' ), 'reset notices=' . substr_count( $again, 'cpms-demo-notice' ) );
 	}
 
 	private function portalPatientWithClinics( bool $two ): int {

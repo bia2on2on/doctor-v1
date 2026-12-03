@@ -9603,13 +9603,10 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - RECORD-ONLY: from code reading, not asserted by a test, `BookingService::rescheduleByStaff()` (`BookingService.php:1552,1867`) and `BookingService::cancelByStaff()` (`BookingService.php:2082,2329,2355`) are unchanged, and `SmsService::sendEvent()` (`SmsService.php:315`) computes its dedupe key per UTC day (`gmdate('Y-m-d')`); `T3` uses the live UTC hour (`gmdate('G')`) rather than a fixed injected clock.
 - UNKNOWN: PHP was not executed locally (CI supplies runtime evidence); no release criterion is claimed closed.
 
-### [2026-12-03 UTC] — DEMO-MODE-CAPS-8
-- DemoNotice.php:17-18 returns empty markup for a thrown lookup in strict SQL mode or a throwing query filter in soft mode; tests: testDemoNoticeOmitsMarkupOnStrictLookupFailure and testShortcodeKeepsClosedOutputOnThrowingNoticeLookup.
-- PublicBookingShortcode.php:319-320 preserves the neutral schema-blocked surface before notice lookup: testSchemaBlockedShortcodeHasNoDemoNotice.
-- Approved exception: test_only_private_portal_variant_publishes_unlisted_linked_clinic now establishes its unsigned fixture before asserting one normal notice plus identical private closed content.
+### [2026-12-03 UTC] — DEMO-MODE-CAPS-10
+- Core code: DemoNotice now returns nonempty markup at most once per request across admin, shells and shortcode; licensed, lookup-failure and schema-blocked paths do not consume it. Tests reset simulated requests.
+- Two shortcodes retain both booking outputs with one notice; admin-header then shortcode, signed non-consumption and reset are asserted. Patient-shell private embedding (one/two clinics) is asserted; shell-inside-page and shortcode-inside-shell are code reading, not asserted by a test.
+- Five restricted-cap tests now assert restricted status before the act; existing refusal-code/count assertions remain unchanged. Signed-exemption controls are untouched.
+- Approved exception: Phase8Slice4PublicDiscoverySharedClinicTest::test_only_private_portal_variant_publishes_unlisted_linked_clinic intentionally adapts OLD `self::assertSame( $unknown, $this->without_surface_id( PublicBookingShortcode::render_for_patient_portal( $this->clinicA ) ) );` to NEW `self::assertSame( $notice . $fragment, $unknown, $detail );`, NOT byte-identical; unsigned fixture :607-609, prepend PublicBookingShortcode.php:323; resets separate comparison requests.
 - Approved exception: UpdateServiceTest::testUnactivatedInstallIsUpdateEntitled deletes license state and asserts zero rows before its unchanged entitlement assertion.
-- MigrationTest teardown seeds after parent rollback and commits the seed; bootstrap helper is unchanged (code reading, not asserted by a test).
-- Enrollment cap flow explicitly selects the fresh activation window and asserts activation_pending: testEnrollmentTenthSucceedsThenEleventhIsRefused.
-- Existing restricted enrollment/registration/appointment methods retain cap-count, license-code and unchanged-row assertions; redundant guards limit individual exemption-line isolation (code reading, not asserted by a test).
-- Patient full-shell composition and normal shortcode demo/licensed controls remain in DemoModeCapsTest.
-- RECORD-ONLY: concurrent requests may overshoot caps; direct seed/restore bypasses caps; a normal page with the shortcode placed twice prints two notices; no browser test (code reading, not asserted by a test).
+- RECORD-ONLY: caps are NOT race-safe (no locking, simultaneous requests may overshoot slightly); seed/restore bypasses caps; no browser test; criteria 2-5 untouched/open.
