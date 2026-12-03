@@ -14,8 +14,9 @@ use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
  * پیشوند `cpms_`. جدول‌ها، دفتر مهاجرت، تنظیم‌ها، اسرار، نقش‌ها،
  * کاربران، صفحه‌ها، فایل‌ها و بکاپ‌ها دست‌نخورده می‌مانند.
  *
- * D5 (full): ترتیب کاربر/صفحه/فایل/جدول/گزینه‌ها-نقش‌ها-کرون؛ هر گام مستقل و
- * خطای یک گام بقیه را متوقف نمی‌کند. شمارش‌ها برمی‌گردند (بدون داده پزشکی).
+ * D5 (full): ترتیب کاربر/صفحه/فایل/جدول/گزینه‌ها-Transient-نقش‌ها-کرون؛ Option
+ * حالت در آخرین گام؛ هر گام مستقل و خطای یک گام بقیه را متوقف نمی‌کند.
+ * شمارش‌ها برمی‌گردند (بدون داده پزشکی).
  *
  * همهٔ پارامترهای مخرب (پیشوند جدول، پیشوند Option، پیشوند کرون، ریشه‌های فایل)
  * قابل تزریق‌اند تا تست‌ها با پیشوند/پوشهٔ ساختگی اجرا شوند و به دادهٔ واقعیِ
@@ -196,11 +197,25 @@ final class UninstallExecutor {
         $counts['tables_left_behind'] = array_values( array_map( 'strval', (array) ( $tables['left_behind'] ?? [] ) ) );
 
         // (7) گزینه‌ها، Transientها، نقش‌ها/قابلیت‌ها، کرون.
-        $counts['options'] = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
-        $roles             = $this->guard( fn (): array => $this->remove_plugin_roles_and_caps(), $counts['errors'], [] );
-        $counts['roles']   = (int) ( $roles['roles'] ?? 0 );
-        $counts['caps']    = (int) ( $roles['caps'] ?? 0 );
-        $counts['cron']    = $this->guard( fn (): int => $this->delete_plugin_cron_events(), $counts['errors'], 0 );
+        $registered_options   = $this->guard( fn (): int => $this->delete_plugin_options(), $counts['errors'], 0 );
+        // نام‌های صریحِ فقط-حالتِ کامل به‌اضافهٔ ردیف‌های Option صفحه‌های
+        // پورتال؛ ردیفِ Option مستقل از نشانِ صفحه حذف می‌شود و خودِ صفحه‌ها
+        // در گام (4) طبق قاعدهٔ نشانِ موجود حذف یا نگه داشته می‌شوند.
+        $full_mode_options    = $this->guard( fn (): int => $this->delete_full_mode_options(), $counts['errors'], 0 );
+        $counts['options']    = (int) $registered_options + (int) $full_mode_options;
+        // فهرستِ مشترکِ Transientها — همان تابعِ گام keep، با شمارشِ واقعی؛
+        // delete_transient هر دو ردیف _transient_ و _transient_timeout_ را می‌برد.
+        $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'], 0 );
+        $roles                = $this->guard( fn (): array => $this->remove_plugin_roles_and_caps(), $counts['errors'], [] );
+        $counts['roles']      = (int) ( $roles['roles'] ?? 0 );
+        $counts['caps']       = (int) ( $roles['caps'] ?? 0 );
+        $counts['cron']       = $this->guard( fn (): int => $this->delete_plugin_cron_events(), $counts['errors'], 0 );
+
+        // (8) Option حالتِ حذف — آخرین گام: پس از بازبینی دوبارهٔ حالت (1) و
+        // پس از گام‌های (2) تا (7)، تا نصب دوبارهٔ افزونه حالتِ «حذف کامل»ِ
+        // ذخیره‌شده را به‌ارث نیاورد.
+        $mode_setting      = $this->guard( fn (): int => $this->delete_mode_setting(), $counts['errors'], 0 );
+        $counts['options'] = (int) $counts['options'] + (int) $mode_setting;
 
         return $counts;
     }
@@ -991,6 +1006,34 @@ final class UninstallExecutor {
         return $deleted;
     }
 
+    /**
+     * نام‌های صریحِ فقط-حالتِ کامل: کلیدهای page_options (پیش‌فرض، چهار ردیف
+     * page-id از DeleteTargets::PAGE_OPTIONS) به‌اضافهٔ
+     * DeleteTargets::FULL_MODE_OPTION_NAMES. حذف فقط با delete_option و نامِ
+     * دقیق — بدون الگو/LIKE. ردیفِ Option مستقل از نشانِ صفحه حذف می‌شود؛
+     * خودِ صفحه‌ها کارِ گامِ صفحه‌ها با قاعدهٔ نشانِ موجود هستند.
+     */
+    private function delete_full_mode_options(): int {
+        $names   = array_merge( array_keys( $this->page_options ), DeleteTargets::FULL_MODE_OPTION_NAMES );
+        $deleted = 0;
+        foreach ( array_unique( $names ) as $name ) {
+            if ( delete_option( (string) $name ) ) {
+                ++$deleted;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * گامِ پایانیِ حالتِ کامل: Option حالتِ حذف با نامِ دقیق
+     * (DeleteModeResolver::OPTION_SETTING) — پس از بازبینی دوبارهٔ حالت و پس
+     * از گام‌های دیگر.
+     */
+    private function delete_mode_setting(): int {
+        return delete_option( DeleteModeResolver::OPTION_SETTING ) ? 1 : 0;
+    }
+
     private function delete_plugin_transients(): int {
         // G4/B7: حذف با کلیدِ صریح و delete_transient()/delete_site_transient()
         // (امن در object-cache خارجی؛ بدون SQL مستقیم روی جدول options).
@@ -1021,6 +1064,14 @@ final class UninstallExecutor {
             'cpms_db_engine_unsupported_throttle',
             'cpms_db_engine_unreadable_throttle',
             'cpms_migrate_lock',
+            // کشِ بررسیِ به‌روزرسانی — UpdateService.php:28 (CACHE_PREFIX) و
+            // :114 (کلید = PREFIX . '_' . channel . '_' . fingerprint)؛ channel
+            // فقط stable|beta است (SystemPage.php:621/:647) و fingerprint بدونِ
+            // مرزِ حقوقی 'none' می‌شود (UpdateRightsBoundary.php:62-64). گونهٔ
+            // مرزدار (until-<عدد>) در این فهرست نیست و با کلیدِ صریح پوشش
+            // داده نمی‌شود.
+            'cpms_update_check_stable_none',
+            'cpms_update_check_beta_none',
             'cpms_mp_form_state_',
         ];
         foreach ( $actors as $actor ) {
