@@ -205,18 +205,18 @@ final class Phase14StaffPortalReportsClinicScopeTest extends WP_UnitTestCase
         // Foreign Clinic (no membership): selector grants nothing.
         $foreign = $this->dispatch(self::ROUTE, $range, (string) $this->clinicForeign);
         self::assertSame(403, $foreign->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($foreign));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($foreign));
         self::assertStringNotContainsString('"avg_sec"', (string) wp_json_encode($foreign->get_data()), 'no foreign data');
 
         // Membership exists but the Clinic's Organization is suspended.
         $suspended = $this->dispatch(self::ROUTE, $range, (string) $this->clinicSuspendedOrg);
         self::assertSame(403, $suspended->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($suspended));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($suspended));
 
         // Non-existent Clinic id.
         $missing = $this->dispatch(self::ROUTE, $range, '99999999');
         self::assertSame(403, $missing->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($missing));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($missing));
 
         // Malformed selectors.
         foreach (['abc', '0', '-1', '1abc', '1.5', ' 1', '01'] as $raw) {
@@ -229,7 +229,7 @@ final class Phase14StaffPortalReportsClinicScopeTest extends WP_UnitTestCase
         // fails closed, and a header/param disagreement is rejected.
         $forcedParam = $this->dispatch(self::ROUTE, $range + ['clinic_id' => (string) $this->clinicForeign], null);
         self::assertSame(403, $forcedParam->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($forcedParam));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($forcedParam));
         $disagree = $this->dispatch(self::ROUTE, $range + ['clinic_id' => (string) $this->clinicForeign], (string) $this->clinicA);
         self::assertSame(422, $disagree->get_status());
         self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($disagree));
@@ -244,7 +244,7 @@ final class Phase14StaffPortalReportsClinicScopeTest extends WP_UnitTestCase
         App::membership_service()->suspend_membership($membershipB);
         $stale = $this->dispatch(self::ROUTE, $range, (string) $this->clinicB);
         self::assertSame(403, $stale->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($stale));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($stale));
         self::assertSame(200, $this->dispatch(self::ROUTE, $range, (string) $this->clinicA)->get_status(), 'the remaining valid Clinic still works');
         self::assertSame([$this->clinicA], array_column(StaffPortalShell::reports_eligible_clinics($reporter), 'id'), 'the suspended membership is no longer offered');
         self::assertGreaterThan(0, $membershipA);

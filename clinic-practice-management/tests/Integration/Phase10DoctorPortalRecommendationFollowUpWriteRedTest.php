@@ -303,7 +303,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($clinicForeign, $locForeign)
         );
         $this->gate(403, $rForeignHeader, 'G2.C2: foreign Clinic selector header fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rForeignHeader), 'G2.C2: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rForeignHeader), 'G2.C2: uniform 403 for foreign clinic header');
 
         // D. Foreign-Location Visit selector (own Clinic headers) => non-enumerating 404.
         $rForeignLoc = $this->dispatch('POST', '/' . sprintf(self::PORTAL_REC_CREATE, $visitOtherLoc), $recBody(), $headers);

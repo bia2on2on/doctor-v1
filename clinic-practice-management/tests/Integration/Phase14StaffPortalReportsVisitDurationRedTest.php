@@ -119,7 +119,7 @@ final class Phase14StaffPortalReportsVisitDurationRedTest extends WP_UnitTestCas
         App::membership_service()->suspend_membership($membershipB);
         $staleClinic = $this->dispatch($range, (string) $this->clinicB);
         self::assertSame(403, $staleClinic->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($staleClinic));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($staleClinic));
         self::assertSame(200, $this->dispatch($range, (string) $this->clinicA)->get_status(), 'the still-authorized Clinic remains available');
     }
 
