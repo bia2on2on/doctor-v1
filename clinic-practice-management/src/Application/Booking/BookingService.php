@@ -883,7 +883,7 @@ final class BookingService
         // conditional release: derive the SQL bound from $now (sub-second) so a
         // hold expiring at T.500 is released by a confirm at T.700 in the same
         // second, instead of the second-truncated nowUtcSql() bound (.000).
-        $now_sql = $now->format('Y-m-d H:i:s.v');
+        $now_sql = $now->format( 'Y-m-d H:i:s.v' );
         if ((int) $hold['holder_wp_user_id'] !== $wpUserId) {
             // phpcs:disable PEAR.Functions.FunctionCallSignature.MultipleArguments,PEAR.Functions.FunctionCallSignature.CloseBracketLine -- PSR compact multi-line call, established file style; security, SQL, i18n and escaping sniffs stay active.
             $this->audit('FORBIDDEN_ACCESS_ATTEMPT', $wpUserId, 'patient', 'slot_hold', (int) $hold['id'], null, null, null, [
@@ -3840,15 +3840,14 @@ final class BookingService
      *
      * @param (\Closure(): \DateTimeImmutable)|null $clock
      */
-    public function set_decision_clock_for_tests(?\Closure $clock): void
-    {
+    public function set_decision_clock_for_tests( ?\Closure $clock ): void {
         $this->decision_clock = $clock;
     }
 
     private function now(): \DateTimeImmutable
     {
-        if ($this->decision_clock !== null) {
-            return ($this->decision_clock)();
+        if ( $this->decision_clock !== null ) {
+            return ( $this->decision_clock )();
         }
 
         return new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
