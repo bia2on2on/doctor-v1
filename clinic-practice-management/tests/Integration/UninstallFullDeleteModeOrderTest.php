@@ -113,7 +113,15 @@ final class UninstallFullDeleteModeOrderTest extends WP_UnitTestCase
         set_transient($notice, 'v-' . $this->unique, 60);
         $this->createdOptions[] = '_transient_' . $notice;
         $this->createdOptions[] = '_transient_timeout_' . $notice;
-        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
+
+        // ذخیرهٔ حالت از مسیرِ واقعیِ صفحهٔ تنظیمات (DeleteModeStore::save_setting)
+        // و با خوانشِ تأییدی — پیش‌شرطِ fixture، نه فرض.
+        ( new DeleteModeStore() )->save_setting(DeleteModeResolver::MODE_FULL);
+        self::assertSame(
+            DeleteModeResolver::MODE_FULL,
+            get_option(DeleteModeResolver::OPTION_SETTING, null),
+            'the mode fixture must be persisted before the run; actual: ' . var_export(get_option(DeleteModeResolver::OPTION_SETTING, null), true)
+        );
 
         self::assertSame('v-' . $this->unique, get_option($owned, null), 'owned row fixture actual: ' . var_export(get_option($owned, null), true));
         self::assertSame('v-' . $this->unique, get_option($foreign, null), 'look-alike fixture actual: ' . var_export(get_option($foreign, null), true));

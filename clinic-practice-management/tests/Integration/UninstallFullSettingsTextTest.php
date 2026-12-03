@@ -73,11 +73,18 @@ final class UninstallFullSettingsTextTest extends WP_UnitTestCase
         $this->saveSharedOptions();
         unset($_GET[UninstallModeAdmin::NOTICE_QUERY]);
 
-        $user = self::factory()->user->create(['role' => 'administrator']);
+        // کاربر با نقشِ manager (نقشِ مالکِ Capability پیکربندی طبق
+        // RolesAndCapabilities) — الگوی مستقر در مجموعهٔ تست.
+        $user = self::factory()->user->create(['role' => RolesAndCapabilities::ROLE_MANAGER]);
         $user = get_userdata((int) $user);
         self::assertInstanceOf(\WP_User::class, $user, 'user fixture must exist for ' . $user);
         $user->add_cap(RolesAndCapabilities::CONFIG);
+        $user->add_cap('delete_plugins');
         wp_set_current_user((int) $user->ID);
+        self::assertTrue(
+            current_user_can('delete_plugins'),
+            'the render path consults the delete_plugins capability; actual: ' . var_export(current_user_can('delete_plugins'), true)
+        );
     }
 
     protected function tearDown(): void
@@ -108,7 +115,7 @@ final class UninstallFullSettingsTextTest extends WP_UnitTestCase
 
     public function testSettingsFullBulletDropsOverclaimAndNamesBackupSection(): void
     {
-        self::assertTrue(current_user_can(RolesAndCapabilities::CONFIG), 'the render gate requires the CONFIG capability; actual: ' . var_export(current_user_can(RolesAndCapabilities::CONFIG), true));
+        self::assertTrue(current_user_can(RolesAndCapabilities::CONFIG), 'the render gate requires the CONFIG capability; the manager role must carry it; actual: ' . var_export(current_user_can(RolesAndCapabilities::CONFIG), true));
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
         $html = $this->renderSection();
