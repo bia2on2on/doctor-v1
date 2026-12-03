@@ -41,8 +41,9 @@
  *   atomicBook; appointment.location_id snapshotted from the slot
  *   (AppointmentRepository::locationForNewAppointment); status confirmed with
  *   the existing machine checks; reference_code AP-YYYYMMDD-NN;
- *   APPOINTMENT_CREATED audit; booking.staff_created op-log; NO hold, NO
- *   notification/SMS, NO Visit, NO invoice.
+ *   APPOINTMENT_CREATED audit; booking.staff_created op-log; NO hold,
+ *   confirmation SMS + internal notification (same as patient confirm), NO Visit,
+ *   NO invoice.
  * - the PUBLIC availability route (GET /clinic/v1/availability →
  *   BookingService::availability → requireClinician) derives its Clinic from
  *   `clinicians.clinic_id` and is NOT Location-bounded ⇒ deliberately NOT
@@ -727,12 +728,12 @@ final class Phase11ReceptionAppointmentCreateRedTest extends WP_UnitTestCase
         self::assertSame($fx['clinic'], (int) $row['clinic_id'], 'A9: Clinic from the trusted slot');
         self::assertSame($fx['locA'], (int) $row['location_id'], 'A9: Location snapshot from the trusted slot');
 
-        // Existing capacity + audit; NO hold, NO notification.
+        // Existing capacity + audit; NO hold; confirmation SMS + internal notification match self-booking.
         self::assertSame(1, (int) $this->slotRow($slot)['booked_count'], 'A9: the existing atomic capacity incremented once');
         self::assertGreaterThanOrEqual(1, $this->auditCount('APPOINTMENT_CREATED', $id), 'A9: the existing APPOINTMENT_CREATED audit');
         self::assertSame(0, $this->holdCount($fx['clinic']), 'A9: a staff create needs no public hold');
-        self::assertSame(0, $this->notificationCount($fx['clinic']), 'A9: no notification outside the existing create contract');
-        self::assertSame(0, $this->smsCount($fx['clinic']), 'A9: no SMS outside the existing create contract');
+        self::assertSame(1, $this->notificationCount($fx['clinic']), 'A9: confirmation internal notification matches self-booking');
+        self::assertSame(1, $this->smsCount($fx['clinic']), 'A9: confirmation SMS matches self-booking');
 
         // NO Visit / queue / check-in / walk-in / finance.
         self::assertSame(0, $this->visitCount($p), 'A9: no Visit');

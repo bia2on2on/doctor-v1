@@ -2069,6 +2069,8 @@ final class BookingService
             ]
         );
 
+        $this->send_appointment_sms( SmsEvents::APPT_CONFIRMED, (string) ( $patient['mobile'] ?? '' ), $appt );
+
         return $view;
     }
 
