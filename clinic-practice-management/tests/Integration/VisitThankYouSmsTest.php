@@ -565,6 +565,15 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     /**
      * T10 — clinic isolation: one Clinic's switch, template and window does not
      * change the other Clinic's behaviour.
+     *
+     * The cell drives check-out under an explicit scope of the Visit's own Clinic
+     * (`ClinicScope::forClinic()` for each side before the call), so it asserts the
+     * per-Clinic configuration and the row's own `clinic_id`. Code reading, not
+     * asserted by a test: the binding half — that the publish path reads
+     * `clinic_id` from the durable Visit row (`VisitService.php:539`) and binds
+     * that Clinic for the one call (`SmsService::sendEventForClinic()`,
+     * `SmsService.php:250`, `bindClinicScope()` at `:304`) — because no cell holds
+     * an ambient request scope that differs from the Visit Clinic.
      */
     public function testClinicTwoSwitchDoesNotAffectClinicOneAndViceVersa(): void
     {
@@ -1026,8 +1035,9 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     // --------------------------------------------------------------- T22 ---
 
     /**
-     * T22 — a repeated other event whose first generation FAILED stores no second
-     * row, and the job the second attempt enqueues carries `message_id 0`.
+     * T22 — a repeated other event whose first generation FAILED: while the UTC
+     * date is unchanged the second attempt stores no second row, and the job it
+     * enqueues carries `message_id 0`.
      *
      * The day-scoped key is 64 hex characters and the column is `CHAR(64)`
      * (`2026_09_05_0003_sms_messages.php:36`) under a unique key (`:42`), so a
@@ -1039,6 +1049,14 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
      * asserted by a test; what this cell asserts is the outcome and the job the
      * second attempt leaves behind. A replacement of the suffix with a fitting
      * derived hash would store a second row and fail the count below.
+     *
+     * The keys carry the UTC date, so the row count depends on the date each
+     * attempt reads. The cell compares the date carried by the failed generation's
+     * key with the dates read around the second attempt: while they agree the
+     * second insert meets the same key and the one-row count below is asserted;
+     * across a crossed UTC midnight the second insert meets that key or the other
+     * observed date, and the other branch asserts one or two rows and, when the
+     * row exists, that its key is one of those two dates.
      *
      * Mechanism, from code reading of WordPress 7.1.3 `wpdb`, not asserted by a
      * test: `_insert_replace_helper()` runs `process_fields()` before it builds
@@ -1069,14 +1087,17 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
 
         $base_candidates = [];
         foreach ( [ $date_before, $date_after ] as $candidate_date ) {
-            $base_candidates[] = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date );
+            $base_candidates[ hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date ) ] = $candidate_date;
         }
         $stored_first_key = (string) App::db()->fetchValue(
             'SELECT dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
             [ $first_id ]
         );
-        self::assertContains( $stored_first_key, $base_candidates, 'fixture: the first generation carries the day-scoped formula for an observed date; stored=' . $stored_first_key );
+        self::assertArrayHasKey( $stored_first_key, $base_candidates, 'fixture: the first generation carries the day-scoped formula for an observed date; stored=' . $stored_first_key . ' candidates=' . implode( ',', $base_candidates ) );
         self::assertSame( 64, strlen( $stored_first_key ), 'fixture: the base key fills the whole CHAR(64) column; length=' . strlen( $stored_first_key ) );
+        // The UTC date the failed generation's key carries. The second attempt
+        // recomputes that same key only while the UTC clock stays on this date.
+        $first_key_date = (string) $base_candidates[ $stored_first_key ];
         // Main's suffix derived here from the two observed values (the stored key
         // and the row id); the suffixed value is not stored anywhere, so this is
         // the length of main's formula computed in the test, not an observation.
@@ -1090,23 +1111,44 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         ), 'fixture: the first generation is FAILED' );
 
         $jobs_before_second = $this->countJobs();
+        $date_before_second = gmdate( 'Y-m-d' );
         $second             = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
+        $date_after_second  = gmdate( 'Y-m-d' );
         $sql_mode           = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
         $rows               = App::db()->fetchAll(
-            'SELECT id, status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
+            'SELECT id, status, dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
             [ SmsEvents::APPT_CONFIRMED, 'appointment', $appointment ]
         );
-        self::assertCount( 1, (array) $rows, 'no second generation is stored for a repeated other event; rows=' . wp_json_encode( $rows ) . ' sql_mode (context only)=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
+        // The second attempt recomputes the day-scoped key from the UTC date of
+        // that call. While that date equals the one the failed generation was keyed
+        // under, the second insert lands on the same key; a crossed UTC midnight
+        // can key it under the other observed date instead.
+        $second_dates = [ $date_before_second, $date_after_second ];
+        if ( $first_key_date === $date_before_second && $date_before_second === $date_after_second ) {
+            self::assertCount( 1, (array) $rows, 'no second generation is stored for a repeated other event; rows=' . wp_json_encode( $rows ) . ' sql_mode (context only)=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
+            $expected_job_message_id = 0;
+        } else {
+            self::assertContains( count( (array) $rows ), [ 1, 2 ], 'one UTC date was read before the second attempt and one after it, so the second insert either lands on the failed generation key or on the other observed date; rows=' . wp_json_encode( $rows ) . ' dates=' . $first_key_date . '/' . $date_before_second . '/' . $date_after_second );
+            $second_keys = [];
+            foreach ( $second_dates as $second_date ) {
+                $second_keys[ hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $second_date ) ] = $second_date;
+            }
+            if ( 2 === count( (array) $rows ) ) {
+                self::assertArrayHasKey( (string) ( $rows[1]['dedupe_key'] ?? '' ), $second_keys, 'the second generation carries one of the dates observed around its send; stored=' . (string) ( $rows[1]['dedupe_key'] ?? '' ) . ' candidates=' . implode( ',', $second_keys ) );
+            }
+            $expected_job_message_id = 2 === count( (array) $rows ) ? (int) ( $rows[1]['id'] ?? 0 ) : 0;
+        }
         $surviving = (array) $rows[0];
         self::assertSame( $first_id, (int) ( $surviving['id'] ?? 0 ), 'the surviving row is the failed generation; rows=' . wp_json_encode( $rows ) );
         self::assertSame( 'FAILED', (string) ( $surviving['status'] ?? '' ), 'the surviving row keeps its status; rows=' . wp_json_encode( $rows ) );
         // The second attempt did reach the queue: JobQueue::enqueue() discards the
         // result of the row insert (SmsService.php:449-476 reads no return value),
-        // so the job it writes carries the id of a row that was not stored.
+        // so the job it writes carries the id of the row that insert stored, and 0
+        // when it stored none.
         self::assertSame( $jobs_before_second + 1, $this->countJobs(), 'the second attempt still enqueues one send job; jobs=' . $this->countJobs() . ' before=' . $jobs_before_second );
         $second_job = $this->lastSmsJob();
         self::assertNotNull( $second_job, 'fixture: the second attempt left a job row' );
-        self::assertSame( 0, (int) ( json_decode( (string) $second_job['payload_json'], true )['message_id'] ?? -1 ), 'the job carries message_id 0 for a row that was not stored; payload=' . (string) $second_job['payload_json'] . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
+        self::assertSame( $expected_job_message_id, (int) ( json_decode( (string) $second_job['payload_json'], true )['message_id'] ?? -1 ), 'the job names the row the second insert stored, or 0 when it stored none; payload=' . (string) $second_job['payload_json'] . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
     }
 
     // --------------------------------------------------------------- T23 ---
