@@ -137,23 +137,23 @@ final class UninstallExecutor {
      */
     public function execute_full( int $now = 0 ): array {
         $counts = [
-            'mode'                 => DeleteModeResolver::MODE_FULL,
-            'users_deleted'        => 0,
-            'users_stripped'       => 0,
+            'mode'     => DeleteModeResolver::MODE_FULL,
+            'users_deleted'              => 0,
+            'users_stripped'               => 0,
             'users_kept'           => [],
-            'pages'                => 0,
+            'pages'      => 0,
             'pages_kept'           => [],
-            'files'                => 0,
-            'roots_skipped'        => 0,
+            'files'      => 0,
+            'roots_skipped'              => 0,
             'files_kept'           => [],
-            'tables'               => 0,
-            'tables_left_behind'   => [],
-            'options'              => 0,
+            'tables'       => 0,
+            'tables_left_behind'                   => [],
+            'options'        => 0,
             'transients'           => 0,
-            'roles'                => 0,
-            'caps'                 => 0,
-            'cron'                 => 0,
-            'errors'               => [],
+            'roles'      => 0,
+            'caps'     => 0,
+            'cron'     => 0,
+            'errors'       => [],
         ];
 
         // (1) بازبینی دوبارهٔ حالت با همان زمان — تصمیم پیش از هر حذف.
@@ -968,7 +968,7 @@ final class UninstallExecutor {
         // (امن در object-cache خارجی؛ بدون SQL مستقیم روی جدول options).
         // فهرست از grepِ set_transient در src/ ساخته شده (کلاس‌های همسایه،
         // فقط خوانده‌شده): notice/transientهای admin + throttles + update-check.
-        $actors = function_exists( 'get_users' ) ? array_map( 'intval', (array) get_users( [ 'fields' => 'ID' ] ) ) : [];
+        $actors   = function_exists( 'get_users' ) ? array_map( 'intval', (array) get_users( [ 'fields' => 'ID' ] ) ) : [];
         $actors[] = 0;
 
         $keys = [
