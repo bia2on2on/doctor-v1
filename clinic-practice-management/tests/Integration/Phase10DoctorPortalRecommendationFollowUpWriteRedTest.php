@@ -443,7 +443,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($fxSingle['clinic'], $locForeign)
         );
         $this->gate(403, $rForeignLocHeader, 'G3.E: foreign explicit Location fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rForeignLocHeader), 'G3.E: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rForeignLocHeader), 'G3.E: uniform 403 for foreign clinic membership');
 
         // F. Inactive Location without a live Visit is not a continuation grant.
         $locInactive = $this->insertLocation($fxSingle['clinic'], 'G3 Inactive Loc', self::TZ_TEHRAN, 0);
