@@ -206,7 +206,7 @@ final class RestClinicContext
         }
         self::restoreForRequest((int) spl_object_id($request));
 
-        return self::normalize_uniform_403($response);
+        return self::normalize_uniform_403( $response );
     }
 
     /**

@@ -171,20 +171,20 @@ final class SmsController extends RestBase
     {
         $userId = (int) get_current_user_id();
         if ($userId <= 0) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
             $clinicId = App::scope()->clinicId;
         } catch (\Throwable $e) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         if ($clinicId <= 0) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
             App::authorization_service()->authorize($userId, $clinicId, RolesAndCapabilities::SMS_CONFIG);
         } catch (\ClinicCore\Application\Authorization\AuthorizationException $ex) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return true;

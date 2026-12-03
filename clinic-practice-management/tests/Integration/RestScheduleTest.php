@@ -108,14 +108,17 @@ final class RestScheduleTest extends WP_UnitTestCase
 
     public function testListSchedulesUnauthenticatedRejected(): void
     {
+        $this->assertGreaterThan(0, $this->clinicianId, 'Fixture: clinician must exist');
         wp_set_current_user(0);
 
         $response = $this->dispatch('GET', self::NS . '/config/schedules', [
             'clinician_id' => $this->clinicianId,
         ]);
+        $data = $response->get_data();
+        $msg  = sprintf('status=%d code=%s message=%s', $response->get_status(), (string) ($data['code'] ?? ''), (string) ($data['message'] ?? ''));
 
-        $this->assertSame(401, $response->get_status());
-        $this->assertClinicError($response, 'CLINIC_UNAUTHORIZED');
+        $this->assertSame(403, $response->get_status(), $msg);
+        $this->assertClinicError($response, 'CLINIC_PERMISSION_DENIED');
     }
 
     // ---------- Validation ----------

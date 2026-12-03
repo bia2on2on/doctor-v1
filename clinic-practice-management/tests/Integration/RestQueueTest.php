@@ -105,13 +105,17 @@ final class RestQueueTest extends WP_UnitTestCase
 
     public function testCheckInUnauthenticatedIs401(): void
     {
+        $this->assertGreaterThan(0, $this->patientId, 'Fixture: patient must exist');
+        $this->assertGreaterThan(0, $this->clinicianId, 'Fixture: clinician must exist');
         wp_set_current_user(0);
         $response = $this->dispatch('POST', self::NS . '/visits/walk-in', [
             'patient_id' => $this->patientId,
             'clinician_id' => $this->clinicianId,
         ]);
-        $this->assertSame(401, $response->get_status());
-        $this->assertSame('CLINIC_UNAUTHORIZED', $response->get_data()['code'] ?? null);
+        $data = $response->get_data();
+        $msg  = sprintf('status=%d code=%s message=%s', $response->get_status(), (string) ($data['code'] ?? ''), (string) ($data['message'] ?? ''));
+        $this->assertSame(403, $response->get_status(), $msg);
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $data['code'] ?? null, $msg);
     }
 
     public function testPatientCannotAccessQueue(): void
