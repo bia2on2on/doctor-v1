@@ -79,15 +79,15 @@ final class UninstallModeAdmin {
             return;
         }
 
-        $store   = new DeleteModeStore();
+        $store       = new DeleteModeStore();
         $current = $store->setting();
         // چندسایتی: حالتِ مؤثر همیشه keep است (DeleteModeResolver::resolve)؛
         // اعلان نمایش داده می‌شود و «حذف کامل» به‌عنوان حالتِ مؤثر نشان داده
         // نمی‌شود. مقدارِ ذخیره‌شده و هندلرِ ذخیره دست‌نخورده می‌مانند.
         $multisite = is_multisite();
         $effective = $multisite ? DeleteModeResolver::MODE_KEEP : $current;
-        $notice      = isset( $_GET[ self::NOTICE_QUERY ] ) ? sanitize_key( (string) wp_unslash( (string) $_GET[ self::NOTICE_QUERY ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط پیامِ نمایشی
-        $can_full    = current_user_can( 'delete_plugins' );
+        $notice    = isset( $_GET[ self::NOTICE_QUERY ] ) ? sanitize_key( (string) wp_unslash( (string) $_GET[ self::NOTICE_QUERY ] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط پیامِ نمایشی
+        $can_full  = current_user_can( 'delete_plugins' );
 
         $messages = [
             'saved'                   => 'حالت حذف ذخیره شد.',
