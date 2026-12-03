@@ -87,6 +87,27 @@ final class SmsService
     private array|null $live_text = null;
 
     /**
+     * Fixed UTC instant for the dispatch-time sending-window check; null reads
+     * the wall clock. The job carries no clock of its own, so tests (and the
+     * queue worker's own unit tests) need one seam instead of waiting.
+     */
+    private static ?\DateTimeImmutable $testNowUtc = null;
+
+    /**
+     * Test seam: pin the instant dispatch-time window checks are evaluated at.
+     * Pass null to read the wall clock again.
+     */
+    public static function setTestNowUtc( ?\DateTimeImmutable $now ): void
+    {
+        self::$testNowUtc = $now === null ? null : $now->setTimezone( new \DateTimeZone( 'UTC' ) );
+    }
+
+    private function nowUtc(): \DateTimeImmutable
+    {
+        return self::$testNowUtc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+    }
+
+    /**
      * @param \Closure(): int $currentClinicResolver Clinicِ فعالِ عملیاتِ جاری
      *        (از scope درخواست). به‌صورت Closure تزریق می‌شود تا این سرویس به
      *        bootstrap گره نخورد و ساختنش به هیچ Clinic‌ای نیاز نداشته باشد —
@@ -166,8 +187,8 @@ final class SmsService
     /**
      * EOT-SMS-1 (D3) — the visit thank-you is once per VISIT, not per day.
      *
-     * The key carries no date part, and every earlier generation of the same
-     * visit is inspected before a new one is created: an in-flight or already
+     * The key carries no date part, and the earlier generations of the same
+     * visit are inspected before a new one is created: an in-flight or already
      * sent/delivered generation is returned instead of a second message, and a
      * later generation gets a key derived from the previous row id, so the
      * UNIQUE dedupe key stays collision-free.
@@ -463,6 +484,50 @@ final class SmsService
     }
 
     /**
+     * The instant a thank-you message must wait for, or null when the window is
+     * open at check time.
+     *
+     * The window is read once for one instant: the same `$now` decides whether
+     * the window is open and, when it is closed, which opening to schedule next.
+     * The operational zone is the Location of the same Clinic, falling back to the
+     * Clinic row's own zone — the same inputs record time uses.
+     *
+     * @param array<string, mixed> $row Persisted cpms_sms_messages row.
+     */
+    private function thank_you_window_deferral( array $row ): ?\DateTimeImmutable {
+        $clinic_id = (int) ( $row['clinic_id'] ?? 0 );
+        if ( $clinic_id <= 0 ) {
+            return null;
+        }
+        try {
+            $settings = $this->settingsForClinic( $clinic_id );
+            $timezone = null;
+            $context_type = (string) ( $row['context_type'] ?? '' );
+            $context_id   = (int) ( $row['context_id'] ?? 0 );
+            if ( 'visit' === $context_type && $context_id > 0 ) {
+                $zone = $this->db->fetchValue(
+                    'SELECT l.timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' l'
+                        . ' INNER JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.location_id = l.id'
+                        . ' WHERE v.id = %d AND v.clinic_id = %d AND l.clinic_id = %d LIMIT 1',
+                    [ $context_id, $clinic_id, $clinic_id ]
+                );
+                if ( is_string( $zone ) && '' !== trim( $zone ) ) {
+                    $timezone = $zone;
+                }
+            }
+            $window = NotificationService::sms_window_at( $settings, $timezone, $this->nowUtc() );
+
+            return $window['open'] ? null : $window['opening'];
+        } catch ( \Throwable $e ) {
+            // An unreadable window must not turn into a send outside it: hold the
+            // message and let a later run try again.
+            $this->op->warning( 'sms.window_unreadable', [ 'message_id' => (int) ( $row['id'] ?? 0 ), 'error' => $e->getMessage() ] );
+
+            return $this->nowUtc()->modify( '+1 hour' );
+        }
+    }
+
+    /**
      * Whether a bound in-memory text belongs to this exact row. A null binding,
      * or one created for another row, yields false: the caller then falls back
      * to the row's own stored text.
@@ -489,6 +554,22 @@ final class SmsService
         if ( ! $this->allows_licensed_event( (string) $row['event'], isset( $row['context_type'] ) ? (string) $row['context_type'] : null, isset( $row['context_id'] ) ? (int) $row['context_id'] : null, (int) ( $row['clinic_id'] ?? 0 ) ) ) {
             $this->updateMessage( (int) $row['id'], [ 'status' => SmsMessageStatus::FAILED, 'failure_code' => 'CLINIC_LICENSE_BLOCKED' ] );
             return;
+        }
+
+        // Send-time side of the sending window (EOT-SMS-1 D5), for the thank-you
+        // event only: a job that runs after the window closed, or a later retry of
+        // a FAILED row, waits for the next opening instead of calling a provider
+        // outside the window. One instant feeds both the open check and the next
+        // opening, so the send is judged against the window it lands in.
+        if ( SmsEvents::VISIT_THANK_YOU === (string) $row['event'] ) {
+            $defer_to = $this->thank_you_window_deferral( $row );
+            if ( null !== $defer_to ) {
+                $this->updateMessage( (int) $row['id'], [ 'status' => SmsMessageStatus::QUEUED, 'failure_code' => null ] );
+                $this->jobs->enqueue( 'sms.send', [ 'message_id' => (int) $row['id'] ], $defer_to, 5, (int) ( $row['max_attempts'] ?? 3 ) );
+                $this->op->info( 'sms.window_deferred', [ 'message_id' => (int) $row['id'], 'event' => (string) $row['event'] ] );
+
+                return;
+            }
         }
 
         if ( ! $this->event_enabled( $this->settingsForClinic( (int) $row['clinic_id'] ), (string) $row['event'] ) && SmsEvents::exists( (string) $row['event'] ) ) {

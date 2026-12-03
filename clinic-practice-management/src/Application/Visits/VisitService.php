@@ -510,10 +510,21 @@ final class VisitService
      * End-of-treatment thank-you SMS on check-out (EOT-SMS-1).
      *
      * Enqueue-only: the SMS row and its `sms.send` job are written inside the
-     * enclosing transaction (no provider call here). Every failure — missing
-     * mobile, closed sending window, settings unavailable, license suppression,
-     * provider/queue error — is swallowed so check-out itself never fails
-     * because of the SMS.
+     * enclosing transaction, and no provider is called here. The record-time
+     * window and the dispatch-time window share one helper
+     * (`NotificationService::smsSendingWindow()`), so a message queued inside the
+     * window and a worker that runs later follow the same rule.
+     *
+     * Fail-closed entry: the per-Clinic notification service reads the window,
+     * so without it no window is read and no message is created. A patient row
+     * with no usable mobile number also ends here, before a row is written.
+     *
+     * Scenarios covered by tests: a missing mobile number, an unreadable settings
+     * read, a provider failure, a closed and an open window at record time, and a
+     * closed window at dispatch time. An SMS-row or job-queue insert failure is
+     * code reading, not asserted by a test: the two inserts have no nested
+     * savepoint of their own, so a failure there surfaces through the enclosing
+     * transaction rather than being turned into a silent skip.
      *
      * @param array<string, mixed> $visit Persisted/merged cpms_visits row.
      */
@@ -526,6 +537,13 @@ final class VisitService
         }
 
         try {
+            // Fail closed: the sending window is read through the per-Clinic
+            // notification service, so no service means no window and no message.
+            $notifications = $this->notificationServiceForClinic( $clinic_id );
+            if ( null === $notifications ) {
+                return;
+            }
+
             $patient = $this->db->fetchRow(
                 'SELECT mobile, first_name, last_name FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
                 [ (int) ( $visit['patient_id'] ?? 0 ), $clinic_id ]
@@ -538,31 +556,30 @@ final class VisitService
 
             // Same clock seam as the operational day: quiet hours and the next
             // window opening are evaluated on this one instant.
-            $now           = $this->nowUtc();
-            $notifications = $this->notificationServiceForClinic( $clinic_id );
-            $run_after     = null;
-            if ( null !== $notifications ) {
-                $timezone = null;
-                $location = (int) ( $visit['location_id'] ?? 0 );
-                if ( $location > 0 ) {
-                    $zone = $this->db->fetchValue(
-                        'SELECT timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
-                        [ $location, $clinic_id ]
-                    );
-                    if ( is_string( $zone ) && '' !== trim( $zone ) ) {
-                        $timezone = $zone;
-                    }
+            $now      = $this->nowUtc();
+            $timezone = null;
+            $location = (int) ( $visit['location_id'] ?? 0 );
+            if ( $location > 0 ) {
+                $zone = $this->db->fetchValue(
+                    'SELECT timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+                    [ $location, $clinic_id ]
+                );
+                if ( is_string( $zone ) && '' !== trim( $zone ) ) {
+                    $timezone = $zone;
                 }
-                if ( ! $notifications->smsQuietHoursOpen( $timezone, $now ) ) {
-                    // D5 — outside the configured sending window: defer the queued
-                    // job to the next window opening (cpms_jobs.run_after, no schema
-                    // change). The provider call happens only when that job runs, and
-                    // dispatchMessage() re-checks the license and enable switch then.
-                    $run_after = $notifications->nextSmsWindowOpeningUtc( $timezone, $now );
-                    if ( null === $run_after ) {
-                        return;
-                    }
-                }
+            }
+
+            // One reading of the window for one instant: the same helper decides
+            // open/closed and, when closed, which opening to schedule
+            // (cpms_jobs.run_after, no schema change). dispatchMessage() applies the
+            // same helper again when the job runs.
+            $window    = $notifications->smsSendingWindow( $timezone, $now );
+            $run_after = $window['opening'];
+            if ( ! $window['open'] && null === $run_after ) {
+                // No opening can be computed for a closed window under the current
+                // policy (an unparsable window reads as open), so this is a
+                // fail-closed guard: nothing is queued without a send time.
+                return;
             }
 
             $patient_name = trim( (string) ( $patient['first_name'] ?? '' ) . ' ' . (string) ( $patient['last_name'] ?? '' ) );
@@ -577,7 +594,7 @@ final class VisitService
                 $clinic_name = 'مطب';
             }
 
-            // Context type is the visit itself (never 'appointment'): the Stage-2
+            // Context type is the visit itself, not 'appointment': the Stage-2
             // care-linked SMS lane must not keep this commercial message open.
             App::smsService()->sendEventForClinic(
                 $clinic_id,
