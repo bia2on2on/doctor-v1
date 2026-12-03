@@ -430,6 +430,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 			$db->setStrict( $previous );
 			$db->wpdb()->suppress_errors( $suppressed );
 		}
+		$recovered = DemoNotice::markup();
+		self::assertStringContainsString( 'cpms-demo-notice', $recovered, 'strict recovery length=' . strlen( $recovered ) );
 	}
 
 	public function testShortcodeKeepsClosedOutputOnThrowingNoticeLookup(): void {
@@ -478,6 +480,8 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 			$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );
 			self::assertStringContainsString( 'data-role="cpms-runtime-unavailable"', $html, 'neutral output length=' . strlen( $html ) );
 			self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'neutral notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+			$notice = DemoNotice::markup();
+			self::assertStringContainsString( 'cpms-demo-notice', $notice, 'unconsumed notice length=' . strlen( $notice ) );
 		} finally {
 			$db->insert( 'cpms_schema_migrations', $row );
 			App::reset_database_compatibility_state_for_tests();
@@ -546,6 +550,56 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		DemoNotice::reset();
 		$again = DemoNotice::markup();
 		self::assertSame( 1, substr_count( $again, 'cpms-demo-notice' ), 'reset notices=' . substr_count( $again, 'cpms-demo-notice' ) );
+	}
+
+	public function testStaffShellRendersOneDemoNotice(): void {
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$html = $this->renderAnonymousShell( 'staff' );
+		self::assertStringContainsString( 'data-cpms-portal="staff"', $html, 'staff length=' . strlen( $html ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'staff notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testDoctorShellRendersOneDemoNotice(): void {
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$html = $this->renderAnonymousShell( 'doctor' );
+		self::assertStringContainsString( 'data-cpms-portal="doctor"', $html, 'doctor length=' . strlen( $html ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'doctor notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testManagementShellRendersOneDemoNotice(): void {
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$html = $this->renderAnonymousShell( 'management' );
+		self::assertStringContainsString( 'data-cpms-portal="management"', $html, 'management length=' . strlen( $html ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'management notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	public function testPatientShellRendersOneDemoNotice(): void {
+		$rows = $this->countRows( 'cpms_license_state' );
+		self::assertSame( 0, $rows, 'unsigned rows=' . $rows );
+		$html = $this->renderAnonymousShell( 'patient' );
+		self::assertStringContainsString( 'data-shell-contract="patient-v1"', $html, 'patient length=' . strlen( $html ) );
+		self::assertSame( 1, substr_count( $html, 'cpms-demo-notice' ), 'patient notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+	}
+
+	private function renderAnonymousShell( string $shell ): string {
+		$previous_user = get_current_user_id();
+		$previous_get = $_GET;
+		$_GET = [];
+		wp_set_current_user( 0 );
+		$template = dirname( __DIR__, 2 ) . '/templates/' . $shell . '-portal-shell.php';
+		self::assertFileExists( $template, 'template=' . $template );
+		ob_start();
+		try {
+			include $template;
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+			wp_set_current_user( $previous_user );
+			$_GET = $previous_get;
+		}
 	}
 
 	private function portalPatientWithClinics( bool $two ): int {
