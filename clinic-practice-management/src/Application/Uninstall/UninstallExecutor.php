@@ -640,7 +640,7 @@ final class UninstallExecutor {
                 $backup_bases = $kind === 'private' ? [ $root_real . '/cpms-backups' ] : [ $root_real ];
                 foreach ( $backup_bases as $base ) {
                     $deleted = [];
-                    foreach ( $this->recorded_backup_dirs( $base ) as $dir ) {
+                    foreach ( $this->recorded_backup_dirs( $base, $errors ) as $dir ) {
                         if ( $this->remove_recorded_directory( $dir, $root_real ) ) {
                             ++$removed;
                             $deleted[] = basename( $dir );
@@ -695,7 +695,7 @@ final class UninstallExecutor {
      *
      * @return list<string>
      */
-    private function recorded_backup_dirs( string $base ): array {
+    private function recorded_backup_dirs( string $base, array &$errors ): array {
         $dirs = [];
 
         foreach ( $this->dir_entries( $base ) as $entry ) {
@@ -710,8 +710,15 @@ final class UninstallExecutor {
 
             $manifest = $path . '/manifest.json';
             if ( is_file( $manifest ) ) {
-                $raw     = file_get_contents( $manifest ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Direct local backup manifest read (same sniff+use as WpUserSnapshotExporter.php:374).
-                $decoded = is_string( $raw ) ? json_decode( $raw, true ) : null;
+                $manifest_json = $this->guard(
+                    fn(): string|false => (string) file_get_contents( $manifest ),
+                    $errors,
+                    'recorded_backup_dirs: could not read ' . $manifest
+                );
+                if ( ! is_string( $manifest_json ) || '' === $manifest_json ) {
+                    continue; // خواندنی نبود → حذف نمی‌شود و در فهرستِ ماندنی می‌ماند.
+                }
+                $decoded = json_decode( $manifest_json, true );
                 if ( ! is_array( $decoded ) || (string) ( $decoded['backup_id'] ?? '' ) !== $entry ) {
                     continue; // شناسهٔ ثبت‌شده نمی‌خواند → می‌ماند.
                 }
