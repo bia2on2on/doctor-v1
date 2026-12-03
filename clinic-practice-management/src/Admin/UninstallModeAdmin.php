@@ -79,7 +79,7 @@ final class UninstallModeAdmin {
             return;
         }
 
-        $store    = new DeleteModeStore();
+        $store   = new DeleteModeStore();
         $current = $store->setting();
         // چندسایتی: حالتِ مؤثر همیشه keep است (DeleteModeResolver::resolve)؛
         // اعلان نمایش داده می‌شود و «حذف کامل» به‌عنوان حالتِ مؤثر نشان داده
