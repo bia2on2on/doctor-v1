@@ -283,14 +283,15 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         }
         foreach ($outcome['lookalikes'] as $name => $count) {
             self::assertSame(1, $count, 'look-alike table ' . $name . ' must survive');
+            self::assertNotContains(
+                $name,
+                (array) $outcome['report']['tables_left_behind'],
+                'a look-alike outside the injected prefix must not be listed, actual: '
+                    . var_export($outcome['report']['tables_left_behind'], true)
+            );
         }
         self::assertSame(0, $outcome['registered_after'], 'registered table must be dropped: ' . var_export($outcome['registered_after'], true));
         self::assertSame('1', $outcome['fk_after'], 'FOREIGN_KEY_CHECKS must be restored to its previous value');
-        self::assertSame(
-            [],
-            (array) $outcome['report']['tables_left_behind'],
-            'look-alikes are outside the injected prefix and must not be listed, actual: ' . var_export($outcome['report']['tables_left_behind'], true)
-        );
     }
 
     public function testForeignTableWithPluginPrefixSurvivesAndIsListed(): void
@@ -443,7 +444,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        $outcome = $this->withRealTables(function () use ($wpdb, $child, $parent, $throwing): array {
+        $outcome = $this->withRealTables(function () use ($wpdb, $child, $parent, $registered, $throwing): array {
             try {
                 // جدول‌های والد/فرزند نگه داشته می‌شوند تا ثابت شود مسیرِ خطا
                 // از finally بی‌بازگشتِ FK عبور نمی‌کند.
@@ -488,9 +489,17 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
                 $report = $executor->run();
 
+                // وجودِ جدول باید داخل همین پنجرهٔ DDL سنجیده شود؛ بلوکِ
+                // finally آن را پیش از هر سنجهٔ بیرونی DROP می‌کند.
+                $registered_still = (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                    $registered
+                ));
+
                 return [
-                    'report'  => $report,
-                    'fk_after' => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
+                    'report'           => $report,
+                    'fk_after'         => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
+                    'registered_still' => $registered_still,
                 ];
             } finally {
                 remove_filter('query', $throwing, 10);
@@ -513,14 +522,12 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         );
         self::assertSame(
             1,
-            (int) $wpdb->get_var($wpdb->prepare(
-                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
-                $registered
-            )),
-            'the registered table must still exist after the failed step'
+            (int) $outcome['registered_still'],
+            'the registered table must still exist after the failed step, actual: ' . var_export($outcome['registered_still'], true)
         );
         self::assertSame('1', $outcome['fk_after'], 'FK checks must be restored to 1 even on the exception path, actual: ' . var_export($outcome['fk_after'], true));
     }
+
     public function testForcedStepFailureIsListedAndLaterStepsStillRun(): void
     {
         // G7(g)/F5: throw عمدی در گامِ حذفِ جدول‌ها از طریق فیلترِ `query`

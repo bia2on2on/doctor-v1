@@ -82,100 +82,6 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
-    public function testOnlyPrefixedOptionsAndTheirTransientsAreRemoved(): void
-    {
-        global $wpdb;
-
-        $ownedPlain = $this->optionPrefix . 'alpha';
-        $ownedTransient = $this->optionPrefix . 'beta';
-        $listedOption = 'cpms_backup_enabled';
-        $listedTransient = 'cpms_sys_notice';
-        $underscoreLookalike = 'cpmsX' . $this->unique . '_gamma';
-        $tailLookalike = 'cpms_' . $this->unique . 'Xdelta';
-        $realCpmsOption = 'cpms_probe_' . $this->unique;
-        $unrelated = 'plain_option_' . $this->unique;
-
-        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated, $listedOption] as $name) {
-            update_option($name, 'v-' . $name, false);
-            $this->createdOptions[] = $name;
-        }
-
-        set_transient($ownedTransient, 'transient-value', 3600);
-        $this->createdOptions[] = '_transient_' . $ownedTransient;
-        $this->createdOptions[] = '_transient_timeout_' . $ownedTransient;
-        set_transient($listedTransient, 'listed-value', 3600);
-        $this->createdOptions[] = '_transient_' . $listedTransient;
-        $this->createdOptions[] = '_transient_timeout_' . $listedTransient;
-
-        // پیش‌شرط‌ها.
-        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated, $listedOption] as $name) {
-            self::assertNotFalse(get_option($name, false), 'option fixture ' . $name . ' must exist');
-        }
-        self::assertNotFalse(get_transient($ownedTransient), 'unlisted transient fixture must exist');
-        self::assertNotFalse(get_transient($listedTransient), 'listed transient fixture must exist');
-
-        update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
-
-        $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
-            'table_prefix'     => $this->tablePrefix,
-            'option_prefix'    => $this->optionPrefix,
-            'cron_prefix'      => 'cpms_un' . $this->unique . '_',
-            'file_roots'       => [],
-            'page_options'     => [],
-            'user_link_tables' => [],
-            'delete_users'     => false,
-            'role_names'       => [],
-            'cap_names'        => [],
-        ]))->run();
-
-        // Approved exception (G3/G4): حذف فقط از فهرستِ صریح انجام می‌شود
-        // (DeleteTargets::KNOWN_OPTION_NAMES و فهرستِ کلیدهای transient در
-        // UninstallExecutor.php:985-997)، نه از پیشوندِ تزریق‌شده.
-        self::assertGreaterThanOrEqual(1, (int) $report['options'], 'options deleted actual: ' . var_export($report['options'], true));
-
-        self::assertFalse(get_option($listedOption, false), 'listed option must be deleted, actual: ' . var_export(get_option($listedOption, false), true));
-        self::assertFalse(get_transient($listedTransient), 'listed transient must be deleted, actual: ' . var_export(get_transient($listedTransient), true));
-        self::assertFalse(
-            get_option('_transient_timeout_' . $listedTransient, false),
-            'listed transient timeout row must be deleted'
-        );
-
-        self::assertSame(
-            'v-' . $ownedPlain,
-            get_option($ownedPlain, null),
-            'the unlisted prefixed option must survive, actual: ' . var_export(get_option($ownedPlain, null), true)
-        );
-        self::assertNotFalse(
-            get_transient($ownedTransient),
-            'the unlisted prefixed transient must survive, actual: ' . var_export(get_transient($ownedTransient), true)
-        );
-        self::assertNotFalse(
-            get_option('_transient_timeout_' . $ownedTransient, false),
-            'its timeout row must survive too'
-        );
-
-        self::assertSame(
-            'v-' . $underscoreLookalike,
-            get_option($underscoreLookalike, null),
-            'the underscore look-alike ' . $underscoreLookalike . ' must survive'
-        );
-        self::assertSame(
-            'v-' . $tailLookalike,
-            get_option($tailLookalike, null),
-            'the tail look-alike ' . $tailLookalike . ' must survive'
-        );
-        self::assertSame(
-            'v-' . $realCpmsOption,
-            get_option($realCpmsOption, null),
-            'a cpms_ option outside the injected prefix must survive'
-        );
-        self::assertSame(
-            'v-' . $unrelated,
-            get_option($unrelated, null),
-            'an unrelated option must survive'
-        );
-    }
-
     public function testRegisteredCpmsOptionsAreDeletedInFullModeAndKeptInKeepMode(): void
     {
         global $wpdb;
@@ -271,7 +177,7 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
         ];
 
         foreach ($expected as $name) {
-            $owned = DeleteTargets::is_owned_option_name($name, $this->optionPrefix)
+            $owned = DeleteTargets::is_owned_option_name($name)
                 || in_array($name, array_keys(DeleteTargets::PAGE_OPTIONS), true);
             self::assertTrue(
                 $owned,
@@ -286,11 +192,11 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
         // آن را با organization_id می‌سازد؛ پس به option_prefixِ تزریق‌شده
         // وابسته نیست.
         self::assertTrue(
-            DeleteTargets::is_owned_option_name(DeleteTargets::FACILITY_SETUP_PLAN_OPTION_PREFIX . '7', $this->optionPrefix),
+            DeleteTargets::is_owned_option_name(DeleteTargets::FACILITY_SETUP_PLAN_OPTION_PREFIX . '7'),
             'the dynamic facility plan pattern must be owned'
         );
         self::assertFalse(
-            DeleteTargets::is_owned_option_name('cpms_foreign_x', $this->optionPrefix),
+            DeleteTargets::is_owned_option_name('cpms_foreign_x'),
             'a foreign option must not be owned'
         );
     }

@@ -167,12 +167,9 @@ final class DeleteTargets {
      * FACILITY_SETUP_PLAN_OPTION_PREFIX به‌اضافهٔ organization_id. نام‌های
      * دیگر حذف نمی‌شوند (B12: حذف دسته‌جمعیِ `cpms_` ممنوع).
      *
-     * @param string $name          نام Option.
-     * @param string $option_prefix پیشوند تزریق‌شده؛ برای سازگاری امضا نگه
-     *                              داشته شده است. تشخیص طرحِ تأسیسات به
-     *                              ثابتِ بالا وابسته است.
+     * @param string $name نام Option.
      */
-    public static function is_owned_option_name( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
+    public static function is_owned_option_name( string $name ): bool {
         return in_array( $name, self::KNOWN_OPTION_NAMES, true )
             || str_starts_with( $name, self::FACILITY_SETUP_PLAN_OPTION_PREFIX );
     }

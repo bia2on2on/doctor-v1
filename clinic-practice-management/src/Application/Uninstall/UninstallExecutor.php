@@ -35,7 +35,6 @@ final class UninstallExecutor {
     private const BACKUP_DIR_PATTERN = '/\Acpms-backup-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}\z/';
 
     private string $table_prefix;
-    private string $option_prefix;
     private string $cron_prefix;
     /** @var list<int>|null */
     private ?array $allowed_user_ids;
@@ -60,7 +59,6 @@ final class UninstallExecutor {
     /**
      * @param array{
      *   table_prefix?:string,
-     *   option_prefix?:string,
      *   cron_prefix?:string,
      *   allowed_user_ids?:list<int>,
      *   file_roots?:list<array{path:string, kind?:string}>,
@@ -77,7 +75,6 @@ final class UninstallExecutor {
         array $config = []
     ) {
         $this->table_prefix     = (string) ( $config['table_prefix'] ?? ( $this->db->prefix . DeleteTargets::OPTION_PREFIX ) );
-        $this->option_prefix    = (string) ( $config['option_prefix'] ?? DeleteTargets::OPTION_PREFIX );
         $this->cron_prefix      = (string) ( $config['cron_prefix'] ?? DeleteTargets::CRON_HOOK_PREFIX );
         $this->allowed_user_ids = isset( $config['allowed_user_ids'] ) && is_array( $config['allowed_user_ids'] )
             ? array_map( 'intval', array_values( $config['allowed_user_ids'] ) )
@@ -961,7 +958,7 @@ final class UninstallExecutor {
         $deleted = 0;
         foreach ( $names as $name ) {
             $option = (string) $name;
-            if ( ! DeleteTargets::is_owned_option_name( $option, $this->option_prefix ) ) {
+            if ( ! DeleteTargets::is_owned_option_name( $option ) ) {
                 continue;
             }
 
