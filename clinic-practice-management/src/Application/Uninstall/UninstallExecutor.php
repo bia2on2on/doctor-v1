@@ -873,6 +873,23 @@ final class UninstallExecutor {
 
     // ================= TABLES =================
 
+    /**
+     * نام فیزیکی جدولِ رجیستری از پسوندِ KNOWN_TABLE_SUFFIXES.
+     *
+     * پسوندهای آن فهرست خودشان `cpms_` دارند و CpmsDb::table()
+     * (CpmsDb.php:364-369) یک `cpms_` می‌سازد، یعنی نام فیزیکی
+     * `{wp_prefix}cpms_{bare}` است. پس یک `cpms_` از پسوند کم می‌شود تا
+     * نام دوبرابر نشود؛ بدون این کار مسیرِ حذف با پیکربندی پیش‌فرضِ
+     * production به `cpms_cpms_` می‌رسید و هیچ جدولی پیدا نمی‌شد.
+     */
+    public function registry_table_name( string $suffix ): string {
+        if ( str_starts_with( $suffix, DeleteTargets::OPTION_PREFIX ) ) {
+            return $this->table_prefix . substr( $suffix, strlen( DeleteTargets::OPTION_PREFIX ) );
+        }
+
+        return $this->table_prefix . $suffix;
+    }
+
     private function drop_plugin_tables(): array {
         $previous = $this->db->get_var( 'SELECT @@SESSION.foreign_key_checks' );
         $this->db->query( 'SET FOREIGN_KEY_CHECKS=0' );
@@ -883,7 +900,7 @@ final class UninstallExecutor {
             // src/Migrations/*.php) و واقعاً موجود. جدولِ بیگانه‌ای که فقط
             // پیشوند را دارد هرگز DROP نمی‌شود و در فهرست left-behind می‌آید.
             foreach ( DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix ) {
-                $table = $this->table_prefix . $suffix;
+                $table = $this->registry_table_name( $suffix );
                 if ( preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) !== 1 || ! $this->table_exists( $table ) ) {
                     continue;
                 }
@@ -915,11 +932,16 @@ final class UninstallExecutor {
             )
         );
 
+        $registry = [];
+        foreach ( DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix ) {
+            $registry[ $this->registry_table_name( $suffix ) ] = true;
+        }
+
         $survivors = [];
         foreach ( (array) $names as $name ) {
             $table = (string) $name;
             if ( preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) === 1
-                && ! in_array( substr( $table, strlen( $this->table_prefix ) ), DeleteTargets::KNOWN_TABLE_SUFFIXES, true ) ) {
+                && ! isset( $registry[ $table ] ) ) {
                 $survivors[] = $table;
             }
         }

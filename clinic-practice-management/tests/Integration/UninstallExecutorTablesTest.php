@@ -8,6 +8,7 @@ use ClinicCore\Application\Uninstall\DeleteModeResolver;
 use ClinicCore\Application\Uninstall\DeleteTargets;
 use ClinicCore\Application\Uninstall\DeleteModeStore;
 use ClinicCore\Application\Uninstall\UninstallExecutor;
+use ClinicCore\Infrastructure\Db\CpmsDb;
 use WP_UnitTestCase;
 
 require_once __DIR__ . '/RealTableMigrations.php';
@@ -87,13 +88,27 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     }
 
     /**
+     * نام فیزیکی از نگاشتِ production. رشته در آزمون بازسازی نمی‌شود؛ همان
+     * متدِ UninstallExecutor::registry_table_name() روی نمونه‌ای با همان
+     * پیشوندِ تزریق‌شده صدا زده می‌شود.
+     */
+    private function registryName(string $suffix): string
+    {
+        global $wpdb;
+
+        $probe = new UninstallExecutor($wpdb, new DeleteModeStore(), ['table_prefix' => $this->tablePrefix]);
+
+        return $probe->registry_table_name($suffix);
+    }
+
+    /**
      * @return list<string>
      */
     private function registryTableNames(): array
     {
         $names = [];
         foreach (DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix) {
-            $name = $this->tablePrefix . $suffix;
+            $name = $this->registryName($suffix);
             // نامِ بلندتر از سقفِ MySQL ساخته نمی‌شود؛ CREATE TABLE آن خطا
             // می‌دهد و طولِ نام در پیامِ خطا چاپ می‌شود.
             if (strlen($name) > self::MAX_TABLE_NAME_LENGTH) {
@@ -197,7 +212,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
                 // G1: جدول‌های رجیستریِ خودِ افزونه (فقط اینها DROP می‌شوند).
                 $this->createRegistryTables();
-                $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[0];
+                $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[0])
                 self::assertSame(
                     1,
                     (int) $wpdb->get_var($wpdb->prepare(
@@ -299,7 +314,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         global $wpdb;
 
         $foreign = $this->tablePrefix . 'foreign_table';
-        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[1];
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[1])
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
@@ -374,7 +389,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     {
         global $wpdb;
 
-        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[2];
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[2])
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
@@ -426,7 +441,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         global $wpdb;
 
         $child = $this->tablePrefix . 'aafk_child';
-        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[3];
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[3])
         $parent = $this->tablePrefix . 'zzfk_parent';
 
         // مسیرِ خطا: گامِ حذفِ جدول با پرتابِ عمدی شکست می‌خورد. چون
@@ -547,7 +562,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[4];
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[4])
 
         $outcome = $this->withRealTables(function () use ($wpdb, $registered): array {
             try {
@@ -622,5 +637,55 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         self::assertFalse(get_option($option, false), 'the owned option must be deleted by the later options step');
         self::assertGreaterThanOrEqual(1, (int) $report['cron'], 'later steps must still run: cron actual ' . var_export($report['cron'], true));
         self::assertFalse(wp_next_scheduled($recurring, [['job_id' => 11]]), 'the later cron step must unschedule the hook');
+    }
+    /**
+     * F2 — نگاشتِ نام با پیکربندی پیش‌فرضِ production.
+     *
+     * executor دقیقاً همان‌طور ساخته می‌شود که uninstall.php:40 می‌سازد
+     * (بدون table_prefix). نام فیزیکی از نگاشتِ production خوانده می‌شود و
+     * مقدارِ انتظار از CpmsDb::table()، نه از الحاقِ رشته در آزمون. هیچ DDL
+     * اجرا نمی‌شود و هیچ جدولِ نصب لمس نمی‌شود؛ فقط نام‌ها و وجودشان در
+     * information_schema سنجیده می‌شوند.
+     */
+    public function testProductionDefaultConfigMapsRegistrySuffixesToCpmsDbNames(): void
+    {
+        global $wpdb;
+
+        $executor = new UninstallExecutor($wpdb, new DeleteModeStore());
+        $cpmsDb   = new CpmsDb($wpdb);
+
+        $found   = 0;
+        $missing = [];
+
+        foreach (DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix) {
+            $physical = $executor->registry_table_name($suffix);
+            $expected = $cpmsDb->table($suffix);
+
+            self::assertSame(
+                $expected,
+                $physical,
+                'the production mapping must agree with CpmsDb::table() for ' . $suffix
+                    . ', physical ' . var_export($physical, true)
+                    . ', expected ' . var_export($expected, true)
+            );
+
+            $exists = (int) $wpdb->get_var($wpdb->prepare(
+                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                $physical
+            ));
+
+            if ($exists === 1) {
+                ++$found;
+            } else {
+                $missing[] = $suffix;
+            }
+        }
+
+        // نگاشت نباید بی‌اثر باشد: دستِ‌کم یک نام باید به جدولِ نصب‌شده برسد.
+        self::assertGreaterThanOrEqual(
+            1,
+            $found,
+            'at least one registry name must resolve to an installed table, missing: ' . implode(', ', $missing)
+        );
     }
 }
