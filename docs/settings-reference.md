@@ -88,7 +88,7 @@
 | `sms.sender` | `` | string (≤20) | شماره ارسال (Sender) — فقط اگر Provider پشتیبانی کند. |
 | `sms.advanced.timeout_sec` | `5` | ثانیه (1–30) | Timeout اجباری Call به API Provider. |
 | `sms.advanced.retry_count` | `3` | بار (1–10) | حداکثر Attempt هر Message (فقط خطاهای Retryable). |
-| `sms.templates` | `{}` | JSON per-event | `{event: {template_id, enabled, local_text, updated_at}}` — نبود enabled یعنی فعال؛ otp قابل غیرفعال‌سازی نیست. متن محلی اختیاری تا ۱۰۰۰ نویسه با متغیرهای مجاز و ضروری؛ اولویت: غیرفعال، الگوی پنلِ پشتیبانی‌شده، متن محلی، متن پیش‌فرض. ذخیره از POST /sms/templates با مجوز تنظیم پیامک؛ مقادیر این کلید در Audit به placeholder تبدیل می‌شوند. پیام دستی از POST /sms/send-to-patient با patient_id و message در بدنه، مجوز cpms_patient_update و سقف ۳۵۰ نویسه؛ شماره از رکورد همان درمانگاه خوانده می‌شود؛ Audit پیام دستی فقط شناسهٔ بیمار، نام رویداد، طول متن و نتیجه را همراه actor ثبت می‌کند؛ متن در Audit ذخیره نمی‌شود. |
+| `sms.templates` | `{}` | JSON per-event | `{event: {template_id, enabled, local_text, updated_at}}` — نبود enabled برای `visit_thank_you` یعنی غیرفعال؛ برای رویدادهای دیگر نبود enabled یعنی فعال؛ otp قابل غیرفعال‌سازی نیست. متن محلی اختیاری تا ۱۰۰۰ نویسه با متغیرهای مجاز و ضروری؛ اولویت: غیرفعال، الگوی پنلِ پشتیبانی‌شده، متن محلی، متن پیش‌فرض. ذخیره از POST /sms/templates با مجوز تنظیم پیامک؛ مقادیر این کلید در Audit به placeholder تبدیل می‌شوند. پیام دستی از POST /sms/send-to-patient با patient_id و message در بدنه، مجوز cpms_patient_update و سقف ۳۵۰ نویسه؛ شماره از رکورد همان درمانگاه خوانده می‌شود؛ Audit پیام دستی فقط شناسهٔ بیمار، نام رویداد، طول متن و نتیجه را همراه actor ثبت می‌کند؛ متن در Audit ذخیره نمی‌شود. |
 | `sms.generic.*` | … | JSON | تنظیمات Generic API Provider: `endpoint`, `http_method` (GET/POST), `auth_header`, `auth_format` (`{key}`), `request_json` (Template با `{mobile} {message} {template_id} {vars} {sender}`), `response.{success_field,success_values,id_field,error_field}`, `extra_headers`. **بدون Code/eval + SSRF Guard.** |
 | `sms.last_test` | `{}` | JSON | `{status: ok\|failed, at, provider, message}` — برای وضعیت `VERIFIED`/`ERROR` (بدون Secret). |
 | `rt.poll_sec_secretary` | `3` | ثانیه | بازه Polling داشبورد منشی. |
@@ -115,7 +115,7 @@ Manual SMS audit actor_role records the active clinic membership role_key, not t
 
 ## SMS — Provider-Agnostic (ADR-0025)
 - **Business Logic ← `SmsService` ← `SmsProviderInterface`** — هیچ وابستگی به Provider خاص در Core (تفکیک §8/§25 الزامات پیامک).
-- **Events اولجه (Domain واحد):** `otp`, `appointment_confirmed`, `appointment_reminder`, `appointment_cancelled`, `appointment_rescheduled`, `follow_up_reminder` (Registry باز).
+- **Events اولجه (Domain واحد):** `otp`, `appointment_confirmed`, `appointment_reminder`, `appointment_cancelled`, `appointment_rescheduled`, `follow_up_reminder`, `patient_binding_verified`, `visit_thank_you` (Registry باز).
 - **متغیرهای داخلی:** `otp_code, patient_name, doctor_name, appointment_date, appointment_time, clinic_name` — Mapping به فرمت Provider فقط در Adapter.
 - **امنیت Credential:** Vault AES-256-GCM (کلید: Env `CPMS_SECRET_KEY` یا Salt نصب)؛ UI فقط `••••••••abcd`؛ REST هرگز plaintext؛ Log/Audit/Diagnostic Mask.
 - **امنیت Generic API:** SSRF Guard (IP خصوصی/Loopback مسدود) + بدون Code/eval + Timeout اجباری.

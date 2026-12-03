@@ -87,6 +87,26 @@ final class SmsService
     private array|null $live_text = null;
 
     /**
+     * Fixed UTC instant for the dispatch-time sending-window check; null reads
+     * the wall clock. The job carries no clock of its own, so tests (and the
+     * queue worker's own unit tests) need one seam instead of waiting.
+     */
+    private static ?\DateTimeImmutable $test_now_utc = null;
+
+    /**
+     * Test seam: pin the instant dispatch-time window checks are evaluated at.
+     * Pass null to read the wall clock again.
+     */
+    public static function setTestNowUtc( ?\DateTimeImmutable $now ): void // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established seam name; tests call it as App::smsService()::setTestNowUtc().
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        self::$test_now_utc = $now === null ? null : $now->setTimezone( new \DateTimeZone( 'UTC' ) );
+    }
+
+    private function now_utc(): \DateTimeImmutable {
+        return self::$test_now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
+    }
+
+    /**
      * @param \Closure(): int $currentClinicResolver Clinicِ فعالِ عملیاتِ جاری
      *        (از scope درخواست). به‌صورت Closure تزریق می‌شود تا این سرویس به
      *        bootstrap گره نخورد و ساختنش به هیچ Clinic‌ای نیاز نداشته باشد —
@@ -164,6 +184,87 @@ final class SmsService
     // =========================================================
 
     /**
+     * EOT-SMS-1 (D3) — the visit thank-you is once per VISIT, not per day.
+     *
+     * The key carries no date part, and the earlier generations of the same
+     * visit are inspected before a new one is created: an in-flight or already
+     * sent/delivered generation is returned instead of a second message, and a
+     * later generation gets a key derived from the previous row id, so the
+     * UNIQUE dedupe key stays collision-free.
+     *
+     * @return array{duplicate: array{message_id: int, status: string}|null, key: string}
+     */
+    private function once_per_visit_key( int $clinic_id, string $event, string $context_type, int $context_id ): array
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        $key  = hash( 'sha256', $clinic_id . '|' . $event . '|' . $context_type . '|' . $context_id );
+        $rows = $this->db->fetchAll(
+            'SELECT id, status FROM ' . $this->db->table( 'cpms_sms_messages' ) . ' WHERE clinic_id = %d AND event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
+            [ $clinic_id, $event, $context_type, $context_id ]
+        );
+        $rows = is_array( $rows ) ? $rows : [];
+
+        foreach ( $rows as $row ) {
+            $status = (string) ( $row['status'] ?? '' );
+            if ( SmsMessageStatus::isInFlight( $status )
+                || in_array( $status, [ SmsMessageStatus::SENT, SmsMessageStatus::DELIVERED ], true ) ) {
+                return [ 'duplicate' => [ 'message_id' => (int) $row['id'], 'status' => $status ], 'key' => $key ];
+            }
+        }
+
+        if ( [] !== $rows ) {
+            $key = $this->next_generation_key( $key, (int) $rows[ count( $rows ) - 1 ]['id'] );
+        }
+
+        return [ 'duplicate' => null, 'key' => $key ];
+    }
+
+    /**
+     * نسلِ بعدیِ کلیدِ Dedupe برای یک ردیفِ FAILED.
+     *
+     * ستون `cpms_sms_messages.dedupe_key` مقدار `CHAR(64)` است؛ چسباندنِ
+     * متنیِ `-<id>` هم از طولِ ستون می‌گذرد و هم پس از برش، با کلیدِ پایه
+     * یکسان می‌شود (برخورد `uq_dedupe`). پس کلیدِ نسلِ بعد **مشتق** می‌شود و
+     * به همین دلیل همیشه ۶۴ نویسه می‌ماند.
+     */
+    private function next_generation_key( string $key, int $previous_id ): string
+    { // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- WPCS: this file opens braces on their own line.
+        return hash( 'sha256', $key . '|' . $previous_id );
+    }
+
+    /**
+     * EOT-SMS-1 (D7) — ارسال به نمایندگیِ یک Clinicِ **صریح**، نه scope محیطی.
+     *
+     * فراخوانِ داخلی (هوکِ خروجِ ویزیت) Clinic را از ردیفِ durable ویزیت دارد،
+     * نه از `App::scope()`. اینجا scope فقط برای طولِ همان فراخوانی bind می‌شود
+     * و در `finally` به مقدارِ قبلی برمی‌گردد، تا هر خوانندهٔ پایین‌دستی که
+     * Clinic را به‌صورت lazy حل می‌کند (اعتبارنامهٔ provider، `sms.generic`)
+     * همان Clinicِ مالک را ببیند و state درخواستِ قبلی نشت نکند.
+     *
+     * @param array<string, string> $vars
+     *
+     * @return array{message_id: int, status: string}
+     *
+     * @throws DomainException | SmsTemplateException
+     */
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- camelCase name matches the established public API of this file (sendEvent, dispatchMessage).
+    public function sendEventForClinic(
+        int $clinic_id,
+        string $event,
+        string $mobile,
+        array $vars = [],
+        ?string $context_type = null,
+        ?int $context_id = null,
+        ?\DateTimeImmutable $run_after = null
+    ): array {
+        $restore = $this->bindClinicScope( $clinic_id );
+        try {
+            return $this->sendEvent( $clinic_id, $event, $mobile, $vars, $context_type, $context_id, false, 5, null, $run_after );
+        } finally {
+            $restore();
+        }
+    }
+
+    /**
      * پیکربندیِ Clinicِ **فعالِ عملیاتِ جاری** — مسیر admin/REST/inline.
      *
      * در هر فراخوانی حل می‌شود (نه در لحظهٔ ساخت)، پس تغییرِ scope در همان
@@ -224,6 +325,9 @@ final class SmsService
      *
      * @param array<string, string> $vars        متغیرهای داخلی
      * @param string|null           $overrideText متن دلخواه (فقط test — بدون Template)
+     * @param \DateTimeImmutable|null $run_after زمان اجرای Job ارسال (UTC)؛ null = اکنون.
+     *        فقط مسیر Queue را زمان‌بندی می‌کند (بدون تغییر Schema) — برای Defer به
+     *        بازهٔ ارسال مجاز استفاده می‌شود.
      *
      * @return array{message_id: int, status: string}
      *
@@ -238,7 +342,8 @@ final class SmsService
         ?int $contextId = null,
         bool $inline = false,
         int $priority = 5,
-        ?string $overrideText = null
+        ?string $overrideText = null, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- published parameter name kept unchanged.
+        ?\DateTimeImmutable $run_after = null
     ): array {
         $isTest = in_array( $event, [ self::EVENT_TEST, self::EVENT_MANUAL ], true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established local used by the existing dispatch path.
         $info = $isTest ? null : SmsEvents::info($event);
@@ -309,7 +414,14 @@ final class SmsService
 
         // Dedupe (الزام §20): رویدادهای وابسته به Context — بدون ارسال تکراری
         $dedupeKey = null;
-        if ($contextType !== null && $contextId !== null) {
+        // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- this block reuses the published camelCase parameters of sendEvent() ($contextType/$contextId) and its pre-existing $dedupeKey local.
+        if ( SmsEvents::VISIT_THANK_YOU === $event && null !== $contextType && null !== $contextId ) {
+            $once = $this->once_per_visit_key( $clinic_id, $event, (string) $contextType, (int) $contextId );
+            if ( null !== $once['duplicate'] ) {
+                return $once['duplicate'];
+            }
+            $dedupeKey = $once['key'];
+        } elseif ( $contextType !== null && $contextId !== null ) {
             // C6‑F: هویت Clinic داخل dedupe_key — وگرنه uq_dedupe (UNIQUE سراسری روی
             // dedupe_key) یک رویداد/Context/روزِ یکسان را **بین** دو Clinic سرکوب می‌کند.
             $dedupeKey = hash('sha256', $clinic_id . '|' . $event . '|' . $contextType . '|' . $contextId . '|' . gmdate('Y-m-d'));
@@ -324,9 +436,12 @@ final class SmsService
                     return ['message_id' => (int) $existing['id'], 'status' => $status];
                 }
                 // رکورد قبلی FAILED است → Re-send: نسل جدید (جلوگیری از برخورد UNIQUE)
+                // Other events keep main's failed-generation rule verbatim: the row id
+                // is appended to the day-scoped key, exactly as before this PR.
                 $dedupeKey = $dedupeKey . '-' . (int) $existing['id'];
             }
         }
+        // phpcs:enable
 
         $advanced = (array) $settings->get('sms.advanced', []);
         $maxAttempts = (int) ($advanced['retry_count'] ?? 3);
@@ -358,7 +473,7 @@ final class SmsService
                 $this->live_text = null;
             }
         } else {
-            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], priority: $priority, maxAttempts: $maxAttempts);
+            $this->jobs->enqueue('sms.send', ['message_id' => $messageId], $run_after, priority: $priority, maxAttempts: $maxAttempts); // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established compact call style; only $run_after is new here.
         }
 
         $row = $this->fetchMessage($messageId);
@@ -367,6 +482,50 @@ final class SmsService
             'message_id' => $messageId,
             'status' => (string) ($row['status'] ?? ($inline ? SmsMessageStatus::FAILED : SmsMessageStatus::QUEUED)),
         ];
+    }
+
+    /**
+     * The instant a thank-you message must wait for, or null when the window is
+     * open at check time.
+     *
+     * The window is read once for one instant: the same `$now` decides whether
+     * the window is open and, when it is closed, which opening to schedule next.
+     * The operational zone is the Location of the same Clinic, falling back to the
+     * Clinic row's own zone — the same inputs record time uses.
+     *
+     * @param array<string, mixed> $row Persisted cpms_sms_messages row.
+     */
+    private function thank_you_window_deferral( array $row ): ?\DateTimeImmutable {
+        $clinic_id = (int) ( $row['clinic_id'] ?? 0 );
+        if ( $clinic_id <= 0 ) {
+            return null;
+        }
+        try {
+            $settings     = $this->settingsForClinic( $clinic_id );
+            $timezone     = null;
+            $context_type = (string) ( $row['context_type'] ?? '' );
+            $context_id   = (int) ( $row['context_id'] ?? 0 );
+            if ( 'visit' === $context_type && $context_id > 0 ) {
+                $zone = $this->db->fetchValue(
+                    'SELECT l.timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' l'
+                        . ' INNER JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.location_id = l.id'
+                        . ' WHERE v.id = %d AND v.clinic_id = %d AND l.clinic_id = %d LIMIT 1',
+                    [ $context_id, $clinic_id, $clinic_id ]
+                );
+                if ( is_string( $zone ) && '' !== trim( $zone ) ) {
+                    $timezone = $zone;
+                }
+            }
+            $window = NotificationService::sms_window_at( $settings, $timezone, $this->now_utc() );
+
+            return $window['open'] ? null : $window['opening'];
+        } catch ( \Throwable $e ) {
+            // An unreadable window must not turn into a send outside it: hold the
+            // message and let a later run try again.
+            $this->op->warning( 'sms.window_unreadable', [ 'message_id' => (int) ( $row['id'] ?? 0 ), 'error' => $e->getMessage() ] );
+
+            return $this->now_utc()->modify( '+1 hour' );
+        }
     }
 
     /**
@@ -396,6 +555,24 @@ final class SmsService
         if ( ! $this->allows_licensed_event( (string) $row['event'], isset( $row['context_type'] ) ? (string) $row['context_type'] : null, isset( $row['context_id'] ) ? (int) $row['context_id'] : null, (int) ( $row['clinic_id'] ?? 0 ) ) ) {
             $this->updateMessage( (int) $row['id'], [ 'status' => SmsMessageStatus::FAILED, 'failure_code' => 'CLINIC_LICENSE_BLOCKED' ] );
             return;
+        }
+
+        // Send-time side of the sending window (EOT-SMS-1 D5), for the thank-you
+        // event only: a job that runs after the window closed re-arms itself for
+        // the next opening instead of calling a provider outside the window. A
+        // terminal row returns above, before this check; a regenerated generation
+        // arrives here as a new QUEUED row. One instant feeds both the open check
+        // and the next opening, so the send is judged against the window it lands
+        // in.
+        if ( SmsEvents::VISIT_THANK_YOU === (string) $row['event'] ) {
+            $defer_to = $this->thank_you_window_deferral( $row );
+            if ( null !== $defer_to ) {
+                $this->updateMessage( (int) $row['id'], [ 'status' => SmsMessageStatus::QUEUED, 'failure_code' => null ] );
+                $this->jobs->enqueue( 'sms.send', [ 'message_id' => (int) $row['id'] ], $defer_to, 5, (int) ( $row['max_attempts'] ?? 3 ) );
+                $this->op->info( 'sms.window_deferred', [ 'message_id' => (int) $row['id'], 'event' => (string) $row['event'] ] );
+
+                return;
+            }
         }
 
         if ( ! $this->event_enabled( $this->settingsForClinic( (int) $row['clinic_id'] ), (string) $row['event'] ) && SmsEvents::exists( (string) $row['event'] ) ) {
@@ -984,7 +1161,8 @@ final class SmsService
         $settings->require_verified_snapshot();
         $stored = (array) $settings->get('sms.templates', []);
         $previous         = (array) ( $stored[ $event ] ?? [] );
-        $stored[ $event ] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? true, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
+        $default_enabled  = ! in_array( $event, SmsEvents::DEFAULT_DISABLED, true );
+        $stored[ $event ] = [ 'template_id' => $templateId, 'updated_at' => gmdate( 'c' ), 'enabled' => $enabled ?? $default_enabled, 'local_text' => $local_text ?? (string) ( $previous['local_text'] ?? '' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established provider pattern local.
         $settings->set('sms.templates', $stored, $userId);
 
         $this->auditSms('SMS_TEMPLATE_CHANGED', $userId, ['event' => $event, 'has_template' => $templateId !== '']);
@@ -1197,7 +1375,11 @@ final class SmsService
             throw new SmsTemplateException( 'CLINIC_SMS_SETTINGS_UNAVAILABLE', 'تنظیمات پیامک موقتاً در دسترس نیست.' );
         }
         $map = (array) $settings->get( 'sms.templates', [] );
-        return (bool) ( $map[ $event ]['enabled'] ?? true );
+        if ( ! array_key_exists( 'enabled', (array) ( $map[ $event ] ?? [] ) ) ) {
+            return ! in_array( $event, SmsEvents::DEFAULT_DISABLED, true );
+        }
+
+        return (bool) $map[ $event ]['enabled'];
     }
 
     private function event_text( Settings $settings, string $event, string $default_text ): string {
