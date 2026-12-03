@@ -95,6 +95,8 @@ final class PatientPortalShell {
 				'post_name'    => self::PAGE_SLUG,
 				'post_content' => '',
 				'post_author'  => $author > 0 ? $author : 1,
+				// F3: نشانگر صفحهٔ ساخته‌شده — معادل DeleteTargets::PAGE_CREATED_META؛ فقط شاخهٔ ساخت می‌نویسد.
+				'meta_input'   => ['cpms_created_page' => '1'],
 			],
 			true
 		);
