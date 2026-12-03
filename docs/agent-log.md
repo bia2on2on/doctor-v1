@@ -9607,6 +9607,7 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - DemoNotice.php:17-18 returns empty markup for a thrown lookup in strict SQL mode or a throwing query filter in soft mode; tests: testDemoNoticeOmitsMarkupOnStrictLookupFailure and testShortcodeKeepsClosedOutputOnThrowingNoticeLookup.
 - PublicBookingShortcode.php:319-320 preserves the neutral schema-blocked surface before notice lookup: testSchemaBlockedShortcodeHasNoDemoNotice.
 - Approved exception: test_only_private_portal_variant_publishes_unlisted_linked_clinic now establishes its unsigned fixture before asserting one normal notice plus identical private closed content.
+- Approved exception: UpdateServiceTest::testUnactivatedInstallIsUpdateEntitled deletes license state and asserts zero rows before its unchanged entitlement assertion.
 - MigrationTest teardown seeds after parent rollback and commits the seed; bootstrap helper is unchanged (code reading, not asserted by a test).
 - Enrollment cap flow explicitly selects the fresh activation window and asserts activation_pending: testEnrollmentTenthSucceedsThenEleventhIsRefused.
 - Existing restricted enrollment/registration/appointment methods retain cap-count, license-code and unchanged-row assertions; redundant guards limit individual exemption-line isolation (code reading, not asserted by a test).
