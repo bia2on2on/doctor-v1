@@ -142,17 +142,17 @@ final class DeleteTargets {
      * @var list<string>
      */
     public const KNOWN_TABLE_SUFFIXES = [
-'cpms_appointments',		'cpms_audit_logs',		'cpms_audit_seq',		'cpms_clinic_memberships',		'cpms_clinical_note_versions',		'cpms_clinical_notes',
-'cpms_clinician_locations',		'cpms_clinicians',		'cpms_clinics',		'cpms_custom_role_capabilities',		'cpms_custom_role_defs',		'cpms_doctor_consultation_fees',
-'cpms_drug_reference',		'cpms_follow_ups',		'cpms_handwriting_documents',		'cpms_handwriting_page_versions',		'cpms_handwriting_pages',		'cpms_idempotency_keys',
-'cpms_invoice_items',		'cpms_invoices',		'cpms_jobs',		'cpms_license_install',		'cpms_license_state',		'cpms_locations',
-'cpms_medical_attachments',		'cpms_membership_capabilities',		'cpms_membership_locations',		'cpms_message_participants',		'cpms_message_threads',		'cpms_messages',
-'cpms_notifications',		'cpms_ocr_jobs',		'cpms_operational_logs',		'cpms_organization_membership_capabilities',		'cpms_organization_memberships',		'cpms_organizations',
-'cpms_otp_tokens',		'cpms_patient_identities',		'cpms_patient_identity_links',		'cpms_patient_logins',		'cpms_patient_merges',		'cpms_patient_user_links',
-'cpms_patients',		'cpms_payment_adjustments',		'cpms_payments',		'cpms_prescription_items',		'cpms_prescriptions',		'cpms_rate_limits',
-'cpms_recommendations',		'cpms_schedule',		'cpms_schedule_exceptions',		'cpms_schedule_slots',		'cpms_schema_migrations',		'cpms_services',
-'cpms_settings',		'cpms_slot_holds',		'cpms_sms_messages',		'cpms_visit_charge_items',		'cpms_visit_consultation_fees',		'cpms_visit_fee_snapshot_failures',
-'cpms_visit_status_history',		'cpms_visits',
+        'cpms_appointments', 'cpms_audit_logs', 'cpms_audit_seq', 'cpms_clinic_memberships', 'cpms_clinical_note_versions', 'cpms_clinical_notes',
+        'cpms_clinician_locations', 'cpms_clinicians', 'cpms_clinics', 'cpms_custom_role_capabilities', 'cpms_custom_role_defs', 'cpms_doctor_consultation_fees',
+        'cpms_drug_reference', 'cpms_follow_ups', 'cpms_handwriting_documents', 'cpms_handwriting_page_versions', 'cpms_handwriting_pages', 'cpms_idempotency_keys',
+        'cpms_invoice_items', 'cpms_invoices', 'cpms_jobs', 'cpms_license_install', 'cpms_license_state', 'cpms_locations',
+        'cpms_medical_attachments', 'cpms_membership_capabilities', 'cpms_membership_locations', 'cpms_message_participants', 'cpms_message_threads', 'cpms_messages',
+        'cpms_notifications', 'cpms_ocr_jobs', 'cpms_operational_logs', 'cpms_organization_membership_capabilities', 'cpms_organization_memberships', 'cpms_organizations',
+        'cpms_otp_tokens', 'cpms_patient_identities', 'cpms_patient_identity_links', 'cpms_patient_logins', 'cpms_patient_merges', 'cpms_patient_user_links',
+        'cpms_patients', 'cpms_payment_adjustments', 'cpms_payments', 'cpms_prescription_items', 'cpms_prescriptions', 'cpms_rate_limits',
+        'cpms_recommendations', 'cpms_schedule', 'cpms_schedule_exceptions', 'cpms_schedule_slots', 'cpms_schema_migrations', 'cpms_services',
+        'cpms_settings', 'cpms_slot_holds', 'cpms_sms_messages', 'cpms_visit_charge_items', 'cpms_visit_consultation_fees', 'cpms_visit_fee_snapshot_failures',
+        'cpms_visit_status_history', 'cpms_visits',
     ];
     /**
      * الگوی نام Option برای حذف: دقیقاً یکی از KNOWN_OPTION_NAMES یا
