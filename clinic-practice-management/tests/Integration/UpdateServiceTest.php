@@ -136,6 +136,9 @@ final class UpdateServiceTest extends WP_UnitTestCase
 
     public function testUnactivatedInstallIsUpdateEntitled(): void
     {
+        App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+        $license_rows = (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_license_state' ) );
+        $this->assertSame( 0, $license_rows, 'unsigned fixture license rows=' . $license_rows );
         // قبل از فعال‌سازی (محیط توسعه/CI) به‌روزرسانی آزاد است
         $this->assertTrue($this->serviceWithGateway()->isUpdateEntitled());
     }

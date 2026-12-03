@@ -319,6 +319,19 @@ final class PublicBookingShortcode
             if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
                 return \ClinicCore\Bootstrap\RuntimeSchemaGate::shortcode_markup();
             }
+            $booking = self::render_booking( $atts, $content, $tag );
+            return \ClinicCore\Application\Licensing\DemoNotice::markup() . $booking;
+        } catch ( Throwable $exception ) {
+            return self::renderClosed();
+        }
+    }
+
+    /** Public booking content. */
+    private static function render_booking( mixed $atts, mixed $content, string $tag ): string {
+        try {
+            if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
+                return \ClinicCore\Bootstrap\RuntimeSchemaGate::shortcode_markup();
+            }
 
             if ( is_user_logged_in() ) {
                 $uid = (int) get_current_user_id();
@@ -353,6 +366,11 @@ final class PublicBookingShortcode
 
     /** Render a bound Clinic inside the private Patient Portal, not via shortcode attributes. */
     public static function render_for_patient_portal( int $clinic_id ): string {
+        return self::render_patient_booking( $clinic_id );
+    }
+
+    /** Private booking content. */
+    private static function render_patient_booking( int $clinic_id ): string {
         try {
             if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
                 return \ClinicCore\Bootstrap\RuntimeSchemaGate::shortcode_markup();

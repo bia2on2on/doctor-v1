@@ -176,6 +176,7 @@ echo $cpms_styles_html;
 ?>
 </head>
 <body class="<?php echo esc_attr( $cpms_body_class ); ?>">
+<?php \ClinicCore\Application\Licensing\DemoNotice::render(); ?>
 <div
     id="cpms-staff-portal-shell"
     class="<?php echo esc_attr( $cpms_wrap_class ); ?>"

@@ -225,6 +225,28 @@ try {
 }
 cpms_mariadb_startup_diagnostic_mark('MIGRATION_BOOTSTRAP_READY');
 
+/** Signed integration fixture. */
+function cpms_install_demo_test_license(): void {
+	$pair   = sodium_crypto_sign_keypair();
+	$public = base64_encode( sodium_crypto_sign_publickey( $pair ) );
+	add_filter( 'cpms_license_public_key', static fn (): string => $public, PHP_INT_MAX );
+	$payload = [
+		'product'      => 'cpms',
+		'license_id'   => 'demo-bootstrap',
+		'install_id'   => App::licenseService()->installId(),
+		'issued_at'    => 1,
+		'expires_at'   => 4102444800,
+		'revoked'      => false,
+		'suspended'    => false,
+		'entitlements' => [ 'features' => [ 'handwriting' => true ] ],
+	];
+	$json      = \ClinicCore\Domain\Licensing\LicenseSignature::canonicalJson( $payload );
+	$signature = base64_encode( sodium_crypto_sign_detached( $json, sodium_crypto_sign_secretkey( $pair ) ) );
+	App::licenseService()->activateWithDocument( $json, $signature );
+	remove_all_filters( 'cpms_license_public_key' );
+}
+cpms_install_demo_test_license();
+
 /*
  * بازنویسی تراکنش‌های Service به SAVEPOINT (الگوی خود WP برای CREATE TABLE):
  * WP Test Suite داخل هر تست یک تراکنش باز می‌کند و در tear_down همه را

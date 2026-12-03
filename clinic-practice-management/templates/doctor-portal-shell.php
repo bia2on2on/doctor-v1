@@ -132,6 +132,7 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
     ?>
 </head>
 <body class="<?php echo esc_attr( $cpms_body_class ); ?>">
+	<?php \ClinicCore\Application\Licensing\DemoNotice::render(); ?>
 <div
     id="cpms-doctor-portal-shell"
     class="cpms-doctor-portal-shell"
