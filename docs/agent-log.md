@@ -9605,13 +9605,13 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 
 ### [2026-12-03 UTC] — UNINSTALL-TWO-MODES-9A — two-mode uninstall, Part A dangerous deletion paths
 
-- OBSERVED (F1): removed assets/js/cpms-uninstall-mode.js, the plugins-list dialog, AJAX arming and the armed machinery; the mode choice is settings-only (exact 'full' -> full, anything else -> keep, multisite -> keep, legacy flag never consulted).
-- OBSERVED (F2): full-mode file deletion never deletes the configured private root or anything outside it; only clinic-id directories from the database and backup dirs/files from recorded ids/manifest under the configured and default roots, each passing DeletePathGuard; collect_file_roots has its own Throwable guard; unknown files are kept and listed.
+- OBSERVED (F1): removed assets/js/cpms-uninstall-mode.js, the plugins-list dialog, AJAX arming and the armed machinery; the mode choice is settings-only (exact 'full' -> full, anything else -> keep, multisite -> keep, legacy flag never consulted); dialog/AJAX/armed-only tests removed (table in the PR).
+- OBSERVED (F2): full-mode file deletion never deletes the configured private root or anything outside it; only clinic-id directories from the database and backup dirs from recorded ids/manifest under the configured and default roots, each passing DeletePathGuard; collect_file_roots has its own Throwable guard; unknown files are kept and listed.
 - OBSERVED (F3): portal shells set cpms_created_page='1' (meta_input) on the creation branch only; full mode deletes a page only if its id is recorded in the page-id option AND post_type is page AND the marker is '1'; unmarked/adopted pages are kept and listed.
 - OBSERVED (F4): full mode deletes a user only with plugin-recorded provenance, plugin-only roles, not administrator, not current user, and a succeeded empty authored-content query; false/NULL query results keep and list; kept users only get plugin roles/caps/usermeta stripped with recorded previous roles restored.
-- OBSERVED (F5): every uninstall step runs in its own Throwable guard; a failing step is listed in the result without stopping later steps.
-- Approved exception: UninstallExecutorPagesTest — trash-meta assertion for the deleted page changed because the creation branch now records the cpms_created_page marker (production line in the PR diff).
-- Approved exception: UninstallExecutorUsersTest — linked-user deletion expectation flipped; full mode now requires plugin-recorded provenance before deleting a user (production line in the PR diff).
-- Approved exception: UninstallExecutorUsersTest — unlinked-user capability expectation changed; unlinked pre-existing users are kept with plugin caps stripped (production line in the PR diff).
-- F1 authorized removals: tests targeting only the removed dialog/AJAX/armed behaviour were deleted (table in the PR); no other test deleted or weakened.
+- OBSERVED (F5): every uninstall step and every collection runs in its own Throwable guard; a failing step is listed in the result without stopping later steps.
+- Approved exception: UninstallExecutorPagesTest — the force-deleted page fixture now records cpms_created_page='1' (creation-branch marker, UninstallExecutor.php:563); the assertSame('', $trashMeta) force-delete assertion itself is preserved unchanged.
+- Approved exception: UninstallExecutorUsersTest — the patient fixture now records provenance the way PatientRegistrationService does (a patient_user_links row); deletion still requires it (UninstallExecutor.php:416-418) and a pattern-only user is kept.
+- Approved exception: UninstallExecutorUsersTest — unlinked-user capability expectation changed; unlinked pre-existing users holding plugin caps are kept with plugin caps stripped (UninstallExecutor.php:260).
+- Approved exception: UninstallExecutorFilesTest — wholesale-root tests re-specced to F2: the root itself survives and only clinic-id dirs and recorded backup dirs are removed (UninstallExecutor.php:743).
 - UNKNOWN: PHP not executed locally (CI supplies runtime evidence); Part B (transients, option census, tables) outstanding.
