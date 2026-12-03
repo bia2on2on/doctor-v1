@@ -212,7 +212,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
                 // G1: جدول‌های رجیستریِ خودِ افزونه (فقط اینها DROP می‌شوند).
                 $this->createRegistryTables();
-                $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[0])
+                $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[0]);
                 self::assertSame(
                     1,
                     (int) $wpdb->get_var($wpdb->prepare(
@@ -314,7 +314,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         global $wpdb;
 
         $foreign = $this->tablePrefix . 'foreign_table';
-        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[1])
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[1]);
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
@@ -389,7 +389,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     {
         global $wpdb;
 
-        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[2])
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[2]);
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
@@ -441,7 +441,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         global $wpdb;
 
         $child = $this->tablePrefix . 'aafk_child';
-        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[3])
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[3]);
         $parent = $this->tablePrefix . 'zzfk_parent';
 
         // مسیرِ خطا: گامِ حذفِ جدول با پرتابِ عمدی شکست می‌خورد. چون
@@ -562,7 +562,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[4])
+        $registered = $this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[4]);
 
         $outcome = $this->withRealTables(function () use ($wpdb, $registered): array {
             try {
