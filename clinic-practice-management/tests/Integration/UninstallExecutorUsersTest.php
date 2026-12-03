@@ -403,37 +403,50 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
     public function testSuperAdminWithProvenanceIsKept(): void
     {
-        // G7(c): دروازهٔ super-admin — super-admin حذف نمی‌شود حتی با منشأ
-        // (UninstallExecutor.php:399).
+        // G7(c): دروازهٔ super-admin (UninstallExecutor.php:404).
+        // در نصبِ تک‌سایتی grant_super_admin() مقدار false برمی‌گرداند:
+        // capabilities.php:1213-1214 → `if ( isset( $GLOBALS['super_admins'] )
+        // || ! is_multisite() ) { return false; }`. پس fixture با قابلیت
+        // delete_users ساخته می‌شود، چون در تک‌سایتی is_super_admin() به همان
+        // قابلیت برمی‌گردد: capabilities.php:1193-1194 →
+        // `} elseif ( $user->has_cap( 'delete_users' ) ) { return true; }`.
         global $wpdb;
 
         $id = self::factory()->user->create([
             'user_login' => 'cpms_super_' . $this->unique,
             'user_email' => 'cpms_super_' . $this->unique . '@example.invalid',
         ]);
+        $controlId = self::factory()->user->create([
+            'user_login' => 'cpms_ctrl_' . $this->unique,
+            'user_email' => 'cpms_ctrl_' . $this->unique . '@example.invalid',
+        ]);
 
+        // تنها تفاوتِ دو کاربر قابلیت delete_users است؛ هر دو نقشِ plugin و
+        // منشأِ ثبت‌شده دارند. پس دروازهٔ مدیر (:409) و دروازهٔ زیرمجموعهٔ
+        // نقش‌ها (:422) هر دو را عبور می‌کنند و فقط دروازهٔ super-admin (:404)
+        // تصمیم‌گیر است.
         $user = new \WP_User($id);
         $user->set_role('cpms_patient');
+        $user->add_cap('delete_users');
+
+        $control = new \WP_User($controlId);
+        $control->set_role('cpms_patient');
 
         $this->insertProvenance($wpdb, $id);
+        $this->insertProvenance($wpdb, $controlId);
 
-        $granted = grant_super_admin($id);
-        self::assertTrue($granted, 'super-admin grant must succeed');
+        // پیش‌شرط: مقدارِ واقعیِ is_super_admin پیش از.act چاپ می‌شود.
         self::assertTrue(is_super_admin($id), 'super-admin fixture actual: ' . var_export(is_super_admin($id), true));
-
-        // super-admin در WP هم administrator role دارد؛ برای این‌که فقط
-        // دروازهٔ super-admin (:399) تصمیم‌گیر باشد، نقش administrator
-        // برچیده می‌شود (وگرنه دروازهٔ :403 هم کاربر را نگه می‌داشت).
-        $user->set_role('');
-        self::assertNotContains('administrator', $this->rolesOf($id), 'roles after clearing administrator: ' . var_export($this->rolesOf($id), true));
-        self::assertTrue(is_super_admin($id), 'super-admin must hold even without the administrator role');
+        self::assertFalse(is_super_admin($controlId), 'control fixture actual: ' . var_export(is_super_admin($controlId), true));
+        self::assertSame(['cpms_patient'], $this->rolesOf($id), 'fixture roles actual: ' . var_export($this->rolesOf($id), true));
+        self::assertSame(['cpms_patient'], $this->rolesOf($controlId), 'control roles actual: ' . var_export($this->rolesOf($controlId), true));
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
         $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [
             'table_prefix'     => $this->tablePrefix,
             'option_prefix'    => $this->optionPrefix,
-            'allowed_user_ids' => [$id],
+            'allowed_user_ids' => [$id, $controlId],
             'cron_prefix'      => 'cpms_un' . $this->unique . '_',
             'file_roots'       => [],
             'page_options'     => [],
@@ -443,8 +456,13 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
             'cap_names'        => [],
         ]))->run();
 
+        // کنترلِ مثبت: کاربرِ بدون قابلیت، با همان منشأ و همان نقش، حذف می‌شود.
+        self::assertSame(1, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
+        self::assertFalse(get_userdata($controlId), 'the control user must be deleted');
+        self::assertNotContains($controlId, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
+
+        // دروازهٔ super-admin: کاربرِ دارای قابلیت نگه داشته می‌شود.
         self::assertInstanceOf(\WP_User::class, get_userdata($id), 'super-admin must survive');
-        self::assertSame(0, (int) $report['users_deleted'], 'deleted actual: ' . var_export($report['users_deleted'], true));
         self::assertContains($id, (array) $report['users_kept'], 'kept list actual: ' . var_export($report['users_kept'], true));
     }
 
@@ -514,15 +532,19 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
         $postsQuery = 'SELECT COUNT(*) FROM ' . $wpdb->posts . ' WHERE post_author = ' . $id;
         $commentsQuery = 'SELECT COUNT(*) FROM ' . $wpdb->comments . ' WHERE user_id = ' . $id;
 
-        $failing = static function ($result, $query) use ($postsQuery, $commentsQuery) {
+        // فیلترِ `query` یک آرگومان می‌گیرد (class-wpdb.php:2230؛
+        // class-wp-hook.php:352-353). برگرداندنِ false باعث می‌شود
+        // class-wpdb.php:2232-2234 کوئری لغو شود و get_var مقدار null دهد؛
+        // آن‌گاه user_owns_content() مقدار true می‌دهد (خط ۴۳۸-۴۴۰).
+        $failing = static function ($query) use ($postsQuery, $commentsQuery) {
             if (is_string($query) && (str_contains($query, $postsQuery) || str_contains($query, $commentsQuery))) {
                 return false;
             }
 
-            return $result;
+            return $query;
         };
 
-        add_filter('query', $failing, 10, 2);
+        add_filter('query', $failing, 10, 1);
 
         try {
             $report = (new UninstallExecutor($wpdb, new DeleteModeStore(), [

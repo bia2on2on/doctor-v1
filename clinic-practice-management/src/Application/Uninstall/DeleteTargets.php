@@ -155,13 +155,25 @@ final class DeleteTargets {
         'cpms_visit_status_history', 'cpms_visits',
     ];
     /**
-     * الگوی نام Option برای حذف: دقیقاً یکی از KNOWN_OPTION_NAMES یا
-     * `{option_prefix}facility_setup_plan_{org}` (ساخت:
-     * FacilitySetupService.php:64+1792). نام‌های دیگر هرگز حذف نمی‌شوند
-     * (B12: حذف دسته‌جمعیِ `cpms_` ممنوع).
+     * پیشوندِ Optionِ طرحِ تأسیسات — همان ثابتِ FacilitySetupService::OPTION_PREFIX
+     * (خط 64) که در :1792 با organization_id ساخته می‌شود، یعنی
+     * cpms_facility_setup_plan_{org}. این نام به option_prefixِ
+     * پیکربندی‌پذیر وابسته نیست.
+     */
+    public const FACILITY_SETUP_PLAN_OPTION_PREFIX = 'cpms_facility_setup_plan_';
+
+    /**
+     * الگوی نام Option برای حذف: یکی از KNOWN_OPTION_NAMES یا
+     * FACILITY_SETUP_PLAN_OPTION_PREFIX به‌اضافهٔ organization_id. نام‌های
+     * دیگر حذف نمی‌شوند (B12: حذف دسته‌جمعیِ `cpms_` ممنوع).
+     *
+     * @param string $name          نام Option.
+     * @param string $option_prefix پیشوند تزریق‌شده؛ برای سازگاری امضا نگه
+     *                              داشته شده است. تشخیص طرحِ تأسیسات به
+     *                              ثابتِ بالا وابسته است.
      */
     public static function is_owned_option_name( string $name, string $option_prefix = self::OPTION_PREFIX ): bool {
         return in_array( $name, self::KNOWN_OPTION_NAMES, true )
-            || str_starts_with( $name, $option_prefix . 'facility_setup_plan_' );
+            || str_starts_with( $name, self::FACILITY_SETUP_PLAN_OPTION_PREFIX );
     }
 }

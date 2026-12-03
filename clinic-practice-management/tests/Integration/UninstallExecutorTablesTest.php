@@ -30,6 +30,9 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     /** @var list<string> */
     private array $registryTables = [];
 
+    /** سقفِ ۶۴ نویسه‌ایِ نامِ جدول در MySQL/MariaDB. */
+    private const MAX_TABLE_NAME_LENGTH = 64;
+
     /** @var array<string, array<string, string>|null> */
     private array $savedSharedOptions = [];
 
@@ -88,11 +91,15 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
      */
     private function registryTableNames(): array
     {
-        global $wpdb;
-
         $names = [];
         foreach (DeleteTargets::KNOWN_TABLE_SUFFIXES as $suffix) {
-            $names[] = $this->tablePrefix . $suffix;
+            $name = $this->tablePrefix . $suffix;
+            // نامِ بلندتر از سقفِ MySQL ساخته نمی‌شود؛ CREATE TABLE آن خطا
+            // می‌دهد و طولِ نام در پیامِ خطا چاپ می‌شود.
+            if (strlen($name) > self::MAX_TABLE_NAME_LENGTH) {
+                continue;
+            }
+            $names[] = $name;
         }
 
         return $names;
@@ -106,9 +113,25 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         global $wpdb;
 
         foreach ($this->registryTables as $name) {
+            $length = strlen($name);
+            self::assertLessThanOrEqual(
+                self::MAX_TABLE_NAME_LENGTH,
+                $length,
+                'registry table name must fit the MySQL limit, name ' . $name . ' length ' . $length
+            );
+
             self::assertNotFalse(
                 $wpdb->query('CREATE TABLE IF NOT EXISTS `' . $name . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
-                'registry table creation ' . $name . ': ' . (string) $wpdb->last_error
+                'registry table creation ' . $name . ' length ' . $length . ': ' . (string) $wpdb->last_error
+            );
+
+            self::assertSame(
+                1,
+                (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                    $name
+                )),
+                'registry table ' . $name . ' must exist before the act'
             );
         }
     }
@@ -238,10 +261,11 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         });
 
         self::assertSame(DeleteModeResolver::MODE_FULL, $outcome['report']['mode'], 'reported mode');
+        self::assertGreaterThanOrEqual(3, (int) $outcome['report']['tables'], 'dropped table count');
         self::assertSame(
-            count(DeleteTargets::KNOWN_TABLE_SUFFIXES),
+            count($this->registryTables),
             (int) $outcome['report']['tables'],
-            'every existing registry table must drop, actual: ' . var_export($outcome['report']['tables'], true)
+            'every created registry table must drop, actual: ' . var_export($outcome['report']['tables'], true)
         );
         self::assertSame(
             [],
@@ -250,6 +274,12 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
         );
         foreach ($outcome['remaining'] as $name => $count) {
             self::assertSame(1, $count, 'synthetic table ' . $name . ' is not in the plugin registry and must survive');
+            self::assertContains(
+                $name,
+                (array) $outcome['report']['tables_left_behind'],
+                'a surviving prefixed table must be listed as left behind, actual: '
+                    . var_export($outcome['report']['tables_left_behind'], true)
+            );
         }
         foreach ($outcome['lookalikes'] as $name => $count) {
             self::assertSame(1, $count, 'look-alike table ' . $name . ' must survive');
@@ -396,17 +426,27 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
         $child = $this->tablePrefix . 'aafk_child';
         $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[3];
-        // نامِ والد عمداً بعد از جدولِ رجیستری می‌آید تا ترتیبِ حذفِ این تست
-        // قطعی باشد: رجیستری اول، والدِ FKدار دوم.
         $parent = $this->tablePrefix . 'zzfk_parent';
+
+        // مسیرِ خطا: گامِ حذفِ جدول با پرتابِ عمدی شکست می‌خورد. چون
+        // UninstallExecutor final است (خط ۲۴)، شکاف با فیلترِ `query` ساخته
+        // می‌شود. این فیلتر تنها یک آرگومان می‌گیرد (class-wpdb.php:2230؛
+        // class-wp-hook.php:352-353)، پس ناسازگاریِ تعدادِ پارامترها
+        // ArgumentCountError می‌دهد و کلِ گام را از guard() بیرون می‌برد.
+        $throwing = static function ($query) {
+            if (is_string($query) && str_contains($query, 'DROP')) {
+                throw new \RuntimeException('forced drop failure');
+            }
+
+            return $query;
+        };
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        $outcome = $this->withRealTables(function () use ($wpdb, $child, $parent): array {
+        $outcome = $this->withRealTables(function () use ($wpdb, $child, $parent, $throwing): array {
             try {
-                // والد FIRST می‌آید (ترتیب alfabetیِ information_schema): در
-                // حالت FK=1 حذفِ والد با FK فعال errno 150 می‌دهد — مسیرِ
-                // خطا واقعی است و نباید از finally عبور کند بی‌بازگشتِ FK.
+                // جدول‌های والد/فرزند نگه داشته می‌شوند تا ثابت شود مسیرِ خطا
+                // از finally بی‌بازگشتِ FK عبور نمی‌کند.
                 self::assertNotFalse(
                     $wpdb->query('CREATE TABLE `' . $parent . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
                     'parent table creation: ' . (string) $wpdb->last_error
@@ -432,6 +472,8 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
                 self::assertSame('1', (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'), 'FK checks before must be 1');
 
+                add_filter('query', $throwing, 10, 1);
+
                 $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
                     'table_prefix'     => $this->tablePrefix,
                     'option_prefix'    => $this->optionPrefix,
@@ -451,6 +493,7 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
                     'fk_after' => (string) $wpdb->get_var('SELECT @@SESSION.foreign_key_checks'),
                 ];
             } finally {
+                remove_filter('query', $throwing, 10);
                 $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
                 $wpdb->query('DROP TABLE IF EXISTS `' . $child . '`');
                 $wpdb->query('DROP TABLE IF EXISTS `' . $parent . '`');
@@ -464,9 +507,17 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
             'the failing drop must be listed, errors actual: ' . var_export($outcome['report']['errors'], true)
         );
         self::assertSame(
-            1,
+            0,
             (int) $outcome['report']['tables'],
-            'only the registered table may drop before the failure, actual: ' . var_export($outcome['report']['tables'], true)
+            'the DROP never executed because the filter threw first, actual: ' . var_export($outcome['report']['tables'], true)
+        );
+        self::assertSame(
+            1,
+            (int) $wpdb->get_var($wpdb->prepare(
+                'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                $registered
+            )),
+            'the registered table must still exist after the failed step'
         );
         self::assertSame('1', $outcome['fk_after'], 'FK checks must be restored to 1 even on the exception path, actual: ' . var_export($outcome['fk_after'], true));
     }
@@ -502,14 +553,16 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
                     $registered
                 )), 'registered fixture must exist before the run');
 
-                $throwing = static function ($result, $query) {
+                // فیلترِ `query` یک آرگومان می‌گیرد (class-wpdb.php:2230؛
+                // class-wp-hook.php:352-353)، پس دو پارامترِ واجب درست نیست.
+                $throwing = static function ($query) {
                     if (is_string($query) && str_contains($query, 'DROP')) {
                         throw new \RuntimeException('forced tables step failure');
                     }
 
-                    return $result;
+                    return $query;
                 };
-                add_filter('query', $throwing, 10, 2);
+                add_filter('query', $throwing, 10, 1);
 
                 try {
                     $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [

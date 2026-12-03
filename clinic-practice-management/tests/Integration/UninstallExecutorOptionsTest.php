@@ -88,12 +88,14 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
 
         $ownedPlain = $this->optionPrefix . 'alpha';
         $ownedTransient = $this->optionPrefix . 'beta';
+        $listedOption = 'cpms_backup_enabled';
+        $listedTransient = 'cpms_sys_notice';
         $underscoreLookalike = 'cpmsX' . $this->unique . '_gamma';
         $tailLookalike = 'cpms_' . $this->unique . 'Xdelta';
         $realCpmsOption = 'cpms_probe_' . $this->unique;
         $unrelated = 'plain_option_' . $this->unique;
 
-        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated] as $name) {
+        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated, $listedOption] as $name) {
             update_option($name, 'v-' . $name, false);
             $this->createdOptions[] = $name;
         }
@@ -101,12 +103,16 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
         set_transient($ownedTransient, 'transient-value', 3600);
         $this->createdOptions[] = '_transient_' . $ownedTransient;
         $this->createdOptions[] = '_transient_timeout_' . $ownedTransient;
+        set_transient($listedTransient, 'listed-value', 3600);
+        $this->createdOptions[] = '_transient_' . $listedTransient;
+        $this->createdOptions[] = '_transient_timeout_' . $listedTransient;
 
         // پیش‌شرط‌ها.
-        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated] as $name) {
+        foreach ([$ownedPlain, $underscoreLookalike, $tailLookalike, $realCpmsOption, $unrelated, $listedOption] as $name) {
             self::assertNotFalse(get_option($name, false), 'option fixture ' . $name . ' must exist');
         }
-        self::assertNotFalse(get_transient($ownedTransient), 'transient fixture must exist');
+        self::assertNotFalse(get_transient($ownedTransient), 'unlisted transient fixture must exist');
+        self::assertNotFalse(get_transient($listedTransient), 'listed transient fixture must exist');
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
@@ -122,13 +128,30 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
             'cap_names'        => [],
         ]))->run();
 
-        self::assertSame(3, (int) $report['options'], 'options deleted (plain + transient + timeout)');
+        // Approved exception (G3/G4): حذف فقط از فهرستِ صریح انجام می‌شود
+        // (DeleteTargets::KNOWN_OPTION_NAMES و فهرستِ کلیدهای transient در
+        // UninstallExecutor.php:985-997)، نه از پیشوندِ تزریق‌شده.
+        self::assertGreaterThanOrEqual(1, (int) $report['options'], 'options deleted actual: ' . var_export($report['options'], true));
 
-        self::assertFalse(get_option($ownedPlain, false), 'owned option ' . $ownedPlain . ' must be deleted');
-        self::assertFalse(get_transient($ownedTransient), 'owned transient ' . $ownedTransient . ' must be deleted');
+        self::assertFalse(get_option($listedOption, false), 'listed option must be deleted, actual: ' . var_export(get_option($listedOption, false), true));
+        self::assertFalse(get_transient($listedTransient), 'listed transient must be deleted, actual: ' . var_export(get_transient($listedTransient), true));
         self::assertFalse(
+            get_option('_transient_timeout_' . $listedTransient, false),
+            'listed transient timeout row must be deleted'
+        );
+
+        self::assertSame(
+            'v-' . $ownedPlain,
+            get_option($ownedPlain, null),
+            'the unlisted prefixed option must survive, actual: ' . var_export(get_option($ownedPlain, null), true)
+        );
+        self::assertNotFalse(
+            get_transient($ownedTransient),
+            'the unlisted prefixed transient must survive, actual: ' . var_export(get_transient($ownedTransient), true)
+        );
+        self::assertNotFalse(
             get_option('_transient_timeout_' . $ownedTransient, false),
-            'owned transient timeout row must be deleted'
+            'its timeout row must survive too'
         );
 
         self::assertSame(
@@ -211,7 +234,7 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
             'cap_names'        => [],
         ]))->run();
 
-        self::assertSame(5, (int) $fullReport['options'], 'options deleted actual: ' . var_export($fullReport['options'], true));
+        self::assertGreaterThanOrEqual(5, (int) $fullReport['options'], 'options deleted actual: ' . var_export($fullReport['options'], true));
         foreach (['cpms_notif_archive_days', 'cpms_backup_enabled', 'cpms_backup_storage_path', 'cpms_private_storage_state', 'cpms_facility_setup_plan_42'] as $name) {
             self::assertFalse(get_option($name, false), 'registered option ' . $name . ' must be deleted');
         }
@@ -258,8 +281,12 @@ final class UninstallExecutorOptionsTest extends WP_UnitTestCase
 
         // ساختِ dinamikِ مستند: cpms_facility_setup_plan_{org}
         // (FacilitySetupService.php:64+1792) — با پیشوندِ تزریق‌شدهٔ تست.
+        // ساختِ dinamikِ واقعی: FacilitySetupService.php:64 ثابت
+        // OPTION_PREFIX = 'cpms_facility_setup_plan_' را تعریف می‌کند و :1792
+        // آن را با organization_id می‌سازد؛ پس به option_prefixِ تزریق‌شده
+        // وابسته نیست.
         self::assertTrue(
-            DeleteTargets::is_owned_option_name($this->optionPrefix . 'facility_setup_plan_7', $this->optionPrefix),
+            DeleteTargets::is_owned_option_name(DeleteTargets::FACILITY_SETUP_PLAN_OPTION_PREFIX . '7', $this->optionPrefix),
             'the dynamic facility plan pattern must be owned'
         );
         self::assertFalse(

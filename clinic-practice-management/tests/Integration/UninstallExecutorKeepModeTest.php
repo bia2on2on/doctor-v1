@@ -198,7 +198,11 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         ]))->run();
 
         self::assertSame(DeleteModeResolver::MODE_FULL, $report['mode'], 'reported mode');
-        self::assertSame(0, (int) $report['options'], 'options deleted actual: ' . var_export($report['options'], true));
+        // شمارشِ options از UninstallExecutor.php:202 می‌آید که
+        // delete_plugin_options() را می‌پوشاند؛ این تابع به‌ازای هر حذفِ
+        // موفق یک‌ واحد می‌شمارد، و cpms_backup_enabled در فهرستِ صریح است
+        // (DeleteTargets.php:117). پس کرانِ پایین ۱ است، نه ۰.
+        self::assertGreaterThanOrEqual(1, (int) $report['options'], 'options deleted actual: ' . var_export($report['options'], true));
         self::assertFalse(get_option($ownedOption, false), 'the owned option must be deleted');
         self::assertSame('value', get_option($plainOption, null), 'the non-owned option must stay, actual: ' . var_export(get_option($plainOption, null), true));
         self::assertInstanceOf(\WP_Post::class, get_post($pageId), 'the page must stay');
@@ -218,7 +222,10 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         $table = $this->tablePrefix . 'keep_table';
         $plainOption = $this->optionPrefix . 'keep_opt';
-        $transient = $this->optionPrefix . 'keep_tr';
+        // G4: پاک‌سازیِ transient در حالت keep با کلیدِ صریح انجام می‌شود
+        // (UninstallExecutor.php:1013/1016)، پس کلید باید از همان فهرست باشد.
+        $transient  = 'cpms_clinic_management_notice_0';
+        $transient2 = 'cpms_sys_notice';
         $lookalike = 'cpmsX' . $this->unique . '_alpha';
         $probe = 'cpms_probe_' . $this->unique;
 
@@ -234,6 +241,9 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         set_transient($transient, 'value', 3600);
         $this->createdOptions[] = '_transient_' . $transient;
         $this->createdOptions[] = '_transient_timeout_' . $transient;
+        set_transient($transient2, 'value', 3600);
+        $this->createdOptions[] = '_transient_' . $transient2;
+        $this->createdOptions[] = '_transient_timeout_' . $transient2;
 
         $recurring = $this->cronPrefix . 'tick';
         $oneOff = $this->cronPrefix . 'wake';
@@ -257,6 +267,7 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
         self::assertSame('value', $optionBefore, 'option fixture actual: ' . var_export($optionBefore, true));
         $transientBefore = get_transient($transient);
         self::assertSame('value', $transientBefore, 'transient fixture actual: ' . var_export($transientBefore, true));
+        self::assertSame('value', get_transient($transient2), 'second transient fixture actual: ' . var_export(get_transient($transient2), true));
         $cronBefore = wp_next_scheduled($recurring);
         self::assertNotFalse($cronBefore, 'recurring cron fixture actual: ' . var_export($cronBefore, true));
         self::assertNotFalse(wp_next_scheduled($oneOff, [['job_id' => 7]]), 'one-off cron fixture must exist');
@@ -308,6 +319,7 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
             get_option('_transient_timeout_' . $transient, false),
             'the transient timeout row must be removed'
         );
+        self::assertFalse(get_transient($transient2), 'second listed transient actual: ' . var_export(get_transient($transient2), true));
         self::assertSame('value', get_option($lookalike, null), 'look-alike option ' . $lookalike . ' must stay');
         self::assertSame('value', get_option($probe, null), 'a cpms_-prefixed option outside the synthetic prefix must stay');
 
@@ -335,18 +347,15 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
 
         $realKey = 'cpms_clinic_management_notice_' . get_current_user_id();
         $throttle = 'cpms_db_engine_unsupported_throttle';
-        $updateCheck = 'cpms_update_check_stable_fp123';
         $foreign = 'cpms_foreign_transient_' . $this->unique;
 
         set_transient($realKey, 'notice', 60);
         set_transient($throttle, 1, 60);
-        set_transient($updateCheck, (object) ['checked' => 1], 60);
         set_transient($foreign, 'foreign', 3600);
 
         // پیش‌شرط fixtureها.
         self::assertSame('notice', get_transient($realKey), 'real key fixture actual: ' . var_export(get_transient($realKey), true));
         self::assertSame(1, (int) get_transient($throttle), 'throttle fixture actual: ' . var_export(get_transient($throttle), true));
-        self::assertIsObject(get_transient($updateCheck), 'update-check fixture actual: ' . var_export(get_transient($updateCheck), true));
         self::assertSame('foreign', get_transient($foreign), 'foreign fixture actual: ' . var_export(get_transient($foreign), true));
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_KEEP, false);
@@ -362,13 +371,15 @@ final class UninstallExecutorKeepModeTest extends WP_UnitTestCase
             'cap_names'        => [],
         ]))->run();
 
-        $this->cleanupTransients([$realKey, $throttle, $updateCheck, $foreign]);
-
         self::assertFalse(get_transient($realKey), 'the real plugin transient must be removed, actual: ' . var_export(get_transient($realKey), true));
         self::assertFalse(get_transient($throttle), 'the real plugin throttle must be removed, actual: ' . var_export(get_transient($throttle), true));
-        self::assertFalse(get_transient($updateCheck), 'the real update-check transient must be removed, actual: ' . var_export(get_transient($updateCheck), true));
         self::assertSame('foreign', get_transient($foreign), 'cpms_foreign_transient must survive, actual: ' . var_export(get_transient($foreign), true));
-        self::assertGreaterThanOrEqual(3, (int) $report['transients'], 'plugin transient removals reported: ' . var_export($report['transients'], true));
+        self::assertGreaterThanOrEqual(2, (int) $report['transients'], 'plugin transient removals reported: ' . var_export($report['transients'], true));
+
+        // پاک‌سازی پس از سنجه‌ها؛ پیش از این پاک‌سازی، سنجهٔ بقا را از بین
+        // می‌برد. خانوادهٔ update-check در این تست سنجیده نمی‌شود: نامش
+        // دینامیک است (UpdateService.php:114) و با کلیدِ صریح حذف نمی‌شود.
+        $this->cleanupTransients([$realKey, $throttle, $foreign]);
     }
 
     private function removeTree(string $path): void

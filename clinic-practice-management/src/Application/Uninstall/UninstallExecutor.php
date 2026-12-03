@@ -933,24 +933,33 @@ final class UninstallExecutor {
     // ================= OPTIONS =================
 
     private function delete_plugin_options(): int {
-        // G3/B12: حذف فقط از فهرستِ صریحِ نام‌ها (DeleteTargets::KNOWN_OPTION_NAMES
-        // + الگوی cpms_facility_setup_plan_{org}). حذف دسته‌جمعیِ `cpms_`
-        // حذف شده است؛ نامِ بیگانه هرگز delete نمی‌شود.
-        $candidates = array_merge(
-            DeleteTargets::KNOWN_OPTION_NAMES,
-            [ $this->option_prefix . 'facility_setup_plan_0' ]
-        );
-
+        // G3/B12: حذف فقط از فهرستِ صریحِ نام‌ها (DeleteTargets::KNOWN_OPTION_NAMES)
+        // به‌اضافهٔ خانوادهٔ دینامیک cpms_facility_setup_plan_{org} که نامش را
+        // FacilitySetupService.php:64 (ثابت OPTION_PREFIX) و :1792 می‌سازند.
+        // کشف با یک الگوی باریک انجام می‌شود و داوری نهایی با
+        // is_owned_option_name() است؛ حذف دسته‌جمعیِ `cpms_` وجود ندارد.
+        $candidates   = DeleteTargets::KNOWN_OPTION_NAMES;
         $placeholders = implode( ', ', array_fill( 0, count( $candidates ), '%s' ) );
-        $names        = $this->db->get_col(
+
+        $listed = (array) $this->db->get_col(
             $this->db->prepare(
                 'SELECT option_name FROM ' . $this->db->options . ' WHERE option_name IN (' . $placeholders . ')',
                 $candidates
             )
         );
 
+        // نویسهٔ `_` در LIKE جانشینِ یک نویسه است، پس این انتخاب فقط برای
+        // کشفِ نام‌های همین خانواده است؛ صحتِ نام با str_starts_with سنجیده می‌شود.
+        $discovered = (array) $this->db->get_col(
+            $this->db->prepare(
+                'SELECT option_name FROM ' . $this->db->options . ' WHERE option_name LIKE %s',
+                DeleteTargets::FACILITY_SETUP_PLAN_OPTION_PREFIX . '%'
+            )
+        );
+
+        $names   = array_values( array_unique( array_merge( $listed, $discovered ) ) );
         $deleted = 0;
-        foreach ( (array) $names as $name ) {
+        foreach ( $names as $name ) {
             $option = (string) $name;
             if ( ! DeleteTargets::is_owned_option_name( $option, $this->option_prefix ) ) {
                 continue;
@@ -990,7 +999,6 @@ final class UninstallExecutor {
             'cpms_staff_notice',
             'cpms_sys_notice',
             'cpms_cron_autorepair_seen',
-            'cpms_update_check_',
             'cpms_db_engine_unsupported_throttle',
             'cpms_db_engine_unreadable_throttle',
             'cpms_migrate_lock',
