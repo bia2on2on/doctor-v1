@@ -102,8 +102,7 @@ final class SmsService
         self::$test_now_utc = $now === null ? null : $now->setTimezone( new \DateTimeZone( 'UTC' ) );
     }
 
-    private function now_utc(): \DateTimeImmutable
-    {
+    private function now_utc(): \DateTimeImmutable {
         return self::$test_now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
     }
 
