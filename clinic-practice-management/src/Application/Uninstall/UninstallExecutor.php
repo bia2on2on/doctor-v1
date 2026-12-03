@@ -876,7 +876,7 @@ final class UninstallExecutor {
 
     // ================= TABLES =================
 
-    protected function drop_plugin_tables(): array {
+    private function drop_plugin_tables(): array {
         $previous = $this->db->get_var( 'SELECT @@SESSION.foreign_key_checks' );
         $this->db->query( 'SET FOREIGN_KEY_CHECKS=0' );
 

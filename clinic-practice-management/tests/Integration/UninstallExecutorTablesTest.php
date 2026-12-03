@@ -472,9 +472,10 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
     }
     public function testForcedStepFailureIsListedAndLaterStepsStillRun(): void
     {
-        // G7(g)/F5: throw عمدی در گامِ حذفِ جدول‌ها (زیرکلاسِ تست) — خطا در
-        // errors ثبت می‌شود و گام‌های بعدی (options/roles/cron) اجرا می‌شوند
-        // (سازوکار guard()، UninstallExecutor.php:1137).
+        // G7(g)/F5: throw عمدی در گامِ حذفِ جدول‌ها از طریق فیلترِ `query`
+        // (روی هر DROP throw می‌کند) — بدون زیرکلاس، چون UninstallExecutor
+        // final است. خطا در errors ثبت می‌شود و گام‌های بعدی
+        // (options/roles/cron) واقعاً اجرا می‌شوند (سازوکار guard()).
         global $wpdb;
 
         $option = 'cpms_backup_enabled';
@@ -488,28 +489,59 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
 
         update_option(DeleteModeResolver::OPTION_SETTING, DeleteModeResolver::MODE_FULL, false);
 
-        try {
-            $executor = new ForcedThrowTablesExecutor($wpdb, new DeleteModeStore(), [
-                'table_prefix'     => $this->tablePrefix,
-                'option_prefix'    => $this->optionPrefix,
-                'cron_prefix'      => $this->cronPrefix,
-                'file_roots'       => [],
-                'page_options'     => [],
-                'user_link_tables' => [],
-                'delete_users'     => false,
-                'role_names'       => [],
-                'cap_names'        => [],
-            ]);
+        $registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[4];
 
-            $report = $executor->run();
-        } finally {
-            if ($saved === null) {
-                delete_option($option);
-            } else {
-                update_option($option, $saved, false);
+        $outcome = $this->withRealTables(function () use ($wpdb, $registered): array {
+            try {
+                self::assertNotFalse(
+                    $wpdb->query('CREATE TABLE `' . $registered . '` (id BIGINT UNSIGNED NOT NULL PRIMARY KEY) ENGINE=InnoDB'),
+                    'registered table creation: ' . (string) $wpdb->last_error
+                );
+                self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                    $registered
+                )), 'registered fixture must exist before the run');
+
+                $throwing = static function ($result, $query) {
+                    if (is_string($query) && str_contains($query, 'DROP')) {
+                        throw new \RuntimeException('forced tables step failure');
+                    }
+
+                    return $result;
+                };
+                add_filter('query', $throwing, 10, 2);
+
+                try {
+                    $executor = new UninstallExecutor($wpdb, new DeleteModeStore(), [
+                        'table_prefix'     => $this->tablePrefix,
+                        'option_prefix'    => $this->optionPrefix,
+                        'cron_prefix'      => $this->cronPrefix,
+                        'file_roots'       => [],
+                        'page_options'     => [],
+                        'user_link_tables' => [],
+                        'delete_users'     => false,
+                        'role_names'       => [],
+                        'cap_names'        => [],
+                    ]);
+
+                    $report = $executor->run();
+
+                    return [
+                        'report'     => $report,
+                        'table_still' => (int) $wpdb->get_var($wpdb->prepare(
+                            'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = %s',
+                            $registered
+                        )),
+                    ];
+                } finally {
+                    remove_filter('query', $throwing, 10);
+                }
+            } finally {
+                $wpdb->query('DROP TABLE IF EXISTS `' . $registered . '`');
             }
-            wp_unschedule_event(time() + 3600, $recurring, [['job_id' => 11]]);
-        }
+        });
+
+        $report = $outcome['report'];
 
         self::assertSame(DeleteModeResolver::MODE_FULL, $report['mode'], 'reported mode');
         self::assertNotEmpty(
@@ -521,20 +553,14 @@ final class UninstallExecutorTablesTest extends WP_UnitTestCase
             (array) $report['errors'],
             'errors actual: ' . var_export($report['errors'], true)
         );
-        self::assertSame(0, (int) $report['options'], 'later steps must still run: options actual ' . var_export($report['options'], true));
+        self::assertSame(
+            1,
+            $outcome['table_still'],
+            'the DROP never executed (the filter threw first), actual: ' . var_export($outcome['table_still'], true)
+        );
+        self::assertGreaterThanOrEqual(1, (int) $report['options'], 'later steps must still run: options actual ' . var_export($report['options'], true));
         self::assertFalse(get_option($option, false), 'the owned option must be deleted by the later options step');
-        self::assertSame(0, (int) $report['cron'], 'later steps must still run: cron actual ' . var_export($report['cron'], true));
+        self::assertGreaterThanOrEqual(1, (int) $report['cron'], 'later steps must still run: cron actual ' . var_export($report['cron'], true));
         self::assertFalse(wp_next_scheduled($recurring, [['job_id' => 11]]), 'the later cron step must unschedule the hook');
-    }
-}
-
-/**
- * G7(g): زیرکلاسِ تستی که throw عمدی قبل از هر DDL در گامِ جدول‌ها می‌اندازد.
- */
-final class ForcedThrowTablesExecutor extends UninstallExecutor
-{
-    protected function drop_plugin_tables(): array
-    {
-        throw new \RuntimeException('forced tables step failure');
     }
 }
