@@ -10,7 +10,11 @@ use ClinicCore\Bootstrap\App;
 final class DemoNotice {
 	/** Escaped notice markup. */
 	public static function markup(): string {
-		if ( ! ( new DemoLimits( App::db() ) )->isDemo() ) {
+		try {
+			if ( ! ( new DemoLimits( App::db() ) )->isDemo() ) {
+				return '';
+			}
+		} catch ( \Throwable $exception ) {
 			return '';
 		}
 

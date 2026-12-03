@@ -9603,14 +9603,12 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - RECORD-ONLY: from code reading, not asserted by a test, `BookingService::rescheduleByStaff()` (`BookingService.php:1552,1867`) and `BookingService::cancelByStaff()` (`BookingService.php:2082,2329,2355`) are unchanged, and `SmsService::sendEvent()` (`SmsService.php:315`) computes its dedupe key per UTC day (`gmdate('Y-m-d')`); `T3` uses the live UTC hour (`gmdate('G')`) rather than a fixed injected clock.
 - UNKNOWN: PHP was not executed locally (CI supplies runtime evidence); no release criterion is claimed closed.
 
-### [2026-12-03 UTC] — DEMO-MODE-CAPS-7
-- DemoModeCapsTest covers unsigned/signed predicates, patient/appointment lanes, activation preservation, reschedule bypass and restricted refusal precedence.
-- Patient shell composition: testPatientShellOneClinicHasOneNotice and testPatientShellTwoClinicsHaveOneNotice retain notice, clinic-marker and root-count assertions.
-- Named portal fixture tests cover completed registration, booking-section selection, one/two eligible clinics and both clinic markers.
-- Normal shortcode controls: testNormalShortcodeDemoHasOneNotice and testNormalShortcodeLicensedHasNoNotice.
-- The private fragment delegates without a notice; the patient shell prints the notice (code reading, not asserted by a test).
-- Approved exception: Phase8Slice4PublicDiscoverySharedClinicTest::test_only_private_portal_variant_publishes_unlisted_linked_clinic compares normal closed output with one notice plus the nonempty private fragment; it also asserts the notice count.
-- Fixture correction: enrolled destination patients receive a live two-proof binding; root counting matches numeric root IDs rather than child IDs (code reading, not asserted by a test).
-- RECORD-ONLY: concurrent requests may overshoot caps; direct seed/restore bypasses caps; deleting license rows restarts demonstration (code reading, not asserted by a test).
-- RECORD-ONLY: a normal page with the shortcode placed twice prints two notices; no browser test (code reading, not asserted by a test).
-- Existing insert transactions, 7/30-day windows and SMS/OTP production paths remain unchanged this round; the cap is not a security boundary, real barrier = key + contract (code reading, not asserted by a test).
+### [2026-12-03 UTC] — DEMO-MODE-CAPS-8
+- DemoNotice.php:17-18 returns empty markup for a thrown lookup in strict SQL mode or a throwing query filter in soft mode; tests: testDemoNoticeOmitsMarkupOnStrictLookupFailure and testShortcodeKeepsClosedOutputOnThrowingNoticeLookup.
+- PublicBookingShortcode.php:319-320 preserves the neutral schema-blocked surface before notice lookup: testSchemaBlockedShortcodeHasNoDemoNotice.
+- Approved exception: test_only_private_portal_variant_publishes_unlisted_linked_clinic now establishes its unsigned fixture before asserting one normal notice plus identical private closed content.
+- MigrationTest teardown seeds after parent rollback and commits the seed; bootstrap helper is unchanged (code reading, not asserted by a test).
+- Enrollment cap flow explicitly selects the fresh activation window and asserts activation_pending: testEnrollmentTenthSucceedsThenEleventhIsRefused.
+- Existing restricted enrollment/registration/appointment methods retain cap-count, license-code and unchanged-row assertions; redundant guards limit individual exemption-line isolation (code reading, not asserted by a test).
+- Patient full-shell composition and normal shortcode demo/licensed controls remain in DemoModeCapsTest.
+- RECORD-ONLY: concurrent requests may overshoot caps; direct seed/restore bypasses caps; a normal page with the shortcode placed twice prints two notices; no browser test (code reading, not asserted by a test).

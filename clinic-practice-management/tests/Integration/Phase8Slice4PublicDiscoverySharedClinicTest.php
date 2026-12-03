@@ -603,6 +603,9 @@ final class Phase8Slice4PublicDiscoverySharedClinicTest extends WP_UnitTestCase
     }
 
     public function test_only_private_portal_variant_publishes_unlisted_linked_clinic(): void {
+        App::db()->query( 'DELETE FROM ' . App::db()->table( 'cpms_license_state' ) );
+        $license_rows = (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_license_state' ) );
+        self::assertSame( 0, $license_rows, 'unsigned fixture license rows=' . $license_rows );
         $this->assign_shared_clinician_to_location_b();
         App::settingsFactory()->forClinic( $this->clinicA )->set( 'public.listing_opt_in', false );
         App::settingsFactory()->forClinic( $this->clinicB )->set( 'public.listing_opt_in', false );

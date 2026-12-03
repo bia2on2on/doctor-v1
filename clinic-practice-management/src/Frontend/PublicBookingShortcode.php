@@ -315,7 +315,14 @@ final class PublicBookingShortcode
      */
     public static function render(mixed $atts = null, mixed $content = null, string $tag = self::TAG): string
     {
-        return \ClinicCore\Application\Licensing\DemoNotice::markup() . self::render_booking( $atts, $content, $tag );
+        try {
+            if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
+                return \ClinicCore\Bootstrap\RuntimeSchemaGate::shortcode_markup();
+            }
+            return \ClinicCore\Application\Licensing\DemoNotice::markup() . self::render_booking( $atts, $content, $tag );
+        } catch ( Throwable $exception ) {
+            return self::renderClosed();
+        }
     }
 
     /** Public booking content. */

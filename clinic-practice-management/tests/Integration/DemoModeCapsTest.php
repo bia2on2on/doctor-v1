@@ -108,6 +108,11 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 	}
 
 	public function testEnrollmentTenthSucceedsThenEleventhIsRefused(): void {
+		// This cap flow explicitly uses the open unsigned activation window.
+		$db = App::db();
+		$db->update( 'cpms_license_install', [ 'activation_window_started_at' => $db->nowUtcSql(), 'activation_window_type' => 'fresh' ], [ 'id' => 1 ] );
+		$state = App::licenseService()->currentState();
+		self::assertSame( 'activation_pending', $state['status'], 'status=' . $state['status'] );
 		$this->patientsTo( 9 );
 		$ids = App::db()->fetchAll( 'SELECT id FROM ' . App::db()->table( 'cpms_patients' ) . ' ORDER BY id LIMIT 2' );
 		$first = (int) self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
@@ -380,6 +385,90 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		self::assertStringContainsString( 'data-role="booking-section"', $html, 'html length=' . strlen( $html ) );
 		self::assertStringContainsString( 'data-clinic-id="' . $this->clinic . '"', $html, 'primary=' . $this->clinic . ' html length=' . strlen( $html ) );
 		self::assertStringContainsString( 'data-clinic-id="' . $this->destination . '"', $html, 'destination=' . $this->destination . ' html length=' . strlen( $html ) );
+	}
+
+	public function testDemoNoticeOmitsMarkupOnStrictLookupFailure(): void {
+		$db = App::db();
+		$previous = $db->is_strict();
+		$suppressed = $db->wpdb()->suppress_errors( true );
+		$hits = 0;
+		$table = $db->table( 'cpms_license_state' );
+		self::assertTrue( ( new DemoLimits( $db ) )->isDemo(), 'unsigned fixture' );
+		$filter = static function ( string $sql ) use ( $table, &$hits ): string {
+			if ( str_contains( $sql, 'SELECT * FROM ' . $table ) ) {
+				++$hits;
+				return 'SELECT cpms_demo_nonexistent_column FROM ' . $table;
+			}
+			return $sql;
+		};
+		$db->setStrict( true );
+		add_filter( 'query', $filter );
+		try {
+			$threw = false;
+			try {
+				( new \ClinicCore\Infrastructure\Repository\LicenseRepository( $db ) )->state();
+			} catch ( \RuntimeException $exception ) {
+				$threw = true;
+			}
+			self::assertTrue( $threw, 'strict lookup threw=' . (int) $threw . ' hits=' . $hits );
+			$markup = DemoNotice::markup();
+			self::assertSame( 2, $hits, 'strict lookup hits=' . $hits );
+			self::assertSame( '', $markup, 'strict markup length=' . strlen( $markup ) );
+		} finally {
+			remove_filter( 'query', $filter );
+			$db->setStrict( $previous );
+			$db->wpdb()->suppress_errors( $suppressed );
+		}
+	}
+
+	public function testShortcodeKeepsClosedOutputOnThrowingNoticeLookup(): void {
+		$db = App::db();
+		$previous = $db->is_strict();
+		$db->setStrict( false );
+		$control = DemoNotice::markup();
+		self::assertSame( 1, substr_count( $control, 'cpms-demo-notice' ), 'control notices=' . substr_count( $control, 'cpms-demo-notice' ) );
+		$hits = 0;
+		$table = $db->table( 'cpms_license_state' );
+		$filter = static function ( string $sql ) use ( $table, &$hits ): string {
+			if ( str_contains( $sql, 'SELECT * FROM ' . $table ) ) {
+				++$hits;
+				throw new \RuntimeException( 'Injected notice lookup exception' );
+			}
+			return $sql;
+		};
+		add_filter( 'query', $filter );
+		try {
+			$markup = DemoNotice::markup();
+			self::assertSame( 1, $hits, 'direct soft-mode throwing filter hits=' . $hits );
+			self::assertSame( '', $markup, 'soft-mode markup length=' . strlen( $markup ) );
+			$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );
+			self::assertSame( 2, $hits, 'soft-mode throwing filter hits=' . $hits );
+			self::assertStringContainsString( 'data-state="error"', $html, 'closed output length=' . strlen( $html ) );
+			self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+		} finally {
+			remove_filter( 'query', $filter );
+			$db->setStrict( $previous );
+		}
+	}
+
+	public function testSchemaBlockedShortcodeHasNoDemoNotice(): void {
+		$db = App::db();
+		$latest = App::migrations()->currentVersion();
+		$row = $db->fetchRow( 'SELECT version, description, applied_at FROM ' . $db->table( 'cpms_schema_migrations' ) . ' WHERE version = %s', [ $latest ] );
+		self::assertIsArray( $row, 'migration fixture=' . (string) $latest );
+		$control = DemoNotice::markup();
+		self::assertSame( 1, substr_count( $control, 'cpms-demo-notice' ), 'control notices=' . substr_count( $control, 'cpms-demo-notice' ) );
+		$db->query( 'DELETE FROM ' . $db->table( 'cpms_schema_migrations' ) . ' WHERE version = %s', [ $latest ] );
+		App::set_db_compatibility_probe_for_tests( static fn (): array => \ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' ) );
+		try {
+			self::assertTrue( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked(), 'schema gate fixture' );
+			$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );
+			self::assertStringContainsString( 'data-role="cpms-runtime-unavailable"', $html, 'neutral output length=' . strlen( $html ) );
+			self::assertSame( 0, substr_count( $html, 'cpms-demo-notice' ), 'neutral notices=' . substr_count( $html, 'cpms-demo-notice' ) );
+		} finally {
+			$db->insert( 'cpms_schema_migrations', $row );
+			App::reset_database_compatibility_state_for_tests();
+		}
 	}
 
 	private function portalPatientWithClinics( bool $two ): int {
