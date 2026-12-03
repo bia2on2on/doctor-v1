@@ -766,18 +766,27 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             [ (int) $appointment_send['message_id'] ]
         );
         self::assertNotNull( $appointment_row, 'fixture: the appointment row is readable' );
-        // The production formula reads the UTC date once. Both dates observed
-        // around that call are candidates, so a UTC midnight crossing between them
-        // does not turn the cell red, while a key built without a date still fails
-        // the first assertion.
         $stored_appointment_key = (string) $appointment_row['dedupe_key'];
-        $candidates             = [];
-        foreach ( [ $date_before_appointment_send, $date_after_appointment_send ] as $candidate_date ) {
-            $candidates[ hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date ) ] = $candidate_date;
+        if ( $date_before_appointment_send === $date_after_appointment_send ) {
+            // The same UTC date was read on both sides of the send, so the key
+            // carries that date and nothing else is a candidate.
+            $expected_appointment_key = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $date_before_appointment_send );
+            self::assertSame(
+                $expected_appointment_key,
+                $stored_appointment_key,
+                'the appointment key carries the UTC date of the send; stored=' . $stored_appointment_key . ' expected=' . $expected_appointment_key . ' date=' . $date_before_appointment_send
+            );
+        } else {
+            // UTC midnight was crossed between the two reads, so either observed
+            // date is the one the key was built from.
+            $candidates                = [];
+            foreach ( [ $date_before_appointment_send, $date_after_appointment_send ] as $candidate_date ) {
+                $candidates[ hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date ) ] = $candidate_date;
+            }
+            self::assertArrayHasKey( $stored_appointment_key, $candidates, 'the appointment key is the date-bearing formula for an observed date; stored=' . $stored_appointment_key . ' candidates=' . implode( ',', $candidates ) );
         }
         $without_date_key = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment );
         self::assertNotSame( $without_date_key, $stored_appointment_key, 'the appointment key is not the date-free formula; stored=' . $stored_appointment_key );
-        self::assertArrayHasKey( $stored_appointment_key, $candidates, 'the appointment key is the date-bearing formula for an observed date; stored=' . $stored_appointment_key . ' candidates=' . implode( ',', $candidates ) );
         self::assertNotSame( $expected_visit_key, $stored_appointment_key, 'the two keys are different shapes' );
     }
 
@@ -1017,18 +1026,30 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     // --------------------------------------------------------------- T22 ---
 
     /**
-     * T22 — the failed-generation rule of the OTHER events is main's rule, verbatim:
-     * the row id is appended to the day-scoped key (`SmsService.php:440`).
+     * T22 — a repeated other event whose first generation FAILED stores no second
+     * row, and the job the second attempt enqueues carries `message_id 0`.
      *
-     * That key is already 64 hex characters and the column is `CHAR(64)`, so the
-     * appended value is longer than the column. The observable outcome is that a
-     * second generation is not created: a strict server refuses the over-long value,
-     * and a non-strict server truncates it back to the base key, which collides on
-     * `uq_dedupe`. The cell asserts that outcome, and it also shows that the suffix
-     * really was computed from the previous row id, so a change of the formula is
-     * visible here as a second row appearing.
+     * The day-scoped key is 64 hex characters and the column is `CHAR(64)`
+     * (`2026_09_05_0003_sms_messages.php:36`) under a unique key (`:42`), so a
+     * value longer than the column does not become a second row. With main's
+     * suffix (`SmsService.php:441`, the line is identical to main) and without
+     * it, the second insert ends in the same one-row outcome, because the
+     * suffixed value does not fit the column and the bare base key duplicates the
+     * first row. Whether the suffix is appended is therefore code reading, not
+     * asserted by a test; what this cell asserts is the outcome and the job the
+     * second attempt leaves behind. A replacement of the suffix with a fitting
+     * derived hash would store a second row and fail the count below.
+     *
+     * Mechanism, from code reading of WordPress 7.1.3 `wpdb`, not asserted by a
+     * test: `_insert_replace_helper()` runs `process_fields()` before it builds
+     * the INSERT (`class-wpdb.php:2593`); for an ASCII value in a `char` column
+     * `strip_invalid_text()` truncates to the column length (`:3658`, `:3666`),
+     * the converted value differs from the input (`:2830`), and
+     * `process_fields()` records the error (`:2842`) and returns false (`:2855`),
+     * so `wpdb::insert()` returns false before an INSERT is sent. The database
+     * SQL mode is not the mechanism; it is printed in the message as context.
      */
-    public function testOtherEventsKeepMainsFailedGenerationSuffix(): void
+    public function testRepeatedOtherEventAfterFailedGenerationStoresNoSecondRow(): void
     {
         $this->enableEvent();
         App::smsService()->saveTemplate( SmsEvents::APPT_CONFIRMED, '', $this->secretaryUserId, true );
@@ -1056,7 +1077,9 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
         );
         self::assertContains( $stored_first_key, $base_candidates, 'fixture: the first generation carries the day-scoped formula for an observed date; stored=' . $stored_first_key );
         self::assertSame( 64, strlen( $stored_first_key ), 'fixture: the base key fills the whole CHAR(64) column; length=' . strlen( $stored_first_key ) );
-        // The suffix main appends, computed here from the previous row id.
+        // Main's suffix derived here from the two observed values (the stored key
+        // and the row id); the suffixed value is not stored anywhere, so this is
+        // the length of main's formula computed in the test, not an observation.
         $suffix_key = $stored_first_key . '-' . $first_id;
         self::assertGreaterThan( 64, strlen( $suffix_key ), 'main\'s suffixed key is longer than the column; length=' . strlen( $suffix_key ) . ' key=' . $suffix_key );
 
@@ -1066,16 +1089,24 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             [ $first_id ]
         ), 'fixture: the first generation is FAILED' );
 
-        $second   = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
-        $sql_mode = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
-        $rows     = App::db()->fetchAll(
+        $jobs_before_second = $this->countJobs();
+        $second             = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
+        $sql_mode           = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
+        $rows               = App::db()->fetchAll(
             'SELECT id, status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
             [ SmsEvents::APPT_CONFIRMED, 'appointment', $appointment ]
         );
-        self::assertCount( 1, (array) $rows, 'no second generation is stored for a row whose suffixed key exceeds the column; rows=' . wp_json_encode( $rows ) . ' sql_mode=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
+        self::assertCount( 1, (array) $rows, 'no second generation is stored for a repeated other event; rows=' . wp_json_encode( $rows ) . ' sql_mode (context only)=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
         $surviving = (array) $rows[0];
         self::assertSame( $first_id, (int) ( $surviving['id'] ?? 0 ), 'the surviving row is the failed generation; rows=' . wp_json_encode( $rows ) );
         self::assertSame( 'FAILED', (string) ( $surviving['status'] ?? '' ), 'the surviving row keeps its status; rows=' . wp_json_encode( $rows ) );
+        // The second attempt did reach the queue: JobQueue::enqueue() discards the
+        // result of the row insert (SmsService.php:449-476 reads no return value),
+        // so the job it writes carries the id of a row that was not stored.
+        self::assertSame( $jobs_before_second + 1, $this->countJobs(), 'the second attempt still enqueues one send job; jobs=' . $this->countJobs() . ' before=' . $jobs_before_second );
+        $second_job = $this->lastSmsJob();
+        self::assertNotNull( $second_job, 'fixture: the second attempt left a job row' );
+        self::assertSame( 0, (int) ( json_decode( (string) $second_job['payload_json'], true )['message_id'] ?? -1 ), 'the job carries message_id 0 for a row that was not stored; payload=' . (string) $second_job['payload_json'] . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
     }
 
     // --------------------------------------------------------------- T23 ---
@@ -1194,12 +1225,12 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
      * check-out still closes the Visit, and no row and no job are written.
      *
      * The failure-entry assertion is what makes this cell discriminating. Without
-     * the null guard in `VisitService.php:543-545`, the next use of
-     * `$notifications` raises a PHP error that the `Throwable` arm at `:610-611`
-     * turns into a `visit.thank_you_sms_failed` entry, while the row, job and
-     * provider assertions still pass. The entry is absent here, so the guard — not
-     * the catch — is what ends the path. The positive control for the entry is the
-     * injected-settings-failure cell.
+     * the null guard in `VisitService.php:549-551`, the notification service is
+     * used where it is null and the `Throwable` arm at `:616-617` turns the
+     * resulting error into a `visit.thank_you_sms_failed` entry, while the row,
+     * job and provider assertions still pass. The entry is absent here, so the
+     * guard — not the catch — is what ends the path. The positive control for the
+     * entry is the injected-settings-failure cell.
      */
     public function testServiceBuiltWithoutNotificationFactoryWritesNothing(): void
     {
@@ -1267,11 +1298,17 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
      * Visit, no send job exists, and no provider was called.
      *
      * The message row is asserted as OBSERVED: it exists and stays QUEUED with no
-     * job behind it. That is the silent-skip shape the docblock of
-     * `VisitService::publish_visit_thank_you_sms()` describes from code reading —
-     * `JobQueue::enqueue()` (`JobQueue.php:55-67`) discards the insert result and
-     * the connection is not strict (`CpmsDb.php:26`). The row is not asserted to be
-     * absent and no production line is asked to change.
+     * job behind it. `JobQueue::enqueue()` (`JobQueue.php:55-67`) discards the
+     * result of its own insert and the connection is not strict (`CpmsDb.php:26`,
+     * `:84-91`), so this failed job insert leaves no job row and no exception.
+     *
+     * Code reading, not asserted by a test: a failed MESSAGE-row insert has a
+     * different shape. `SmsService::sendEvent()` reads nothing from the result of
+     * its own row insert (`SmsService.php:449-464`), takes
+     * `wpdb_last_insert_id()` (`:465`) and still calls `enqueue()` (`:476`), so
+     * the job that follows carries `message_id 0`, and `SmsSendJobHandler` returns
+     * before dispatching such a job. The same two lines are reached by the
+     * repeated other event of T22, where that job is asserted.
      */
     public function testQueueInsertFailureLeavesCheckOutCommitted(): void
     {
