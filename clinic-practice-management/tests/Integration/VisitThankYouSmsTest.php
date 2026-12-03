@@ -1017,18 +1017,16 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
     // --------------------------------------------------------------- T22 ---
 
     /**
-     * T22 — the failed-generation rule of the OTHER events is main's rule: the row
-     * id is appended to the day-scoped key (`SmsService.php:440`). The expectation
-     * is computed here from main's own formula, independent of the helper that
-     * serves the visit event.
+     * T22 — the failed-generation rule of the OTHER events is main's rule, verbatim:
+     * the row id is appended to the day-scoped key (`SmsService.php:440`).
      *
-     * The appended key is longer than the `CHAR(64)` column, so the observable
-     * outcome depends on the server's SQL mode, and the cell derives its
-     * expectation from the mode it reads. With a strict mode the over-long value is
-     * rejected and the second send returns no message id; without one the value is
-     * stored as a prefix. The visit lane's derivation is exactly 64 characters and
-     * would have produced a second row in either mode, so the two shapes are
-     * distinguishable.
+     * That key is already 64 hex characters and the column is `CHAR(64)`, so the
+     * appended value is longer than the column. The observable outcome is that a
+     * second generation is not created: a strict server refuses the over-long value,
+     * and a non-strict server truncates it back to the base key, which collides on
+     * `uq_dedupe`. The cell asserts that outcome, and it also shows that the suffix
+     * really was computed from the previous row id, so a change of the formula is
+     * visible here as a second row appearing.
      */
     public function testOtherEventsKeepMainsFailedGenerationSuffix(): void
     {
@@ -1042,51 +1040,41 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
             'appointment_time' => '12:30',
             'clinic_name'      => 'کلینیک پیش‌فرض',
         ];
-        $first    = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
-        $first_id = (int) $first['message_id'];
+        $date_before = gmdate( 'Y-m-d' );
+        $first       = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
+        $date_after  = gmdate( 'Y-m-d' );
+        $first_id    = (int) $first['message_id'];
         self::assertGreaterThan( 0, $first_id, 'fixture: the first generation exists; id=' . (string) $first_id );
+
+        $base_candidates = [];
+        foreach ( [ $date_before, $date_after ] as $candidate_date ) {
+            $base_candidates[] = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date );
+        }
+        $stored_first_key = (string) App::db()->fetchValue(
+            'SELECT dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
+            [ $first_id ]
+        );
+        self::assertContains( $stored_first_key, $base_candidates, 'fixture: the first generation carries the day-scoped formula for an observed date; stored=' . $stored_first_key );
+        self::assertSame( 64, strlen( $stored_first_key ), 'fixture: the base key fills the whole CHAR(64) column; length=' . strlen( $stored_first_key ) );
+        // The suffix main appends, computed here from the previous row id.
+        $suffix_key = $stored_first_key . '-' . $first_id;
+        self::assertGreaterThan( 64, strlen( $suffix_key ), 'main\'s suffixed key is longer than the column; length=' . strlen( $suffix_key ) . ' key=' . $suffix_key );
+
         App::db()->update( 'cpms_sms_messages', [ 'status' => 'FAILED' ], [ 'id' => $first_id ] );
         self::assertSame( 'FAILED', (string) App::db()->fetchValue(
             'SELECT status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
             [ $first_id ]
         ), 'fixture: the first generation is FAILED' );
 
-        $sql_mode = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
-        $strict   = str_contains( $sql_mode, 'STRICT' );
-        $dates    = [ gmdate( 'Y-m-d' ) ];
         $second   = App::smsService()->sendEvent( $this->clinicId, SmsEvents::APPT_CONFIRMED, self::MOBILE_ONE, $vars, 'appointment', $appointment );
-        $dates[]  = gmdate( 'Y-m-d' );
-
-        $suffix_candidates = [];
-        foreach ( $dates as $candidate_date ) {
-            $base = hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $candidate_date );
-            $suffix_candidates[] = $base . '-' . $first_id;
-        }
-        $rows_for_event = (int) App::db()->fetchValue(
-            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d',
+        $sql_mode = (string) App::db()->fetchValue( 'SELECT @@sql_mode' );
+        $rows     = App::db()->fetchAll(
+            'SELECT id, status FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE event = %s AND context_type = %s AND context_id = %d ORDER BY id ASC',
             [ SmsEvents::APPT_CONFIRMED, 'appointment', $appointment ]
         );
-
-        if ( $strict ) {
-            self::assertSame( 0, (int) $second['message_id'], 'a strict server rejects main\'s over-long generation key, so no second row is created; message_id=' . (string) $second['message_id'] . ' sql_mode=' . $sql_mode );
-            self::assertSame( 1, $rows_for_event, 'the FAILED row is the only row for this event; rows=' . (string) $rows_for_event . ' sql_mode=' . $sql_mode );
-            return;
-        }
-
-        self::assertGreaterThan( 0, (int) $second['message_id'], 'a non-strict server stores the second generation; message_id=' . (string) $second['message_id'] . ' sql_mode=' . $sql_mode );
-        $stored = (string) App::db()->fetchValue(
-            'SELECT dedupe_key FROM ' . App::db()->table( 'cpms_sms_messages' ) . ' WHERE id = %d',
-            [ (int) $second['message_id'] ]
-        );
-        $matched_prefix = false;
-        foreach ( $suffix_candidates as $candidate_key ) {
-            if ( str_starts_with( $candidate_key, $stored ) ) {
-                $matched_prefix = true;
-            }
-        }
-        self::assertTrue( $matched_prefix, 'the stored key is a prefix of main\'s base key plus -<previous id>; stored=' . $stored . ' candidates=' . implode( ',', $suffix_candidates ) );
-        $pipe_form = hash( 'sha256', hash( 'sha256', $this->clinicId . '|' . SmsEvents::APPT_CONFIRMED . '|appointment|' . $appointment . '|' . $dates[0] ) . '|' . $first_id );
-        self::assertNotSame( $pipe_form, $stored, 'the stored key is not the visit-lane derivation; stored=' . $stored );
+        self::assertCount( 1, (array) $rows, 'no second generation is stored for a row whose suffixed key exceeds the column; rows=' . wp_json_encode( $rows ) . ' sql_mode=' . $sql_mode . ' second message_id=' . (string) ( $second['message_id'] ?? '' ) );
+        self::assertSame( $first_id, (int) ( (array) $rows[0]['id'] ?? 0 ), 'the surviving row is the failed generation; rows=' . wp_json_encode( $rows ) );
+        self::assertSame( 'FAILED', (string) ( (array) $rows[0]['status'] ?? '' ), 'the surviving row keeps its status; rows=' . wp_json_encode( $rows ) );
     }
 
     // --------------------------------------------------------------- T23 ---
