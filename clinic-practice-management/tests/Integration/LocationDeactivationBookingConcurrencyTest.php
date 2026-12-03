@@ -807,6 +807,10 @@ final class LocationDeactivationBookingConcurrencyTest extends WP_UnitTestCase
         self::assertSame($this->auditBaselineCount, $remainingChain['checked'], 'cleanup: only the pre-existing audit prefix remains');
 
         $clinic = (int) $this->clinicId;
+        // EXPECTED-BEHAVIOR UPDATE (STAFF-APPT-SMS-1): createByStaff() now records confirmation notification/SMS rows,
+        // so FK-safe fixture cleanup must purge cpms_notifications and cpms_sms_messages before cpms_clinics.
+        $this->checkedDelete('DELETE FROM ' . $wpdb->prefix . 'cpms_notifications WHERE clinic_id = ' . $clinic);
+        $this->checkedDelete('DELETE FROM ' . $wpdb->prefix . 'cpms_sms_messages WHERE clinic_id = ' . $clinic);
         $this->checkedDelete('DELETE FROM ' . $wpdb->prefix . 'cpms_appointments WHERE clinic_id = ' . $clinic);
         $this->checkedDelete('DELETE FROM ' . $wpdb->prefix . 'cpms_slot_holds WHERE clinic_id = ' . $clinic);
         $this->checkedDelete('DELETE FROM ' . $wpdb->prefix . 'cpms_schedule_slots WHERE clinic_id = ' . $clinic);
