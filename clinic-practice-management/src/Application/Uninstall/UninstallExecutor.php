@@ -118,23 +118,10 @@ final class UninstallExecutor {
      */
     public function execute_keep(): array {
         $counts = [
-            'mode'     => DeleteModeResolver::MODE_FULL,
-            'users_deleted'              => 0,
-            'users_stripped'               => 0,
-            'users_kept'           => [],
-            'pages'      => 0,
-            'pages_kept'           => [],
-            'files'      => 0,
-            'roots_skipped'              => 0,
-            'files_kept'           => [],
-            'tables'       => 0,
-            'tables_left_behind'                   => [],
-            'options'        => 0,
-            'transients'           => 0,
-            'roles'      => 0,
-            'caps'     => 0,
-            'cron'     => 0,
-            'errors'       => [],
+            'mode'       => DeleteModeResolver::MODE_KEEP,
+            'transients' => 0,
+            'cron'       => 0,
+            'errors'     => [],
         ];
 
         $counts['transients'] = $this->guard( fn (): int => $this->delete_plugin_transients(), $counts['errors'] );
