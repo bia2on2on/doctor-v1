@@ -287,7 +287,6 @@ final class UninstallExecutorUsersTest extends WP_UnitTestCase
 
         $login = $this->patientLogin();
         $id    = $this->makeUser($login, $login . DeleteTargets::PATIENT_EMAIL_SUFFIX, ['cpms_patient']);
-        unset($wpdb);
 
         self::assertInstanceOf(\WP_User::class, get_userdata($id), 'user fixture must exist');
         self::assertTrue(

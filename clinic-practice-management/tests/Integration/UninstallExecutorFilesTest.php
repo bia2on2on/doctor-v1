@@ -197,7 +197,7 @@ final class UninstallExecutorFilesTest extends WP_UnitTestCase
 
         self::assertTrue(is_dir(ABSPATH), 'ABSPATH must still exist');
         self::assertFileExists($symlinkTarget . '/phi.txt', 'a symlinked root must not be followed');
-        self::assertGreaterThanOrEqual(5, (int) $report['roots_skipped'], 'skipped root count actual: ' . var_export($report['roots_skipped'], true));
+        self::assertSame(4, (int) $report['roots_skipped'], 'guard rejections actual: ' . var_export($report['roots_skipped'], true) . ' (the empty-path root is dropped by collect_file_roots before the guard)');
         self::assertSame(0, (int) $report['files'], 'no root may be removed when each root is refused');
     }
 

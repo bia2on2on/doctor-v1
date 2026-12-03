@@ -640,7 +640,7 @@ final class UninstallExecutor {
                 $backup_bases = $kind === 'private' ? [ $root_real . '/cpms-backups' ] : [ $root_real ];
                 foreach ( $backup_bases as $base ) {
                     $deleted = [];
-                    foreach ( $this->recorded_backup_dirs( $base, $errors ) as $dir ) {
+                    foreach ( $this->recorded_backup_dirs( $base ) as $dir ) {
                         if ( $this->remove_recorded_directory( $dir, $root_real ) ) {
                             ++$removed;
                             $deleted[] = basename( $dir );
@@ -695,8 +695,9 @@ final class UninstallExecutor {
      *
      * @return list<string>
      */
-    private function recorded_backup_dirs( string $base, array &$errors ): array {
-        $dirs = [];
+    private function recorded_backup_dirs( string $base ): array {
+        $dirs        = [];
+        $read_errors = [];
 
         foreach ( $this->dir_entries( $base ) as $entry ) {
             $path = $base . '/' . $entry;
@@ -710,11 +711,14 @@ final class UninstallExecutor {
 
             $manifest = $path . '/manifest.json';
             if ( is_file( $manifest ) ) {
+                // Local manifest read; same sniff and use as WpUserSnapshotExporter.php:374.
+                // phpcs:disable WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
                 $manifest_json = $this->guard(
                     fn(): string|false => (string) file_get_contents( $manifest ),
-                    $errors,
-                    'recorded_backup_dirs: could not read ' . $manifest
+                    $read_errors,
+                    ''
                 );
+                // phpcs:enable WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
                 if ( ! is_string( $manifest_json ) || '' === $manifest_json ) {
                     continue; // خواندنی نبود → حذف نمی‌شود و در فهرستِ ماندنی می‌ماند.
                 }

@@ -9613,5 +9613,5 @@ Context: head at round start `e83eaa420b626813f50d878ad1ff79dd13961000`; mergeab
 - Approved exception: UninstallExecutorPagesTest — the force-deleted page fixture now records cpms_created_page='1' (creation-branch marker, UninstallExecutor.php:563); the assertSame('', $trashMeta) force-delete assertion itself is preserved unchanged.
 - Approved exception: UninstallExecutorUsersTest — the patient fixture now records provenance the way PatientRegistrationService does (a patient_user_links row); deletion still requires it (UninstallExecutor.php:416-418) and a pattern-only user is kept.
 - Approved exception: UninstallExecutorUsersTest — unlinked-user capability expectation changed; unlinked pre-existing users holding plugin caps are kept with plugin caps stripped (UninstallExecutor.php:260).
-- Approved exception: UninstallExecutorFilesTest — wholesale-root tests re-specced to F2: the root itself survives and only clinic-id dirs and recorded backup dirs are removed (UninstallExecutor.php:743).
+- Approved exception: UninstallExecutorFilesTest — wholesale-root tests re-specced to F2: the root itself survives and only clinic-id dirs and recorded backup dirs are removed (UninstallExecutor.php:754).
 - UNKNOWN: PHP not executed locally (CI supplies runtime evidence); Part B (transients, option census, tables) outstanding.
