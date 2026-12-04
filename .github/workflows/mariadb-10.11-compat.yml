@@ -96,8 +96,8 @@ jobs:
             expected_server: 11.4.13-MariaDB
             expected_comment: mariadb
 
-    # Per-image paths/names so the four legs cannot share a filesystem or a
-    # database (workflow-level env cannot read the matrix context).
+    # Per-image paths/names so the four legs do not share a filesystem or a
+    # database (workflow-level env reads no matrix context).
     env:
       DB_IMAGE: ${{ matrix.image }}
       WP_DIR: /home/runner/wp-${{ matrix.slug }}
