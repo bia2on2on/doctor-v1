@@ -1,10 +1,11 @@
 name: MySQL + MariaDB Compatibility matrix (CPMS + WordPress)
 
 # Weekly, real-server compatibility evidence across the database families
-# WordPress supports (MySQL and MariaDB only): a 5-image service matrix of
-# MySQL 8.0.46 / 8.4.13 and MariaDB 10.6.28 / 10.11.19 / 11.4.14 — exact
-# tags + index digests read from Docker Hub on 2026-12-03 (the 10.11.19
-# digest pin is this lane's pre-existing verified pin). MariaDB 11.8 was NOT
+# WordPress supports (MySQL and MariaDB only): a 4-image service matrix of
+# MySQL 8.0.46 / 8.4.13 and MariaDB 10.11.19 / 11.4.13 — exact tags +
+# index digests read from Docker Hub (2026-12-03; mariadb:11.4.13 digest
+# read 2026-12-04; the 10.11.19 digest pin is this lane's pre-existing
+# verified pin). MariaDB 11.8 was NOT
 # added: the tag `11.8`/`11.8.10` is published, but the official image docs'
 # `lts` alias resolves to 12.3 and an LTS designation for 11.8 is UNKNOWN
 # from the allowed sources.
@@ -59,6 +60,9 @@ jobs:
         # command). Only MySQL and MariaDB images appear — the two database
         # families WordPress supports.
         include:
+          # DatabaseCompatibilityGate.php accepts MariaDB 10.11.x and 11.4.13
+          # (and MySQL 8.x): MariaDB 10.6.x and 11.4.14 or newer are refused
+          # at activation, so they are left out of this matrix on purpose.
           - slug: mysql80
             label: MySQL 8.0.46
             image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -75,14 +79,6 @@ jobs:
             dump: mysqldump
             expected_server: 8.4.13
             expected_comment: mysql
-          - slug: mariadb106
-            label: MariaDB 10.6.28
-            image: mariadb:10.6.28@sha256:75079c0fb96894284d00d035bc4bef94234814f6f6c28b79877bc69d3285d760
-            health_cmd: healthcheck.sh --connect --innodb_initialized
-            client: mariadb-client
-            dump: mariadb-dump
-            expected_server: 10.6.28-MariaDB
-            expected_comment: mariadb
           - slug: mariadb1011
             label: MariaDB 10.11.19
             image: mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
@@ -92,15 +88,15 @@ jobs:
             expected_server: 10.11.19-MariaDB
             expected_comment: mariadb
           - slug: mariadb114
-            label: MariaDB 11.4.14
-            image: mariadb:11.4.14@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
+            label: MariaDB 11.4.13
+            image: mariadb:11.4.13@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
             health_cmd: healthcheck.sh --connect --innodb_initialized
             client: mariadb-client
             dump: mariadb-dump
-            expected_server: 11.4.14-MariaDB
+            expected_server: 11.4.13-MariaDB
             expected_comment: mariadb
 
-    # Per-image paths/names so the five legs cannot share a filesystem or a
+    # Per-image paths/names so the four legs cannot share a filesystem or a
     # database (workflow-level env cannot read the matrix context).
     env:
       DB_IMAGE: ${{ matrix.image }}
