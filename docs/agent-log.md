@@ -9751,3 +9751,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Digest status: 5 tags re-read 2026-12-04 — 1 updated (mariadb:10.11.19), 4 matched.
 - PART D: needs a separate PR (leg count pinned at 21 in test_result_propagation.py:925; coexistence GROUPS in .github/persian-coexistence/run.py, both outside this PR). Paid plugins need owner-provisioned credentials and are not automated.
 - Whole change set: edited, statically checked, not executed; workflows stay disabled; PHP executed: no.
+
+### [2026-12-04 UTC] — NOTIF-ROLES-1: Notifications route role matrix (tests only)
+
+- Added clinic-practice-management/tests/Integration/NotificationsRoleMatrixTest.php: 7 cells over GET /clinic/v1/notifications, POST /clinic/v1/notifications/read, GET /clinic/v1/rt/notifications, dispatched through rest_do_request with valid params (route layer, not wire bytes).
+- Dropped cells N1, N7, N10 as already asserted: PatientAccessSliceBIntegrationTest.php:741-743 (N1), Phase9Slice2PatientPortalNotificationsRedTest.php:605-639 and NotificationFlowTest.php:246-263 (N7), PatientAccessSliceBIntegrationTest.php:528-530 (N10).
+- Fixture rows are published through NotificationService and asserted to exist with read_at NULL before each call; the ACTOR table lives in the file docblock.
+- Tests-only; closes no release criterion; PHP executed: no.
