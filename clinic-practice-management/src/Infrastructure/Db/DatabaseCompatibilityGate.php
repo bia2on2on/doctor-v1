@@ -29,7 +29,7 @@ final class DatabaseCompatibilityGate {
      * نسخه‌های MariaDB که واقعاً پشتیبانی می‌شوند:
      * سریِ `10.11.x` (مرزِ مستند و آزمودهٔ هفتگی) و `11.4.13` (نسخهٔ آزمودهٔ CI).
      */
-    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.13)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._-]+)?\z/i';
+    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._-]+)?\z/i';
 
     /** MySQL 8.x — همان کفِ اعلام‌شدهٔ محصول. */
     public const MYSQL_VERIFIED_PATTERN = '/\A8\.\d+\.\d+(?:[-+][a-zA-Z0-9._-]+)?\z/';
@@ -41,7 +41,7 @@ final class DatabaseCompatibilityGate {
      * روایتِ متفاوت از یک سیاست نخواند. تستِ هم‌خوانی، متنِ فایل مهاجرت را
      * با همین ثابت می‌سنجد؛ تغییرِ هر یک بدونِ دیگری، تست را می‌شکند.
      */
-    public const ACCEPTED_SET_WORDING = 'expected MySQL 8, MariaDB 10.11.x, or MariaDB 11.4.13';
+    public const ACCEPTED_SET_WORDING = 'expected MySQL 8, MariaDB 10.11.x, MariaDB 11.4.x, or MariaDB 11.8.x';
 
     /** موتورِ شناسایی‌شده وقتی شواهد نه MySQL و نه MariaDB را نشان می‌دهد. */
     public const ENGINE_UNKNOWN = 'unknown';

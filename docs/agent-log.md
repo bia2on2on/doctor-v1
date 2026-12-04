@@ -9739,3 +9739,13 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Recorded, not asserted by a test: the binding writer mirrors the same three points at `PatientSessionProofStore.php:128-131`, `:146-148` and `:152`; the JSONP serving mode of the design row is a wire-level mode.
 - Closes no release criterion. Release criteria 2-5 stay open, and the destroy-versus-write race stays documented as a WordPress-level limitation rather than fixed.
 - Reader: one. PHP was not executed by the author; CI is the oracle for PHP behaviour.
+
+---
+
+### DB-GATE-1 (2026-12-03) — Widen `DatabaseCompatibilityGate` MariaDB regex
+
+- Branch: `arena/b383368a-doctor-v1` (base `91c6f84a60f6c4ee82d07cc235743f74324851ee`).
+- Production changes: `clinic-practice-management/src/Infrastructure/Db/DatabaseCompatibilityGate.php` — widened `MARIADB_VERIFIED_PATTERN` from `10\.11\.\d+|11\.4\.13` to `10\.11\.\d+|11\.4\.\d+|11\.8\.\d+` (anchored `\A`..`\z`) and updated `ACCEPTED_SET_WORDING` to name MySQL 8, MariaDB 10.11.x, MariaDB 11.4.x, or MariaDB 11.8.x; `clinic-practice-management/src/Application/System/SystemHealthService.php` — updated MariaDB health detail texts/comments (delegation to gate and `MARIADB_TESTED_VERSION` unchanged); `docs/settings-reference.md` and `CHANGELOG.md` updated.
+- Approved exceptions (old assertions/fixtures refusing `11.4.x` non-13 or `11.8.x` or asserting old wording): `DatabaseCompatibilityGateActivationCheckTest.php`, `DatabaseCompatibilityGateParityTest.php`, `SystemHealthDatabaseEngineTest.php`, `CustomRoleArchivalMigrationTest.php`, `AppActivationDatabaseGateTest.php`, `DemoModeCapsTest.php`, and `clinic-practice-management/tests/bin/refused-activation-worker.php:166` (`11.8.6-MariaDB` -> `11.9.0-MariaDB`).
+- Added `clinic-practice-management/tests/Unit/DatabaseCompatibilityGateWidenedMatrixTest.php` (23 single-cell tests: 10 ACCEPT, 13 REFUSE including anchoring and empty/garbage strings).
+- Note: unit/integration tests check version logic only; no run on MariaDB 10.11 / 11.4.x / 11.8.x engines in this PR; the disabled compat workflow will provide engine evidence once enabled.
