@@ -15,16 +15,15 @@ use PHPUnit\Framework\TestCase;
  *  ۱. تصمیمِ `supported` عیناً همان تصمیمِ {@see DatabaseCompatibilityGate::engine()}
  *     است — یعنی همان دروازه‌ای که مهاجرت 0027 استفاده می‌کند؛ پیش‌بررسیِ
  *     فعال‌سازی نمی‌تواند مجموعهٔ مجاز را بازتر یا بسته‌تر از دروازهٔ واقعی
- *     اعلام کند (MariaDB 11.8.6 / 11.4.12 / 10.6.x و MySQL 5.7 رد می‌شوند).
- *  ۲. فیلدهای engine/version فقط گزارشِ شواهدند (مثلاً MariaDB 11.8 با
+ *     اعلام کند (MySQL 8، MariaDB 10.11.x، 11.4.x و 11.8.x پذیرفته؛ MariaDB 10.6.x / 11.9.0 و MySQL 5.7 رد می‌شوند).
+ *  ۲. فیلدهای engine/version فقط گزارشِ شواهدند (مثلاً MariaDB 11.9.0 با
  *     supported=false و engine=mariadb) و هیچ اثری روی تصمیم ندارند.
- *  ۳. پیامِ ردِ فعال‌سازی، موتور/نسخهٔ شناسایی‌شده و مجموعهٔ پذیرفته‌شده را با
- *     واژگانِ عینِ مهاجرت 0027 اعلام می‌کند — تستِ هم‌خوانی، متنِ خودِ فایلِ
- *     مهاجرت را با همان ثابت می‌سنجد.
+ *  ۳. پیامِ ردِ فعال‌سازی، موتور/نسخهٔ شناسایی‌شده و مجموعهٔ پذیرفته‌شده را از
+ *     ثابتِ `ACCEPTED_SET_WORDING` اعلام می‌کند؛ تستِ 0027 فقط وجودِ دو رشتهٔ
+ *     `MySQL 8` و `MariaDB 10.11.x` را در فایلِ مهاجرت می‌سنجد و آن را با ثابت مقایسه نمی‌کند.
  *
- * مجموعهٔ مجاز اینجا گسترده نمی‌شود و تستِ سیاستیِ موجود
- * (CustomRoleArchivalMigrationTest::test_mariadb_118_is_outside_the_verified_gate_and_fails_closed_before_ddl)
- * دست‌نخورده باقی می‌ماند.
+ * در این PR مجموعهٔ مجاز به MariaDB 11.4.x و 11.8.x گسترش یافته و نمونهٔ رد در
+ * CustomRoleArchivalMigrationTest به MariaDB 11.9.0 و 11.5.0 تغییر داده شده است.
  */
 final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
 {
@@ -85,7 +84,7 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
 
     /**
      * D-ادامهٔ ماتریس — موتورِ «شناسایی‌شده» هیچ‌وقت به معنای پذیرش نیست:
-     * MariaDB 11.8.6 شناسایی و گزارش می‌شود ولی رد.
+     * MariaDB 11.9.0 شناسایی و گزارش می‌شود ولی رد.
      */
     public function testRejectedEnginesAreStillReportedAsEvidence(): void
     {
