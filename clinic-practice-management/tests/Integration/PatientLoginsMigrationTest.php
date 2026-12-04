@@ -21,7 +21,7 @@ final class PatientLoginsMigrationTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const VERSION      = '2026_11_20_0032';
-    private const HEAD_VERSION = '2026_11_20_0032';
+    private const HEAD_VERSION = '2026_11_20_0033';
     private const TABLE        = 'cpms_patient_logins';
 
     protected function setUp(): void

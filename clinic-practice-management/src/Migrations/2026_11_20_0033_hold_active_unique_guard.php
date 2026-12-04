@@ -1,0 +1,87 @@
+<?php
+
+/**
+ * Migration 0033 — DB guard: one active hold per (patient, slot).
+ *
+ * Adds two objects to `{wp_prefix}cpms_slot_holds` and nothing else:
+ *   `active_hold` TINYINT UNSIGNED GENERATED ALWAYS AS (IF(`status` = 'active', 1, NULL)) STORED
+ *   UNIQUE KEY `u_hold_active` (`patient_id`, `slot_id`, `active_hold`)
+ *
+ * A UNIQUE index admits repeated NULLs on MySQL 8.0 and MariaDB, so rows whose
+ * status is not 'active' carry NULL and stay outside the guard, while two active
+ * rows of one patient on one slot collide. Historical rows with patient_id NULL
+ * also stay outside it.
+ *
+ * Syntax sources: MySQL 8.0 CREATE TABLE generated columns
+ * (https://dev.mysql.com/doc/refman/8.0/en/create-table-generated-columns.html),
+ * MySQL 8.0 CREATE INDEX (https://dev.mysql.com/doc/refman/8.0/en/create-index.html),
+ * MariaDB indexes guide
+ * (https://mariadb.com/docs/server/mariadb-quickstart-guides/mariadb-indexes-guide).
+ *
+ * Preflight ahead of the DDL: duplicate active groups refuse the migration with
+ * an operator message and change nothing (pattern of 0022 :70-74). Expired rows
+ * are closed by the minute job, so the message asks the operator to wait one
+ * minute and re-run. The preflight is a read-only count and may be re-run.
+ *
+ * Idempotent: SHOW COLUMNS / SHOW INDEX decide each step, so a re-run after a
+ * partial application finishes the missing object only.
+ */
+
+declare(strict_types=1);
+
+use ClinicCore\Infrastructure\Db\CpmsDb;
+
+return [
+    'version'     => '2026_11_20_0033',
+    'description' => 'One active hold per patient and slot (generated active_hold + UNIQUE u_hold_active)',
+    'up'          => static function ( CpmsDb $db ): void {
+        $holds = $db->table( 'cpms_slot_holds' );
+
+        $column = $db->fetchRow( "SHOW COLUMNS FROM {$holds} LIKE 'active_hold'" );
+        $index  = $db->fetchRow( "SHOW INDEX FROM {$holds} WHERE Key_name = 'u_hold_active'" );
+        if ( $column !== null && $index !== null ) {
+            return;
+        }
+
+        // Preflight (read-only, no expires_at filter): a group of two or more
+        // active rows for one patient on one slot would make the UNIQUE index
+        // build fail, so refuse before touching the table.
+        $duplicate_groups = (int) $db->fetchValue(
+            "SELECT COUNT(*) FROM (
+                SELECT patient_id, slot_id FROM {$holds}
+                WHERE status = 'active' AND patient_id IS NOT NULL
+                GROUP BY patient_id, slot_id HAVING COUNT(*) > 1
+            ) AS duplicate_active_groups"
+        );
+        if ( $duplicate_groups > 0 ) {
+            throw new RuntimeException(
+                'Migration 0033 aborted: ' . $duplicate_groups . ' (patient_id, slot_id) group(s) in cpms_slot_holds '
+                . 'carry more than one active row — the minute job closes expired rows, so wait one minute and re-run; '
+                . 'close the remaining duplicate holds manually, then re-run. No data was changed.'
+            );
+        }
+
+        if ( $column === null ) {
+            $db->query(
+                "ALTER TABLE {$holds} ADD COLUMN `active_hold` TINYINT UNSIGNED
+                GENERATED ALWAYS AS (IF(`status` = 'active', 1, NULL)) STORED"
+            );
+        }
+        if ( $index === null ) {
+            $db->query(
+                "ALTER TABLE {$holds} ADD UNIQUE KEY `u_hold_active` (`patient_id`, `slot_id`, `active_hold`)"
+            );
+        }
+    },
+    'down'        => static function ( CpmsDb $db ): void {
+        // Development only — production restores from backup. Index first, then column.
+        $holds = $db->table( 'cpms_slot_holds' );
+
+        if ( $db->fetchRow( "SHOW INDEX FROM {$holds} WHERE Key_name = 'u_hold_active'" ) !== null ) {
+            $db->query( "ALTER TABLE {$holds} DROP INDEX `u_hold_active`" );
+        }
+        if ( $db->fetchRow( "SHOW COLUMNS FROM {$holds} LIKE 'active_hold'" ) !== null ) {
+            $db->query( "ALTER TABLE {$holds} DROP COLUMN `active_hold`" );
+        }
+    },
+];

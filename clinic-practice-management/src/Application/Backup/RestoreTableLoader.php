@@ -225,8 +225,35 @@ final class RestoreTableLoader {
         }
     }
 
+    /**
+     * HG-4: drop the columns the engine computes itself. `SHOW COLUMNS` reports
+     * GENERATED in `Extra` for a generated column (cpms_slot_holds.active_hold,
+     * migration 0033); an INSERT naming one is refused, so a dump that still
+     * carries such a column loads its storable columns only. Values are keyed by
+     * column name, so removing a column leaves the remaining tuples aligned.
+     *
+     * @param list<string> $columns
+     * @return list<string>
+     */
+    private function insertable_columns( string $table, array $columns ): array {
+        $rows      = $this->db->fetch_all_strict( 'SHOW COLUMNS FROM %i', [ $this->db->table( $this->short_name( $table ) ) ] );
+        $generated = [];
+        foreach ( $rows as $row ) {
+            $folded = array_change_key_case( $row, CASE_LOWER );
+            if ( str_contains( strtoupper( (string) ( $folded['extra'] ?? '' ) ), 'GENERATED' ) ) {
+                $generated[] = (string) ( $folded['field'] ?? '' );
+            }
+        }
+        if ( [] === $generated ) {
+            return $columns;
+        }
+
+        return array_values( array_filter( $columns, static fn ( string $column ): bool => ! in_array( $column, $generated, true ) ) );
+    }
+
     /** @param list<array<string, string|null>> $rows */
     private function insert_batch( string $table, array $columns, array $rows ): int {
+        $columns = $this->insertable_columns( $table, $columns );
         foreach ( array_chunk( $rows, self::CHUNK_ROWS ) as $chunk ) {
             $values       = [];
             $placeholders = [];

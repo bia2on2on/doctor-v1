@@ -178,6 +178,12 @@ final class BackupSqlDumper
         $rows = $wpdb->get_results('SHOW COLUMNS FROM `' . $table . '`', ARRAY_A);
         $cols = [];
         foreach ((array) $rows as $r) {
+            // HG-4: a generated column (cpms_slot_holds.active_hold, migration 0033)
+            // is computed by the engine; SHOW CREATE TABLE keeps its definition, but
+            // an INSERT that lists it is refused, so it stays out of the column list.
+            if (str_contains(strtoupper((string) ($r['Extra'] ?? '')), 'GENERATED')) {
+                continue;
+            }
             $cols[] = (string) $r['Field'];
         }
 
