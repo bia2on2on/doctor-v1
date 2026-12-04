@@ -9723,6 +9723,14 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - `RestQueueTest::testCheckInUnauthenticatedIs401` keeps its old name while asserting 403 (name drift, recorded, not renamed).
 - Still open: release criteria 2-5 untouched; core code, two readers needed.
 
+### [2026-12-04 UTC] — ROLE-MATRIX: finance service-catalog write role cells (tests only)
+
+- Tests only; no production file changed. Inventory read at `5fc03236db76616712a3cc018b93b0da6420c57f`: 18 REST controllers, 141 `register_rest_route` calls (62 GET, 83 non-GET).
+- Added 21 cells in `clinic-practice-management/tests/Integration/FinanceConfigWriteRoleMatrixTest.php` for theme money / service-catalog writes (`POST /clinic/v1/config/services`, `PUT /clinic/v1/config/services/{id}`, `DELETE /clinic/v1/config/services/{id}`) across 7 actors (`cpms_manager` allowed positive control; `cpms_secretary`, `cpms_doctor`, `cpms_accountant`, `cpms_patient`, no-member subscriber, and anonymous with valid nonce denied 403 `CLINIC_PERMISSION_DENIED` with DB row unchanged).
+- RECORD-ONLY: other uncovered non-GET routes outside this theme remain open for later slices.
+- closes no release criterion; adds cells to criterion 3 only; tests use rest_do_request, not wire bytes; ONE reader.
+
+<<<<<<< HEAD
 ### [2026-12-03 UTC] — COMPAT: schema-pin refresh + WP×PHP and database matrices (workflow/infra)
 
 - PART A: production-head pins moved from `2026_10_31_0031` to `2026_11_20_0032` on 13 lines across 8 files (real-wp-acceptance:425; first-practice-acceptance:224/229; disposable-site-acceptance:266; standalone-demo:332; mariadb-10.11-compat (Verify migration head and repeat migration no-op 3 lines; Safe database dump and isolated clone restore 1 line); pilot-gate:306; wp-activation-schema-proof.php:44/47; upgrade-path-fixture.php:22; string literals only in the proof files). scoped-demo.yml:265 and disposable-demo-installer.yml:270 stay at `2026_10_31_0031` because tools/disposable-demo-installer/compatibility.json (outside this PR) pins those two files through schema_pin_scan; a separate PR must decide; no claim here that those two lines match the production head. A later migration 2026_11_20_0033 will require the pins to move again; the later PR should also update the phpunit.mariadb-10.11.xml file list.
@@ -9733,3 +9741,11 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Digest status: 5 tags re-read 2026-12-04 — 1 updated (mariadb:10.11.19), 4 matched.
 - PART D: needs a separate PR (leg count pinned at 21 in test_result_propagation.py:925; coexistence GROUPS in .github/persian-coexistence/run.py, both outside this PR). Paid plugins need owner-provisioned credentials and are not automated.
 - Whole change set: edited, statically checked, not executed; workflows stay disabled; PHP executed: no.
+=======
+### [2026-12-04 UTC] — ROLE-MATRIX: finance service-catalog write role cells (tests only)
+
+- Tests only; no production file changed. Inventory read at `5fc03236db76616712a3cc018b93b0da6420c57f`: 18 REST controllers, 141 `register_rest_route` calls (62 GET, 83 non-GET).
+- Added 21 cells in `clinic-practice-management/tests/Integration/FinanceConfigWriteRoleMatrixTest.php` for theme money / service-catalog writes (`POST /clinic/v1/config/services`, `PUT /clinic/v1/config/services/{id}`, `DELETE /clinic/v1/config/services/{id}`) across 7 actors (`cpms_manager` allowed positive control; `cpms_secretary`, `cpms_doctor`, `cpms_accountant`, `cpms_patient`, no-member subscriber, and anonymous with valid nonce denied 403 `CLINIC_PERMISSION_DENIED` with DB row unchanged).
+- RECORD-ONLY: other uncovered non-GET routes outside this theme remain open for later slices.
+- closes no release criterion; adds cells to criterion 3 only; tests use rest_do_request, not wire bytes; ONE reader.
+>>>>>>> origin/main
