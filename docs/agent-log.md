@@ -9723,6 +9723,25 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - `RestQueueTest::testCheckInUnauthenticatedIs401` keeps its old name while asserting 403 (name drift, recorded, not renamed).
 - Still open: release criteria 2-5 untouched; core code, two readers needed.
 
+### [2026-12-04 UTC] — ROLE-MATRIX: finance service-catalog write role cells (tests only)
+
+- Tests only; no production file changed. Inventory read at `5fc03236db76616712a3cc018b93b0da6420c57f`: 18 REST controllers, 141 `register_rest_route` calls (62 GET, 83 non-GET).
+- Added 21 cells in `clinic-practice-management/tests/Integration/FinanceConfigWriteRoleMatrixTest.php` for theme money / service-catalog writes (`POST /clinic/v1/config/services`, `PUT /clinic/v1/config/services/{id}`, `DELETE /clinic/v1/config/services/{id}`) across 7 actors (`cpms_manager` allowed positive control; `cpms_secretary`, `cpms_doctor`, `cpms_accountant`, `cpms_patient`, no-member subscriber, and anonymous with valid nonce denied 403 `CLINIC_PERMISSION_DENIED` with DB row unchanged).
+- RECORD-ONLY: other uncovered non-GET routes outside this theme remain open for later slices.
+- closes no release criterion; adds cells to criterion 3 only; tests use rest_do_request, not wire bytes; ONE reader.
+
+### [2026-12-03 UTC] — UNIFORM-403-1 — Uniform 403 for staff REST routes
+
+- Added internal marker `RestClinicContext::UNIFORM_403_MARKER` (`_cpms_uniform_403`) and one mapper `RestClinicContext::normalize_uniform_403()` invoked from `RestClinicContext::afterCallbacks()` after scope restoration so marked staff-route denials return HTTP 403 `CLINIC_PERMISSION_DENIED` with message `دسترسی ندارید` and `data => ['status' => 403]`, stripping the internal marker.
+- Marked staff-route auth, membership, and role denials in `RestBase`, `TrustedClinicEstablisher::unavailable()` (non-location reasons only), `RestClinicContext::toError()`, `DoctorPortalController`, `ReceptionPortalController`, `QueueController`, `FinancePortalController`, `FinanceController`, `MessagingController`, `ReportsController`, `SmsController`, and `VisitPricingController`.
+- Audit logging in `RestBase::requireCap()` writes one `FORBIDDEN_ACCESS_ATTEMPT` audit row before normalisation (asserted by `Uniform403StaffRestTest::test_u3_denial_writes_one_forbidden_access_audit_row`; the reason is not asserted by this test; manager-approved rename from `test_u3_audit_records_true_reason_before_normalisation`).
+- Added `Uniform403StaffRestTest` covering U1-U6 (byte-identical 403 across classes A/B/C, distinct `CLINIC_INVALID_NONCE`/`CLINIC_VALIDATION_FAILED`/`CLINIC_NOT_FOUND`, one `FORBIDDEN_ACCESS_ATTEMPT` audit row written, marker stripping, public route unchanged, positive control).
+- Approved exception (18 changed existing test files): `RestQueueTest`, `RestScheduleTest`, `PatientAccessSliceBIntegrationTest`, `Phase10DoctorPortalQueueActionsRedTest`, `Phase10DoctorPortalRecommendationFollowUpWriteRedTest`, `Phase10DoctorPortalTodayLiveQueueRedTest`, `Phase10StaffPortalVisitCompleteRedTest`, `Phase10StaffPortalVisitMedicalFilesRedTest`, `Phase12Slice3StaffFinancePaymentTest`, `Phase12Slice4StaffFinanceCheckoutTest`, `Phase12Slice5StaffFinanceReceiptTest`, `Phase14StaffPortalReportsClinicScopeTest`, `Phase14StaffPortalReportsVisitDurationRedTest`, `Phase14StaffPortalReportsWalkInCountRedTest`, `Phase4Slice4QueueSharedProfessionalTest`, `Phase7Fr55NoShowRedTest`, `RestTrustedClinicContextTest`, and `StaffMessagingSecurityTest` updated from `401 CLINIC_UNAUTHORIZED` / non-location `403 CLINIC_SCOPE_UNAVAILABLE` to `403 CLINIC_PERMISSION_DENIED` for class A/B staff-route denials.
+- Suspended-organization exception: Phase14StaffPortalReportsClinicScopeTest and RestTrustedClinicContextTest assert the response status 403 and the code only; absence of a side effect is not asserted by these two tests.
+- `PatientAccessSliceBIntegrationTest.php:413,513`: allowed-code lists were widened by `CLINIC_PERMISSION_DENIED` only for the member-less multi-role user; the else-branch stays strict `PROOF_FAILED`.
+- `RestQueueTest::testCheckInUnauthenticatedIs401` keeps its old name while asserting 403 (name drift, recorded, not renamed).
+- Still open: release criteria 2-5 untouched; core code, two readers needed.
+
 ### [2026-12-04 UTC] — HOLD-GUARD: one active hold per patient and slot (DB unique guard)
 
 - Scope: core code + schema migration. Closes only the DB unique guard sub-item of release criterion 4; still open: dual-clinic doctor gap, reschedule.
