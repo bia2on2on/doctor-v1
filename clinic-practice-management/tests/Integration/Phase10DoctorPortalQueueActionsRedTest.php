@@ -434,8 +434,8 @@ final class Phase10DoctorPortalQueueActionsRedTest extends WP_UnitTestCase
         // Unauthenticated => 401.
         wp_set_current_user(0);
         $rAnon = $this->dispatch('POST', '/' . self::REST_NS . '/visits/' . $visit . '/call', [], $headers);
-        self::assertSame(401, $rAnon->get_status(), 'G6: unauthenticated blocked');
-        self::assertSame('CLINIC_UNAUTHORIZED', $this->errCode($rAnon));
+        self::assertSame(403, $rAnon->get_status(), 'G6: unauthenticated blocked with uniform 403');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rAnon));
 
         // Patient role => 403 (no QUEUE_CALL).
         $patientUser = $this->makeUser('g6_patient', RolesAndCapabilities::ROLE_PATIENT);

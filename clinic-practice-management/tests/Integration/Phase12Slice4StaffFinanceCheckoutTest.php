@@ -465,10 +465,10 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
         wp_set_current_user($noMembership);
         $nomemberCheckout = $this->dispatch('POST', sprintf(self::CHECKOUT, $visit), [], $this->scopeHeaders($clinic, $location));
         self::assertSame(403, $nomemberCheckout->get_status(), 'membership is required to establish the trusted Clinic scope');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($nomemberCheckout));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($nomemberCheckout));
         $nomemberRead = $this->dispatch('GET', self::PAID, [], $this->scopeHeaders($clinic, $location));
         self::assertSame(403, $nomemberRead->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($nomemberRead));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($nomemberRead));
 
         self::assertTrue(StaffPortalShell::finance_module_eligible($secretary), 'existing Finance module eligibility is unchanged');
         self::assertSame(

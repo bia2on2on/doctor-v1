@@ -294,7 +294,7 @@ final class Phase10StaffPortalVisitCompleteRedTest extends WP_UnitTestCase
         // B2. Foreign Clinic selector header (no membership) => trusted-Clinic boundary.
         $rForeignHeader = $this->dispatch('POST', '/' . sprintf(self::PORTAL_COMPLETE, $visitForeign), [], $this->scopeHeaders($clinicForeign, $locForeign));
         $this->gate(403, $rForeignHeader, 'G2.B2: foreign Clinic selector header fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rForeignHeader), 'G2.B2: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rForeignHeader), 'G2.B2: uniform 403 for foreign clinic header');
 
         // C. Foreign-Location Visit selector (own Clinic, trusted Location L1) => non-enumerating 404.
         $rForeignLoc = $this->dispatch('POST', '/' . sprintf(self::PORTAL_COMPLETE, $visitOtherLoc), [], $headers);

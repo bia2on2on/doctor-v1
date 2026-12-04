@@ -472,8 +472,8 @@ final class Phase10StaffPortalVisitMedicalFilesRedTest extends WP_UnitTestCase
 
         wp_set_current_user(0);
         $rAnon = $this->dispatch('POST', '/' . sprintf(self::PORTAL_FILES_UPLOAD, $visitOwn), ['category' => 'document'], $headers, 'valid', $this->makeUploadedFile('g2-anon.pdf', $this->pdfContent()));
-        $this->gate(401, $rAnon, 'G2.D: anonymous upload rejected');
-        self::assertSame('CLINIC_UNAUTHORIZED', $this->errCode($rAnon), 'G2.D: established authentication code');
+        $this->gate(403, $rAnon, 'G2.D: anonymous upload rejected with uniform 403');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rAnon), 'G2.D: uniform 403 code');
 
         self::assertSame($rowsDenyBefore,
             $this->fileCountForPatient($patientOwn) + $this->fileCountForPatient($patientOther) + $this->fileCountForPatient($patientForeign) + $this->fileCountForPatient($patientOtherLoc),

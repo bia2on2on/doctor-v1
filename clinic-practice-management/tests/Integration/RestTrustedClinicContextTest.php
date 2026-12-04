@@ -71,7 +71,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $res = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => (string) $this->clinicA]);
         $this->assertSame(403, $res->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($res));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($res));
         $flat = (string) json_encode($res->get_data(), JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('membership', strtolower($flat));
         $this->assertStringNotContainsString('عضو', $flat);
@@ -160,7 +160,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $res = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => (string) $this->clinicB]);
         $this->assertSame(403, $res->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($res));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($res));
         $flat = (string) json_encode($res->get_data(), JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString((string) $this->clinicB, $flat);
         $this->assertStringNotContainsString('عضو', $flat);
@@ -173,7 +173,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $missing = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => '99991']);
         $this->assertSame(403, $missing->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($missing));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($missing));
     }
 
     public function testSuspendedMembershipIsUnavailable(): void
@@ -187,7 +187,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $res = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => (string) $this->clinicA]);
         $this->assertSame(403, $res->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($res));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($res));
     }
 
     public function testLocationBelongingToClinicIsBound(): void
@@ -282,7 +282,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $denied = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => '1']);
         $this->assertSame(403, $denied->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($denied));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($denied));
     }
 
     public function testPatientNotificationsDoNotRequireClinicHeader(): void
@@ -414,7 +414,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $res = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => (string) $this->clinicB]);
         $this->assertSame(403, $res->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($res));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($res));
     }
 
     /**
@@ -441,11 +441,11 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
 
         $withHeader = $this->dispatch('GET', self::NS . '/reports', [], ['X-CPMS-Clinic-Id' => (string) $this->clinicA]);
         $this->assertSame(403, $withHeader->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($withHeader));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($withHeader));
 
         $withoutHeader = $this->dispatch('GET', self::NS . '/reports');
         $this->assertSame(403, $withoutHeader->get_status());
-        $this->assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($withoutHeader));
+        $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($withoutHeader));
     }
 
     public function testStaffCancelBindsAndPatientCancelDoesNotRequireHeader(): void

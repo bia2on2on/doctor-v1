@@ -416,7 +416,7 @@ final class ReportsController extends RestBase
         }
         $user_id = (int) get_current_user_id();
         if ($user_id <= 0) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         $scope = ScopeContext::tryGet();
         if ($scope !== null && (int) $scope->clinicId > 0) {
@@ -427,7 +427,7 @@ final class ReportsController extends RestBase
             if (false === $decision) {
                 // An ACTIVE membership is final: explicit DENY outranks a
                 // WordPress-global capability and `has_cap()` never bypasses it.
-                return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+                return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
             }
         }
 
@@ -440,23 +440,23 @@ final class ReportsController extends RestBase
     {
         $userId = (int) get_current_user_id();
         if ($userId <= 0) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         try {
             $clinicId = App::scope()->clinicId;
         } catch (\Throwable) {
             // Scope قابلِ اعتماد وجود ندارد ⇒ Fail-Closed، بدون حدسِ Clinic.
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         if ($clinicId <= 0) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         try {
             App::authorization_service()->authorize($userId, $clinicId, $cap);
         } catch (AuthorizationException) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return true;

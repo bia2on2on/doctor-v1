@@ -626,7 +626,7 @@ final class StaffMessagingSecurityTest extends WP_UnitTestCase
             'GET', '/clinic/v1/staff/portal/messages/threads/' . $thread_id . '/messages', [], $headers
         );
         self::assertSame(403, $admin_response->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->iv1_code($admin_response));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->iv1_code($admin_response));
         self::assertStringNotContainsString((string) $thread_id, wp_json_encode($admin_response->get_data()));
     }
     public function testPatientLinkedThreadRequiresSelectedDoctorOnVisitCareTeam(): void

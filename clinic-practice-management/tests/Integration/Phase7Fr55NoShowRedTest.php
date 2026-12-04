@@ -394,7 +394,7 @@ final class Phase7Fr55NoShowRedTest extends WP_UnitTestCase {
             'a trusted explicit Clinic scope is required (403 CLINIC_SCOPE_UNAVAILABLE). '
             . 'On HEAD: rest_no_route = missing manual surface. body: ' . wp_json_encode($r2->get_data())
         );
-        $this->assertClinicError($r2, 'CLINIC_SCOPE_UNAVAILABLE', 'missing trusted scope');
+        $this->assertClinicError($r2, 'CLINIC_PERMISSION_DENIED', 'missing trusted scope');
         $data2 = $r2->get_data();
         $body2 = wp_json_encode($data2);
         self::assertIsString($body2);
