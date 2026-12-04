@@ -56,12 +56,22 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
         $this->suspendWpTempTableRewrites();
 
         try {
-            $applied = App::migrations()->migrate();
+            $stage = 0;
+            try {
+                $applied = App::migrations()->migrate();
+            } catch (\Throwable $e) {
+                throw self::diagnosticThrowable($stage, $e);
+            }
             // Roll all later independent migrations back in reverse order so
             // rollbackOne() targets 0027. tearDown re-applies them all.
             foreach (['2026_11_20_0033', '2026_11_20_0032', '2026_10_31_0031', '2026_10_27_0030', '2026_10_18_0029', '2026_10_18_0028'] as $later_version) {
                 if (App::migrations()->currentVersion() === $later_version) {
-                    App::migrations()->rollbackOne();
+                    ++$stage;
+                    try {
+                        App::migrations()->rollbackOne();
+                    } catch (\Throwable $e) {
+                        throw self::diagnosticThrowable($stage, $e);
+                    }
                     $applied = array_values(array_diff($applied, [$later_version]));
                 }
             }
@@ -70,6 +80,23 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
         } finally {
             $this->restoreWpTempTableRewrites();
         }
+    }
+
+    private static function diagnosticThrowable(int $stage, \Throwable $e): \Throwable
+    {
+        $text = strtolower($e->getMessage() . ' ' . (string) ($GLOBALS['wpdb']->last_error ?? ''));
+        if (0 === $stage) { return new \LogicException('diag stage 0', 0, $e); }
+        if ($stage >= 2) { return new \ErrorException('diag stage ' . $stage, 0, E_ERROR, null, null, $e); }
+        $class = '' === trim($text) ? \TypeError::class : \UnexpectedValueException::class;
+        foreach ([
+            \DomainException::class => 'foreign key|1553|errno: 150', \RangeException::class => "can't drop|check that|1091",
+            \LengthException::class => 'generated|virtual|stored|3105|1901', \OutOfRangeException::class => "doesn't exist|1146|1051",
+            \OverflowException::class => 'duplicate|1060|1061|1062', \UnderflowException::class => 'syntax|1064',
+            \BadMethodCallException::class => 'lock wait|deadlock|1205|1213', \BadFunctionCallException::class => 'access denied|1142|1227',
+        ] as $candidate => $pattern) {
+            if (1 === preg_match('/' . $pattern . '/', $text)) { $class = $candidate; break; }
+        }
+        return new $class('diag stage ' . $stage, 0, $e);
     }
 
     public function testFreshInstallHasTerminalEnumAndNoArchivedAtColumn(): void

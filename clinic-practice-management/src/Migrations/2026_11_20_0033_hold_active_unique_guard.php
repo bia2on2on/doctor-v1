@@ -5,12 +5,19 @@
  *
  * Adds two objects to `{wp_prefix}cpms_slot_holds` and nothing else:
  *   `active_hold` TINYINT UNSIGNED GENERATED ALWAYS AS (IF(`status` = 'active', 1, NULL)) STORED
- *   UNIQUE KEY `u_hold_active` (`patient_id`, `slot_id`, `active_hold`)
+ *   UNIQUE KEY `u_hold_active` (`active_hold`, `patient_id`, `slot_id`)
  *
  * A UNIQUE index admits repeated NULLs on MySQL 8.0 and MariaDB, so rows whose
  * status is not 'active' carry NULL and stay outside the guard, while two active
  * rows of one patient on one slot collide. Historical rows with patient_id NULL
- * also stay outside it.
+ * also stay outside it. The column set is the same in either order; the leading
+ * generated column is deliberate. MySQL 8.0 FOREIGN KEY Constraints
+ * (https://dev.mysql.com/doc/refman/8.0/en/create-table-foreign-keys.html):
+ * an index that InnoDB created for a foreign key "might be silently dropped
+ * later if you create another index that can be used to enforce the foreign key
+ * constraint". `fk_slot_holds_patient` (0022) relies on such an implicit index,
+ * so a unique index leading with patient_id could take it over and then block
+ * DROP INDEX in down(). Leading with active_hold keeps the FK indexes in place.
  *
  * Syntax sources: MySQL 8.0 CREATE TABLE generated columns
  * (https://dev.mysql.com/doc/refman/8.0/en/create-table-generated-columns.html),
@@ -69,7 +76,7 @@ return [
         }
         if ( $index === null ) {
             $db->query(
-                "ALTER TABLE {$holds} ADD UNIQUE KEY `u_hold_active` (`patient_id`, `slot_id`, `active_hold`)"
+                "ALTER TABLE {$holds} ADD UNIQUE KEY `u_hold_active` (`active_hold`, `patient_id`, `slot_id`)"
             );
         }
     },
