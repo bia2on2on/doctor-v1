@@ -29,10 +29,10 @@ final class DatabaseCompatibilityGate {
      * نسخه‌های MariaDB پذیرفته‌شده توسط دروازه:
      * سری‌های `10.11.x`، `11.4.x` و `11.8.x`.
      */
-    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._-]+)?\z/i';
+    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._+~-]+)?(?: from [A-Za-z][A-Za-z0-9._-]{0,31})?\z/i';
 
     /** MySQL 8.x — همان کفِ اعلام‌شدهٔ محصول. */
-    public const MYSQL_VERIFIED_PATTERN = '/\A8\.\d+\.\d+(?:[-+][a-zA-Z0-9._-]+)?\z/';
+    public const MYSQL_VERIFIED_PATTERN = '/\A8\.\d+\.\d+(?:[-+][a-zA-Z0-9._+~-]+)?\z/';
 
     /**
      * عبارتِ واحدِ «مجموعهٔ پذیرفته‌شده» که در پیام‌های پیش‌بررسی و ردِ
