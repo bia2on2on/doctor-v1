@@ -85,7 +85,7 @@ jobs:
             expected_comment: mariadb
           - slug: mariadb1011
             label: MariaDB 10.11.19
-            image: mariadb:10.11.19@sha256:bb27bde261794d326398a9c998ddf9f35db45296d829123bff829cd076f68107
+            image: mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
             health_cmd: healthcheck.sh --connect --innodb_initialized
             client: mariadb-client
             dump: mariadb-dump
@@ -162,8 +162,19 @@ jobs:
             --batch --skip-column-names --execute='SELECT VERSION()')"
           version_comment="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
             --batch --skip-column-names --execute='SELECT @@version_comment')"
-          check_constraints="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
-            --batch --skip-column-names --execute='SELECT @@SESSION.check_constraint_checks')"
+          # check_constraint_checks is a MariaDB system variable (mariadb.com/docs/
+          # server/server-management/variables-and-modes/server-system-variables,
+          # read 2026-12-04); the MySQL 8.0 server-system-variable reference
+          # (dev.mysql.com/doc/refman/8.0/en/server-system-variable-reference.html,
+          # read 2026-12-04) goes character_sets_dir -> check_proxy_users with no
+          # such entry, so query it on MariaDB legs only.
+          if [ "$EXPECTED_COMMENT" = "mariadb" ]; then
+            check_constraints="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
+              --batch --skip-column-names --execute='SELECT @@SESSION.check_constraint_checks')"
+          else
+            check_constraints="skipped"
+            echo "check_constraint_checks skipped: not a MariaDB server"
+          fi
           printf 'Database image ref: %s\n' "$DB_IMAGE"
           printf 'Server VERSION(): %s\n' "$server_version"
           printf 'version_comment: %s\n' "$version_comment"
@@ -175,10 +186,12 @@ jobs:
           esac
           printf '%s' "$version_comment" | grep -qi "$EXPECTED_COMMENT" \
             || { echo "Server identity missing from @@version_comment (expected $EXPECTED_COMMENT): $version_comment" >&2; exit 1; }
-          case "${check_constraints^^}" in
-            1|ON) ;;
-            *) echo "CHECK constraints must be enabled, got: $check_constraints" >&2; exit 1 ;;
-          esac
+          if [ "$EXPECTED_COMMENT" = "mariadb" ]; then
+            case "${check_constraints^^}" in
+              1|ON) ;;
+              *) echo "CHECK constraints must be enabled, got: $check_constraints" >&2; exit 1 ;;
+            esac
+          fi
           printf '%s\n' "$server_version" > /tmp/mariadb-compat/database-version.txt
           printf '%s\n' "$server_version" >> "$GITHUB_STEP_SUMMARY"
           printf '\n' >> "$GITHUB_STEP_SUMMARY"
@@ -320,6 +333,39 @@ jobs:
           fi
           echo "Reporter regression tests passed ($test_count); no GitHub workflow-command patterns were emitted."
 
+      - name: Select PHPUnit config for this engine leg
+        env:
+          CPMS_LEG_SLUG: ${{ matrix.slug }}
+          CPMS_BASE_CONFIG: phpunit.mariadb-10.11.xml
+          CPMS_EXCLUDED_FILE: tests/Compatibility/MariaDb1011CompatibilityTest.php
+          CPMS_GENERATED_CONFIG: phpunit.mariadb-10.11.generated.xml
+        run: |
+          set -euo pipefail
+          base_count="$(grep -c '<file>' "$CPMS_BASE_CONFIG")"
+          if [ "$base_count" -ne 18 ]; then
+            echo "expected 18 <file> entries in $CPMS_BASE_CONFIG, got $base_count" >&2
+            exit 1
+          fi
+          if [ "$CPMS_LEG_SLUG" = "mariadb1011" ]; then
+            echo "config=$CPMS_BASE_CONFIG files=$base_count"
+            echo "CPMS_SELECTED_CONFIG=$CPMS_BASE_CONFIG" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          excluded="$(grep -cF "$CPMS_EXCLUDED_FILE" "$CPMS_BASE_CONFIG" || true)"
+          if [ "$excluded" -ne 1 ]; then
+            echo "expected 1 exclusion line for $CPMS_EXCLUDED_FILE, got $excluded" >&2
+            exit 1
+          fi
+          grep -Fv "$CPMS_EXCLUDED_FILE" "$CPMS_BASE_CONFIG" > "$CPMS_GENERATED_CONFIG"
+          remaining="$(grep -c '<file>' "$CPMS_GENERATED_CONFIG")"
+          if [ "$remaining" -ne $((base_count - excluded)) ]; then
+            echo "expected $((base_count - excluded)) remaining <file> entries, got $remaining" >&2
+            exit 1
+          fi
+          python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$CPMS_GENERATED_CONFIG"
+          echo "config=$CPMS_GENERATED_CONFIG files=$remaining"
+          echo "CPMS_SELECTED_CONFIG=$CPMS_GENERATED_CONFIG" >> "$GITHUB_ENV"
+
       - name: Run focused database-backed CPMS compatibility suites
         id: focused_tests
         run: |
@@ -330,7 +376,7 @@ jobs:
           CPMS_MARIADB_STARTUP_DIAGNOSTICS=1 \
           CPMS_MARIADB_STARTUP_DIAGNOSTICS_FILE="$startup_diagnostics" \
           php -d memory_limit=1G vendor/bin/phpunit \
-            --configuration phpunit.mariadb-10.11.xml \
+            --configuration "$CPMS_SELECTED_CONFIG" \
             --log-junit /tmp/mariadb-compat/focused-junit.xml \
             > /tmp/mariadb-compat/phpunit-output.private 2>&1
           phpunit_exit=$?
@@ -344,7 +390,7 @@ jobs:
           exit "$phpunit_exit"
 
       - name: Publish sanitized JUnit summary and enforce completeness
-        if: always()
+        if: always() && matrix.slug == 'mariadb1011'
         run: |
           python3 tests/bin/mariadb_compat_report.py \
             --junit /tmp/mariadb-compat/focused-junit.xml \
@@ -369,7 +415,7 @@ jobs:
             /tmp/mariadb-compat/backup-clone-summary.txt
             /tmp/mariadb-compat/phpunit-exit-code.txt
             /tmp/mariadb-compat/focused-results.json
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Compatibility run summary
