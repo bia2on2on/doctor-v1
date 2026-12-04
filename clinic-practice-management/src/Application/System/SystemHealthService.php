@@ -564,7 +564,7 @@ final class SystemHealthService
             'label'  => $label,
             'status' => self::FAIL,
             'detail' => 'mariadb:unverified | ' . $raw
-                . ' — این نسخهٔ MariaDB خارج از مجموعهٔ پذیرفته‌شده است و دروازهٔ مهاجرت/فعال‌سازی'
+                . ' — این نسخهٔ MariaDB آزموده نشده و خارج از مجموعهٔ پذیرفته‌شده است و دروازهٔ مهاجرت/فعال‌سازی'
                 . ' آن را Fail-Closed رد می‌کند؛ مجموعهٔ پذیرفته‌شده: MariaDB '
                 . $boundary . '.x، 11.4.x و 11.8.x (آزموده‌شده در CI: ' . $tested . '، وصلهٔ ' . $patch . ')'
                 . $engine_note,
