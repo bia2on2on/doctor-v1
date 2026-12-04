@@ -172,6 +172,11 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
     {
         $this->assertGuardObjectsExist();
         $date = $this->futureDate();
+        // u_slot (0001 :199) is UNIQUE (clinician_id, slot_date, slot_time) and the
+        // fixture helper fixes slot_time at 09:00:00 (IsolatedSchema :684), so the
+        // three cases of this flow use three dates of the same clinician.
+        $releasedDate  = gmdate('Y-m-d', time() + 5 * 86400);
+        $convertedDate = gmdate('Y-m-d', time() + 6 * 86400);
 
         // expired: produced by the real minute job on a backdated active row.
         $expiredSlot = $this->insertSlot(1, 0, $date);
@@ -191,15 +196,15 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
 
         // released / converted: DB state as the production transitions leave it
         // (BookingService :1223 and :1156); held_count already returned.
-        $releasedSlot = $this->insertSlot(1, 0, $date);
+        $releasedSlot = $this->insertSlot(1, 0, $releasedDate);
         $releasedId   = $this->fixtureHold($releasedSlot, $this->userAId, $this->patientAId, 'released');
-        $convertedSlot = $this->insertSlot(1, 0, $date);
+        $convertedSlot = $this->insertSlot(1, 0, $convertedDate);
         $convertedId   = $this->fixtureHold($convertedSlot, $this->userAId, $this->patientAId, 'converted');
         self::assertSame('released', $this->holdStatus($releasedId));
         self::assertSame('converted', $this->holdStatus($convertedId));
 
-        foreach ([[$expiredSlot, $expiredId, 'expired'], [$releasedSlot, $releasedId, 'released'], [$convertedSlot, $convertedId, 'converted']] as [$slotId, $oldId, $status]) {
-            $again = $this->holdFor($this->userAId, $this->patientAId, $slotId, $date);
+        foreach ([[$expiredSlot, $expiredId, 'expired', $date], [$releasedSlot, $releasedId, 'released', $releasedDate], [$convertedSlot, $convertedId, 'converted', $convertedDate]] as [$slotId, $oldId, $status, $slotDate]) {
+            $again = $this->holdFor($this->userAId, $this->patientAId, $slotId, $slotDate);
             self::assertNotSame('', (string) ($again['hold_token'] ?? ''), 'a new hold must succeed after ' . $status);
             self::assertSame($status, $this->holdStatus($oldId), 'the ' . $status . ' row keeps its status');
             self::assertSame(1, $this->heldCount($slotId), 'held_count after the new hold on the ' . $status . ' slot');
