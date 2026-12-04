@@ -135,19 +135,31 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
     }
 
     /**
-     * هم‌خوانیِ واژگان با مهاجرت 0027 — همان الگوی تستِ پاریتیِ موجود: متنِ
-     * خودِ فایلِ مهاجرت باید همان عبارتِ مجموعهٔ پذیرفته‌شده را داشته باشد.
-     * اگر کسی یکی از دو طرف را عوض کند، این تست می‌شکند.
+     * Approved exception: verifies that ACCEPTED_SET_WORDING names MySQL 8,
+     * MariaDB 10.11.x, MariaDB 11.4.x, and MariaDB 11.8.x.
+     * This test does NOT read or compare migration 0027.
      */
-    public function testAcceptedSetWordingMatchesMigration0027Source(): void
+    public function testAcceptedSetWordingNamesTheDecidedVersions(): void
     {
-        // Approved exception (DB-GATE-1): migration 0027 is a shared migration and is not edited;
-        // verify the widened ACCEPTED_SET_WORDING names MySQL 8, MariaDB 10.11.x, 11.4.x, and 11.8.x.
         $wording = DatabaseCompatibilityGate::ACCEPTED_SET_WORDING;
         self::assertStringContainsString( 'MySQL 8', $wording, 'wording=' . $wording );
         self::assertStringContainsString( 'MariaDB 10.11.x', $wording, 'wording=' . $wording );
         self::assertStringContainsString( 'MariaDB 11.4.x', $wording, 'wording=' . $wording );
         self::assertStringContainsString( 'MariaDB 11.8.x', $wording, 'wording=' . $wording );
+    }
+
+    /**
+     * Verifies that migration 0027's source still names MySQL 8 and MariaDB 10.11.x.
+     * Known limitation: migration 0027's own literal still lists only 11.4.13 for
+     * MariaDB 11.4 and does not name 11.8; this test does not compare that part.
+     */
+    public function testMigration0027SourceStillNamesMysql8AndMariaDb1011(): void
+    {
+        $path   = dirname( __DIR__, 2 ) . '/src/Migrations/2026_10_13_0027_custom_role_archival.php';
+        $source = (string) file_get_contents( $path );
+
+        self::assertStringContainsString( 'MySQL 8', $source, 'missing needle in migration 0027: MySQL 8' );
+        self::assertStringContainsString( 'MariaDB 10.11.x', $source, 'missing needle in migration 0027: MariaDB 10.11.x' );
     }
 
     /**
