@@ -1,25 +1,32 @@
-name: WordPress Compatibility (previous supported majors)
+name: WordPress x PHP Compatibility (6.9 / 7.0 / 7.1)
 
 # بازهٔ پشتیبانی‌شده = سه نسخهٔ اصلیِ پایدارِ آخر: ۷.۱ / ۷.۰ / ۶.۹.
 #
 # لِینِ اصلی روی آخرین نسخهٔ پایدار (۷.۱.x) اجرا می‌شود: CI (Integration)،
 # Real WP Acceptance (مرورگر)، First-Practice Acceptance، Pilot/Upgrade و
-# Closure. این workflow دو نسخهٔ اصلیِ *پیشین* (۷.۰ و ۶.۹ روی PHP 8.2) را
-# می‌سنجد و یک لِینِ زمان‌اجرا روی آخرین نسخهٔ پایدار WP (۷.۱.x) با جدیدترین
-# شاخهٔ پایدار PHP (8.5؛ انتشار ۸.۵.۰ در ۲۰۲۵-۱۱-۲۰ طبق php.net) اضافه می‌کند.
+# Closure. این workflow ماتریس کاملِ ۱۵ ترکیبِ WordPress × PHP را می‌سنجد:
+#   WP ۶.۹ / ۷.۰ / ۷.۱ (آخرین وصلهٔ هر شاخه، resolve از stable-check) ×
+#   PHP ۸.۱ / ۸.۲ / ۸.۳ / ۸.۴ / ۸.۵ — فقط روی `schedule` و `workflow_dispatch`.
+#   صفحهٔ رسمی سازگاری PHP وردپرس
+#   (https://make.wordpress.org/core/handbook/references/php-compatibility-and-wordpress-versions/,
+#   خوانده‌شده در ۲۰۲۶-۱۲-۰۳) برای هر ۱۵ ترکیبِ بالا ستون Y نشان می‌دهد و
+#   برچسبِ «beta support» را بازنشسته اعلام کرده است؛ پس وضعیت هر ترکیب
+#   `full` است، در نامِ هر job ثبت می‌شود (`(full)`) و هیچ `continue-on-error`
+#   در این فایل نیست (آن فقط برای ترکیب‌هایی مجاز است که وردپرس کامل
+#   پشتیبانی نمی‌کند).
 # لِینِ 8.5 شواهد سازگاریِ زمان‌اجرای واقعی (boot/migration/probe روی WP رسمی)
 # می‌دهد؛ تست‌لیبِ PHPUnit روی 8.5 به‌دلیل محدودیت PHPUnit 9.6 در اینجا اجرا
 # نمی‌شود و پوشش تستیِ 8.5 از Unit matrix در ci.yml می‌آید.
 #
 # چرا زمان‌بندی‌شده و نه per-PR:
-#   افزودنِ این دو نسخه به هر PR تعداد چک‌ها را سه‌برابر می‌کند (هزینه/زمان/نویز)
-#   بدون آن‌که چیزی به شواهدِ دقیقِ همان SHA اضافه شود؛ ماتریس کامل (۷.۰/۶.۹/۷.۱)
-#   روی `schedule` و `workflow_dispatch` می‌ماند.
+#   افزودنِ این ۱۵ ترکیب به هر PR تعداد چک‌ها را ۱۵ برابر می‌کند (هزینه/زمان/نویز)
+#   بدون آن‌که چیزی به شواهدِ دقیقِ همان SHA اضافه شود؛ ماتریس کامل
+#   (۶.۹/۷.۰/۷.۱ × PHP ۸.۱–۸.۵) روی `schedule` و `workflow_dispatch` می‌ماند.
 #
 # D7 (ممیزی مستقل): لِینِ زمان‌اجرای WP 7.1 روی PHP 8.5 نباید فقط schedule-only
 # بماند، پس یک تریگر `pull_request` اضافه شده که در آن **فقط همان یک لِین** اجرا
 # می‌شود (ماتریس پایین به‌صورت شرطی تک‌عضوی می‌شود). این کوچک‌ترین تغییر پایدار
-# است: دقیقاً +۱ چک per-PR (نام: `WP 7.1 on PHP 8.5`)، بدون انفجار ماتریس و
+# است: دقیقاً +۱ چک per-PR (نام: `WP 7.1 on PHP 8.5 (full)`)، بدون انفجار ماتریس و
 # بدون حذف لِین‌های ۸.۱–۸.۴ در ci.yml. شواهد تست‌لیبِ PHPUnit روی 8.5 همچنان از
 # Unit matrix در ci.yml می‌آید؛ این لِین boot/install/migration/probe واقعی روی
 # WP رسمی را پوشش می‌دهد (محدودیت PHPUnit 9.6 در بالای همین فایل مستند است).
@@ -69,7 +76,7 @@ defaults:
 
 jobs:
   compat:
-    name: WP ${{ matrix.wp_major }} on PHP ${{ matrix.php }}
+    name: WP ${{ matrix.wp_major }} on PHP ${{ matrix.php }} (${{ matrix.wp_support }})
     # EXPIRY 2026-12-15: temporary Ubuntu pin, see
     # docs/decisions/2026-11-06-ci-environment-repair.md.
     runs-on: ubuntu-24.04
@@ -77,9 +84,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # schedule/dispatch → هر سه لِین (7.0/8.2، 6.9/8.2، 7.1/8.5).
+        # schedule/dispatch → ۱۵ ترکیب کامل (6.9/7.0/7.1 × PHP 8.1–8.5)، هر کدام
+        #   با وضعیتِ پشتیبانیِ صفحهٔ رسمی در نامِ job (`full`؛ جدولِ Y برای هر
+        #   ترکیب، خوانده‌شده ۲۰۲۶-۱۲-۰۳ — بالای همین فایل).
         # pull_request → فقط لِین زمان‌اجرای WP 7.1 روی PHP 8.5 (+۱ چک per-PR).
-        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"wp_major":"7.1","php":"8.5"}]') || fromJSON('[{"wp_major":"7.0","php":"8.2"},{"wp_major":"6.9","php":"8.2"},{"wp_major":"7.1","php":"8.5"}]') }}
+        include: ${{ github.event_name == 'pull_request' && fromJSON('[{"wp_major":"7.1","php":"8.5","wp_support":"full"}]') || fromJSON('[{"wp_major":"6.9","php":"8.1","wp_support":"full"},{"wp_major":"6.9","php":"8.2","wp_support":"full"},{"wp_major":"6.9","php":"8.3","wp_support":"full"},{"wp_major":"6.9","php":"8.4","wp_support":"full"},{"wp_major":"6.9","php":"8.5","wp_support":"full"},{"wp_major":"7.0","php":"8.1","wp_support":"full"},{"wp_major":"7.0","php":"8.2","wp_support":"full"},{"wp_major":"7.0","php":"8.3","wp_support":"full"},{"wp_major":"7.0","php":"8.4","wp_support":"full"},{"wp_major":"7.0","php":"8.5","wp_support":"full"},{"wp_major":"7.1","php":"8.1","wp_support":"full"},{"wp_major":"7.1","php":"8.2","wp_support":"full"},{"wp_major":"7.1","php":"8.3","wp_support":"full"},{"wp_major":"7.1","php":"8.4","wp_support":"full"},{"wp_major":"7.1","php":"8.5","wp_support":"full"}]') }}
     services:
       mysql:
         image: mysql:8
