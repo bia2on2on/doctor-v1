@@ -113,6 +113,7 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
         $first = $this->holdFor($this->userAId, $this->patientAId, $slotId, $date);
         self::assertNotSame('', (string) ($first['hold_token'] ?? ''));
         self::assertSame(1, $this->heldCount($slotId), 'fixture: one place taken before the second account');
+        $this->bindSecondAccount($this->userBId, $this->patientAId, $this->userAId);
 
         $error = $this->holdFailure($this->userBId, $this->patientAId, $slotId, $date);
 
@@ -177,7 +178,13 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
         $expiredHold = $this->holdFor($this->userAId, $this->patientAId, $expiredSlot, $date);
         $expiredId   = $this->holdIdByToken((string) $expiredHold['hold_token']);
         $this->backdateHold($expiredId);
-        $freed = (new HoldsExpireHandler($this->fixtureDb()))([]);
+        // The test bootstrap rewrites the marked START TRANSACTION of the handler
+        // into a SAVEPOINT (integration-bootstrap :310-315), so the job runs inside
+        // an open transaction on this connection, as HoldFractionalReleaseTest :127-130 does.
+        $freed = $this->transactionalCommit(
+            $this->fixtureWpdb,
+            fn (): int => (new HoldsExpireHandler($this->fixtureDb()))([])
+        );
         self::assertSame(1, $freed, 'fixture: the job closed the backdated row');
         self::assertSame('expired', $this->holdStatus($expiredId), 'fixture: row is expired before the new hold');
         self::assertSame(0, $this->heldCount($expiredSlot), 'fixture: capacity returned by the job');
@@ -293,7 +300,13 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
         $file   = sys_get_temp_dir() . '/cpms-hgd-dump-' . bin2hex(random_bytes(6)) . '.sql';
 
         try {
-            (new BackupSqlDumper($db))->dumpToFile($file);
+            // Dumper :54 and loader :102 open a marked transaction that the test
+            // bootstrap turns into a SAVEPOINT, so both run inside an open
+            // transaction on this connection (HoldFractionalReleaseTest :127-130).
+            $this->transactionalCommit(
+                $this->fixtureWpdb,
+                static fn (): array => (new BackupSqlDumper($db))->dumpToFile($file)
+            );
             self::assertFileExists($file);
             $dump = (string) file_get_contents($file);
 
@@ -314,7 +327,12 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
 
             $loader = new RestoreTableLoader($db);
             $plan   = $loader->preflight(new RestoreDumpReader($file), $version);
-            $loader->load($plan, new RestoreDumpReader($file));
+            $this->transactionalCommit(
+                $this->fixtureWpdb,
+                static function () use ($loader, $plan, $file): void {
+                    $loader->load($plan, new RestoreDumpReader($file));
+                }
+            );
 
             $row = $db->fetchRow('SELECT status, active_hold, patient_id FROM %i WHERE id = %d', [$holds, $holdId]);
             self::assertIsArray($row, 'the hold row must be back after the load');
@@ -363,6 +381,7 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
         $this->backdateHold($oldId);
         self::assertSame('active', $this->holdStatus($oldId), 'fixture: the other account row is still active');
         self::assertSame(1, $this->heldCount($slotId), 'fixture: the place is still held');
+        $this->bindSecondAccount($this->userBId, $this->patientAId, $this->userAId);
 
         $other = $this->holdFor($this->userBId, $this->patientAId, $slotId, $date);
 
@@ -447,7 +466,7 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
         return $migration;
     }
 
-    /** Second account linked to the same patient, with the session proofs hold() requires. */
+    /** Second account linked to the same patient record (link row only). */
     private function linkAccountToPatient(int $userId, int $patientId): void
     {
         $db     = $this->fixtureDb();
@@ -463,11 +482,28 @@ final class HoldDuplicateGuardTest extends WP_UnitTestCase
             'is_primary'     => 0,
             'linked_at'      => $now,
         ]);
+    }
 
-        $logins     = new PatientLoginRepository($db);
+    /**
+     * Hand the live binding of one patient to the second account, then record the
+     * session proofs hold() requires. PatientLoginRepository :343-350 refuses a
+     * competing live binding (u_pl_live), so the first account severs its own
+     * binding through the production API before the second one is created; the
+     * hold row of the first account is left as it is.
+     */
+    private function bindSecondAccount(int $userId, int $patientId, int $previousUserId): void
+    {
+        $db     = $this->fixtureDb();
+        $logins = new PatientLoginRepository($db);
+        self::assertTrue(
+            $logins->sever_binding($previousUserId, $this->clinicId, $patientId),
+            'fixture: the first account must release the live binding of the shared patient'
+        );
+
+        $mobile = (string) $db->fetchValue('SELECT mobile FROM %i WHERE id = %d', [$this->rawTable('cpms_patients'), $patientId]);
+        $token  = $this->capturedTokens[$userId];
+        $binding = $logins->upsert_active_binding($userId, $this->clinicId, $patientId, $db->nowUtcSql());
         $proofStore = new PatientSessionProofStore();
-        $token      = $this->capturedTokens[$userId];
-        $binding    = $logins->upsert_active_binding($userId, $this->clinicId, $patientId, $db->nowUtcSql());
         $proofStore->record_mobile_proof($userId, $mobile, null, $token);
         $proofStore->record_binding_proof($userId, $this->clinicId, $patientId, (int) $binding['id'], (string) $binding['verified_at'], null, $token);
         $this->capturedSessions[$userId] = (array) \WP_Session_Tokens::get_instance($userId)->get($token);
