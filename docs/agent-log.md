@@ -9739,3 +9739,13 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Recorded, not asserted by a test: the binding writer mirrors the same three points at `PatientSessionProofStore.php:128-131`, `:146-148` and `:152`; the JSONP serving mode of the design row is a wire-level mode.
 - Closes no release criterion. Release criteria 2-5 stay open, and the destroy-versus-write race stays documented as a WordPress-level limitation rather than fixed.
 - Reader: one. PHP was not executed by the author; CI is the oracle for PHP behaviour.
+
+---
+
+### DB-GATE-1 (2026-12-03) — Widen `DatabaseCompatibilityGate` MariaDB regex
+
+- Branch: `arena/b383368a-doctor-v1` (base `91c6f84a60f6c4ee82d07cc235743f74324851ee`).
+- Production change: `clinic-practice-management/src/Infrastructure/Db/DatabaseCompatibilityGate.php` — widened `MARIADB_VERIFIED_PATTERN` from `10\.11\.\d+|11\.4\.13` to `10\.11\.\d+|11\.4\.\d+|11\.8\.\d+` (anchored `\A`..`\z`). `MYSQL_VERIFIED_PATTERN`, `ACCEPTED_SET_WORDING`, `normalize()`, and fail-closed refusal for unrecognised/unverified servers are unchanged.
+- Approved-exception test updates (old assertions that refused `11.4.x` non-13 or `11.8.x`): `DatabaseCompatibilityGateActivationCheckTest.php`, `DatabaseCompatibilityGateParityTest.php`, `SystemHealthDatabaseEngineTest.php`, `CustomRoleArchivalMigrationTest.php`.
+- Added `clinic-practice-management/tests/Unit/DatabaseCompatibilityGateWidenedMatrixTest.php` (23 single-cell tests: 10 ACCEPT, 13 REFUSE including anchoring and empty/garbage strings).
+- Note: unit/integration tests check version logic only; no run on MariaDB 10.11 / 11.4.x / 11.8.x engines in this PR; the disabled compat workflow will provide engine evidence once enabled.

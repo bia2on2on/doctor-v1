@@ -29,7 +29,7 @@ final class DatabaseCompatibilityGate {
      * نسخه‌های MariaDB که واقعاً پشتیبانی می‌شوند:
      * سریِ `10.11.x` (مرزِ مستند و آزمودهٔ هفتگی) و `11.4.13` (نسخهٔ آزمودهٔ CI).
      */
-    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.13)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._-]+)?\z/i';
+    public const MARIADB_VERIFIED_PATTERN = '/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._-]+)?\z/i';
 
     /** MySQL 8.x — همان کفِ اعلام‌شدهٔ محصول. */
     public const MYSQL_VERIFIED_PATTERN = '/\A8\.\d+\.\d+(?:[-+][a-zA-Z0-9._-]+)?\z/';

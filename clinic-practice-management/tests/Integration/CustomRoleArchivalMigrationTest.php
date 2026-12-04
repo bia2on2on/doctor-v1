@@ -123,7 +123,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
     public function test_mariadb_118_is_outside_the_verified_gate_and_fails_closed_before_ddl(): void
     {
         $queries = [];
-        $server  = [ 'SERVER_VERSION' => '11.8.2-MariaDB-ubu2404', 'VERSION_COMMENT' => 'mariadb.org binary distribution' ];
+        $server  = [ 'SERVER_VERSION' => '11.9.0-MariaDB-ubu2404', 'VERSION_COMMENT' => 'mariadb.org binary distribution' ];
         $db      = $this->mockedMigrationDb( $this->validStatusMetadata( "'active'" ), $server, [], '1', $queries );
 
         $this->assertMigrationUpRejects( $db );
@@ -459,7 +459,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
 
     public function test_unsupported_server_identity_fails_closed(): void
     {
-        foreach ( [ '11.4.12-MariaDB', '10.10.26-MariaDB', '10.12.1-MariaDB' ] as $version ) {
+        foreach ( [ '11.5.0-MariaDB', '10.10.26-MariaDB', '10.12.1-MariaDB' ] as $version ) {
             $queries = [];
             $server  = [ 'SERVER_VERSION' => $version, 'VERSION_COMMENT' => 'MariaDB Server' ];
             $db      = $this->mockedMigrationDb( $this->validStatusMetadata( 'active' ), $server, [], '1', $queries );

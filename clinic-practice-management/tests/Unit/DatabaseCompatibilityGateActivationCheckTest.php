@@ -39,8 +39,8 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
             'mysql 8.4'             => ['8.4.6', 'MySQL Community Server - GPL', true, DatabaseCompatibilityGate::ENGINE_MYSQL],
             'mariadb 10.11.x'       => ['10.11.19-MariaDB-ubu2404', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mariadb 11.4.13'       => ['11.4.13-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
-            'mariadb 11.4.12'       => ['11.4.12-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
-            'mariadb 11.8.6 live'   => ['11.8.6-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
+            'mariadb 11.4.12'       => ['11.4.12-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
+            'mariadb 11.8.6 live'   => ['11.8.6-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mariadb 10.6.x'        => ['10.6.16-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mysql 5.7'             => ['5.7.44', 'MySQL Community Server (GPL)', false, DatabaseCompatibilityGate::ENGINE_MYSQL],
             'empty evidence'        => ['', '', false, DatabaseCompatibilityGate::ENGINE_UNKNOWN],
@@ -89,11 +89,11 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
      */
     public function testRejectedEnginesAreStillReportedAsEvidence(): void
     {
-        $result = DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' );
+        $result = DatabaseCompatibilityGate::check( '11.9.0-MariaDB', 'mariadb.org binary distribution' );
 
         self::assertFalse( $result['supported'] );
         self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, $result['engine'] );
-        self::assertSame( '11.8.6-MariaDB', $result['version'] );
+        self::assertSame( '11.9.0-MariaDB', $result['version'] );
     }
 
     /**
@@ -117,10 +117,10 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
     public function testActivationRefusalMessageNamesTheEngineVersionAndAcceptedSet(): void
     {
         $message = DatabaseCompatibilityGate::activation_refusal_message(
-            DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' )
+            DatabaseCompatibilityGate::check( '11.9.0-MariaDB', 'mariadb.org binary distribution' )
         );
 
-        self::assertStringContainsString( '11.8.6-MariaDB', $message );
+        self::assertStringContainsString( '11.9.0-MariaDB', $message );
         self::assertStringContainsString( DatabaseCompatibilityGate::ENGINE_MARIADB, $message );
         self::assertStringContainsString( DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $message );
         self::assertStringContainsString( 'no CPMS roles, database tables, options or scheduled events have been created', $message );
@@ -161,8 +161,8 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
             'supported mariadb 10.11'       => ['10.11.19-MariaDB-ubu2404', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'supported mariadb 11.4.13'     => ['11.4.13-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'supported 5.5.5-prefixed'      => ['5.5.5-10.11.2-MariaDB-log', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
-            'unsupported mariadb 11.8.6'    => ['11.8.6-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
-            'unsupported mariadb 11.4.12'   => ['11.4.12-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
+            'supported mariadb 11.8.6'      => ['11.8.6-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
+            'supported mariadb 11.4.12'     => ['11.4.12-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'unsupported mariadb 10.6.16'   => ['10.6.16-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
             'unsupported mysql 5.7'         => ['5.7.44', 'MySQL Community Server (GPL)', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
             'unsupported mysql 9.0'         => ['9.0.1', 'MySQL Community Server - GPL', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
