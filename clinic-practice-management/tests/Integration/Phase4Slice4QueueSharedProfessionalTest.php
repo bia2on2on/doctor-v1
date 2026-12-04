@@ -349,7 +349,7 @@ final class Phase4Slice4QueueSharedProfessionalTest extends WP_UnitTestCase
         $response = $this->dispatchRead('GET', self::NS . '/doctor/today', [], $this->clinics['B'], $doctorUserId);
         self::assertNull($this->capturedRestClinicId, 'authorization rejects B before scope establishment');
         self::assertSame(403, $response->get_status(), 'suspended B participation denies Doctor Portal access');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($response));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($response));
 
         // Service-level proof: with a legitimately established Clinic-B scope, a
         // SUSPENDED membership is a final DENY — the service refuses before it

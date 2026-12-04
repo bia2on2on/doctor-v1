@@ -182,7 +182,7 @@ final class MessagingController extends RestBase {
             return $nonce;
         }
         if ( $this->user_id() <= 0 ) {
-            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده اید' );
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         try {
@@ -190,7 +190,7 @@ final class MessagingController extends RestBase {
         } catch ( MessagingException ) {
             // This route has no safe unscoped mode. Collapse missing Clinic,
             // membership, and capability state into the same denial envelope.
-            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return true;

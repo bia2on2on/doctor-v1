@@ -303,7 +303,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($clinicForeign, $locForeign)
         );
         $this->gate(403, $rForeignHeader, 'G2.C2: foreign Clinic selector header fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rForeignHeader), 'G2.C2: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rForeignHeader), 'G2.C2: uniform 403 for foreign clinic header');
 
         // D. Foreign-Location Visit selector (own Clinic headers) => non-enumerating 404.
         $rForeignLoc = $this->dispatch('POST', '/' . sprintf(self::PORTAL_REC_CREATE, $visitOtherLoc), $recBody(), $headers);
@@ -443,7 +443,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($fxSingle['clinic'], $locForeign)
         );
         $this->gate(403, $rForeignLocHeader, 'G3.E: foreign explicit Location fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rForeignLocHeader), 'G3.E: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rForeignLocHeader), 'G3.E: uniform 403 for foreign clinic membership');
 
         // F. Inactive Location without a live Visit is not a continuation grant.
         $locInactive = $this->insertLocation($fxSingle['clinic'], 'G3 Inactive Loc', self::TZ_TEHRAN, 0);
@@ -460,7 +460,7 @@ final class Phase10DoctorPortalRecommendationFollowUpWriteRedTest extends WP_Uni
             $this->scopeHeaders($fxSingle['clinic'], $locInactive)
         );
         $this->gate(403, $rInactiveLoc, 'G3.F: inactive explicit Location fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rInactiveLoc), 'G3.F: established scope denial code');
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rInactiveLoc), 'G3.F: uniform 403 for foreign clinic membership');
 
         // G. Location-scoped membership, explicit Location NOT assigned to the doctor => fail closed.
         $fxUnassigned = $this->makePortalStage('g3u');

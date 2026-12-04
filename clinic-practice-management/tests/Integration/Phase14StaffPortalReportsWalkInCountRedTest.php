@@ -335,7 +335,7 @@ final class Phase14StaffPortalReportsWalkInCountRedTest extends WP_UnitTestCase
         App::membership_service()->suspend_membership($membershipB);
         $revoked = $this->dispatch('GET', self::ROUTE, $range, (string) $this->clinicB);
         self::assertSame(403, $revoked->get_status(), 'a revoked Clinic selection fails closed');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($revoked));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($revoked));
         self::assertSame(
             200,
             $this->dispatch('GET', self::ROUTE, $range, (string) $this->clinicA)->get_status(),
@@ -344,7 +344,7 @@ final class Phase14StaffPortalReportsWalkInCountRedTest extends WP_UnitTestCase
 
         $foreign = $this->dispatch('GET', self::ROUTE, $range, (string) $this->clinicForeign);
         self::assertSame(403, $foreign->get_status(), 'a foreign Clinic id creates no authority');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($foreign));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($foreign));
         self::assertStringNotContainsString('"count"', $this->bodyText($foreign), 'no aggregate payload leaks on a denied request');
 
         $secretary = $this->makeUser(RolesAndCapabilities::ROLE_SECRETARY);
@@ -478,13 +478,13 @@ final class Phase14StaffPortalReportsWalkInCountRedTest extends WP_UnitTestCase
         wp_set_current_user($reporter);
         $existingForeign = $this->dispatch('GET', self::AGGREGATE_ROUTE, $range, (string) $this->clinicForeign);
         self::assertSame(403, $existingForeign->get_status(), 'the existing REST boundary already fails closed for a foreign Clinic');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($existingForeign));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($existingForeign));
         self::assertSame(200, $this->dispatch('GET', self::AGGREGATE_ROUTE, $range, (string) $this->clinicA)->get_status(), 'the existing boundary still serves the authorized Clinic');
 
         App::membership_service()->suspend_membership($membershipB);
         $existingRevoked = $this->dispatch('GET', self::AGGREGATE_ROUTE, $range, (string) $this->clinicB);
         self::assertSame(403, $existingRevoked->get_status(), 'the existing REST boundary already fails closed for a revoked Clinic');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($existingRevoked));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($existingRevoked));
 
         // The new aggregate route must fail closed too — never answer 200 for these actors.
         foreach ([[$this->clinicForeign, 'foreign'], [$this->clinicB, 'revoked']] as [$clinicId, $label]) {

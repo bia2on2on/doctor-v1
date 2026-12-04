@@ -528,7 +528,7 @@ final class Phase10DoctorPortalTodayLiveQueueRedTest extends WP_UnitTestCase
         wp_set_current_user($noMem);
         $r0 = $this->dispatch('GET', '/'.self::REST_NS.'/queue', [], ['X-CPMS-Clinic-Id' => (string)$fx['clinic_a']]);
         self::assertSame(403, $r0->get_status(), 'C: 0 membership => UNAVAILABLE 403');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($r0));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($r0));
 
         wp_set_current_user($fx['doctor']);
         $rN = $this->dispatch('GET', '/'.self::REST_NS.'/queue', [], []);
@@ -543,7 +543,7 @@ final class Phase10DoctorPortalTodayLiveQueueRedTest extends WP_UnitTestCase
         $foreign = $this->insertClinic('C foreign', 'c-foreign-'.bin2hex(random_bytes(2)));
         $rF = $this->dispatch('GET', '/'.self::REST_NS.'/queue', [], ['X-CPMS-Clinic-Id' => (string)$foreign]);
         self::assertSame(403, $rF->get_status(), 'C: foreign => UNAVAILABLE 403');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errCode($rF));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errCode($rF));
     }
 
     // D — professional scope own doctor+trusted Clinic — backend guard PASS (uses fixed date)

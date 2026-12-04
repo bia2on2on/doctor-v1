@@ -580,7 +580,7 @@ final class DoctorPortalController extends RestBase {
 		}
 		$user = wp_get_current_user();
 		if ( ! ( $user instanceof \WP_User ) || (int) $user->ID <= 0 ) {
-			return new WP_Error( 'CLINIC_UNAUTHORIZED', 'Unauthorized', [ 'status' => 401 ] );
+			return new WP_Error( 'CLINIC_UNAUTHORIZED', 'Unauthorized', [ 'status' => 401, RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$db            = App::db(); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- legacy alignment, keep readability
 		$clinician_id = $db->fetchValue(
@@ -588,11 +588,11 @@ final class DoctorPortalController extends RestBase {
 			[ (int) $user->ID ]
 		);
 		if ( null === $clinician_id || (int) $clinician_id <= 0 ) {
-			return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'Doctor not linked to active clinician', [ 'status' => 403 ] );
+			return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'Doctor not linked to active clinician', [ 'status' => 403, RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$active_clinics = $this->memberships->active_clinic_ids_for_user( (int) $user->ID );
 		if ( [] === $active_clinics ) {
-			return new WP_Error( 'CLINIC_SCOPE_UNAVAILABLE', 'No active clinic membership', [ 'status' => 403 ] );
+			return new WP_Error( 'CLINIC_SCOPE_UNAVAILABLE', 'No active clinic membership', [ 'status' => 403, RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		return true;
 	}
@@ -612,7 +612,7 @@ final class DoctorPortalController extends RestBase {
 		}
 		$user = wp_get_current_user();
 		if ( ! ( $user instanceof \WP_User ) || (int) $user->ID <= 0 ) {
-			return new WP_Error( 'CLINIC_UNAUTHORIZED', 'Unauthorized', [ 'status' => 401 ] );
+			return new WP_Error( 'CLINIC_UNAUTHORIZED', 'Unauthorized', [ 'status' => 401, RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$db           = App::db();
 		$clinician_id = $db->fetchValue(
@@ -620,7 +620,7 @@ final class DoctorPortalController extends RestBase {
 			[ (int) $user->ID ]
 		);
 		if ( null === $clinician_id || (int) $clinician_id <= 0 ) {
-			return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'Doctor not linked to active clinician', [ 'status' => 403 ] );
+			return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'Doctor not linked to active clinician', [ 'status' => 403, RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$clinic_id = $this->explicit_request_id( $r, 'X-CPMS-Clinic-Id', 'clinic_id' );
 		if ( null === $clinic_id ) {

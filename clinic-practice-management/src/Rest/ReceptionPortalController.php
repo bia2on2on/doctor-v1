@@ -427,7 +427,7 @@ final class ReceptionPortalController extends RestBase {
 		// authorization and the trusted-scope establishment still run.
 		$user = wp_get_current_user();
 		if ( ! ( $user instanceof \WP_User ) || (int) $user->ID <= 0 ) {
-			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید' );
+			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 
 		// Deny first, select later: when the request carries no explicit Clinic the
@@ -489,7 +489,7 @@ final class ReceptionPortalController extends RestBase {
 	// phpcs:disable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase,PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine,Generic.WhiteSpace.ArbitraryParenthesesSpacing.SpaceAfterOpen,Generic.WhiteSpace.ArbitraryParenthesesSpacing.SpaceBeforeClose,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceAfterOpenParenthesis,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis,Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingAfterOpen,Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingBeforeClose -- established PSR-style in this file: the added logic reuses the existing camelCase signatures/properties; security, SQL, i18n and escaping sniffs stay active.
 	private function reception_role_holds( int $user_id, bool $unscoped_context ): bool|WP_Error {
 		if ( $user_id <= 0 ) {
-			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید' );
+			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		$scope = \ClinicCore\Application\Scope\ScopeContext::tryGet();
 		if ( $scope !== null && (int) $scope->clinicId > 0 ) {
@@ -498,10 +498,10 @@ final class ReceptionPortalController extends RestBase {
 				return true;
 			}
 
-			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		if ( ! $unscoped_context ) {
-			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}
 		foreach ( $this->memberships->active_for_user( $user_id ) as $membership ) {
 			if ( RolesAndCapabilities::ROLE_SECRETARY !== (string) ( $membership['role_key'] ?? '' ) ) {
@@ -526,7 +526,7 @@ final class ReceptionPortalController extends RestBase {
 			}
 		}
 
-		return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+		return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 	}
 	// phpcs:enable
 

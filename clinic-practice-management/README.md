@@ -1,6 +1,7 @@
 # Clinic Practice Management (CPMS) — WordPress Plugin
 
 افزونه اختصاصی مدیریت مطب. مستندات معماری: `../docs/`.
+راهنمای حذف افزونه و دو حالت پاک‌سازی: بخش «6.1 حذف افزونه» در [`../docs/user-guide.md`](../docs/user-guide.md).
 
 > 🤖 **ایجنت‌ها:** قبل از هر کاری [`../docs/agent-guide.md`](../docs/agent-guide.md) را بخوانید (وضعیت + قواعد + پروتکل لاگ کار ایجنت‌ها).
 
