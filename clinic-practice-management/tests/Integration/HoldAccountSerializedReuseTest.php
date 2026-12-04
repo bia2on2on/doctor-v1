@@ -333,10 +333,24 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
         $secondToken = (string) $second['hold_token'];
         self::assertNotSame($firstToken, $secondToken, 'expired hold of same subject must never be reused');
         self::assertGreaterThan($db->nowUtcSql(), (string) $second['expires_at']);
-        self::assertSame(
-            2,
-            (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$slotId])
+        // Approved exception (HOLD-GUARD-5): hold() closes the stale active row of this
+        // subject (BookingService.php:694) and decrements held_count (:701-706) before
+        // the new claim (:710). Fixture insertSlot(2, 0) at :294 starts at 0, so the
+        // slot reads 0 + 1 - 1 + 1 = 1. The refusal of the backdated row is still
+        // asserted below through the row identity and the closed status.
+        $firstRowId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$firstToken]);
+        self::assertGreaterThan(0, $firstRowId, 'fixture row of the first hold must exist; token=' . $firstToken);
+        $secondRowId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$secondToken]);
+        self::assertGreaterThan(0, $secondRowId, 'fixture row of the second hold must exist; token=' . $secondToken);
+        self::assertNotSame(
+            $firstRowId,
+            $secondRowId,
+            'the second hold must be a new row; first_id=' . $firstRowId . ' second_id=' . $secondRowId
         );
+        $firstStatus = (string) $db->fetchValue("SELECT status FROM {$holdsTable} WHERE id = %d", [$firstRowId]);
+        self::assertSame('expired', $firstStatus, 'the backdated row must be closed; status=' . $firstStatus);
+        $heldAfter = (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$slotId]);
+        self::assertSame(1, $heldAfter, 'stale close decrements before the new claim; held_count=' . $heldAfter);
 
         // Part 2: contended post-lock in-tx C1 check — child passes pre-tx with 0 holds,
         // blocks on account FOR UPDATE, parent inserts an ALREADY-EXPIRED active-status row
@@ -792,6 +806,11 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
             'invalid_calendar' => "SELECT id, clinic_id, slot_id, holder_wp_user_id, holder_mobile, token, '2030-02-30 12:00:00.000' AS expires_at, status, created_at, patient_id FROM {$holdsTable}",
         ];
 
+        // Approved exception (HOLD-GUARD-5): each subcase backdates the stored seed so
+        // the stale-close path of hold() (BookingService.php:694 + :701-706) closes it
+        // before the fresh claim (:710). The projection rewrite still hands the parser
+        // its own malformed value, so the fail-closed proof is unchanged. Fixture
+        // insertSlot(8, 1) starts at 1, so each subcase reads 1 - 1 + 1 = 1.
         $expectedHeldCount = 1;
         $needlePrefix      = "SELECT * FROM {$holdsTable}";
         foreach ($projections as $label => $selectPrefix) {
@@ -805,6 +824,16 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
 
                 return $query;
             };
+
+            $r3Backdated = $this->fixtureWpdb->query(
+                $this->fixtureWpdb->prepare(
+                    "UPDATE {$holdsTable} SET expires_at = %s WHERE token = %s AND status = %s",
+                    '2021-06-01 00:00:00.000',
+                    $seedToken,
+                    'active'
+                )
+            );
+            self::assertSame(1, (int) $r3Backdated, "R3 ({$label}): fixture seed row must exist before the backdate");
 
             add_filter('query', $rewriteFilter, 5);
             try {
@@ -824,7 +853,6 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
                 remove_filter('query', $rewriteFilter, 5);
             }
 
-            ++$expectedHeldCount;
             $mintedToken = (string) ($minted['hold_token'] ?? '');
             $mintedExp   = (string) ($minted['expires_at'] ?? '');
             self::assertSame(
@@ -856,7 +884,21 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
                 "R3 ({$label}): refusing malformed hold must allocate fresh slot capacity"
             );
 
-            // Mark the newly minted hold released so $seedToken stays the sole active row for the next subcase.
+            $r3SeedId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$seedToken]);
+            self::assertGreaterThan(0, $r3SeedId, "R3 ({$label}): fixture seed row must exist; token=" . $seedToken);
+            $r3MintedId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$mintedToken]);
+            self::assertGreaterThan(0, $r3MintedId, "R3 ({$label}): minted row must exist; token=" . $mintedToken);
+            self::assertNotSame(
+                $r3SeedId,
+                $r3MintedId,
+                "R3 ({$label}): the refused row must not be reused; seed_id={$r3SeedId} minted_id={$r3MintedId}"
+            );
+            $r3SeedStatus = (string) $db->fetchValue("SELECT status FROM {$holdsTable} WHERE id = %d", [$r3SeedId]);
+            self::assertSame('expired', $r3SeedStatus, "R3 ({$label}): the refused row must be closed; status=" . $r3SeedStatus);
+
+            // Mark the newly minted hold released and restore the seed row's live shape
+            // so $seedToken stays the sole active row for the next subcase and for the
+            // post-filter positive control below.
             $this->fixtureWpdb->query(
                 $this->fixtureWpdb->prepare(
                     "UPDATE {$holdsTable} SET status = %s WHERE token = %s",
@@ -864,6 +906,15 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
                     $mintedToken
                 )
             );
+            $r3Restored = $this->fixtureWpdb->query(
+                $this->fixtureWpdb->prepare(
+                    "UPDATE {$holdsTable} SET status = %s, expires_at = %s WHERE token = %s",
+                    'active',
+                    $seedExp,
+                    $seedToken
+                )
+            );
+            self::assertSame(1, (int) $r3Restored, "R3 ({$label}): fixture seed row must be restored for the next subcase");
         }
 
         // Post-filter positive control: $seedToken is still reused once the R3 projection filter is absent.
@@ -932,6 +983,20 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
         );
         self::assertSame($seedToken, (string) ($control['hold_token'] ?? ''));
 
+        // Approved exception (HOLD-GUARD-5): the stored row is backdated so the
+        // stale-close path of hold() (BookingService.php:694 + :701-706) can close it
+        // before the new claim (:710). The candidate read below is still rewritten to
+        // its own expired projection, so the parser sees the projected value only.
+        $part1Backdated = $this->fixtureWpdb->query(
+            $this->fixtureWpdb->prepare(
+                "UPDATE {$holdsTable} SET expires_at = %s WHERE token = %s AND status = %s",
+                '2021-06-01 00:00:00.000',
+                $seedToken,
+                'active'
+            )
+        );
+        self::assertSame(1, (int) $part1Backdated, 'fixture seed row must exist before the backdate; token=' . $seedToken);
+
         $expectedPart1Sql = (string) $this->fixtureWpdb->prepare(
             "SELECT * FROM {$holdsTable} WHERE holder_wp_user_id = %d AND clinic_id = %d AND slot_id = %d AND status = %s AND patient_id = %d ORDER BY expires_at DESC, id DESC LIMIT 1",
             $this->userAId,
@@ -970,8 +1035,23 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
             remove_filter('query', $part1Filter, 5);
         }
         self::assertSame(2, $part1Reads, 'R1 Part 1: both pre-tx and in-tx post-read checks must run and refuse expired candidate');
-        self::assertNotSame($seedToken, (string) ($part1Minted['hold_token'] ?? ''));
-        self::assertSame(2, (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$part1SlotId]));
+        $part1MintedToken = (string) ($part1Minted['hold_token'] ?? '');
+        self::assertNotSame($seedToken, $part1MintedToken);
+        // Approved exception (HOLD-GUARD-5): fixture insertSlot(3, 1) starts at 1; the
+        // stale close decrements to 0 and the new claim increments to 1.
+        $part1SeedId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$seedToken]);
+        self::assertGreaterThan(0, $part1SeedId, 'fixture seed row must exist; token=' . $seedToken);
+        $part1MintedId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$part1MintedToken]);
+        self::assertGreaterThan(0, $part1MintedId, 'minted row must exist; token=' . $part1MintedToken);
+        self::assertNotSame(
+            $part1SeedId,
+            $part1MintedId,
+            'the refused candidate must not be reused; seed_id=' . $part1SeedId . ' minted_id=' . $part1MintedId
+        );
+        $part1SeedStatus = (string) $db->fetchValue("SELECT status FROM {$holdsTable} WHERE id = %d", [$part1SeedId]);
+        self::assertSame('expired', $part1SeedStatus, 'the refused row must be closed; status=' . $part1SeedStatus);
+        $part1Held = (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$part1SlotId]);
+        self::assertSame(1, $part1Held, 'stale close decrements before the new claim; held_count=' . $part1Held);
 
         // Part 2: bounded two-connection child-process Account FOR UPDATE lock-holder proof (<= 2.25s added wait).
         $this->assertSubprocessBackendAvailable();
@@ -1055,10 +1135,25 @@ final class HoldAccountSerializedReuseTest extends WP_UnitTestCase
                 'R1(b): new hold expires_at must be computed from fresh post-lock instant (>= commitFloorSec + 600 >= preWaitEpochSec + 602), never from pre-lock clock'
             );
             self::assertLessThanOrEqual(time() + 660, $parsedChildExp->getTimestamp());
+            // Approved exception (HOLD-GUARD-5): fixture insertSlot(2, 0) starts at 0,
+            // the parent claim makes it 1, the stale close in hold() (:694 + :701-706)
+            // returns it to 0 and the fresh claim (:710) makes it 1.
+            $waitSeedId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$duringWaitToken]);
+            self::assertGreaterThan(0, $waitSeedId, 'parent row must exist; token=' . $duringWaitToken);
+            $childRowId = (int) $db->fetchValue("SELECT id FROM {$holdsTable} WHERE token = %s", [$childToken]);
+            self::assertGreaterThan(0, $childRowId, 'child row must exist; token=' . $childToken);
+            self::assertNotSame(
+                $waitSeedId,
+                $childRowId,
+                'the during-wait row must not be reused; parent_id=' . $waitSeedId . ' child_id=' . $childRowId
+            );
+            $waitSeedStatus = (string) $db->fetchValue("SELECT status FROM {$holdsTable} WHERE id = %d", [$waitSeedId]);
+            self::assertSame('expired', $waitSeedStatus, 'the during-wait row must be closed; status=' . $waitSeedStatus);
+            $contendedHeld = (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$contendedSlotId]);
             self::assertSame(
-                2,
-                (int) $db->fetchValue("SELECT held_count FROM {$slotsTable} WHERE id = %d", [$contendedSlotId]),
-                'R1: refusing expired during-wait hold must allocate second slot unit for fresh hold'
+                1,
+                $contendedHeld,
+                'R1: the fresh claim follows the stale close; held_count=' . $contendedHeld
             );
         } finally {
             $this->cleanupRaceResources($worker, $parentMysqli, $observerMysqli);

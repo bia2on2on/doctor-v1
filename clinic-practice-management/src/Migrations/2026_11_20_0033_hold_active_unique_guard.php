@@ -74,13 +74,26 @@ return [
         }
     },
     'down'        => static function ( CpmsDb $db ): void {
-        // Development only — production restores from backup. Index first, then column.
+        // Development only — production restores from backup.
+        // One statement carries both drops. ALTER TABLE commits implicitly, so
+        // two statements could leave the index gone and the column present while
+        // rollbackOne() rolls its version-row DELETE back. The MariaDB lane
+        // failure cause is UNKNOWN (sanitized diagnostics carry no SQL text);
+        // this is engine-neutral hardening, not a diagnosed fix.
         $holds = $db->table( 'cpms_slot_holds' );
 
-        if ( $db->fetchRow( "SHOW INDEX FROM {$holds} WHERE Key_name = 'u_hold_active'" ) !== null ) {
+        $index  = $db->fetchRow( "SHOW INDEX FROM {$holds} WHERE Key_name = 'u_hold_active'" ) !== null;
+        $column = $db->fetchRow( "SHOW COLUMNS FROM {$holds} LIKE 'active_hold'" ) !== null;
+
+        if ( $index && $column ) {
+            $db->query( "ALTER TABLE {$holds} DROP INDEX `u_hold_active`, DROP COLUMN `active_hold`" );
+
+            return;
+        }
+        if ( $index ) {
             $db->query( "ALTER TABLE {$holds} DROP INDEX `u_hold_active`" );
         }
-        if ( $db->fetchRow( "SHOW COLUMNS FROM {$holds} LIKE 'active_hold'" ) !== null ) {
+        if ( $column ) {
             $db->query( "ALTER TABLE {$holds} DROP COLUMN `active_hold`" );
         }
     },
