@@ -128,6 +128,31 @@ final class DeleteTargets {
     ];
 
     /**
+     * Optionهای صریحِ فقط-حالتِ «حذف کامل» که در KNOWN_OPTION_NAMES نیستند —
+     * حذف فقط با نامِ دقیق (delete_option)، بدون الگو/LIKE. منبع هر نام
+     * (فقط خوانده‌شده):
+     *  - cpms_restore_barrier: RestoreBarrierStore.php:12 (OPTION)؛ این نام با
+     *    SQL مستقیم نوشته می‌شود (:45/:72) و از قلمرو grepِ add_option/update_option
+     *    بیرون است.
+     *  - cpms_nid_hmac_key_previous: PatientNidHmac.php:24 (OPTION_PREVIOUS_KEY)
+     *    — همپوشانیِ چرخشِ کلیدِ NID؛ خواندن در :216.
+     *  - cpms_schema_version: نامِ قدیمی؛ uninstall.php پیش از PR #49 (commit
+     *    f67cfb5c، خط 20) همین نام را حذف می‌کرد.
+     * ردیف‌های Option صفحه‌های پورتال اینجا تکرار نشده‌اند: Executor از کلیدهای
+     * page_options (پیش‌فرض، PAGE_OPTIONS بالا) می‌خواند. cpms_delete_mode عمداً
+     * در این فهرست نیست — این Option خودِ انتخاب‌کنندهٔ حالت است و گام پایانیِ
+     * جداگانهٔ execute_full آن را پس از بازبینی دوبارهٔ حالت و بقیهٔ گام‌ها
+     * حذف می‌کند تا نصب دوباره، حالتِ «حذف کامل»ِ ذخیره‌شده را به‌ارث نیاورد.
+     *
+     * @var list<string>
+     */
+    public const FULL_MODE_OPTION_NAMES = [
+        'cpms_restore_barrier',
+        'cpms_nid_hmac_key_previous',
+        'cpms_schema_version',
+    ];
+
+    /**
      * پسوند نقش‌های سفارشی که plugin_role_definitions ثبت می‌کند (خوانده‌شده از
      * src/Auth/CustomRolePolicy.php و جدول cpms_custom_role_defs؛ Migrationها
      * فقط خوانده می‌شوند).
