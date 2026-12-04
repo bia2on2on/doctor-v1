@@ -311,7 +311,7 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         wp_set_current_user($accountant);
         $accountantAttempt = $this->pay($invoice, $clinic, $location, ['amount' => 1000, 'method' => 'cash'], $this->uuid());
         self::assertSame(403, $accountantAttempt->get_status(), 'no active membership ⇒ no trusted Clinic scope');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($accountantAttempt));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($accountantAttempt));
 
         self::assertSame(0, $this->paymentCount($invoice), 'rejected attempts write nothing');
         self::assertSame(
@@ -399,7 +399,7 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         // A client-supplied Clinic header is never authority.
         $foreignHeader = $this->pay($foreignInvoice, $foreignClinic, $foreignLocation, ['amount' => 1000, 'method' => 'cash'], $this->uuid());
         self::assertSame(403, $foreignHeader->get_status(), 'client Clinic/Location selection never grants authority');
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($foreignHeader));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($foreignHeader));
 
         // Nothing was written anywhere.
         foreach ([$invoice, $otherInvoice, $foreignInvoice] as $untouched) {

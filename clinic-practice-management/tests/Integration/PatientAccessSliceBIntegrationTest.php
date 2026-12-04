@@ -410,7 +410,7 @@ final class PatientAccessSliceBIntegrationTest extends WP_UnitTestCase {
                 $forbidden = $this->dispatch( $method, $route, $params, $badActor, $headers );
                 self::assertSame( 403, $forbidden->get_status(), $method . ' ' . $route . ' actor=' . $badActor );
                 if ( $badActor === $this->multiRoleUser && str_ends_with( $route, '/cancel' ) ) {
-                    self::assertContains( $forbidden->get_data()['code'] ?? null, [ PatientAccess::PROOF_FAILED_CODE, 'CLINIC_SCOPE_UNAVAILABLE' ] );
+                    self::assertContains( $forbidden->get_data()['code'] ?? null, [ PatientAccess::PROOF_FAILED_CODE, 'CLINIC_SCOPE_UNAVAILABLE', 'CLINIC_PERMISSION_DENIED' ] );
                 } else {
                     self::assertSame( PatientAccess::PROOF_FAILED_CODE, $forbidden->get_data()['code'] ?? null );
                 }
@@ -510,7 +510,7 @@ final class PatientAccessSliceBIntegrationTest extends WP_UnitTestCase {
                 $forbidden = $this->dispatch( $method, $route, $params, $badActor );
                 self::assertSame( 403, $forbidden->get_status(), $method . ' ' . $route . ' actor=' . $badActor );
                 if ( $badActor === $this->multiRoleUser ) {
-                    self::assertContains( $forbidden->get_data()['code'] ?? null, [ PatientAccess::PROOF_FAILED_CODE, 'CLINIC_SCOPE_UNAVAILABLE' ] );
+                    self::assertContains( $forbidden->get_data()['code'] ?? null, [ PatientAccess::PROOF_FAILED_CODE, 'CLINIC_SCOPE_UNAVAILABLE', 'CLINIC_PERMISSION_DENIED' ] );
                 } else {
                     self::assertSame( PatientAccess::PROOF_FAILED_CODE, $forbidden->get_data()['code'] ?? null );
                 }

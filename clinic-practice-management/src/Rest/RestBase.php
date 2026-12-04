@@ -64,7 +64,7 @@ abstract class RestBase
         $userId = get_current_user_id();
         $user = $userId > 0 ? get_userdata($userId) : false;
         if ($user === false || !$user->exists()) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         $caps = (array) $caps;
         // WordPress-independent business access: when the request carries a
@@ -93,7 +93,7 @@ abstract class RestBase
                         ['cap' => $cap, 'reason' => 'scoped']
                     );
 
-                    return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+                    return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
                 }
             }
     // phpcs:enable
@@ -108,7 +108,7 @@ abstract class RestBase
                     ['cap' => $cap]
                 );
 
-                return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+                return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
             }
         }
 
@@ -158,7 +158,7 @@ abstract class RestBase
             return $nonce;
         }
         if (!wp_get_current_user()->exists()) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return true;
@@ -194,10 +194,10 @@ abstract class RestBase
         }
         $user = wp_get_current_user();
         if (!$user->exists()) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         if (array_intersect($roles, (array) $user->roles) === []) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, $denyMessage);
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, $denyMessage, [ RestClinicContext::UNIFORM_403_MARKER => true ] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established method parameter
         }
 
         return true;
@@ -234,20 +234,20 @@ abstract class RestBase
     {
         $userId = (int) get_current_user_id();
         if ($userId <= 0) {
-            return $this->error('CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید');
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
             $clinicId = App::scope()->clinicId;
         } catch (\Throwable $e) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         if ($clinicId <= 0) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
             App::authorization_service()->authorize($userId, $clinicId, $permission);
         } catch (\ClinicCore\Application\Authorization\AuthorizationException $e) {
-            return $this->error('CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید');
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return true;

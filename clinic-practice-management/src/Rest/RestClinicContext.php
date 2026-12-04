@@ -27,6 +27,8 @@ use WP_REST_Request;
  */
 final class RestClinicContext
 {
+    public const UNIFORM_403_MARKER = '_cpms_uniform_403';
+
     /**
      * جفت‌های (requestId, scopePrevious) برای درخواست‌های bindشده و باز‌نشده.
      *
@@ -203,6 +205,29 @@ final class RestClinicContext
             return $response;
         }
         self::restoreForRequest((int) spl_object_id($request));
+
+        return self::normalize_uniform_403( $response );
+    }
+
+    /**
+     * Normalize marked staff-route auth/membership/role denials to a single
+     * byte-identical 403 response and strip the internal marker key.
+     *
+     * @param mixed $response
+     * @return mixed
+     */
+    private static function normalize_uniform_403( $response ) {
+        if ( $response instanceof WP_Error ) {
+            $data = $response->get_error_data();
+            if ( is_array( $data ) && ! empty( $data[ self::UNIFORM_403_MARKER ] ) ) {
+                return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', [ 'status' => 403 ] );
+            }
+        } elseif ( $response instanceof \WP_REST_Response ) {
+            $data = $response->get_data();
+            if ( is_array( $data ) && isset( $data['data'] ) && is_array( $data['data'] ) && ! empty( $data['data'][ self::UNIFORM_403_MARKER ] ) ) {
+                return new WP_Error( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', [ 'status' => 403 ] );
+            }
+        }
 
         return $response;
     }
@@ -678,6 +703,10 @@ final class RestClinicContext
             if ( in_array( $f, [ 'clinic_id', 'location_id' ], true ) ) {
                 $data['field'] = $f;
             }
+        }
+
+        if ( ! empty( $e->data[ self::UNIFORM_403_MARKER ] ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style, established contract
+            $data[ self::UNIFORM_403_MARKER ] = true;
         }
 
         // Never expose eligible_location_ids, membership internals, topology.

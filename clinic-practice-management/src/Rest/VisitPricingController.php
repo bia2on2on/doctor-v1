@@ -223,7 +223,7 @@ final class VisitPricingController extends RestBase {
             return $nonce;
         }
         if ( $this->user_id() <= 0 ) {
-            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده اید' );
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         foreach ( $caps as $cap ) {
             $decision = $this->requireClinicPermission( $cap );

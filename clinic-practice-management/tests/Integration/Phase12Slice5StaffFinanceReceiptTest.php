@@ -418,7 +418,7 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         wp_set_current_user($noMembership);
         $nomember = $this->dispatch('GET', sprintf(self::RECEIPT, $visit), [], $this->scopeHeaders($clinic, $location));
         self::assertSame(403, $nomember->get_status());
-        self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($nomember));
+        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($nomember));
 
         self::assertSame(
             $rowsBefore,

@@ -427,7 +427,7 @@ final class FinanceController extends RestBase
         $user_id = (int) get_current_user_id();
         $user    = $user_id > 0 ? get_userdata( $user_id ) : false;
         if ( false === $user || ! $user->exists() ) {
-            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید' );
+            return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         $scope_context = ScopeContext::tryGet();
