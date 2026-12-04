@@ -131,7 +131,7 @@ final class PatientLoginProofDestroyInterleaveTest extends WP_UnitTestCase
      *
      * Removal that makes this test fail: drop the window comparison
      * `( $now_ts - $issued_ts ) <= self::PROOF_TTL_SECONDS` at
-     * PatientSessionProofStore.php:594 and the aged proof reads as valid.
+     * PatientSessionProofStore.php:591 and the aged proof reads as valid.
      */
     public function testProofPastTheAbsoluteWindowIsUnusableWhileTheSessionIsLive(): void
     {
@@ -173,7 +173,7 @@ final class PatientLoginProofDestroyInterleaveTest extends WP_UnitTestCase
     /**
      * A real session for this test's user, created through the WordPress session manager.
      * The returned token is the value the non-persistent auth cookie carries
-     * (PatientSessionProofStore::issue_non_persistent_auth_cookie() at :493-537); this test
+     * (PatientSessionProofStore::issue_non_persistent_auth_cookie() at :493-535); this test
      * drives the store with the token directly, as tests/Integration/PatientLoginSlice1Test.php:472 does.
      */
     private function liveSessionToken(): string
