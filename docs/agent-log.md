@@ -9722,3 +9722,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - `PatientAccessSliceBIntegrationTest.php:413,513`: allowed-code lists were widened by `CLINIC_PERMISSION_DENIED` only for the member-less multi-role user; the else-branch stays strict `PROOF_FAILED`.
 - `RestQueueTest::testCheckInUnauthenticatedIs401` keeps its old name while asserting 403 (name drift, recorded, not renamed).
 - Still open: release criteria 2-5 untouched; core code, two readers needed.
+
+### [2026-12-04 UTC] — ROLE-MATRIX: finance service-catalog write role cells (tests only)
+
+- Tests only; no production file changed. Inventory read at `5fc03236db76616712a3cc018b93b0da6420c57f`: 18 REST controllers, 141 `register_rest_route` calls (62 GET, 83 non-GET).
+- Added 21 cells in `clinic-practice-management/tests/Integration/FinanceConfigWriteRoleMatrixTest.php` for theme money / service-catalog writes (`POST /clinic/v1/config/services`, `PUT /clinic/v1/config/services/{id}`, `DELETE /clinic/v1/config/services/{id}`) across 7 actors (`cpms_manager` allowed positive control; `cpms_secretary`, `cpms_doctor`, `cpms_accountant`, `cpms_patient`, no-member subscriber, and anonymous with valid nonce denied 403 `CLINIC_PERMISSION_DENIED` with DB row unchanged).
+- RECORD-ONLY: other uncovered non-GET routes outside this theme remain open for later slices.
+- closes no release criterion; adds cells to criterion 3 only; tests use rest_do_request, not wire bytes; ONE reader.
