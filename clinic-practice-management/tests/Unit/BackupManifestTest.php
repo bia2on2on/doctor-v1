@@ -201,7 +201,7 @@ final class BackupManifestTest extends TestCase
             'BackupService.php must hold no hardcoded migration-version literal, matches=' . (string) preg_match_all('/\b\d{4}_\d{2}_\d{2}_\d{4}\b/', $src)
         );
         $this->assertStringContainsString('private function schema_head', $src, 'writer derives the head through schema_head()');
-        $this->assertStringContainsString("'migration_version' => \$this->schema_head()", $src, 'manifest db section reads the derived head');
+        $this->assertStringContainsString("\$manifest['db']['migration_version'] = \$this->schema_head()", $src, 'manifest db section reads the derived head');
     }
 
     /** RESTORE-P1 cell 3: production line BackupManifest::validate() db section — manifest without the key is refused. */
