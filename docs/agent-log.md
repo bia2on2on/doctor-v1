@@ -9777,3 +9777,11 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Approved exception: old assertions/fixtures refusing `11.4.x` non-13 or `11.8.x` or asserting old wording updated in `DatabaseCompatibilityGateActivationCheckTest.php` (renamed `testAcceptedSetWordingNamesTheDecidedVersions` and added `testMigration0027SourceStillNamesMysql8AndMariaDb1011`), `DatabaseCompatibilityGateParityTest.php`, `SystemHealthDatabaseEngineTest.php`, `CustomRoleArchivalMigrationTest.php`, `AppActivationDatabaseGateTest.php`, `DemoModeCapsTest.php`, and `clinic-practice-management/tests/bin/refused-activation-worker.php:166` (`11.8.6-MariaDB` -> `11.9.0-MariaDB`).
 - Added `clinic-practice-management/tests/Unit/DatabaseCompatibilityGateWidenedMatrixTest.php` (40 test methods covering 42 cells: 19 ACCEPT, 23 REFUSE including Debian/Ubuntu `+`/`~`/`:`/`-log` and MariaDB ` from <distro>` suffix shapes following package conventions, anchoring, and empty/garbage strings); updated live VERSION() guards in `CustomRoleArchivalMigrationTest.php:514,615`.
 - Note: CI runs the focused custom-role migration step on MariaDB 11.4.13 (`ci.yml:255,:345`); no CI run on MariaDB 10.11 or 11.8 in this PR. Closes no release criterion.
+
+---
+
+### [2026-12-06 UTC] — RWA-FIX: pinned plugin downloads and Apache-stop window in real-wp-acceptance.yml
+
+- Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
+- `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
+- Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
