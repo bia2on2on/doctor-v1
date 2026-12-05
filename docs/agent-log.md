@@ -9778,6 +9778,13 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Added `clinic-practice-management/tests/Unit/DatabaseCompatibilityGateWidenedMatrixTest.php` (40 test methods covering 42 cells: 19 ACCEPT, 23 REFUSE including Debian/Ubuntu `+`/`~`/`:`/`-log` and MariaDB ` from <distro>` suffix shapes following package conventions, anchoring, and empty/garbage strings); updated live VERSION() guards in `CustomRoleArchivalMigrationTest.php:514,615`.
 - Note: CI runs the focused custom-role migration step on MariaDB 11.4.13 (`ci.yml:255,:345`); no CI run on MariaDB 10.11 or 11.8 in this PR. Closes no release criterion.
 
+### [2026-12-05 UTC] — COMPAT-ORDER: purge rows MigrationTest leaves behind (tests only)
+- Root cause: `phpunit.mariadb-10.11.xml:10` runs `MigrationTest` before `:13` `FirstPracticeSetupTest`. `MigrationTest::testPreflightAbortsOnDuplicateClinicianUser` (`tests/Integration/MigrationTest.php:255`) inserts two `cpms_clinicians` rows; the `ALTER TABLE … DROP INDEX` at `:264` and the real DDL inside `withRealTables()` commit implicitly, so the inserts are already durable when `parent::tearDown()` (`:60`) rolls the suite transaction back, and the next test sees the leftover rows, which makes `FirstPracticeSetupService::recovery_candidate()` return null at `FirstPracticeSetupTest.php:713`.
+- Fix: the test records `COUNT(*)` before its fixture (`:261`), records each `wpdb::insert_id` when `wpdb::query()` did not return false (`:286`; official source WordPress 7.1.3 `wp-includes/class-wpdb.php:2315`, return contract `:2205-2212` https://github.com/WordPress/WordPress/tree/7.1.3), and in the existing `finally` (`:307-315`) commits, deletes only those ids via `CpmsDb::delete()` (`src/Infrastructure/Db/CpmsDb.php:598`), then commits again. `CustomRoleArchivalMigrationTest::purgeOwnedRows()` (`:757-774`) is the precedence.
+- One additive assertion after the cleanup (`:321-325`) compares the start count with the end count and prints both numbers; the existing assertions keep their order and their messages, and the `UPDATE … wp_user_id = NULL` cleanup stays.
+- Not edited, recorded only: `RequestProfilerRestTest.php` ~`:233-234` and ~`:265` insert `cpms_clinicians` rows the same way.
+- Tests only; no production file, workflow or phpunit config changed; closes no release criterion. PHP executed: no.
+
 ---
 
 ### [2026-12-06 UTC] — RWA-FIX: pinned plugin downloads and Apache-stop window in real-wp-acceptance.yml
