@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Application\Backup;
 
+use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Backup\BackupManifest;
 use ClinicCore\Domain\Backup\SqlStatementSplitter;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
@@ -117,7 +118,7 @@ final class BackupService
             'backup_id' => $backupId,
             'created_at' => gmdate('c', $now),
             'note' => mb_substr($note, 0, 200),
-            'db' => ['file' => 'db.sql', 'sha256' => $sqlSha, 'tables' => $tableStats],
+            'db' => ['file' => 'db.sql', 'sha256' => $sqlSha, 'migration_version' => $this->schema_head(), 'tables' => $tableStats],
             'storage' => [
                 'root' => 'storage',
                 'files' => $files['list'],
@@ -156,6 +157,20 @@ final class BackupService
         $this->pruneStore($destination);
 
         return $this->backupMetaIn($destination, $backupId) ?? ['backup_id' => $backupId];
+    }
+
+    /**
+     * Schema head: latest applied migration version read from the migration
+     * ledger at run time — the same ledger read as MigrationRunner::currentVersion()
+     * (MigrationRunner.php, SELECT version ORDER BY version DESC LIMIT 1) and as
+     * require_restore_schema()'s MAX(version) comparison below.
+     */
+    private function schema_head(): string {
+        $ledger = $this->db->table( 'schema_migrations' );
+        $rows   = $this->db->fetch_all_strict( 'SELECT MAX(version) AS version FROM %i', [ $ledger ] );
+        $head   = $rows[0]['version'] ?? null;
+
+        return is_string( $head ) ? $head : '';
     }
 
     /**
@@ -306,6 +321,21 @@ final class BackupService
         $rows = array_sum(array_map(static fn (array $t): int => (int) $t['rows'], (array) ($raw['db']['tables'] ?? [])));
         $dbOk = $this->dbOk();
 
+        // Shared restore gates: preflight reports the verdicts that restoreApply
+        // enforces by throwing; both call the same functions (no second copy).
+        $target_prepared = true;
+        try {
+            $this->require_empty_restore_target();
+        } catch ( \Throwable ) {
+            $target_prepared = false;
+        }
+        $schema_ok = true;
+        try {
+            $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
+        } catch ( \Throwable ) {
+            $schema_ok = false;
+        }
+
         return [
             'backup_id' => $backupId,
             'created_at' => (string) $raw['created_at'],
@@ -322,6 +352,8 @@ final class BackupService
             'disk_free_bytes' => function_exists('disk_free_space') ? @disk_free_space($source->basePath()) : null,
             'engine_version' => (string) ($raw['engine_version'] ?? ''),
             'restore_safe' => $verify['ok'] && $dbOk,
+            'target_prepared' => $target_prepared,
+            'schema_ok' => $schema_ok,
         ];
     }
 
@@ -409,7 +441,12 @@ final class BackupService
         return $pre;
     }
 
-    /** Refuse populated targets; the migration ledger is schema metadata. */
+    /**
+     * Refuse populated targets; the migration ledger is schema metadata and the
+     * install-time seed rows below are the prepared-empty baseline. Preflight and
+     * apply both call this function: a fresh prepared install passes, rows
+     * outside the baseline are refused with RESTORE_TARGET_NOT_EMPTY.
+     */
     private function require_empty_restore_target(): void {
         $ledger = $this->db->table( 'schema_migrations' );
         $tables = $this->db->fetch_all_strict(
@@ -424,10 +461,48 @@ final class BackupService
             if ( 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) ) {
                 throw BackupException::of( 'RESTORE_TARGET_NOT_PREPARED', 'Unsupported target table name.' );
             }
-            if ( [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $table ] ) ) {
+            if ( $this->has_disallowed_row( $table ) ) {
                 throw BackupException::of( 'RESTORE_TARGET_NOT_EMPTY', 'Restore requires a prepared empty target.' );
             }
         }
+    }
+
+    /**
+     * True when $table holds a row outside the install-time allowlist.
+     * Unlisted tables hold zero rows; listed tables hold only the seed shape
+     * (clinics/organizations id+default slug, locations main slug, license and
+     * audit guards id 1, activation op-log row, recurring jobs with attempts 0).
+     */
+    private function has_disallowed_row( string $table ): bool {
+        if ( $table === $this->db->table( 'cpms_clinics' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND slug = %s) LIMIT 1', [ $table, 'default' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_organizations' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND slug = %s) LIMIT 1', [ $table, 'default' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_locations' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (slug IS NULL OR slug <> %s) LIMIT 1', [ $table, 'main' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_license_install' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
+        }
+        if ( $table === $this->db->table( 'cpms_audit_seq' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
+        }
+        if ( $table === $this->db->table( 'cpms_operational_logs' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (message IS NULL OR message <> %s) LIMIT 1', [ $table, 'CPMS_ACTIVATED' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_jobs' ) ) {
+            $types = array_keys( App::RECURRING_JOBS );
+            $in    = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+
+            return [] !== $this->db->fetch_all_strict(
+                "SELECT 1 FROM %i WHERE attempts IS NULL OR attempts <> 0 OR type IS NULL OR type NOT IN ($in) LIMIT 1",
+                array_merge( [ $table ], $types )
+            );
+        }
+
+        return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $table ] );
     }
 
     /** Require DB migration metadata, not the backup format version. */
