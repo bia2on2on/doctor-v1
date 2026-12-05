@@ -9759,6 +9759,15 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Fixture rows are published through NotificationService and asserted to exist with read_at NULL before each call; the ACTOR table lives in the file docblock.
 - Tests-only; closes no release criterion; PHP executed: no.
 
+### [2026-12-04 UTC] — VISITPRICING-ROLES: three POST write-route role cells (tests only)
+
+- Tests only; no production file changed. Route table re-read at `91c6f84a60f6c4ee82d07cc235743f74324851ee`: `src/Rest/VisitPricingController.php:29` `WRITE_CAPS` = INVOICE_READ + INVOICE_CREATE, permission callback `:220`, anonymous branch `:226` (marked 401 `CLINIC_UNAUTHORIZED`, mapped to the uniform 403 by `src/Rest/RestClinicContext.php:220-223` behind the hook at `src/Bootstrap/App.php:398`).
+- Added 15 cells in `clinic-practice-management/tests/Integration/VisitPricingWriteRoleMatrixTest.php` for `POST /clinic/v1/staff/portal/pricing/default-fee`, `POST /clinic/v1/staff/portal/pricing/visits/{id}/consultation-fee` and `POST /clinic/v1/staff/portal/pricing/visits/{id}/charges`. The doctor cell is the positive control (200, 200, 201, with the stored fee row, the stored visit fee row and the charge count read back); manager, patient, logged-in no-member and anonymous are denied 403 `CLINIC_PERMISSION_DENIED` with message «دسترسی ندارید» and the stored value or charge count unchanged.
+- SURPRISE, not asserted by a cell: the secretary and accountant rows of the 3 x 7 grid. `VisitPricingService::require_doctor()` (`src/Application/Finance/VisitPricingService.php:685-697`) refuses an actor without a clinician identity inside the handler, so those two actors answer with a service envelope rather than the uniform 403 body.
+- Location grants, recorded for the next slice: a clinic-wide fee target (`location_id` 0) needs a clinic-scoped membership (`VisitPricingService.php:1054-1059`), and `assert_location_allowed()` (`:1064-1072`) returns early for location 0.
+- adds role cells for the three VisitPricing POST routes; the charge edit and charge delete routes and the GET routes remain uncovered.
+- closes no release criterion; tests use rest_do_request, not wire bytes; ONE reader; PHP was not executed by the author.
+
 ### [2026-12-05 UTC] — RESTORE-P1: prepared-empty allowlist + manifest db.migration_version (core code, step 1 of 4)
 
 - OBSERVED: BackupService::createBackupTo() records db.migration_version via schema_head() — MAX(version) on cpms_schema_migrations, the same read as MigrationRunner::currentVersion(); BackupManifest::validate() requires the key when the wp_users snapshot section is present (manifests without that section keep validating).
