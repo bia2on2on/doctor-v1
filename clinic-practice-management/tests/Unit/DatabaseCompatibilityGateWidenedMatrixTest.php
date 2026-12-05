@@ -8,9 +8,10 @@ use ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Widened database compatibility gate matrix (37 test methods covering 39 cells: 17 ACCEPT, 22 REFUSE).
+ * Widened database compatibility gate matrix (40 test methods covering 42 cells: 19 ACCEPT, 23 REFUSE).
  *
- * Includes distro suffix shapes (`+`, `~`, `-log`, and MariaDB ` from <distro>` observed by an installer run).
+ * Includes distro suffix shapes (`+`, `~`, `:`, `-log`, and MariaDB ` from <distro>`).
+ * Distro suffix shapes follow package conventions, not observed on a server by this PR.
  */
 final class DatabaseCompatibilityGateWidenedMatrixTest extends TestCase
 {
@@ -239,5 +240,20 @@ final class DatabaseCompatibilityGateWidenedMatrixTest extends TestCase
     public function test_refuse_mariadb_11_8_9_semicolon(): void
     {
         $this->assertRefused('11.8.9;x', self::MARIADB_COMMENT);
+    }
+
+    public function test_accept_mariadb_11_4_13_epoch_maria_ubu2404(): void
+    {
+        $this->assertAccepted('11.4.13-MariaDB-1:11.4.13+maria~ubu2404', self::MARIADB_COMMENT, DatabaseCompatibilityGate::ENGINE_MARIADB);
+    }
+
+    public function test_accept_mariadb_11_8_9_tilde_bookworm(): void
+    {
+        $this->assertAccepted('11.8.9-MariaDB-1~bookworm', self::MARIADB_COMMENT, DatabaseCompatibilityGate::ENGINE_MARIADB);
+    }
+
+    public function test_refuse_mariadb_11_9_0_epoch_maria_ubu2404(): void
+    {
+        $this->assertRefused('11.9.0-MariaDB-1:11.9.0+maria~ubu2404', self::MARIADB_COMMENT);
     }
 }

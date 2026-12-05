@@ -511,7 +511,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
             return;
         }
 
-        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.13)-MariaDB/i', (string) $server['SERVER_VERSION'] );
+        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.\\d+|11\\.8\\.\\d+)-MariaDB/i', (string) $server['SERVER_VERSION'] );
         self::assertMatchesRegularExpression(
             "/\\A(?i:enum)\\('active','inactive','archived'\\)\\z/",
             (string) $column['COLUMN_TYPE']
@@ -612,7 +612,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
             return;
         }
 
-        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.13)-MariaDB/i', $server );
+        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.\\d+|11\\.8\\.\\d+)-MariaDB/i', $server );
         $before = $this->statusColumn();
         $db->query( 'SET SESSION check_constraint_checks = OFF' );
         try {
