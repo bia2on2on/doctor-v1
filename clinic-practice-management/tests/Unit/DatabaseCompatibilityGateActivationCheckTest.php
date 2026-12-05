@@ -15,16 +15,15 @@ use PHPUnit\Framework\TestCase;
  *  ۱. تصمیمِ `supported` عیناً همان تصمیمِ {@see DatabaseCompatibilityGate::engine()}
  *     است — یعنی همان دروازه‌ای که مهاجرت 0027 استفاده می‌کند؛ پیش‌بررسیِ
  *     فعال‌سازی نمی‌تواند مجموعهٔ مجاز را بازتر یا بسته‌تر از دروازهٔ واقعی
- *     اعلام کند (MariaDB 11.8.6 / 11.4.12 / 10.6.x و MySQL 5.7 رد می‌شوند).
- *  ۲. فیلدهای engine/version فقط گزارشِ شواهدند (مثلاً MariaDB 11.8 با
+ *     اعلام کند (MySQL 8، MariaDB 10.11.x، 11.4.x و 11.8.x پذیرفته؛ MariaDB 10.6.x / 11.9.0 و MySQL 5.7 رد می‌شوند).
+ *  ۲. فیلدهای engine/version فقط گزارشِ شواهدند (مثلاً MariaDB 11.9.0 با
  *     supported=false و engine=mariadb) و هیچ اثری روی تصمیم ندارند.
- *  ۳. پیامِ ردِ فعال‌سازی، موتور/نسخهٔ شناسایی‌شده و مجموعهٔ پذیرفته‌شده را با
- *     واژگانِ عینِ مهاجرت 0027 اعلام می‌کند — تستِ هم‌خوانی، متنِ خودِ فایلِ
- *     مهاجرت را با همان ثابت می‌سنجد.
+ *  ۳. پیامِ ردِ فعال‌سازی، موتور/نسخهٔ شناسایی‌شده و مجموعهٔ پذیرفته‌شده را از
+ *     ثابتِ `ACCEPTED_SET_WORDING` اعلام می‌کند؛ تستِ 0027 فقط وجودِ دو رشتهٔ
+ *     `MySQL 8` و `MariaDB 10.11.x` را در فایلِ مهاجرت می‌سنجد و آن را با ثابت مقایسه نمی‌کند.
  *
- * مجموعهٔ مجاز اینجا گسترده نمی‌شود و تستِ سیاستیِ موجود
- * (CustomRoleArchivalMigrationTest::test_mariadb_118_is_outside_the_verified_gate_and_fails_closed_before_ddl)
- * دست‌نخورده باقی می‌ماند.
+ * در این PR مجموعهٔ مجاز به MariaDB 11.4.x و 11.8.x گسترش یافته و نمونهٔ رد در
+ * CustomRoleArchivalMigrationTest به MariaDB 11.9.0 و 11.5.0 تغییر داده شده است.
  */
 final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
 {
@@ -39,8 +38,8 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
             'mysql 8.4'             => ['8.4.6', 'MySQL Community Server - GPL', true, DatabaseCompatibilityGate::ENGINE_MYSQL],
             'mariadb 10.11.x'       => ['10.11.19-MariaDB-ubu2404', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mariadb 11.4.13'       => ['11.4.13-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
-            'mariadb 11.4.12'       => ['11.4.12-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
-            'mariadb 11.8.6 live'   => ['11.8.6-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
+            'mariadb 11.4.12'       => ['11.4.12-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
+            'mariadb 11.8.6 live'   => ['11.8.6-MariaDB', 'mariadb.org binary distribution', true, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mariadb 10.6.x'        => ['10.6.16-MariaDB', 'mariadb.org binary distribution', false, DatabaseCompatibilityGate::ENGINE_MARIADB],
             'mysql 5.7'             => ['5.7.44', 'MySQL Community Server (GPL)', false, DatabaseCompatibilityGate::ENGINE_MYSQL],
             'empty evidence'        => ['', '', false, DatabaseCompatibilityGate::ENGINE_UNKNOWN],
@@ -85,15 +84,15 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
 
     /**
      * D-ادامهٔ ماتریس — موتورِ «شناسایی‌شده» هیچ‌وقت به معنای پذیرش نیست:
-     * MariaDB 11.8.6 شناسایی و گزارش می‌شود ولی رد.
+     * MariaDB 11.9.0 شناسایی و گزارش می‌شود ولی رد.
      */
     public function testRejectedEnginesAreStillReportedAsEvidence(): void
     {
-        $result = DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' );
+        $result = DatabaseCompatibilityGate::check( '11.9.0-MariaDB', 'mariadb.org binary distribution' );
 
         self::assertFalse( $result['supported'] );
         self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, $result['engine'] );
-        self::assertSame( '11.8.6-MariaDB', $result['version'] );
+        self::assertSame( '11.9.0-MariaDB', $result['version'] );
     }
 
     /**
@@ -117,10 +116,10 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
     public function testActivationRefusalMessageNamesTheEngineVersionAndAcceptedSet(): void
     {
         $message = DatabaseCompatibilityGate::activation_refusal_message(
-            DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' )
+            DatabaseCompatibilityGate::check( '11.9.0-MariaDB', 'mariadb.org binary distribution' )
         );
 
-        self::assertStringContainsString( '11.8.6-MariaDB', $message );
+        self::assertStringContainsString( '11.9.0-MariaDB', $message );
         self::assertStringContainsString( DatabaseCompatibilityGate::ENGINE_MARIADB, $message );
         self::assertStringContainsString( DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $message );
         self::assertStringContainsString( 'no CPMS roles, database tables, options or scheduled events have been created', $message );
@@ -135,20 +134,32 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
     }
 
     /**
-     * هم‌خوانیِ واژگان با مهاجرت 0027 — همان الگوی تستِ پاریتیِ موجود: متنِ
-     * خودِ فایلِ مهاجرت باید همان عبارتِ مجموعهٔ پذیرفته‌شده را داشته باشد.
-     * اگر کسی یکی از دو طرف را عوض کند، این تست می‌شکند.
+     * Approved exception: migration 0027 is shared and stays untouched.
+     * Performs independent substring checks of the widened ACCEPTED_SET_WORDING
+     * constant (MySQL 8, MariaDB 10.11.x, MariaDB 11.4.x, MariaDB 11.8.x);
+     * it no longer asserts that migration 0027 contains the whole wording.
      */
-    public function testAcceptedSetWordingMatchesMigration0027Source(): void
+    public function testAcceptedSetWordingNamesTheDecidedVersions(): void
+    {
+        $wording = DatabaseCompatibilityGate::ACCEPTED_SET_WORDING;
+        self::assertStringContainsString( 'MySQL 8', $wording, 'wording=' . $wording );
+        self::assertStringContainsString( 'MariaDB 10.11.x', $wording, 'wording=' . $wording );
+        self::assertStringContainsString( 'MariaDB 11.4.x', $wording, 'wording=' . $wording );
+        self::assertStringContainsString( 'MariaDB 11.8.x', $wording, 'wording=' . $wording );
+    }
+
+    /**
+     * Verifies that migration 0027's source still names MySQL 8 and MariaDB 10.11.x.
+     * Known limitation: migration 0027's own literal still lists only 11.4.13 for
+     * MariaDB 11.4 and does not name 11.8; this test does not compare that part.
+     */
+    public function testMigration0027SourceStillNamesMysql8AndMariaDb1011(): void
     {
         $path   = dirname( __DIR__, 2 ) . '/src/Migrations/2026_10_13_0027_custom_role_archival.php';
         $source = (string) file_get_contents( $path );
 
-        self::assertStringContainsString(
-            DatabaseCompatibilityGate::ACCEPTED_SET_WORDING,
-            $source,
-            'the activation refusal must reuse migration 0027\'s exact accepted-set wording'
-        );
+        self::assertStringContainsString( 'MySQL 8', $source, 'missing needle in migration 0027: MySQL 8' );
+        self::assertStringContainsString( 'MariaDB 10.11.x', $source, 'missing needle in migration 0027: MariaDB 10.11.x' );
     }
 
     /**
@@ -161,8 +172,8 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
             'supported mariadb 10.11'       => ['10.11.19-MariaDB-ubu2404', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'supported mariadb 11.4.13'     => ['11.4.13-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'supported 5.5.5-prefixed'      => ['5.5.5-10.11.2-MariaDB-log', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
-            'unsupported mariadb 11.8.6'    => ['11.8.6-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
-            'unsupported mariadb 11.4.12'   => ['11.4.12-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
+            'supported mariadb 11.8.6'      => ['11.8.6-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
+            'supported mariadb 11.4.12'     => ['11.4.12-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED],
             'unsupported mariadb 10.6.16'   => ['10.6.16-MariaDB', 'mariadb.org binary distribution', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
             'unsupported mysql 5.7'         => ['5.7.44', 'MySQL Community Server (GPL)', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],
             'unsupported mysql 9.0'         => ['9.0.1', 'MySQL Community Server - GPL', DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED],

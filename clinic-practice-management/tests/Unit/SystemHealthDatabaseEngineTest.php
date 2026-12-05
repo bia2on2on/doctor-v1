@@ -171,8 +171,8 @@ final class SystemHealthDatabaseEngineTest extends TestCase
      */
     public function testUntestedMariaDbReleasesAreExplicitlyUnsupported(): void
     {
-        // نسخه‌های 11.4.x غیر از 13، 11.0–11.3، 11.8 و نسخه‌های جدیدتر.
-        foreach ( [ '11.4.2-mariadb', '11.4.12-MariaDB', '11.0.6-MariaDB', '11.2.2-MariaDB', '11.5.2-MariaDB', '11.8.2-MariaDB', '12.0.1-MariaDB' ] as $version ) {
+        // نسخه‌های MariaDB خارج از مجموعهٔ پذیرفته‌شده (11.0–11.3، 11.5–11.7، 11.9 و جدیدتر).
+        foreach ( [ '11.0.6-MariaDB', '11.2.2-MariaDB', '11.5.2-MariaDB', '11.9.0-MariaDB', '12.0.1-MariaDB' ] as $version ) {
             $row = SystemHealthService::database_server_version_check( $version );
 
             self::assertSame( SystemHealthService::FAIL, $row['status'], 'نسخهٔ آزموده‌نشده باید FAIL باشد: ' . $version );
