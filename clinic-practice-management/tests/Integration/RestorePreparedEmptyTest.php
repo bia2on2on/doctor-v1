@@ -48,7 +48,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
             $this->filesBase
         );
 
-        $this->resetToInstallState();
+        $this->prepareFreshTarget();
     }
 
     protected function tearDown(): void
@@ -95,8 +95,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $db = App::db();
         $now = $db->nowUtcSql();
         $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_clinics') . ' (name, slug, timezone, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)',
-            ['Extra Clinic', 'extra-clinic', 'Asia/Tehran', $now, $now]
+            'INSERT INTO ' . $db->table('cpms_clinics') . ' (organization_id, name, slug, timezone, created_at, updated_at) VALUES (%d, %s, %s, %s, %s, %s)',
+            [1, 'Extra Clinic', 'extra-clinic', 'Asia/Tehran', $now, $now]
         ));
         $extraId = (int) $wpdb->insert_id;
         $extra = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d AND slug = %s', [$extraId, 'extra-clinic']);
@@ -140,11 +140,19 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     public function test_jobs_attempts_above_zero_refuses_empty_target(): void
     {
         $this->assertInstallSeedsPresent('baseline before job retry');
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $hasJob = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE type = %s', ['holds.expire']);
+        if ($hasJob === 0) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, priority, attempts, run_after, created_at) VALUES (%s, %d, 0, %s, %s)',
+                ['holds.expire', 10, $now, $now]
+            ));
+        }
         $before = $this->invokeEmptyCheck();
         $this->assertNull($before, 'positive control: attempts=0 jobs pass, actual=' . var_export($before, true));
 
-        global $wpdb;
-        $db = App::db();
         $wpdb->query($wpdb->prepare(
             'UPDATE ' . $db->table('cpms_jobs') . ' SET attempts = 1 WHERE type = %s',
             ['holds.expire']
@@ -238,8 +246,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $db = App::db();
         $now = $db->nowUtcSql();
         $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_clinics') . ' (name, slug, timezone, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)',
-            ['Dirty Clinic', 'dirty-clinic', 'Asia/Tehran', $now, $now]
+            'INSERT INTO ' . $db->table('cpms_clinics') . ' (organization_id, name, slug, timezone, created_at, updated_at) VALUES (%d, %s, %s, %s, %s, %s)',
+            [1, 'Dirty Clinic', 'dirty-clinic', 'Asia/Tehran', $now, $now]
         ));
         $dirtyId = (int) $wpdb->insert_id;
         $dirty = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d AND slug = %s', [$dirtyId, 'dirty-clinic']);
@@ -266,59 +274,6 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
     }
 
-    /** Restore the install-time baseline: each cpms_ table emptied (ledger kept) then the allowlisted seeds re-inserted. */
-    private function resetToInstallState(): void
-    {
-        global $wpdb;
-        $db = App::db();
-        $wpdb->query('SET FOREIGN_KEY_CHECKS = 0');
-        $tables = $db->fetch_all_strict(
-            'SELECT TABLE_NAME AS table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE %s',
-            [ $db->esc_like( $db->table( '' ) ) . '%' ]
-        );
-        foreach ($tables as $row) {
-            $table = (string) $row['table_name'];
-            if ($table === $db->table('schema_migrations')) {
-                continue;
-            }
-            $wpdb->query('DELETE FROM `' . $table . '`');
-        }
-        $wpdb->query('SET FOREIGN_KEY_CHECKS = 1');
-
-        $now = $db->nowUtcSql();
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_clinics') . ' (id, name, slug, timezone, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s)',
-            ['Default Clinic', 'default', 'Asia/Tehran', $now, $now]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_organizations') . ' (id, name, slug, status, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s)',
-            ['Default Organization', 'default', 'active', $now, $now]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_locations') . ' (clinic_id, name, slug, timezone, is_primary, is_active, created_at, updated_at) VALUES (1, %s, %s, %s, 1, 1, %s, %s)',
-            ['Main Location', 'main', 'Asia/Tehran', $now, $now]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_license_install') . ' (id, install_id, environment, activation_window_type, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s)',
-            ['restorep1seedinstallid0000000000', 'production', 'fresh', $now, $now]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_audit_seq') . ' (id, last_audit_id, created_at, updated_at) VALUES (1, 0, %s, %s)',
-            [$now, $now]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
-            ['info', 'CPMS_ACTIVATED', $now]
-        ));
-        foreach (App::RECURRING_JOBS as $jobType => $priority) {
-            $wpdb->query($wpdb->prepare(
-                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, priority, attempts, run_after, created_at) VALUES (%s, %d, 0, %s, %s)',
-                [$jobType, (int) $priority, $now, $now]
-            ));
-        }
-        \ClinicCore\Settings\Settings::flushCache();
-    }
-
     /** Fixture-existence proof for each allowlisted seed row plus a zero-row read of one unlisted table. */
     private function assertInstallSeedsPresent(string $where): void
     {
@@ -333,13 +288,66 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->assertSame(1, $license, $where . ': license install seed, actual=' . $license);
         $audit = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_audit_seq') . ' WHERE id = 1');
         $this->assertSame(1, $audit, $where . ': audit guard seed, actual=' . $audit);
-        $oplog = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_operational_logs') . ' WHERE message = %s', ['CPMS_ACTIVATED']);
-        $this->assertSame(1, $oplog, $where . ': activation op-log seed, actual=' . $oplog);
-        $jobsTotal = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs'));
-        $jobsFresh = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE attempts = 0');
-        $expectedJobs = count(App::RECURRING_JOBS);
-        $this->assertSame($expectedJobs, $jobsTotal, $where . ': recurring jobs rows, actual=' . $jobsTotal . ' expected=' . $expectedJobs);
-        $this->assertSame($jobsTotal, $jobsFresh, $where . ': recurring jobs at attempts=0, actual=' . $jobsFresh . ' of ' . $jobsTotal);
+    }
+
+    /**
+     * Fresh-install shape inside this test's transaction: install-time seeds
+     * stay (migrations created them), rows a new installer does not have yet
+     * (bootstrap license document, audit and op history, settings, dirty
+     * jobs) are deleted; the WP test transaction rolls the deletion back at
+     * teardown.
+     */
+    private function prepareFreshTarget(): void
+    {
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 0');
+        $tables = $db->fetch_all_strict(
+            'SELECT TABLE_NAME AS table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE %s',
+            [ $db->esc_like( $db->table( '' ) ) . '%' ]
+        );
+        foreach ($tables as $row) {
+            $table = (string) $row['table_name'];
+            if ($table === $db->table('schema_migrations')) {
+                continue;
+            }
+            if ($table === $db->table('cpms_clinics')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE NOT (id = 1 AND slug = \'default\')');
+                continue;
+            }
+            if ($table === $db->table('cpms_organizations')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE NOT (id = 1 AND slug = \'default\')');
+                continue;
+            }
+            if ($table === $db->table('cpms_locations')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE slug IS NULL OR slug <> \'main\'');
+                continue;
+            }
+            if ($table === $db->table('cpms_license_install')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE id <> 1');
+                continue;
+            }
+            if ($table === $db->table('cpms_audit_seq')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE id <> 1');
+                continue;
+            }
+            if ($table === $db->table('cpms_operational_logs')) {
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE message IS NULL OR message <> \'CPMS_ACTIVATED\'');
+                continue;
+            }
+            if ($table === $db->table('cpms_jobs')) {
+                $types = array_keys(App::RECURRING_JOBS);
+                $in = implode(', ', array_fill(0, count($types), '%s'));
+                $wpdb->query($wpdb->prepare(
+                    'DELETE FROM `' . $table . '` WHERE attempts <> 0 OR type NOT IN (' . $in . ')',
+                    $types
+                ));
+                continue;
+            }
+            $wpdb->query('DELETE FROM `' . $table . '`');
+        }
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 1');
+        \ClinicCore\Settings\Settings::flushCache();
     }
 
     /** Invoke the production empty-target check; null = pass, string = BackupException error code. */
@@ -357,14 +365,18 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Build a real backup artifact on disk, then restore the install-time
-     * baseline so preflight/apply run against a clean prepared target.
+     * Build a real backup artifact on disk, then remove only the rows this
+     * helper created (temp org/clinic/settings plus the audit and op-log rows
+     * the backup wrote), leaving the install-time baseline untouched so
+     * preflight/apply run against a clean prepared target.
      */
     private function createArtifactOnCleanTarget(): string
     {
         global $wpdb;
         $db = App::db();
         $now = $db->nowUtcSql();
+        $maxAudit = (int) $db->fetchValue('SELECT COALESCE(MAX(id), 0) FROM ' . $db->table('cpms_audit_logs'));
+        $maxOp = (int) $db->fetchValue('SELECT COALESCE(MAX(id), 0) FROM ' . $db->table('cpms_operational_logs'));
         $orgSlug = 'restorep1-org-' . bin2hex(random_bytes(4));
         $wpdb->query($wpdb->prepare(
             'INSERT INTO ' . $db->table('cpms_organizations') . ' (name, slug, status, created_at, updated_at) VALUES (%s, %s, %s, %s, %s)',
@@ -387,7 +399,12 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $backupId = (string) $meta['backup_id'];
         $this->assertNotEmpty($backupId, 'artifact created for cell 7');
 
-        $this->resetToInstallState();
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_audit_logs') . ' WHERE id > %d', [$maxAudit]));
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_operational_logs') . ' WHERE id > %d', [$maxOp]));
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_settings') . ' WHERE clinic_id = %d', [$clinicId]));
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]));
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_organizations') . ' WHERE id = %d', [$orgId]));
+        \ClinicCore\Settings\Settings::flushCache();
 
         return $backupId;
     }

@@ -118,7 +118,7 @@ final class BackupService
             'backup_id' => $backupId,
             'created_at' => gmdate('c', $now),
             'note' => mb_substr($note, 0, 200),
-            'db' => ['file' => 'db.sql', 'sha256' => $sqlSha, 'migration_version' => $this->schema_head(), 'tables' => $tableStats],
+            'db' => ['file' => 'db.sql', 'sha256' => $sqlSha, 'tables' => $tableStats],
             'storage' => [
                 'root' => 'storage',
                 'files' => $files['list'],
@@ -132,6 +132,7 @@ final class BackupService
                 'cpms_version' => defined('CPMS_VERSION') ? CPMS_VERSION : 'dev',
             ],
         ];
+        $manifest['db']['migration_version'] = $this->schema_head();
         $errors = BackupManifest::validate($manifest);
         if ($errors !== []) {
             throw BackupException::of('CLINIC_BACKUP_MANIFEST', 'manifest invalid: ' . implode('; ', $errors));
@@ -352,8 +353,8 @@ final class BackupService
             'disk_free_bytes' => function_exists('disk_free_space') ? @disk_free_space($source->basePath()) : null,
             'engine_version' => (string) ($raw['engine_version'] ?? ''),
             'restore_safe' => $verify['ok'] && $dbOk,
-            'target_prepared' => $target_prepared,
-            'schema_ok' => $schema_ok,
+            'target_prepared'    => $target_prepared,
+            'schema_ok'          => $schema_ok,
         ];
     }
 

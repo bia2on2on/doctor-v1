@@ -65,10 +65,10 @@ final class BackupManifest
             // time. Manifests predating both sections carry neither key; they stay
             // structurally verifiable and are refused at restore by
             // BackupService::require_restore_schema().
-            if (array_key_exists('wp_users', $raw)
-                && (!is_string($db['migration_version'] ?? null)
+            if ( array_key_exists( 'wp_users', $raw )
+                && ( ! is_string( $db['migration_version'] ?? null )
                     || '' === $db['migration_version']
-                    || 1 !== preg_match('/\A[A-Za-z0-9_]+\z/', $db['migration_version']))
+                    || 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/', $db['migration_version'] ) )
             ) {
                 $errors[] = 'invalid db.migration_version';
             }
