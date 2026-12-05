@@ -210,7 +210,8 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             App::activate();
         });
 
-        // The refusal is readable and uses migration 0027's accepted-set wording.
+        // The refusal is readable and uses the widened ACCEPTED_SET_WORDING constant
+        // (migration 0027:61 keeps its older literal; shared file, decided).
         self::assertStringContainsString('11.9.0-MariaDB', $die['message']);
         self::assertStringContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $die['message']);
         self::assertStringContainsString('no CPMS roles, database tables, options or scheduled events have been created', $die['message']);

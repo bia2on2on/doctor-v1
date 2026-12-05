@@ -134,9 +134,10 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
     }
 
     /**
-     * Approved exception: verifies that ACCEPTED_SET_WORDING names MySQL 8,
-     * MariaDB 10.11.x, MariaDB 11.4.x, and MariaDB 11.8.x.
-     * This test does NOT read or compare migration 0027.
+     * Approved exception: migration 0027 is shared and stays untouched.
+     * Performs independent substring checks of the widened ACCEPTED_SET_WORDING
+     * constant (MySQL 8, MariaDB 10.11.x, MariaDB 11.4.x, MariaDB 11.8.x);
+     * it no longer asserts that migration 0027 contains the whole wording.
      */
     public function testAcceptedSetWordingNamesTheDecidedVersions(): void
     {

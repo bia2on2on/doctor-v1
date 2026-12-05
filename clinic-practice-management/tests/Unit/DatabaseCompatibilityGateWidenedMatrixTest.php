@@ -99,7 +99,7 @@ final class DatabaseCompatibilityGateWidenedMatrixTest extends TestCase
         $this->assertAccepted('11.8.3-MariaDB-ubu2404', self::MARIADB_COMMENT, DatabaseCompatibilityGate::ENGINE_MARIADB);
     }
 
-    // --- REFUSE (13 cells) ---
+    // --- REFUSE (13 methods covering 15 cells; 8 more refusal methods below = 23 REFUSE cells total) ---
 
     public function test_refuse_mariadb_10_6_28(): void
     {
@@ -136,7 +136,7 @@ final class DatabaseCompatibilityGateWidenedMatrixTest extends TestCase
         $this->assertRefused('12.0.1-MariaDB', self::MARIADB_COMMENT);
     }
 
-    public function test_refuse_mysql_9_0_1(): void
+    public function test_refuse_mysql_9_0_1_and_9_1_0(): void
     {
         $this->assertRefused('9.0.1', self::MYSQL_COMMENT);
         $this->assertRefused('9.1.0', self::MYSQL_COMMENT);

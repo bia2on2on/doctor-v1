@@ -111,16 +111,10 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
     }
 
     /**
-     * MariaDB 11.8 gate investigation (owner request) — EVIDENCE, not compatibility.
-     *
-     * The runtime allowlist accepts only the engines the integration lanes actually
-     * exercise: MySQL 8.x, MariaDB 10.11.x and MariaDB 11.4.13. MariaDB 11.8 is
-     * therefore OUTSIDE the verified set and this test pins the current behaviour:
-     * the migration refuses to run and performs NO DDL. Widening the pattern would
-     * be an inference about a runtime nobody has replayed; a compatibility change
-     * must be backed by a real MariaDB 11.8 migrate + rollback + replay run.
+     * MariaDB 11.9.0 is outside the accepted gate (MariaDB 11.8.x is accepted since this PR);
+     * this test verifies that migration 0027 refuses 11.9.0 and performs NO DDL.
      */
-    public function test_mariadb_118_is_outside_the_verified_gate_and_fails_closed_before_ddl(): void
+    public function test_mariadb_119_outside_gate_fails_closed_before_ddl(): void
     {
         $queries = [];
         $server  = [ 'SERVER_VERSION' => '11.9.0-MariaDB-ubu2404', 'VERSION_COMMENT' => 'mariadb.org binary distribution' ];
