@@ -12,10 +12,11 @@ use ClinicCore\Infrastructure\Backup\ProtectedBackupStore;
 use WP_UnitTestCase;
 
 /**
- * RESTORE-P1 (step 1 of 4): the prepared-empty allowlist of
- * BackupService::require_empty_restore_target() — a fresh install-time baseline
- * passes, rows outside the baseline are refused with RESTORE_TARGET_NOT_EMPTY,
- * and preflight reports the same verdicts that restoreApply enforces.
+ * RESTORE-P1 (steps 1-2): the prepared-restore allowlist of
+ * BackupService::require_empty_restore_target() — the install-time seeds plus
+ * the first page-load rows installer PROBE-9 observed pass, rows outside the
+ * allowlist are refused with RESTORE_TARGET_NOT_EMPTY, and preflight reports
+ * the same verdicts that restoreApply enforces.
  *
  * Restore stays closed in this slice: RESTORE_FILE_LOCK_UNSUPPORTED and
  * RESTORE_LEGACY_LINK_GATE_REQUIRED are untouched and still refuse.
@@ -66,7 +67,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 1/7 — production line: BackupService::require_empty_restore_target()
+     * Cell 1 — production line: BackupService::require_empty_restore_target()
      * + has_disallowed_row() allowlist. Fresh install-time seeds pass.
      * Counterfactual: without the allowlist clauses (pre-slice zero-row rule),
      * the seed rows refuse and this cell fails.
@@ -79,7 +80,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 2/7 — production line: has_disallowed_row() cpms_clinics clause
+     * Cell 2 — production line: has_disallowed_row() cpms_clinics clause
      * (id = 1 AND slug = 'default'). An extra row in the allowlisted clinics
      * table is refused.
      * Counterfactual: without the cpms_clinics clause, the extra row passes
@@ -108,7 +109,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 3/7 — production line: has_disallowed_row() cpms_clinics clause
+     * Cell 3 — production line: has_disallowed_row() cpms_clinics clause
      * (id = 1 AND slug = 'default'). A modified seed row is refused.
      * Counterfactual: without the slug predicate, the modified seed passes
      * and this cell fails.
@@ -131,43 +132,38 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 4/7 — production line: has_disallowed_row() cpms_jobs clause
-     * (recurring root type + attempts = 0, list from App::RECURRING_JOBS).
-     * A jobs row with attempts > 0 is refused.
-     * Counterfactual: without the attempts predicate, the retried job passes
-     * and this cell fails.
+     * Cell C7 — production line: has_disallowed_row() cpms_jobs type clause
+     * (list from App::RECURRING_JOBS). A foreign job type is refused even at
+     * attempts 0. Row built by this test via INSERT, not written by real code;
+     * PROBE-9 saw only the 12 recurring types.
+     * Counterfactual: without the type predicate the foreign job passes and
+     * this cell fails.
      */
-    public function test_jobs_attempts_above_zero_refuses_empty_target(): void
+    public function test_c7_foreign_job_type_refuses_empty_target(): void
     {
-        $this->assertInstallSeedsPresent('baseline before job retry');
+        $this->assertInstallSeedsPresent('baseline before foreign job');
         global $wpdb;
         $db = App::db();
         $now = $db->nowUtcSql();
-        $hasJob = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE type = %s', ['holds.expire']);
-        if ($hasJob === 0) {
-            $wpdb->query($wpdb->prepare(
-                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, priority, attempts, run_after, created_at) VALUES (%s, %d, 0, %s, %s)',
-                ['holds.expire', 10, $now, $now]
-            ));
-        }
         $before = $this->invokeEmptyCheck();
-        $this->assertNull($before, 'positive control: attempts=0 jobs pass, actual=' . var_export($before, true));
+        $this->assertNull($before, 'positive control: baseline without foreign job, actual=' . var_export($before, true));
 
         $wpdb->query($wpdb->prepare(
-            'UPDATE ' . $db->table('cpms_jobs') . ' SET attempts = 1 WHERE type = %s',
-            ['holds.expire']
+            'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 0, %s, %s)',
+            ['oneshot.demo', 'queued', 5, $now, $now]
         ));
-        $retried = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE type = %s AND attempts = 1', ['holds.expire']);
-        $this->assertGreaterThan(0, $retried, 'fixture precondition: retried jobs row exists, actual=' . $retried);
+        $foreign = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE type = %s AND attempts = 0', ['oneshot.demo']);
+        $this->assertSame(1, $foreign, 'fixture precondition: foreign job row exists, actual=' . $foreign);
 
         $code = $this->invokeEmptyCheck();
-        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'jobs row with attempts>0 must refuse, actual=' . var_export($code, true));
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'foreign job type must refuse, actual=' . var_export($code, true));
     }
 
     /**
-     * Cell 5/7 — production line: has_disallowed_row() default branch
-     * (unlisted cpms_ table = zero rows). A row in cpms_settings is refused.
-     * Counterfactual: without the default branch, the settings row passes
+     * Cell 5 — production line: has_disallowed_row() cpms_settings key
+     * clause. A settings key other than jobs.last_tick_at is refused.
+     * Row built by this test via INSERT, not written by real code.
+     * Counterfactual: without the key predicate the settings row passes
      * and this cell fails.
      */
     public function test_row_in_unlisted_settings_table_refuses_empty_target(): void
@@ -191,7 +187,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 6/7 — production line: require_empty_restore_target() ledger skip
+     * Cell 6 — production line: require_empty_restore_target() ledger skip
      * (schema_migrations compared before has_disallowed_row()). Ledger rows
      * coexist with a passing check.
      * Counterfactual: without the ledger skip, ledger rows refuse and this
@@ -208,7 +204,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell 7/7 — production lines: restorePreflight target_prepared/schema_ok
+     * Cell 7 — production lines: restorePreflight target_prepared/schema_ok
      * (same functions as restoreApply) + restoreApply's require_empty_restore_target,
      * require_restore_schema and require_restore_host ordering.
      * Positive: fresh baseline -> preflight true/true and apply reaches the
@@ -274,7 +270,336 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
     }
 
-    /** Fixture-existence proof for each allowlisted seed row plus a zero-row read of one unlisted table. */
+    /**
+     * Cell C1 — activation state: two MIGRATION_START, two MIGRATION_DONE and
+     * one CPMS_ACTIVATED op-log rows plus the 12 recurring jobs at status
+     * queued attempts 0. Rows copied from installer PROBE-9 observation, not
+     * written by real code (this test INSERTs them).
+     * Production lines: has_disallowed_row() operational_logs allow-set and
+     * jobs type clause. Counterfactual: without those clauses the activation
+     * state refuses and this cell fails.
+     */
+    public function test_c1_activation_state_is_prepared(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
+
+        $this->seedActivationOpLogRows();
+        $this->seedQueuedRecurringJobs();
+
+        $opRows = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE message IN (%s, %s, %s)',
+            ['MIGRATION_START', 'MIGRATION_DONE', 'CPMS_ACTIVATED']
+        );
+        $this->assertGreaterThanOrEqual(5, $opRows, 'fixture: activation op-log rows exist, actual=' . $opRows);
+        $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
+        $this->assertGreaterThanOrEqual(12, $jobRows, 'fixture: recurring jobs rows exist, actual=' . $jobRows);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertNull($code, 'activation state is prepared, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell C2 — first cron tick: 12 recurring jobs updated to status success
+     * attempts 1, a second batch of 12 rows of the same types, and the
+     * cpms_settings row jobs.last_tick_at. Rows copied from installer PROBE-9
+     * observation, not written by real code (this test INSERTs/UPDATEs them).
+     * Production lines: has_disallowed_row() jobs type clause (whatever status or
+     * attempt count) and cpms_settings key clause. Counterfactual: without
+     * those clauses the post-tick state refuses and this cell fails.
+     */
+    public function test_c2_after_tick_state_is_prepared(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
+
+        $this->seedPostTickState();
+
+        $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
+        $this->assertGreaterThanOrEqual(24, $jobRows, 'fixture: two job batches exist, actual=' . $jobRows);
+        $tickRows = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings') . ' WHERE `key` = %s',
+            ['jobs.last_tick_at']
+        );
+        $this->assertSame(1, $tickRows, 'fixture: jobs.last_tick_at row exists, actual=' . $tickRows);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertNull($code, 'post-tick state is prepared, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell C3 — wrong-password login: one LOGIN_FAILED warning op-log row and
+     * two cpms_rate_limits windows (login-ip / login-user). Rows copied from
+     * installer PROBE-9 observation, not written by real code (this test
+     * INSERTs them).
+     * Production lines: has_disallowed_row() operational_logs allow-set and
+     * cpms_rate_limits clause. Counterfactual: without those clauses the
+     * failed-login state refuses and this cell fails.
+     */
+    public function test_c3_after_failed_login_is_prepared(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
+
+        $this->seedFailedLoginState();
+
+        $loginRows = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE message = %s',
+            ['LOGIN_FAILED']
+        );
+        $this->assertGreaterThanOrEqual(1, $loginRows, 'fixture: LOGIN_FAILED row exists, actual=' . $loginRows);
+        $limitRows = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
+            ['login-%']
+        );
+        $this->assertGreaterThanOrEqual(2, $limitRows, 'fixture: rate-limit windows exist, actual=' . $limitRows);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertNull($code, 'failed-login state is prepared, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell C4 — PROBE-9 accumulation: activation op-log rows, the post-tick
+     * job batches and jobs.last_tick_at, and the failed-login rows together.
+     * Rows copied from installer PROBE-9 observation, not written by real code
+     * (this test INSERTs/UPDATEs them).
+     * Production lines: the operational_logs allow-set, jobs type,
+     * cpms_settings key and cpms_rate_limits clauses together.
+     * Counterfactual: without one of them the combined state refuses and
+     * this cell fails.
+     */
+    public function test_c4_combined_first_load_state_is_prepared(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
+
+        $this->seedActivationOpLogRows();
+        $this->seedPostTickState();
+        $this->seedFailedLoginState();
+
+        $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
+        $this->assertGreaterThanOrEqual(24, $jobRows, 'fixture: two job batches exist, actual=' . $jobRows);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertNull($code, 'combined first-load state is prepared, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell C5 — production line: has_disallowed_row() operational_logs
+     * allow-set. An operational-log message outside MIGRATION_START,
+     * MIGRATION_DONE, CPMS_ACTIVATED, PHASE2_TZ_DIVERGENCE and LOGIN_FAILED
+     * is refused. Row built by this test via INSERT, not written by real code;
+     * PROBE-9 saw no such row.
+     * Counterfactual: without the allow-set the other message passes and
+     * this cell fails.
+     */
+    public function test_c5_other_oplog_message_refuses_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: allowlisted messages pass, actual=' . var_export($before, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
+            ['info', 'BACKUP_CREATED', $db->nowUtcSql()]
+        ));
+        $other = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_operational_logs') . ' WHERE message = %s', ['BACKUP_CREATED']);
+        $this->assertSame(1, $other, 'fixture precondition: other op-log row exists, actual=' . $other);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'other op-log message must refuse, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell C6 — production line: has_disallowed_row() cpms_settings key
+     * clause. A settings key other than jobs.last_tick_at is refused.
+     * Row built by this test via INSERT, not written by real code; PROBE-9
+     * saw only jobs.last_tick_at.
+     * Counterfactual: without the key predicate the other settings row passes and
+     * this cell fails.
+     */
+    public function test_c6_other_settings_key_refuses_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: baseline without extra key, actual=' . var_export($before, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_settings') . ' (clinic_id, `key`, value_json, updated_at) VALUES (1, %s, %s, %s)',
+            ['clinic.theme', '"dark"', $db->nowUtcSql()]
+        ));
+        $other = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['clinic.theme']);
+        $this->assertSame(1, $other, 'fixture precondition: other settings key exists, actual=' . $other);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'other settings key must refuse, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell R1 — refusal kept from the fix-round brief: an audit row outside
+     * the ledger is refused (default branch). Row built by this test via
+     * INSERT, not written by real code; PROBE-9 saw no audit row on the
+     * browsed pages.
+     * Counterfactual: widening the default branch lets the audit row pass and
+     * this cell fails.
+     */
+    public function test_r1_audit_row_refuses_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: baseline without audit row, actual=' . var_export($before, true));
+
+        global $wpdb;
+        $db = App::db();
+        $hash = str_repeat('0', 64);
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_audit_logs') . ' (clinic_id, actor_role, action, resource_type, prev_hash, row_hash, created_at) VALUES (%d, %s, %s, %s, %s, %s, %s)',
+            [1, 'system', 'TEST_STAND_IN', 'backup', $hash, $hash, $db->nowUtcSql()]
+        ));
+        $audit = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_audit_logs') . ' WHERE action = %s', ['TEST_STAND_IN']);
+        $this->assertSame(1, $audit, 'fixture precondition: audit row exists, actual=' . $audit);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'audit row must refuse, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell R2 — refusal kept from the fix-round brief: a registered license
+     * document (cpms_license_state) is refused (default branch); restore must
+     * happen before license registration. Row built by this test via INSERT,
+     * not written by real code; PROBE-9 registered no license document.
+     * Counterfactual: widening the default branch lets license state pass and
+     * this cell fails.
+     */
+    public function test_r2_license_state_refuses_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: baseline without license document, actual=' . var_export($before, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_license_state') . ' (license_id, install_id, updated_at) VALUES (%s, %s, %s)',
+            ['probe9-stand-in', 'restorep1fixinstallid0000000000', $db->nowUtcSql()]
+        ));
+        $state = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_license_state') . ' WHERE license_id = %s', ['probe9-stand-in']);
+        $this->assertSame(1, $state, 'fixture precondition: license state row exists, actual=' . $state);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'license state row must refuse, actual=' . var_export($code, true));
+    }
+
+    /**
+     * Cell R3 — refusal kept from the fix-round brief: a business row
+     * (cpms_patients) is refused (default branch). Row built by this test
+     * via INSERT, not written by real code; PROBE-9 created no patient.
+     * Counterfactual: widening the default branch lets the business row pass
+     * and this cell fails.
+     */
+    public function test_r3_business_row_refuses_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: baseline without business row, actual=' . var_export($before, true));
+
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_patients') . ' (clinic_id, mrn, first_name, last_name, mobile, status, created_at, updated_at) VALUES (%d, %s, %s, %s, %s, %s, %s, %s)',
+            [1, 'FIX1-P001', 'Stand', 'In', '09120000001', 'active', $now, $now]
+        ));
+        $patient = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_patients') . ' WHERE mrn = %s', ['FIX1-P001']);
+        $this->assertSame(1, $patient, 'fixture precondition: business row exists, actual=' . $patient);
+
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'business row must refuse, actual=' . var_export($code, true));
+    }
+
+    /** INSERT two MIGRATION_START, two MIGRATION_DONE and one CPMS_ACTIVATED rows (PROBE-9 counts scaled to representatives). */
+    private function seedActivationOpLogRows(): void
+    {
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $counts = ['MIGRATION_START' => 2, 'MIGRATION_DONE' => 2, 'CPMS_ACTIVATED' => 1];
+        foreach ($counts as $message => $count) {
+            for ($i = 0; $i < $count; $i++) {
+                $wpdb->query($wpdb->prepare(
+                    'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
+                    ['info', $message, $now]
+                ));
+            }
+        }
+    }
+
+    /** INSERT the 12 recurring jobs as activation leaves them: queued, attempts 0. */
+    private function seedQueuedRecurringJobs(): void
+    {
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        foreach (App::RECURRING_JOBS as $type => $priority) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 0, %s, %s)',
+                [$type, 'queued', (int) $priority, $now, $now]
+            ));
+        }
+    }
+
+    /** Build the post-tick state: first batch to success/attempts 1 (or insert it), second batch of 12, plus jobs.last_tick_at. */
+    private function seedPostTickState(): void
+    {
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $existing = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs'));
+        if ($existing === 0) {
+            foreach (App::RECURRING_JOBS as $type => $priority) {
+                $wpdb->query($wpdb->prepare(
+                    'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 1, %s, %s)',
+                    [$type, 'success', (int) $priority, $now, $now]
+                ));
+            }
+        } else {
+            $wpdb->query('UPDATE ' . $db->table('cpms_jobs') . " SET status = 'success', attempts = 1");
+        }
+        foreach (App::RECURRING_JOBS as $type => $priority) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 1, %s, %s)',
+                [$type, 'success', (int) $priority, $now, $now]
+            ));
+        }
+        $tick = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['jobs.last_tick_at']);
+        if ($tick === 0) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_settings') . ' (clinic_id, `key`, value_json, updated_at) VALUES (1, %s, %s, %s)',
+                ['jobs.last_tick_at', json_encode($now), $now]
+            ));
+        }
+    }
+
+    /** INSERT the failed-login rows: LOGIN_FAILED warning plus login-ip/login-user rate-limit windows. */
+    private function seedFailedLoginState(): void
+    {
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
+            ['warning', 'LOGIN_FAILED', $now]
+        ));
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_rate_limits') . ' (window_key, window_id, hits) VALUES (%s, %d, %d)',
+            ['login-ip:203.0.113.9', 0, 1]
+        ));
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_rate_limits') . ' (window_key, window_id, hits) VALUES (%s, %d, %d)',
+            ['login-user:stand-in', 0, 1]
+        ));
+    }
+
+    /** Fixture-existence proof for the install-time seed rows of the allowlist. */
     private function assertInstallSeedsPresent(string $where): void
     {
         $db = App::db();
@@ -292,10 +617,12 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
 
     /**
      * Fresh-install shape inside this test's transaction: install-time seeds
-     * stay (migrations created them), rows a new installer does not have yet
-     * (bootstrap license document, audit and op history, settings, dirty
-     * jobs) are deleted; the WP test transaction rolls the deletion back at
-     * teardown.
+     * and the allowlisted first-load rows (migration/activation op-log
+     * messages, jobs.last_tick_at, recurring jobs, rate-limit windows) stay;
+     * rows a new installer does not have yet (bootstrap license document,
+     * audit rows, other op-log messages, other settings keys, foreign job
+     * types) are deleted. The WP test transaction rolls the deletion back at
+     * teardown; no test needs an allowed row deleted.
      */
     private function prepareFreshTarget(): void
     {
@@ -332,14 +659,26 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
                 continue;
             }
             if ($table === $db->table('cpms_operational_logs')) {
-                $wpdb->query('DELETE FROM `' . $table . '` WHERE message IS NULL OR message <> \'CPMS_ACTIVATED\'');
+                $messages = ['MIGRATION_START', 'MIGRATION_DONE', 'CPMS_ACTIVATED', 'PHASE2_TZ_DIVERGENCE', 'LOGIN_FAILED'];
+                $in_m = implode(', ', array_fill(0, count($messages), '%s'));
+                $wpdb->query($wpdb->prepare(
+                    'DELETE FROM `' . $table . '` WHERE message IS NULL OR message NOT IN (' . $in_m . ')',
+                    $messages
+                ));
+                continue;
+            }
+            if ($table === $db->table('cpms_settings')) {
+                $wpdb->query($wpdb->prepare('DELETE FROM `' . $table . '` WHERE `key` IS NULL OR `key` <> %s', ['jobs.last_tick_at']));
+                continue;
+            }
+            if ($table === $db->table('cpms_rate_limits')) {
                 continue;
             }
             if ($table === $db->table('cpms_jobs')) {
                 $types = array_keys(App::RECURRING_JOBS);
                 $in = implode(', ', array_fill(0, count($types), '%s'));
                 $wpdb->query($wpdb->prepare(
-                    'DELETE FROM `' . $table . '` WHERE attempts <> 0 OR type NOT IN (' . $in . ')',
+                    'DELETE FROM `' . $table . '` WHERE type IS NULL OR type NOT IN (' . $in . ')',
                     $types
                 ));
                 continue;

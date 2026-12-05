@@ -161,10 +161,10 @@ final class BackupService
     }
 
     /**
-     * Schema head: latest applied migration version read from the migration
-     * ledger at run time — the same ledger read as MigrationRunner::currentVersion()
-     * (MigrationRunner.php, SELECT version ORDER BY version DESC LIMIT 1) and as
-     * require_restore_schema()'s MAX(version) comparison below.
+     * Schema head: MAX(version) over the migration ledger — the value
+     * require_restore_schema() compares against below. MigrationRunner::
+     * currentVersion() reads the same ledger with ORDER BY version DESC
+     * LIMIT 1 (MigrationRunner.php), which yields the same value.
      */
     private function schema_head(): string {
         $ledger = $this->db->table( 'schema_migrations' );
@@ -443,10 +443,12 @@ final class BackupService
     }
 
     /**
-     * Refuse populated targets; the migration ledger is schema metadata and the
-     * install-time seed rows below are the prepared-empty baseline. Preflight and
-     * apply both call this function: a fresh prepared install passes, rows
-     * outside the baseline are refused with RESTORE_TARGET_NOT_EMPTY.
+     * Refuse targets outside the prepared-restore allowlist; the migration
+     * ledger is schema metadata. Preflight and apply both call this function:
+     * an install after activation plus the first page load passes, rows outside
+     * the allowlist are refused with RESTORE_TARGET_NOT_EMPTY. Restore must
+     * happen before license registration and system use; audit rows and
+     * license state still count as non-empty.
      */
     private function require_empty_restore_target(): void {
         $ledger = $this->db->table( 'schema_migrations' );
@@ -469,10 +471,13 @@ final class BackupService
     }
 
     /**
-     * True when $table holds a row outside the install-time allowlist.
-     * Unlisted tables hold zero rows; listed tables hold only the seed shape
-     * (clinics/organizations id+default slug, locations main slug, license and
-     * audit guards id 1, activation op-log row, recurring jobs with attempts 0).
+     * True when $table holds a row outside the prepared-restore allowlist.
+     * Unlisted tables hold zero rows. Allowed rows: install-time seeds
+     * (clinics/organizations id 1 + default slug, locations main slug,
+     * license_install id 1, audit_seq id 1), the MIGRATION_START,
+     * MIGRATION_DONE, CPMS_ACTIVATED, PHASE2_TZ_DIVERGENCE and LOGIN_FAILED
+     * operational-log messages, the jobs.last_tick_at setting, recurring job
+     * rows regardless of status or attempt count, and rate-limit window rows.
      */
     private function has_disallowed_row( string $table ): bool {
         if ( $table === $this->db->table( 'cpms_clinics' ) ) {
@@ -491,16 +496,28 @@ final class BackupService
             return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
         }
         if ( $table === $this->db->table( 'cpms_operational_logs' ) ) {
-            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (message IS NULL OR message <> %s) LIMIT 1', [ $table, 'CPMS_ACTIVATED' ] );
+            $messages = [ 'MIGRATION_START', 'MIGRATION_DONE', 'CPMS_ACTIVATED', 'PHASE2_TZ_DIVERGENCE', 'LOGIN_FAILED' ];
+            $in_m     = implode( ', ', array_fill( 0, count( $messages ), '%s' ) );
+
+            return [] !== $this->db->fetch_all_strict(
+                "SELECT 1 FROM %i WHERE message IS NULL OR message NOT IN ($in_m) LIMIT 1",
+                array_merge( [ $table ], $messages )
+            );
+        }
+        if ( $table === $this->db->table( 'cpms_settings' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE `key` IS NULL OR `key` <> %s LIMIT 1', [ $table, 'jobs.last_tick_at' ] );
         }
         if ( $table === $this->db->table( 'cpms_jobs' ) ) {
             $types = array_keys( App::RECURRING_JOBS );
             $in    = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 
             return [] !== $this->db->fetch_all_strict(
-                "SELECT 1 FROM %i WHERE attempts IS NULL OR attempts <> 0 OR type IS NULL OR type NOT IN ($in) LIMIT 1",
+                "SELECT 1 FROM %i WHERE type IS NULL OR type NOT IN ($in) LIMIT 1",
                 array_merge( [ $table ], $types )
             );
+        }
+        if ( $table === $this->db->table( 'cpms_rate_limits' ) ) {
+            return false;
         }
 
         return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $table ] );
