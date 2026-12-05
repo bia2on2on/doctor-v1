@@ -478,16 +478,18 @@ final class BackupService
      * MIGRATION_DONE, CPMS_ACTIVATED, PHASE2_TZ_DIVERGENCE and LOGIN_FAILED
      * operational-log messages, the jobs.last_tick_at setting, recurring job
      * rows regardless of status or attempt count, and rate-limit window rows.
+     * Column string comparisons use CAST(... AS BINARY) so case and trailing
+     * spaces are byte-exact; NULL checks are unchanged.
      */
     private function has_disallowed_row( string $table ): bool {
         if ( $table === $this->db->table( 'cpms_clinics' ) ) {
-            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND slug = %s) LIMIT 1', [ $table, 'default' ] );
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND CAST(slug AS BINARY) = %s) LIMIT 1', [ $table, 'default' ] );
         }
         if ( $table === $this->db->table( 'cpms_organizations' ) ) {
-            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND slug = %s) LIMIT 1', [ $table, 'default' ] );
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND CAST(slug AS BINARY) = %s) LIMIT 1', [ $table, 'default' ] );
         }
         if ( $table === $this->db->table( 'cpms_locations' ) ) {
-            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (slug IS NULL OR slug <> %s) LIMIT 1', [ $table, 'main' ] );
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (slug IS NULL OR CAST(slug AS BINARY) <> %s) LIMIT 1', [ $table, 'main' ] );
         }
         if ( $table === $this->db->table( 'cpms_license_install' ) ) {
             return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
@@ -500,19 +502,19 @@ final class BackupService
             $in_m     = implode( ', ', array_fill( 0, count( $messages ), '%s' ) );
 
             return [] !== $this->db->fetch_all_strict(
-                "SELECT 1 FROM %i WHERE message IS NULL OR message NOT IN ($in_m) LIMIT 1",
+                "SELECT 1 FROM %i WHERE message IS NULL OR CAST(message AS BINARY) NOT IN ($in_m) LIMIT 1",
                 array_merge( [ $table ], $messages )
             );
         }
         if ( $table === $this->db->table( 'cpms_settings' ) ) {
-            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE `key` IS NULL OR `key` <> %s LIMIT 1', [ $table, 'jobs.last_tick_at' ] );
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE `key` IS NULL OR CAST(`key` AS BINARY) <> %s LIMIT 1', [ $table, 'jobs.last_tick_at' ] );
         }
         if ( $table === $this->db->table( 'cpms_jobs' ) ) {
             $types = array_keys( App::RECURRING_JOBS );
             $in    = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 
             return [] !== $this->db->fetch_all_strict(
-                "SELECT 1 FROM %i WHERE type IS NULL OR type NOT IN ($in) LIMIT 1",
+                "SELECT 1 FROM %i WHERE type IS NULL OR CAST(type AS BINARY) NOT IN ($in) LIMIT 1",
                 array_merge( [ $table ], $types )
             );
         }

@@ -9,6 +9,10 @@ use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Backup\BackupException;
 use ClinicCore\Infrastructure\Backup\BackupSqlDumper;
 use ClinicCore\Infrastructure\Backup\ProtectedBackupStore;
+use ClinicCore\Infrastructure\Logging\OpLogger;
+use ClinicCore\Infrastructure\Queue\JobQueue;
+use ClinicCore\Infrastructure\Security\LoginRateLimiter;
+use ClinicCore\Infrastructure\Security\RateLimiter;
 use WP_UnitTestCase;
 
 /**
@@ -166,12 +170,15 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the key predicate the settings row passes
      * and this cell fails.
      */
-    public function test_row_in_unlisted_settings_table_refuses_empty_target(): void
+    public function test_settings_key_other_than_tick_refuses_empty_target(): void
     {
-        $baseline = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings'));
-        $this->assertSame(0, $baseline, 'fixture precondition: unlisted settings table holds zero rows, actual=' . $baseline);
+        $baseline = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings') . ' WHERE `key` IS NULL OR `key` <> %s',
+            ['jobs.last_tick_at']
+        );
+        $this->assertSame(0, $baseline, 'fixture precondition: settings keys other than jobs.last_tick_at hold zero rows, actual=' . $baseline);
         $before = $this->invokeEmptyCheck();
-        $this->assertNull($before, 'positive control: zero-row unlisted table passes, actual=' . var_export($before, true));
+        $this->assertNull($before, 'positive control: no other settings key passes, actual=' . var_export($before, true));
 
         global $wpdb;
         $db = App::db();
@@ -183,7 +190,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->assertSame(1, $extra, 'fixture precondition: settings row exists, actual=' . $extra);
 
         $code = $this->invokeEmptyCheck();
-        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'row in unlisted table must refuse, actual=' . var_export($code, true));
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'settings key other than jobs.last_tick_at must refuse, actual=' . var_export($code, true));
     }
 
     /**
@@ -300,12 +307,16 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
-     * Cell C2 — first cron tick: 12 recurring jobs updated to status success
-     * attempts 1, a second batch of 12 rows of the same types, and the
-     * cpms_settings row jobs.last_tick_at. Rows copied from installer PROBE-9
-     * observation, not written by real code (this test INSERTs/UPDATEs them).
-     * Production lines: has_disallowed_row() jobs type clause (whatever status or
-     * attempt count) and cpms_settings key clause. Counterfactual: without
+     * Cell C2 — first cron tick: 12 recurring types x 3 rows (installer
+     * OBSERVED 12 x 3 success rows after one tick) written through the real
+     * JobQueue::enqueue/claim/complete (payload [], max_attempts 3, run_after
+     * -1h, status success, attempts 1, started_at/completed_at — JobQueue.php:
+     * 55-65, 95-112), plus cpms_settings jobs.last_tick_at copied from
+     * App::recordTick (App.php:1191 time(), App.php:1195 set(...),
+     * Settings.php:251 wp_json_encode → integer), not written by real code
+     * in this cell.
+     * Production lines: has_disallowed_row() jobs type clause (whatever status
+     * or attempt count) and cpms_settings key clause. Counterfactual: without
      * those clauses the post-tick state refuses and this cell fails.
      */
     public function test_c2_after_tick_state_is_prepared(): void
@@ -316,7 +327,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->seedPostTickState();
 
         $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
-        $this->assertGreaterThanOrEqual(24, $jobRows, 'fixture: two job batches exist, actual=' . $jobRows);
+        $this->assertGreaterThanOrEqual(36, $jobRows, 'fixture: 12 types x 3 job rows exist, actual=' . $jobRows);
         $tickRows = (int) App::db()->fetchValue(
             'SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings') . ' WHERE `key` = %s',
             ['jobs.last_tick_at']
@@ -329,9 +340,11 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
 
     /**
      * Cell C3 — wrong-password login: one LOGIN_FAILED warning op-log row and
-     * two cpms_rate_limits windows (login-ip / login-user). Rows copied from
-     * installer PROBE-9 observation, not written by real code (this test
-     * INSERTs them).
+     * two cpms_rate_limits windows (login-ip / login-user), written through
+     * the real LoginRateLimiter::recordFailure (LoginRateLimiter.php:117;
+     * count_failure :158-172 with WINDOW_SEC 900 from :49, ClientIp from
+     * REMOTE_ADDR per ClientIp.php:54, 32-hex HMAC user key per user_key
+     * :191-195, window_id/window_sec per RateLimiter.php:24-39).
      * Production lines: has_disallowed_row() operational_logs allow-set and
      * cpms_rate_limits clause. Counterfactual: without those clauses the
      * failed-login state refuses and this cell fails.
@@ -360,9 +373,11 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
 
     /**
      * Cell C4 — PROBE-9 accumulation: activation op-log rows, the post-tick
-     * job batches and jobs.last_tick_at, and the failed-login rows together.
-     * Rows copied from installer PROBE-9 observation, not written by real code
-     * (this test INSERTs/UPDATEs them).
+     * job rows and jobs.last_tick_at, and the failed-login rows together —
+     * the same real-writer states as C1-C3 (JobQueue.php:55-65, 95-112;
+     * App.php:1191/1195; LoginRateLimiter.php:117, 158-172; RateLimiter.php:
+     * 24-39). The activation op-log rows are inserted by this test, not
+     * written by real code here.
      * Production lines: the operational_logs allow-set, jobs type,
      * cpms_settings key and cpms_rate_limits clauses together.
      * Counterfactual: without one of them the combined state refuses and
@@ -378,7 +393,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->seedFailedLoginState();
 
         $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
-        $this->assertGreaterThanOrEqual(24, $jobRows, 'fixture: two job batches exist, actual=' . $jobRows);
+        $this->assertGreaterThanOrEqual(36, $jobRows, 'fixture: 12 types x 3 job rows exist, actual=' . $jobRows);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'combined first-load state is prepared, actual=' . var_export($code, true));
@@ -547,56 +562,100 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         }
     }
 
-    /** Build the post-tick state: first batch to success/attempts 1 (or insert it), second batch of 12, plus jobs.last_tick_at. */
+    /**
+     * Build the post-tick state with the real job writer: JobQueue::enqueue /
+     * claim / complete per row (payload [], max_attempts 3, run_after -1h,
+     * status success, attempts 1, started_at/completed_at — JobQueue.php:55-65
+     * and 95-112), 3 rows per recurring type (installer OBSERVED 12 x 3 after
+     * one tick), plus jobs.last_tick_at copied from App::recordTick
+     * (App.php:1191 time(), App.php:1195 set('jobs.last_tick_at', $now),
+     * Settings.php:251 wp_json_encode → integer value), not written by real
+     * code in this cell.
+     */
     private function seedPostTickState(): void
     {
         global $wpdb;
         $db = App::db();
         $now = $db->nowUtcSql();
-        $existing = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs'));
-        if ($existing === 0) {
-            foreach (App::RECURRING_JOBS as $type => $priority) {
-                $wpdb->query($wpdb->prepare(
-                    'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 1, %s, %s)',
-                    [$type, 'success', (int) $priority, $now, $now]
-                ));
-            }
-        } else {
-            $wpdb->query('UPDATE ' . $db->table('cpms_jobs') . " SET status = 'success', attempts = 1");
-        }
+        $queue = new JobQueue($db, new OpLogger($db));
         foreach (App::RECURRING_JOBS as $type => $priority) {
-            $wpdb->query($wpdb->prepare(
-                'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 1, %s, %s)',
-                [$type, 'success', (int) $priority, $now, $now]
-            ));
+            for ($i = 0; $i < 3; $i++) {
+                $queue->enqueue($type, [], new \DateTimeImmutable('-1 hour', new \DateTimeZone('UTC')), (int) $priority, 3);
+                $row = $queue->claim('restore-p1-fix3');
+                if ($row !== null) {
+                    $queue->complete((int) $row['id']);
+                }
+            }
         }
         $tick = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['jobs.last_tick_at']);
         if ($tick === 0) {
             $wpdb->query($wpdb->prepare(
                 'INSERT INTO ' . $db->table('cpms_settings') . ' (clinic_id, `key`, value_json, updated_at) VALUES (1, %s, %s, %s)',
-                ['jobs.last_tick_at', json_encode($now), $now]
+                ['jobs.last_tick_at', (string) json_encode((int) time()), $now]
             ));
         }
     }
 
-    /** INSERT the failed-login rows: LOGIN_FAILED warning plus login-ip/login-user rate-limit windows. */
+    /**
+     * Write the failed-login state with the real writer:
+     * LoginRateLimiter::recordFailure (LoginRateLimiter.php:117) →
+     * count_failure :158-172 hits login-ip (ClientIp from REMOTE_ADDR,
+     * ClientIp.php:54) and login-user (32-hex HMAC key, user_key :191-195)
+     * with WINDOW_SEC 900 (:49), window_id/window_sec per RateLimiter.php:24-39,
+     * and records the LOGIN_FAILED warning (:171, record :245-252).
+     */
     private function seedFailedLoginState(): void
     {
+        $db = App::db();
+        $prev = $_SERVER['REMOTE_ADDR'] ?? null;
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+        try {
+            $limiter = new LoginRateLimiter(new RateLimiter($db), new OpLogger($db));
+            $limiter->recordFailure('stand-in-user');
+        } finally {
+            if ($prev === null) {
+                unset($_SERVER['REMOTE_ADDR']);
+            } else {
+                $_SERVER['REMOTE_ADDR'] = $prev;
+            }
+        }
+    }
+
+    /**
+     * Cell R4 — case/space blindness: a seed clinic slug `DEFAULT` and an
+     * operational-log message `login_failed` must both refuse because the
+     * seed and allowlist comparisons run through CAST(... AS BINARY). The
+     * state is built by INSERT/UPDATE in this test, not written by real code.
+     * Counterfactual: without the byte-exact casts each row compares equal
+     * to its allowed literal and this cell fails.
+     */
+    public function test_r4_case_variant_rows_refuse_empty_target(): void
+    {
+        $before = $this->invokeEmptyCheck();
+        $this->assertNull($before, 'positive control: baseline passes, actual=' . var_export($before, true));
+
         global $wpdb;
         $db = App::db();
-        $now = $db->nowUtcSql();
+        $wpdb->query('UPDATE ' . $db->table('cpms_clinics') . " SET slug = 'DEFAULT' WHERE id = 1");
+        $variant = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = 1 AND slug = %s', ['DEFAULT']);
+        $this->assertSame(1, $variant, 'fixture precondition: DEFAULT slug row exists, actual=' . $variant);
+        $codeSlug = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $codeSlug, 'seed slug DEFAULT must refuse, actual=' . var_export($codeSlug, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_clinics') . " SET slug = 'default' WHERE id = 1");
+        $reverted = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = 1 AND slug = %s', ['default']);
+        $this->assertSame(1, $reverted, 'fixture: seed slug restored, actual=' . $reverted);
+        $clean = $this->invokeEmptyCheck();
+        $this->assertNull($clean, 'positive control after slug revert, actual=' . var_export($clean, true));
+
         $wpdb->query($wpdb->prepare(
             'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
-            ['warning', 'LOGIN_FAILED', $now]
+            ['warning', 'login_failed', $db->nowUtcSql()]
         ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_rate_limits') . ' (window_key, window_id, hits) VALUES (%s, %d, %d)',
-            ['login-ip:203.0.113.9', 0, 1]
-        ));
-        $wpdb->query($wpdb->prepare(
-            'INSERT INTO ' . $db->table('cpms_rate_limits') . ' (window_key, window_id, hits) VALUES (%s, %d, %d)',
-            ['login-user:stand-in', 0, 1]
-        ));
+        $lower = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_operational_logs') . ' WHERE message = %s', ['login_failed']);
+        $this->assertSame(1, $lower, 'fixture precondition: login_failed row exists, actual=' . $lower);
+        $codeMsg = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $codeMsg, 'message login_failed must refuse, actual=' . var_export($codeMsg, true));
     }
 
     /** Fixture-existence proof for the install-time seed rows of the allowlist. */

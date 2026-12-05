@@ -65,6 +65,7 @@ final class BackupManifest
             // time. Manifests predating both sections carry neither key; they stay
             // structurally verifiable and are refused at restore by
             // BackupService::require_restore_schema().
+            // Refusal class: «wp_users without migration_version».
             if ( array_key_exists( 'wp_users', $raw )
                 && ( ! is_string( $db['migration_version'] ?? null )
                     || '' === $db['migration_version']
