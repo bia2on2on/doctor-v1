@@ -111,19 +111,13 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
     }
 
     /**
-     * MariaDB 11.8 gate investigation (owner request) — EVIDENCE, not compatibility.
-     *
-     * The runtime allowlist accepts only the engines the integration lanes actually
-     * exercise: MySQL 8.x, MariaDB 10.11.x and MariaDB 11.4.13. MariaDB 11.8 is
-     * therefore OUTSIDE the verified set and this test pins the current behaviour:
-     * the migration refuses to run and performs NO DDL. Widening the pattern would
-     * be an inference about a runtime nobody has replayed; a compatibility change
-     * must be backed by a real MariaDB 11.8 migrate + rollback + replay run.
+     * MariaDB 11.9.0 is outside the accepted gate (MariaDB 11.8.x is accepted since this PR);
+     * this test verifies that migration 0027 refuses 11.9.0 and performs NO DDL.
      */
-    public function test_mariadb_118_is_outside_the_verified_gate_and_fails_closed_before_ddl(): void
+    public function test_mariadb_119_outside_gate_fails_closed_before_ddl(): void
     {
         $queries = [];
-        $server  = [ 'SERVER_VERSION' => '11.8.2-MariaDB-ubu2404', 'VERSION_COMMENT' => 'mariadb.org binary distribution' ];
+        $server  = [ 'SERVER_VERSION' => '11.9.0-MariaDB-ubu2404', 'VERSION_COMMENT' => 'mariadb.org binary distribution' ];
         $db      = $this->mockedMigrationDb( $this->validStatusMetadata( "'active'" ), $server, [], '1', $queries );
 
         $this->assertMigrationUpRejects( $db );
@@ -459,7 +453,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
 
     public function test_unsupported_server_identity_fails_closed(): void
     {
-        foreach ( [ '11.4.12-MariaDB', '10.10.26-MariaDB', '10.12.1-MariaDB' ] as $version ) {
+        foreach ( [ '11.5.0-MariaDB', '10.10.26-MariaDB', '10.12.1-MariaDB' ] as $version ) {
             $queries = [];
             $server  = [ 'SERVER_VERSION' => $version, 'VERSION_COMMENT' => 'MariaDB Server' ];
             $db      = $this->mockedMigrationDb( $this->validStatusMetadata( 'active' ), $server, [], '1', $queries );
@@ -511,7 +505,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
             return;
         }
 
-        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.13)-MariaDB/i', (string) $server['SERVER_VERSION'] );
+        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.\\d+|11\\.8\\.\\d+)-MariaDB/i', (string) $server['SERVER_VERSION'] );
         self::assertMatchesRegularExpression(
             "/\\A(?i:enum)\\('active','inactive','archived'\\)\\z/",
             (string) $column['COLUMN_TYPE']
@@ -612,7 +606,7 @@ final class CustomRoleArchivalMigrationTest extends WP_UnitTestCase
             return;
         }
 
-        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.13)-MariaDB/i', $server );
+        self::assertMatchesRegularExpression( '/\\A(?:10\\.11\\.\\d+|11\\.4\\.\\d+|11\\.8\\.\\d+)-MariaDB/i', $server );
         $before = $this->statusColumn();
         $db->query( 'SET SESSION check_constraint_checks = OFF' );
         try {

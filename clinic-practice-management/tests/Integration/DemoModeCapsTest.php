@@ -474,7 +474,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		self::assertSame( 1, substr_count( $control, 'cpms-demo-notice' ), 'control notices=' . substr_count( $control, 'cpms-demo-notice' ) );
 		DemoNotice::reset();
 		$db->query( 'DELETE FROM ' . $db->table( 'cpms_schema_migrations' ) . ' WHERE version = %s', [ $latest ] );
-		App::set_db_compatibility_probe_for_tests( static fn (): array => \ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' ) );
+		App::set_db_compatibility_probe_for_tests( static fn (): array => \ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate::check( '11.9.0-MariaDB', 'mariadb.org binary distribution' ) );
 		try {
 			self::assertTrue( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked(), 'schema gate fixture' );
 			$html = \ClinicCore\Frontend\PublicBookingShortcode::render( [ 'clinic_id' => 'invalid' ] );

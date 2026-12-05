@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
  *  ۱. ثابت می‌کند هر ردیفی که وضعیتِ PASS می‌گیرد، واقعاً از دروازه عبور می‌کند
  *     و برعکس (پاریتیِ دوطرفه روی ماتریسِ نسخه‌ها)؛
  *  ۲. ثابت می‌کند خودِ فایلِ مهاجرت همان کلاس را صدا می‌زند (نه regex محلی)؛
- *  ۳. ثابت می‌کند مجموعهٔ مجاز **گسترده نشده** است (D4): 11.8/12.x رد می‌شوند.
+ *  ۳. مجموعهٔ مجاز در این PR به 11.4.x و 11.8.x گسترش یافته و 11.9.0 و 12.x رد می‌شوند.
  */
 final class DatabaseCompatibilityGateParityTest extends TestCase
 {
@@ -38,10 +38,10 @@ final class DatabaseCompatibilityGateParityTest extends TestCase
             '10.11.19-MariaDB'  => true,  // مرزِ مستند/آزمودهٔ هفتگی
             '10.11.2-MariaDB'   => true,  // همان سری
             '5.5.5-10.11.2-MariaDB-log' => true, // پیشوندِ سازگاریِ کلاینت باید حذف شود
-            '11.4.2-MariaDB'    => false, // 11.4.x غیر از 13 آزموده نشده
-            '11.4.12-MariaDB'   => false,
+            '11.4.2-MariaDB'    => true,
+            '11.4.12-MariaDB'   => true,
             '11.5.2-MariaDB'    => false,
-            '11.8.2-MariaDB'    => false, // D4 — بدونِ اجرای واقعی گسترده نمی‌شود
+            '11.8.2-MariaDB'    => true,
             '12.0.1-MariaDB'    => false,
             '10.6.16-MariaDB'   => false, // کهنه‌تر از مرز
             '10.5.27-MariaDB'   => false,
@@ -101,7 +101,8 @@ final class DatabaseCompatibilityGateParityTest extends TestCase
     {
         self::assertNull( DatabaseCompatibilityGate::engine( 'banana', 'MySQL' ) );
         self::assertNull( DatabaseCompatibilityGate::engine( '8.0.36', 'MariaDB' ) );
-        self::assertNull( DatabaseCompatibilityGate::engine( '11.8.2-MariaDB', 'MariaDB' ) );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, DatabaseCompatibilityGate::engine( '11.8.2-MariaDB', 'MariaDB' ) );
+        self::assertNull( DatabaseCompatibilityGate::engine( '11.9.0-MariaDB', 'MariaDB' ) );
         self::assertSame( DatabaseCompatibilityGate::ENGINE_MYSQL, DatabaseCompatibilityGate::engine( '8.0.36', 'MySQL' ) );
         self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, DatabaseCompatibilityGate::engine( '11.4.13-MariaDB', '' ) );
     }

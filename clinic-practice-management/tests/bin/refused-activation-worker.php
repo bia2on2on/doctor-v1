@@ -163,7 +163,7 @@ try {
     if ($mode === 'unsupported') {
         \ClinicCore\Bootstrap\App::set_db_compatibility_probe_for_tests(
             static fn (): array => \ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate::check(
-                '11.8.6-MariaDB',
+                '11.9.0-MariaDB',
                 'mariadb.org binary distribution'
             )
         );
