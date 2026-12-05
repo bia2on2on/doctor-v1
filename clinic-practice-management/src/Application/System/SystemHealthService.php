@@ -477,8 +477,8 @@ final class SystemHealthService
                     'detail' => 'mariadb:unknown_version | ' . ( '' !== $raw ? $raw : 'نامشخص' )
                         . ' | MariaDB شناسایی شد اما شمارهٔ نسخهٔ آن قابل‌استخراج نیست — سازگاری تأییدپذیر نیست'
                         . ' و دروازهٔ مهاجرت/فعال‌سازی (migration 0027) نسخهٔ ناشناخته را Fail-Closed رد می‌کند'
-                        . ' | نسخه‌های آزموده‌شده: MariaDB ' . self::MARIADB_TESTED_VERSION
-                        . ' و سریِ ' . self::MARIADB_COMPAT_BOUNDARY,
+                        . ' | نسخه‌های پذیرفته‌شده: MariaDB ' . self::MARIADB_COMPAT_BOUNDARY
+                        . '.x، 11.4.x و 11.8.x (آزموده‌شده در CI: MariaDB ' . self::MARIADB_TESTED_VERSION . ')',
                 ];
             }
 
@@ -554,7 +554,7 @@ final class SystemHealthService
 
         // D1/D6 — هم‌خوانیِ صریح با دروازهٔ واقعیِ migration 0027.
         //
-        // دروازه فقط `10.11.x` و `11.4.13` را می‌پذیرد و بقیه را fail-closed رد
+        // دروازه سری‌های `10.11.x`، `11.4.x` و `11.8.x` را می‌پذیرد و بقیه را fail-closed رد
         // می‌کند (فعال‌سازی/Migration شکست می‌خورد). بنابراین این ردیف نمی‌تواند
         // WARNING ("پشتیبانی‌شده با هشدار") باشد: چنین نسخه‌ای در عمل **پشتیبانی
         // نمی‌شود** تا وقتی واقعاً آزموده و دروازه گسترش یابد. صادقانه FAIL، با
@@ -564,9 +564,9 @@ final class SystemHealthService
             'label'  => $label,
             'status' => self::FAIL,
             'detail' => 'mariadb:unverified | ' . $raw
-                . ' — این نسخهٔ MariaDB در CI این افزونه آزموده نشده و دروازهٔ مهاجرت/فعال‌سازی (migration 0027)'
-                . ' آن را Fail-Closed رد می‌کند؛ نسخه‌های آزموده‌شده: MariaDB '
-                . $tested . ' و سریِ ' . $boundary . ' (وصلهٔ آزموده‌شده: ' . $patch . ')'
+                . ' — این نسخهٔ MariaDB آزموده نشده و خارج از مجموعهٔ پذیرفته‌شده است و دروازهٔ مهاجرت/فعال‌سازی'
+                . ' آن را Fail-Closed رد می‌کند؛ مجموعهٔ پذیرفته‌شده: MariaDB '
+                . $boundary . '.x، 11.4.x و 11.8.x (آزموده‌شده در CI: ' . $tested . '، وصلهٔ ' . $patch . ')'
                 . $engine_note,
         ];
     }
