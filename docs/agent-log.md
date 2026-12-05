@@ -9767,3 +9767,12 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Location grants, recorded for the next slice: a clinic-wide fee target (`location_id` 0) needs a clinic-scoped membership (`VisitPricingService.php:1054-1059`), and `assert_location_allowed()` (`:1064-1072`) returns early for location 0.
 - adds role cells for the three VisitPricing POST routes; the charge edit and charge delete routes and the GET routes remain uncovered.
 - closes no release criterion; tests use rest_do_request, not wire bytes; ONE reader; PHP was not executed by the author.
+
+### [2026-12-05 UTC] — RESTORE-P1: prepared-empty allowlist + manifest db.migration_version (core code, step 1 of 4)
+
+- OBSERVED: BackupService::createBackupTo() records db.migration_version via schema_head() — MAX(version) on cpms_schema_migrations, the same read as MigrationRunner::currentVersion(); BackupManifest::validate() requires the key when the wp_users snapshot section is present (manifests without that section keep validating).
+- OBSERVED: require_empty_restore_target() now allows only the install-time baseline (clinics/organizations id=1 slug=default, locations slug=main, license_install id=1, audit_seq id=1, CPMS_ACTIVATED op-log row, App::RECURRING_JOBS types at attempts=0; schema_migrations exempt); other rows refuse with RESTORE_TARGET_NOT_EMPTY as before.
+- OBSERVED: restorePreflight() reports target_prepared and schema_ok from the same functions restoreApply() enforces (require_empty_restore_target, require_restore_schema); the apply step order and error codes stay as they were (RESTORE_TARGET_NOT_EMPTY, RESTORE_SCHEMA_MISMATCH).
+- OBSERVED: 13 test cells — BackupManifestTest +3, BackupEngineTest +3, RestorePreparedEmptyTest +7 (new, same folder as BackupEngineTest); restore stays closed: RESTORE_FILE_LOCK_UNSUPPORTED and RESTORE_LEGACY_LINK_GATE_REQUIRED untouched.
+- INFERENCE: manifests without wp_users and without db.migration_version keep passing BackupManifest::validate() (the new check pairs the key with the snapshot section); they are refused at restore time by require_restore_schema().
+- UNKNOWN: PHP was not executed locally in this mission; CI supplies runtime evidence; release criteria are not claimed.
