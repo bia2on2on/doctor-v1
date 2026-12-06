@@ -27,6 +27,11 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
  * VisitPricingService::require_doctor() refuses an actor without a clinician
  * identity inside the handler, so those two actors answer with a service
  * envelope instead of the uniform 403 body this file asserts.
+ *
+ * The patient rows of the two finance routes are also left out: those routes
+ * read the trusted scope before the capability loop and, for an actor that is
+ * not staff, answer CLINIC_SCOPE_REQUIRED instead of this envelope
+ * (src/Rest/FinancePortalController.php:1568-1574).
  */
 final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
 {
@@ -1162,7 +1167,7 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
         self::assertSame($world['visit'], $this->payload($own)['visit_id'] ?? null, sprintf('control: own Visit billing: %s', $this->ctx($own)));
     }
 
-    // --- GET /clinic/v1/staff/portal/finance/visits/{id}/billing (4 cells) ---
+    // --- GET /clinic/v1/staff/portal/finance/visits/{id}/billing (3 cells) ---
 
     /**
      * Fails without: the finance billing read accepting cpms_finance_read for
@@ -1216,24 +1221,7 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
         $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET finance billing manager', $res);
     }
 
-    /**
-     * Fails without: the patient preset lacking cpms_finance_read, so the
-     * finance billing read would answer 200.
-     */
-    public function test_get_finance_billing_patient_denied(): void
-    {
-        $world = $this->roleWorld();
-        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'GET finance billing patient');
-        $this->seedSnapshotFee($world, 300000);
-        $charge_id = $this->seedDraftCharge($world, 9000);
-        $before    = $this->rowSnapshot($world['visit'], $charge_id);
-
-        $res = $this->dispatchFinance('GET', sprintf(self::ROUTE_FINANCE_BILLING, $world['visit']), $world['patient'], $world);
-        $this->assertDeniedUniform403($res, 'GET finance billing patient');
-        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET finance billing patient', $res);
-    }
-
-    // --- POST .../finance/visits/{id}/invoice/auto (4 cells) ---
+    // --- POST .../finance/visits/{id}/invoice/auto (3 cells) ---
 
     /**
      * Fails without: auto issuance building the invoice from the persisted
@@ -1296,23 +1284,5 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
         $this->assertDeniedUniform403($res, 'POST finance auto manager');
         $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'POST finance auto manager', $res);
         self::assertNull($this->invoiceRowForVisit($world['visit']), sprintf('POST finance auto manager: an invoice appeared: %s', $this->ctx($res)));
-    }
-
-    /**
-     * Fails without: the patient preset lacking cpms_invoice_create, so auto
-     * issuance would answer 201.
-     */
-    public function test_post_finance_auto_invoice_patient_denied(): void
-    {
-        $world = $this->roleWorld();
-        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'POST finance auto patient');
-        $this->seedSnapshotFee($world, 300000);
-        $charge_id = $this->seedDraftCharge($world, 50000);
-        $before    = $this->rowSnapshot($world['visit'], $charge_id);
-
-        $res = $this->dispatchFinance('POST', sprintf(self::ROUTE_FINANCE_AUTO, $world['visit']), $world['patient'], $world);
-        $this->assertDeniedUniform403($res, 'POST finance auto patient');
-        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'POST finance auto patient', $res);
-        self::assertNull($this->invoiceRowForVisit($world['visit']), sprintf('POST finance auto patient: an invoice appeared: %s', $this->ctx($res)));
     }
 }
