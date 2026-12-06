@@ -9798,3 +9798,13 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
 - `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
 - Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
+
+---
+
+### [2026-12-06 UTC] — VP-ROLES-1: role tests for VisitPricing and finance billing
+
+- `clinic-practice-management/tests/Integration/VisitPricingWriteRoleMatrixTest.php`: 24 role cells for `GET .../pricing/context`, `GET .../pricing/visits`, `GET .../pricing/visits/{id}/billing`, `PUT|DELETE .../pricing/visits/{id}/charges/{charge}`, `GET .../finance/visits/{id}/billing` and `POST .../finance/visits/{id}/invoice/auto`, plus a cross-Clinic billing read parity cell.
+- Refusals assert the uniform `CLINIC_PERMISSION_DENIED` envelope and the seeded Visit/charge rows by id; positives assert a response field or the persisted change.
+- FINDING: the two patient cells on the finance routes are left out — `FinancePortalController::permission()` reads `trusted_scope()` at `:1578-1581` before the capability loop at `:1583-1587` (`src/Rest/FinancePortalController.php`), and `RestClinicContext::beforeCallbacks()` skips binding for an actor that is not staff (`src/Rest/RestClinicContext.php:335-337`), so a patient request answers `CLINIC_SCOPE_REQUIRED` (400) instead of the uniform 403 body; `RestBase::requireClinicPermission()` maps the same state to the uniform 403 (`src/Rest/RestBase.php:239-242`) and in the five patient pricing cells that guard decides the answer before the capability check.
+- Docblocks of the 24 new cells carry a `Reached guard:` line (file:line read in the code) and a `Fails without:` line that names the guard and, where two independent guards deny the same request, says which one hides the other.
+- Secretary and accountant 403 bodies on the VisitPricing write routes stay unasserted: the handler answers with a service envelope there. Tests only; no product file changed; UNKNOWN: not run (no PHP for authors).
