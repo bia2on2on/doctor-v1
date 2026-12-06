@@ -29,8 +29,8 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const MIDDLE_VERSION = '2026_09_26_0023';
-    private const PENULTIMATE_VERSION = '2026_10_31_0031';
-    private const LATEST_VERSION = '2026_11_20_0032';
+    private const PENULTIMATE_VERSION = '2026_11_20_0032';
+    private const LATEST_VERSION = '2026_11_20_0033';
 
     private const EXPECTED_ROLES = [
         'administrator',
@@ -159,6 +159,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
                     '2026_10_27_0030',
                     '2026_10_31_0031',
                     '2026_11_20_0032',
+                    '2026_11_20_0033',
                 ],
                 $appliedFromMiddle
             );

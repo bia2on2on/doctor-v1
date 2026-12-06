@@ -699,7 +699,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         }
         self::assertNotEmpty($names, 'premise: the timestamped migration set is discoverable');
         sort($names);
-        self::assertSame('2026_11_20_0032_patient_logins.php', end($names), 'the latest schema version is the patient logins migration');
+        self::assertSame('2026_11_20_0033_hold_active_unique_guard.php', end($names), 'the latest schema version is the hold active-guard migration');
 
         // Cross-Clinic isolation is unchanged on an upgraded install.
         [$clinicB, $locationB, , $invoiceB, ] = $this->financeFixture();

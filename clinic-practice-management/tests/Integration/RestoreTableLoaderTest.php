@@ -1060,6 +1060,35 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         );
     }
 
+    /**
+     * HG-4: a restore INSERT must not name the generated column of migration
+     * 0033. Dropping the insertable_columns() filter from insert_batch() leaves
+     * `active_hold` in the returned list and fails this assertion. The
+     * end-to-end dump/load proof lives in
+     * HoldDuplicateGuardTest::testFlow8DumpAndLoadCarryHoldRowsWithoutTheGeneratedColumn().
+     */
+    public function testInsertableColumnsDropTheGeneratedHoldColumn(): void {
+        $db    = App::db();
+        $holds = $db->table('cpms_slot_holds');
+
+        // Fixture existence: the target really carries the generated column.
+        $row = $db->fetchRow('SHOW COLUMNS FROM %i LIKE %s', [$holds, 'active_hold']);
+        self::assertIsArray($row, 'fixture: migration 0033 must have added active_hold to ' . $holds);
+        self::assertStringContainsString('GENERATED', strtoupper((string) ($row['Extra'] ?? '')), 'column Extra: ' . (string) ($row['Extra'] ?? ''));
+
+        $filter = new \ReflectionMethod(RestoreTableLoader::class, 'insertable_columns');
+        $filter->setAccessible(true);
+        $dumped   = ['id', 'clinic_id', 'slot_id', 'patient_id', 'status', 'active_hold'];
+        $loadable = (array) $filter->invoke(new RestoreTableLoader($db), $holds, $dumped);
+
+        self::assertSame(['id', 'clinic_id', 'slot_id', 'patient_id', 'status'], $loadable, 'loadable columns: ' . implode(',', $loadable));
+
+        // A table without a generated column keeps its census untouched.
+        $patients = $db->table('cpms_patients');
+        $plain    = ['id', 'clinic_id', 'mrn'];
+        self::assertSame($plain, (array) $filter->invoke(new RestoreTableLoader($db), $patients, $plain), 'a plain table keeps its columns');
+    }
+
     /** @return list<string> نام کامل جدول‌های ردیف‌دار که fixture می‌سازد */
     private function seeded_tables(): array {
         $db = App::db();
