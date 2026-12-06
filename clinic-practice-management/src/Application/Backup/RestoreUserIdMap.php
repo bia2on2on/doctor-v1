@@ -1,0 +1,240 @@
+<?php
+
+declare( strict_types=1 );
+
+namespace ClinicCore\Application\Backup;
+
+use ClinicCore\Infrastructure\Backup\BackupException;
+use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
+use ClinicCore\Infrastructure\Backup\WpUserSnapshotExporter;
+use ClinicCore\Infrastructure\Db\CpmsDb;
+use WP_User;
+
+/**
+ * نقشهٔ شناسهٔ کاربران وردپرس برای بازیابی (RESTORE-STEP2).
+ *
+ * build() پیش از هر نوشتن اعتبارسنجی می‌کند (فقط SELECT). کاربران غیرمدیر
+ * قدیمی→قدیمی نگاشت می‌شوند و با WpUserRestorePolicy سنجیده می‌شوند
+ * (تصادم شناسه/لاگین/ایمیل = Refuse). کاربر مدیر: تنها وقتی شناسهٔ قدیمی
+ * برابر recovery_admin_id باشد و کاربرِ هدف با همان شناسه مدیر باشد،
+ * به خودش نگاشت می‌شود؛ در غیر این صورت SKIPPED است (ساخته نمی‌شود).
+ *
+ * remap_row() ارجاع‌های کاربر در ستون‌های WpUserSnapshotExporter::REFERENCE_COLUMNS
+ * را از نقشه می‌گذراند؛ ارجاع به مدیرِ SKIPPED با RESTORE_USER_UNMAPPED_REFERENCE
+ * و برچسب E_UNMAPPED رد می‌شود — ارجاع‌ها به کاربر دیگری منتقل نمی‌شوند.
+ * ستون‌های patient_logins.account_key و audit_logs.actor_wp_user_id عمداً
+ * دست‌نخورده می‌مانند (شناسهٔ مبدأ).
+ */
+final class RestoreUserIdMap {
+
+    public const REASON_UNMAPPED = 'E_UNMAPPED';
+
+    /** @var array<int, int> old id => target id */
+    private array $ids = [];
+
+    /** @var array<int, true> skipped administrator old ids */
+    private array $skipped = [];
+
+    /** @var list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}> */
+    private array $plan = [];
+
+    /** @var array<string, list<string>> physical table name => WP user id columns (X::REFERENCE_COLUMNS) */
+    private array $columns = [];
+
+    /** @var array<string, list<string>> physical table name => columns that keep the source id */
+    private array $excluded = [];
+
+    private string $invoices_table = '';
+
+    public function __construct( private readonly CpmsDb $db ) {
+        // `cpms_invoices` (X's keys) and `invoices` (loader's short names) name the same physical table.
+        foreach ( WpUserSnapshotExporter::REFERENCE_COLUMNS as $short => $columns ) {
+            $this->columns[ $db->table( $short ) ] = $columns;
+        }
+        $this->excluded[ $db->table( 'cpms_patient_logins' ) ] = [ 'account_key' ];
+        $this->excluded[ $db->table( 'cpms_audit_logs' ) ]     = [ 'actor_wp_user_id' ];
+        $this->invoices_table                                  = $db->table( 'cpms_invoices' );
+    }
+
+    /**
+     * @param array<string, mixed> $snapshot Verified WP user snapshot payload.
+     * @throws BackupException RESTORE_USER_* on a refused entry.
+     */
+    public function build( array $snapshot, int $recovery_admin_id ): self {
+        // A second build() on the same object starts clean: nothing of the earlier call survives.
+        $this->ids     = [];
+        $this->skipped = [];
+        $this->plan    = [];
+
+        $users = $snapshot['users'] ?? null;
+        if ( ! is_array( $users ) ) {
+            throw BackupException::of( 'RESTORE_USER_SNAPSHOT_INVALID', 'WP user snapshot users list is missing.' );
+        }
+
+        $policy      = new WpUserRestorePolicy( $this->db );
+        $seen_ids    = [];
+        $seen_logins = [];
+        $seen_emails = [];
+
+        foreach ( $users as $entry ) {
+            if ( ! is_array( $entry ) ) {
+                throw BackupException::of( 'RESTORE_USER_SNAPSHOT_INVALID', 'WP user snapshot contains a non-array user entry.' );
+            }
+
+            $id    = is_int( $entry['ID'] ?? null ) ? $entry['ID'] : 0;
+            $login = is_string( $entry['user_login'] ?? null ) ? trim( $entry['user_login'] ) : '';
+            $email = is_string( $entry['user_email'] ?? null ) ? trim( $entry['user_email'] ) : '';
+            $roles = $this->string_roles( $entry['roles'] ?? null );
+
+            if ( $id <= 0 || '' === $login || '' === $email || null === $roles ) {
+                throw BackupException::of( 'RESTORE_USER_SNAPSHOT_INVALID', 'Snapshot user entry is missing required ID, login, email, or roles.' );
+            }
+
+            $login_key = strtolower( $login );
+            $email_key = strtolower( $email );
+            if ( isset( $seen_ids[ $id ] ) || isset( $seen_logins[ $login_key ] ) || isset( $seen_emails[ $email_key ] ) ) {
+                throw BackupException::of(
+                    'RESTORE_USER_SNAPSHOT_DUPLICATE',
+                    'WP user snapshot contains duplicate ID, login, or email entries.',
+                    [ 'wp_user_id' => $id ]
+                );
+            }
+            $seen_ids[ $id ]           = true;
+            $seen_logins[ $login_key ] = true;
+            $seen_emails[ $email_key ] = true;
+
+            if ( in_array( 'administrator', $roles, true ) ) {
+                if ( $id === $recovery_admin_id && $this->target_user_is_administrator( $id ) ) {
+                    $this->ids[ $id ] = $id;
+                } else {
+                    $this->skipped[ $id ] = true;
+                }
+                continue;
+            }
+
+            $evaluation = $policy->evaluate_user( $entry );
+            if ( WpUserRestorePolicy::DECISION_REFUSE === $evaluation['decision'] ) {
+                throw BackupException::of(
+                    (string) ( $evaluation['error_code'] ?? 'RESTORE_USER_REFUSED' ),
+                    $evaluation['reason'],
+                    [ 'wp_user_id' => $id ]
+                );
+            }
+
+            $this->ids[ $id ] = $id;
+            $this->plan[]     = $evaluation;
+        }
+
+        return $this;
+    }
+
+    /** @return array<int, int> old id => target id */
+    public function ids(): array {
+        return $this->ids;
+    }
+
+    /** @return list<int> old ids of the skipped administrators */
+    public function skipped_ids(): array {
+        $ids = array_keys( $this->skipped );
+        sort( $ids, SORT_NUMERIC );
+
+        return $ids;
+    }
+
+    /**
+     * WpUserRestorePolicy plan steps of the mapped (created or preserved) users.
+     *
+     * @return list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}>
+     */
+    public function plan(): array {
+        return $this->plan;
+    }
+
+    /**
+     * Remap the WP user id columns of one dump row; NULL and 0 stay unchanged.
+     *
+     * @param string                    $table `cpms_x` (X::REFERENCE_COLUMNS key) or `x` (loader short name).
+     * @param array<string, string|null> $row
+     * @return array<string, string|null>
+     * @throws BackupException RESTORE_USER_UNMAPPED_REFERENCE (reason E_UNMAPPED).
+     */
+    public function remap_row( string $table, array $row ): array {
+        $physical = $this->db->table( $table );
+        $excluded = $this->excluded[ $physical ] ?? [];
+        foreach ( $this->columns[ $physical ] ?? [] as $column ) {
+            if ( in_array( $column, $excluded, true ) ) {
+                continue;
+            }
+
+            $value = $row[ $column ] ?? null;
+            if ( null === $value ) {
+                continue;
+            }
+            $old_id = is_numeric( $value ) ? (int) $value : -1;
+            if ( 0 === $old_id ) {
+                continue;
+            }
+            if ( $old_id > 0 && isset( $this->ids[ $old_id ] ) ) {
+                $row[ $column ] = (string) $this->ids[ $old_id ];
+                continue;
+            }
+
+            $this->refuse_reference( $physical, $column, $old_id );
+        }
+
+        return $row;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function string_roles( mixed $raw ): ?array {
+        if ( ! is_array( $raw ) ) {
+            return null;
+        }
+        $roles = [];
+        foreach ( $raw as $role ) {
+            if ( ! is_string( $role ) ) {
+                return null;
+            }
+            $trimmed = trim( $role );
+            if ( '' !== $trimmed ) {
+                $roles[] = $trimmed;
+            }
+        }
+
+        return array_values( array_unique( $roles ) );
+    }
+
+    private function target_user_is_administrator( int $id ): bool {
+        $user = new WP_User( $id );
+
+        return $user->exists() && in_array( 'administrator', (array) $user->roles, true );
+    }
+
+    /**
+     * @param string $table physical table name
+     * @throws BackupException RESTORE_USER_UNMAPPED_REFERENCE
+     */
+    private function refuse_reference( string $table, string $column, int $old_id ): void {
+        $skipped_admin = $old_id > 0 && isset( $this->skipped[ $old_id ] );
+        if ( $skipped_admin && $this->invoices_table === $table ) {
+            $message = 'فاکتور صادرشده توسط مدیری که ساخته نمی‌شود.';
+        } elseif ( $skipped_admin ) {
+            $message = 'ارجاع به مدیری که در این بازیابی ساخته نمی‌شود.';
+        } else {
+            $message = 'ارجاع به کاربری که در این بازیابی ساخته نمی‌شود.';
+        }
+
+        throw BackupException::of(
+            'RESTORE_USER_UNMAPPED_REFERENCE',
+            $message,
+            [
+                'reason'     => self::REASON_UNMAPPED,
+                'wp_user_id' => max( $old_id, 0 ),
+                'table'      => $table,
+                'column'     => $column,
+            ]
+        );
+    }
+}
