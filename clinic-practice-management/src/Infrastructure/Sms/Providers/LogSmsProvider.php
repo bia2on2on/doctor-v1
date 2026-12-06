@@ -60,15 +60,15 @@ final class LogSmsProvider implements SmsProviderInterface
 
     public function sendText(array $creds, string $mobile, string $message, array $opts = []): array
     {
-        $this->log(mb_strlen($message));
+        $this->log( mb_strlen( $message ) );
 
         return ['provider_ref' => 'log-' . bin2hex(random_bytes(4))];
     }
 
     public function sendTemplate(array $creds, string $mobile, string $templateId, array $variables, array $opts = []): array
     {
-        $encodedVariables = json_encode($variables, JSON_UNESCAPED_UNICODE);
-        $this->log(mb_strlen(is_string($encodedVariables) ? $encodedVariables : ''));
+        $encoded_variables = wp_json_encode( $variables, JSON_UNESCAPED_UNICODE );
+        $this->log( mb_strlen( is_string( $encoded_variables ) ? $encoded_variables : '' ) );
 
         return ['provider_ref' => 'log-' . bin2hex(random_bytes(4))];
     }
@@ -93,11 +93,10 @@ final class LogSmsProvider implements SmsProviderInterface
         return ['balance' => 'unlimited', 'currency' => 'dev'];
     }
 
-    private function log(int $textLength): void
-    {
-        $this->op->info('SMS_LOG_SENT', [
-            'text_length' => $textLength,
-            'dev_echo' => defined('CPMS_DEV_OTP_ECHO'),
-        ]);
+    private function log( int $message_length ): void {
+        $this->op->info( 'SMS_LOG_SENT', [
+            'message_length' => $message_length,
+            'dev_echo'       => defined( 'CPMS_DEV_OTP_ECHO' ),
+        ] );
     }
 }

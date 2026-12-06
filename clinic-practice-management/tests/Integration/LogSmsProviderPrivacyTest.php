@@ -36,7 +36,7 @@ final class LogSmsProviderPrivacyTest extends WP_UnitTestCase
         self::assertStringNotContainsString($text, $serialized);
         self::assertArrayNotHasKey('to', $context);
         self::assertArrayNotHasKey('message', $context);
-        self::assertSame(mb_strlen($text), $context['text_length'] ?? null);
+        self::assertSame(mb_strlen($text), $context['message_length'] ?? null);
     }
 
     public function testTemplateLogOmitsTemplateIdentityAndVariableValues(): void
@@ -57,7 +57,7 @@ final class LogSmsProviderPrivacyTest extends WP_UnitTestCase
         foreach ([$name, $template, $variables['note'], '09125550987'] as $secret) {
             self::assertStringNotContainsString($secret, $serialized);
         }
-        self::assertSame(mb_strlen((string) wp_json_encode($variables, JSON_UNESCAPED_UNICODE)), $context['text_length'] ?? null);
+        self::assertSame(mb_strlen((string) wp_json_encode($variables, JSON_UNESCAPED_UNICODE)), $context['message_length'] ?? null);
         self::assertArrayNotHasKey('variables', $context);
         self::assertArrayNotHasKey('template_id', $context);
         self::assertArrayNotHasKey('patient_name', $context);

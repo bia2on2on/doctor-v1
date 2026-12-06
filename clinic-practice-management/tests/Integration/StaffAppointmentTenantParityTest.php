@@ -91,7 +91,7 @@ final class StaffAppointmentTenantParityTest extends WP_UnitTestCase
             'same-clinic control',
             $this->slotA['id']
         );
-        $appointmentId = (int) ($result['appointment']['id'] ?? 0);
+        $appointmentId = (int) ($result['appointment_id'] ?? 0);
         self::assertGreaterThan(0, $appointmentId);
         self::assertNotNull(App::db()->fetchRow('SELECT id FROM ' . App::db()->table('cpms_appointments') . ' WHERE id = %d', [$appointmentId]));
     }
