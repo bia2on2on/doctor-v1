@@ -115,7 +115,7 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
     /**
      * Reached guard: two failed calls in one throttle window retain one log row
      * and a notice flag.
-     * Fails without: transient window throttling or the persistent notice flag.
+     * Fails without: request guard, transient window throttling, or the notice flag.
      */
     public function testFailureLogsOncePerWindowAndShowsNotice(): void
     {
@@ -123,6 +123,7 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
             $this->invokeEnsureMigrated();
             $requestGuard = new \ReflectionProperty(App::class, 'migration_failure_reported');
             $requestGuard->setAccessible(true);
+            self::assertTrue($requestGuard->getValue(), 'the request log guard is set after the first failure');
             $requestGuard->setValue(null, false);
             $this->invokeEnsureMigrated();
         });
