@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Backup\RestoreTableLoader;
+use ClinicCore\Application\Backup\RestoreUserIdMap;
+use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Backup\RestoreDumpReader;
 use ClinicCore\Infrastructure\Backup\BackupException;
@@ -1134,6 +1136,335 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         sort($tables);
 
         return $tables;
+    }
+
+    /**
+     * Cell seeds_replaced_and_empty_batch (map mode) — هدفِ «آماده» با seedهای نصب
+     * پذیرفته می‌شود؛ seedهای هدف با ردیف‌های dump جایگزین می‌شوند و جدولی که dump
+     * اعلام کرده ولی ردیف ندارد، پس از بارگذاری خالی می‌شود. ledger و audit_seq
+     * دست‌نخورده می‌مانند.
+     * Reached guard: شاخهٔ RestorePreparedTarget در assert_target_ready() و حلقهٔ
+     * DELETE در load().
+     * Fails without: بدون آن شاخه، هدفِ دارای seed با RESTORE_TARGET_NOT_EMPTY رد
+     * می‌شد؛ بدون حلقهٔ DELETE، seedها می‌ماندند و جایگزینی رخ نمی‌داد.
+     */
+    public function testMapModeReplacesSeedRowsAndLoadsDeclaredEmptyBatches(): void {
+        $db      = App::db();
+        $ledger  = $db->table('schema_migrations');
+        $version = (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]);
+        $org     = $db->table('cpms_organizations');
+        $clinic  = $db->table('cpms_clinics');
+        $patient = $db->table('cpms_patients');
+        $logins  = $db->table('cpms_patient_logins');
+        $now     = '2026-01-01 00:00:00.000';
+
+        // Prepared-target seeds: exactly the shapes the PR #60 allowlist admits.
+        self::assertTrue($db->insert('cpms_organizations', ['id' => 1, 'name' => 'Default', 'slug' => 'default', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_clinics', ['id' => 1, 'organization_id' => 1, 'name' => 'Default', 'slug' => 'default', 'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_settings', ['clinic_id' => 1, 'key' => 'jobs.last_tick_at', 'value_json' => '"2026-01-01 00:00:00"', 'updated_at' => $now]));
+        self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE `key` = %s', [$db->table('cpms_settings'), 'jobs.last_tick_at']), 'fixture: the settings seed row exists');
+
+        $map = (new RestoreUserIdMap($db))->build(
+            ['users' => [[
+                'ID'         => $this->user_id,
+                'user_login' => (string) get_userdata($this->user_id)->user_login,
+                'user_email' => (string) get_userdata($this->user_id)->user_email,
+                'roles'      => [RolesAndCapabilities::ROLE_PATIENT],
+            ]]],
+            1
+        );
+        self::assertSame([$this->user_id => $this->user_id], $map->ids(), 'the non-administrator maps old id to old id');
+
+        $loader  = new RestoreTableLoader($db);
+        $deletes = [];
+        $spy     = static function (string $statement) use (&$deletes): string {
+            if (preg_match('/\A\s*DELETE FROM\b/i', $statement) === 1) {
+                $deletes[] = $statement;
+            }
+            return $statement;
+        };
+        add_filter('query', $spy);
+        try {
+            $plan   = $loader->preflight(new RestoreDumpReader($this->dump_file), $version, $map);
+            $result = $loader->load($plan, new RestoreDumpReader($this->dump_file), $map);
+        } finally {
+            remove_filter('query', $spy);
+        }
+
+        self::assertNotEmpty($deletes, 'the seed rows are deleted before the dump rows are inserted');
+        self::assertSame(1, $result['bindings_closed'], 'the single binding row is closed');
+        self::assertSame(
+            ['id' => '1', 'name' => 'Org A', 'slug' => 'org-a'],
+            $db->fetchRow('SELECT id, name, slug FROM %i WHERE id = %d', [$org, 1]),
+            'the organization seed is replaced by the dump row of the same id'
+        );
+        self::assertSame(
+            ['id' => '1', 'name' => 'Alpha Clinic', 'slug' => 'alpha'],
+            $db->fetchRow('SELECT id, name, slug FROM %i WHERE id = %d', [$clinic, 1]),
+            'the clinic seed is replaced by the dump row of the same id'
+        );
+        self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$patient, 7]), 'the dump patient row is loaded');
+        self::assertNull(
+            $db->fetchValue('SELECT id FROM %i WHERE `key` = %s', [$db->table('cpms_settings'), 'jobs.last_tick_at']),
+            'the settings seed is replaced by the dump declared-but-empty batch'
+        );
+        self::assertNotNull($db->fetchValue('SELECT last_audit_id FROM %i WHERE id = 1', [$db->table('cpms_audit_seq')]), 'the audit guard row stays untouched');
+        self::assertSame($version, (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]), 'the ledger stays untouched');
+        self::assertSame(
+            ['kind' => 'binding', 'state' => 'closed', 'live_key' => null, 'account_key' => null],
+            $db->fetchRow('SELECT kind, state, live_key, account_key FROM %i WHERE id = %d', [$logins, 1]),
+            'the restored binding is closed by the validator'
+        );
+        self::assertSame(
+            ['kind' => 'account', 'state' => 'active', 'live_key' => null, 'account_key' => (string) $this->user_id],
+            $db->fetchRow('SELECT kind, state, live_key, account_key FROM %i WHERE id = %d', [$logins, 2]),
+            'the restored account keeps the recomputed key of the mapped user'
+        );
+    }
+
+    /**
+     * Cell invoice_issuer_skipped_admin_refused — فاکتور با صادرکنندهٔ مدیرِ
+     * SKIPPED: بارگذاری با RESTORE_USER_UNMAPPED_REFERENCE و پیامِ فارسی رد می‌شود و
+     * هیچ ردی از dump در هدف نمی‌ماند (کاربرِ تازه‌ساخته‌شده هم برمی‌گردد).
+     * Reached guard: remap_row() روی issued_by_wp_user_id.
+     * Fails without: بدون آن، فاکتور با شناسهٔ مدیرِ ساخته‌نشده وارد هدف می‌شد.
+     */
+    public function testInvoiceIssuerSkippedAdministratorRefusesWithZeroRows(): void {
+        $db      = App::db();
+        $ledger  = $db->table('schema_migrations');
+        $version = (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]);
+        $admin   = $this->makeAdministrator();
+        $fresh   = $this->freshUserId();
+        $this->rebuildDumpWithInvoice($admin);
+
+        $map = (new RestoreUserIdMap($db))->build(
+            ['users' => [
+                $this->snapshotUser($admin, 'administrator'),
+                $this->snapshotUser($fresh, RolesAndCapabilities::ROLE_PATIENT, 'lt_fresh_' . $fresh),
+            ]],
+            $admin + 100000
+        );
+        self::assertSame([$admin], $map->skipped_ids(), 'the snapshot administrator is skipped');
+
+        $loader  = new RestoreTableLoader($db);
+        $plan    = $loader->preflight(new RestoreDumpReader($this->dump_file), $version, $map);
+        $inserts = [];
+        $spy     = static function (string $statement) use (&$inserts): string {
+            if (preg_match('/\AINSERT INTO `[A-Za-z0-9_]+` \(/', $statement) === 1) {
+                $inserts[] = $statement;
+            }
+            return $statement;
+        };
+        $code    = '';
+        $message = '';
+        $reason  = '';
+        add_filter('query', $spy);
+        try {
+            $loader->load($plan, new RestoreDumpReader($this->dump_file), $map);
+        } catch (BackupException $exception) {
+            $code    = $exception->getErrorCode();
+            $message = $exception->getMessage();
+            $reason  = (string) ($exception->data['reason'] ?? '');
+        } finally {
+            remove_filter('query', $spy);
+        }
+
+        self::assertSame('RESTORE_USER_UNMAPPED_REFERENCE', $code, 'an invoice issued by a skipped administrator refuses');
+        self::assertSame('فاکتور صادرشده توسط مدیری که ساخته نمی‌شود.', $message, 'the message names the skipped issuer');
+        self::assertSame('E_UNMAPPED', $reason, 'the internal reason label is E_UNMAPPED');
+        self::assertNotEmpty($inserts, 'rows were really inserted before the refusal (the rollback is what undoes them)');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_invoices'), 5]), 'the invoice row is rolled back');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_visits'), 3]), 'the visit row is rolled back');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_patients'), 7]), 'the patient row is rolled back');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_organizations'), 1]), 'the organization row is rolled back');
+        self::assertFalse(get_userdata($fresh), 'the created user is rolled back too');
+    }
+
+    /**
+     * Cell invoice_issuer recovery-admin exception — همان فاکتور با صادرکننده‌ای که
+     * برابر recovery_admin_id است و کاربرِ هدف با آن شناسه مدیر است: map[old]=old و
+     * بارگذاری موفق می‌شود.
+     * Reached guard: شاخهٔ recovery admin در build() (نگاشتِ به خود).
+     * Fails without: بدون آن، این فاکتور هم E_UNMAPPED می‌شد.
+     */
+    public function testInvoiceIssuerRecoveryAdministratorMapsToItselfAndLoads(): void {
+        $db      = App::db();
+        $ledger  = $db->table('schema_migrations');
+        $version = (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]);
+        $admin   = $this->makeAdministrator();
+        $fresh   = $this->freshUserId();
+        $this->rebuildDumpWithInvoice($admin);
+
+        $map = (new RestoreUserIdMap($db))->build(
+            ['users' => [
+                $this->snapshotUser($admin, 'administrator'),
+                $this->snapshotUser($fresh, RolesAndCapabilities::ROLE_PATIENT, 'lt_fresh2_' . $fresh),
+            ]],
+            $admin
+        );
+        self::assertSame($admin, $map->ids()[$admin], 'the recovery administrator maps old id to old id');
+        self::assertSame([], $map->skipped_ids(), 'nothing is skipped in the exception case');
+
+        $loader = new RestoreTableLoader($db);
+        $plan   = $loader->preflight(new RestoreDumpReader($this->dump_file), $version, $map);
+        $loader->load($plan, new RestoreDumpReader($this->dump_file), $map);
+
+        self::assertSame(
+            ['id' => '5', 'issued_by_wp_user_id' => (string) $admin],
+            $db->fetchRow('SELECT id, issued_by_wp_user_id FROM %i WHERE id = %d', [$db->table('cpms_invoices'), 5]),
+            'the invoice keeps its issuer through the identity mapping'
+        );
+        self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_visits'), 3]), 'the visit row is loaded');
+        self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_patients'), 7]), 'the patient row is loaded');
+        $created = get_userdata($fresh);
+        self::assertInstanceOf(\WP_User::class, $created, 'the planned user is created');
+        self::assertSame('!', (string) $created->user_pass, 'the restored user has no password (sentinel only)');
+    }
+
+    /**
+     * Cell batch_with_refused_row — ۲۰۵ ردیف در یک batch: تکهٔ اول (۲۰۰ ردیف) درج
+     * می‌شود، ردیفِ ۲۰۵ به مدیرِ SKIPPED ارجاع می‌دهد و کل تراکنش برمی‌گردد.
+     * Reached guard: remap_row() داخل insert_batch() (per chunk) + rollback تراکنش.
+     * Fails without: بدون remap، ردیفِ ۲۰۵ با شناسهٔ ساخته‌نشده وارد می‌شد؛ بدون
+     * rollback، ۲۰۰ ردیفِ تکهٔ اول باقی می‌ماند.
+     */
+    public function testBatchWithRefusedRowRollsBackTheWholeTransaction(): void {
+        $db      = App::db();
+        $ledger  = $db->table('schema_migrations');
+        $version = (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]);
+        $admin   = $this->makeAdministrator();
+        $fresh   = $this->freshUserId();
+        $this->rebuildDumpWithNotificationBatch($admin);
+
+        $map = (new RestoreUserIdMap($db))->build(
+            ['users' => [
+                $this->snapshotUser($this->user_id, RolesAndCapabilities::ROLE_PATIENT),
+                $this->snapshotUser($admin, 'administrator'),
+                $this->snapshotUser($fresh, RolesAndCapabilities::ROLE_PATIENT, 'lt_fresh3_' . $fresh),
+            ]],
+            $admin + 100000
+        );
+        self::assertSame([$admin], $map->skipped_ids(), 'the snapshot administrator is skipped');
+
+        $notices = $db->table('cpms_notifications');
+        $chunks  = [];
+        $spy     = static function (string $statement) use (&$chunks, $notices): string {
+            if (preg_match('/\AINSERT INTO `' . preg_quote($notices, '/') . '` \(/', $statement) === 1) {
+                $chunks[] = substr_count($statement, '),(') + 1;
+            }
+            return $statement;
+        };
+        $loader = new RestoreTableLoader($db);
+        $plan   = $loader->preflight(new RestoreDumpReader($this->dump_file), $version, $map);
+        $code   = '';
+        add_filter('query', $spy);
+        try {
+            $loader->load($plan, new RestoreDumpReader($this->dump_file), $map);
+        } catch (BackupException $exception) {
+            $code = $exception->getErrorCode();
+        } finally {
+            remove_filter('query', $spy);
+        }
+
+        self::assertSame('RESTORE_USER_UNMAPPED_REFERENCE', $code, 'the refused row aborts the batch');
+        self::assertSame([200], $chunks, 'exactly the first chunk of 200 rows reached the server before the refusal');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$notices, 1]), 'chunk one is rolled back');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$notices, 205]), 'the refused row is not written');
+        self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_organizations'), 1]), 'the parent rows are rolled back');
+        self::assertFalse(get_userdata($fresh), 'the created user is rolled back');
+    }
+
+    /** @return int شناسهٔ کاربرِ تازه‌ای که هنوز در هدف نیست */
+    private function freshUserId(): int {
+        return (int) App::db()->fetchValue('SELECT COALESCE(MAX(ID), 0) FROM %i', [App::db()->wpdb()->users]) + 701;
+    }
+
+    private function makeAdministrator(): int {
+        $login = 'lt_admin_' . bin2hex(random_bytes(4));
+        $id    = (int) self::factory()->user->create(
+            [
+                'user_login' => $login,
+                'user_email' => $login . '@example.test',
+                'role'       => 'administrator',
+            ]
+        );
+        self::assertGreaterThan(0, $id, 'fixture: the administrator user exists');
+
+        return $id;
+    }
+
+    /** @return array{ID: int, user_login: string, user_email: string, roles: list<string>} */
+    private function snapshotUser(int $id, string $role, ?string $login = null): array {
+        $user  = get_userdata($id);
+        $login = $login ?? ( is_object($user) ? (string) $user->user_login : 'lt_user_' . $id );
+        // A fresh (not yet created) user gets a synthetic address; an existing target user keeps its own.
+        $email = is_object($user) ? (string) $user->user_email : $login . '@example.test';
+
+        return [
+            'ID'         => $id,
+            'user_login' => $login,
+            'user_email' => $email,
+            'roles'      => [ $role ],
+        ];
+    }
+
+    /**
+     * Rebuilds the dump with a self-contained invoice chain whose issuer is $issuer,
+     * then empties the target.
+     */
+    private function rebuildDumpWithInvoice(int $issuer): void {
+        $db  = App::db();
+        $now = '2026-01-01 00:00:00.000';
+
+        self::assertTrue($db->insert('cpms_organizations', ['id' => 1, 'name' => 'Org A', 'slug' => 'org-a', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_clinics', ['id' => 1, 'organization_id' => 1, 'name' => 'Alpha Clinic', 'slug' => 'alpha', 'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_patients', [
+            'id' => 7, 'clinic_id' => 1, 'mrn' => 'A-1', 'first_name' => 'Owen', 'last_name' => 'One',
+            'mobile' => '09120000001', 'created_at' => $now, 'updated_at' => $now,
+        ]));
+        self::assertTrue($db->insert('cpms_locations', ['id' => 3, 'clinic_id' => 1, 'name' => 'Main', 'slug' => 'lt-loc', 'timezone' => 'UTC', 'is_primary' => 1, 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_clinicians', ['id' => 3, 'clinic_id' => 1, 'full_name' => 'Dr LT', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_visits', [
+            'id' => 3, 'clinic_id' => 1, 'location_id' => 3, 'clinician_id' => 3, 'patient_id' => 7,
+            'source' => 'walk_in', 'status' => 'consultation_completed', 'visit_date' => '2026-01-01',
+            'check_in_at' => $now, 'active' => 1, 'created_at' => $now, 'updated_at' => $now,
+        ]));
+        self::assertTrue($db->insert('cpms_invoices', [
+            'id' => 5, 'clinic_id' => 1, 'invoice_number' => 'INV-LT-1', 'patient_id' => 7, 'visit_id' => 3,
+            'issued_by_wp_user_id' => $issuer, 'created_at' => $now, 'updated_at' => $now,
+        ]));
+
+        (new BackupSqlDumper($db))->dumpToFile($this->dump_file);
+        $this->empty_target();
+    }
+
+    /**
+     * Rebuilds the dump with a 205-row notification batch (204 rows reference the
+     * fixture user; the row with the highest id references $issuer), then empties the target.
+     */
+    private function rebuildDumpWithNotificationBatch(int $issuer): void {
+        $db  = App::db();
+        $now = '2026-01-01 00:00:00.000';
+
+        self::assertTrue($db->insert('cpms_organizations', ['id' => 1, 'name' => 'Org A', 'slug' => 'org-a', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now]));
+        self::assertTrue($db->insert('cpms_clinics', ['id' => 1, 'organization_id' => 1, 'name' => 'Alpha Clinic', 'slug' => 'alpha', 'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now]));
+        for ($id = 1; $id <= 205; ++$id) {
+            self::assertTrue($db->insert('cpms_notifications', [
+                'id'                  => $id,
+                'clinic_id'           => 1,
+                'recipient_wp_user_id' => 205 === $id ? $issuer : $this->user_id,
+                'channel'             => 'internal',
+                'template'            => 'lt.batch',
+                'payload_json'        => '{}',
+                'status'              => 'queued',
+                'attempts'            => 0,
+                'created_at'          => $now,
+            ]), 'fixture: notification row ' . $id . ' is written');
+        }
+        self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_notifications'), 205]), 'fixture: the last batch row exists');
+
+        (new BackupSqlDumper($db))->dumpToFile($this->dump_file);
+        $this->empty_target();
     }
 }
 

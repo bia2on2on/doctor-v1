@@ -6,6 +6,8 @@ namespace ClinicCore\Application\Backup;
 
 use ClinicCore\Domain\Backup\RestoreDumpReader;
 use ClinicCore\Infrastructure\Backup\BackupException;
+use ClinicCore\Infrastructure\Backup\RestorePatientLoginKeyValidator;
+use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 
 /**
@@ -30,9 +32,10 @@ final class RestoreTableLoader {
     /**
      * پاس فقط‌خواندنی؛ نسخهٔ schema از ledgerِ خودِ dump.
      *
+     * @param RestoreUserIdMap|null $map با نقشه، هدفِ «آماده» (با seedهای نصب) هم پذیرفته می‌شود.
      * @return array{source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>}
      */
-    public function preflight( RestoreDumpReader $reader, ?string $expected_version = null ): array {
+    public function preflight( RestoreDumpReader $reader, ?string $expected_version = null, ?RestoreUserIdMap $map = null ): array {
         $digest      = $reader->digest();
         $dump_tables = $reader->tables();
 
@@ -69,16 +72,22 @@ final class RestoreTableLoader {
             'columns'        => $columns,
             'rows'           => $rows,
             'digest'         => $digest,
-            'order'          => $this->assert_target_ready( $dump_tables, $source, $columns, $expected_version ),
+            'order'          => $this->assert_target_ready( $dump_tables, $source, $columns, $expected_version, $map ),
         ];
     }
 
     /**
      * بارگذاری در یک تراکنش (پیش‌شرط‌ها دوباره پیش از نخستین نوشتن بررسی می‌شوند).
+     *
      * @param array{source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>} $plan
+     * @param RestoreUserIdMap|null $map بدون نقشه: مسیر پیشین بدون تغییر. با نقشه:
+     *                                           allowlist هدفِ آماده به‌جای «هیچ ردیفی»،
+     *                                           ساخت کاربران مجاز، حذف seedها (برعکسِ ترتیب FK)،
+     *                                           remap ردیف‌ها و سپس K::validate_and_recompute —
+     *                                           همه در همین یک تراکنش.
      * @return array{tables: int, rows: int, bindings_closed: int}
      */
-    public function load( array $plan, RestoreDumpReader $reader ): array {
+    public function load( array $plan, RestoreDumpReader $reader, ?RestoreUserIdMap $map = null ): array {
         $counts          = [];
         $rows            = 0;
         $bindings_closed = 0;
@@ -91,16 +100,28 @@ final class RestoreTableLoader {
         $ez_count      = isset( $GLOBALS['EZSQL_ERROR'] ) && is_array( $GLOBALS['EZSQL_ERROR'] ) ? count( $GLOBALS['EZSQL_ERROR'] ) : 0;
         $queries_count = is_array( $this->db->wpdb()->queries ?? null ) ? count( $this->db->wpdb()->queries ) : 0;
         $failed        = false;
+        $create_ids    = null === $map ? [] : $this->planned_create_ids( $map );
         try {
             // The plan belongs to specific bytes: a different dump with the same columns must not load.
             if ( ( $plan['digest'] ?? '' ) === '' || $reader->digest() !== $plan['digest'] ) {
                 throw BackupException::of( 'RESTORE_DUMP_CHANGED', 'The dump is not the one this plan was built from.' );
             }
-            if ( $this->assert_target_ready( $plan['tables'], $plan['source_version'], $plan['columns'] ) !== $plan['order'] ) {
+            if ( $this->assert_target_ready( $plan['tables'], $plan['source_version'], $plan['columns'], null, $map ) !== $plan['order'] ) {
                 throw BackupException::of( 'RESTORE_FK_ORDER_CHANGED', 'The target foreign-key graph changed after preflight.' );
             }
             $this->db->transactional(
-                function () use ( $reader, $plan, &$counts, &$rows, &$bindings_closed ): void {
+                function () use ( $reader, $plan, $map, &$counts, &$rows, &$bindings_closed ): void {
+                    if ( null !== $map ) {
+                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند.
+                        ( new WpUserRestorePolicy( $this->db ) )->apply_plan( $map->plan() );
+                        // (2) seedهای هدف با ردیف‌های dump جایگزین می‌شوند: فرزند پیش از والد،
+                        //     ledger و audit_seq دست‌نخورده می‌مانند.
+                        foreach ( array_reverse( $plan['order'] ) as $table ) {
+                            if ( ! $this->db->query( 'DELETE FROM %i', [ $table ] ) ) {
+                                throw BackupException::of( 'RESTORE_LOAD_FAILED', 'A restore DELETE was refused.' );
+                            }
+                        }
+                    }
                     // Parent tables first: the order comes from the live FK graph.
                     foreach ( $plan['order'] as $table ) {
                         if ( ! isset( $plan['columns'][ $table ] ) ) {
@@ -113,11 +134,19 @@ final class RestoreTableLoader {
                             if ( ( $plan['columns'][ $table ] ?? null ) !== $batch['columns'] ) {
                                 throw BackupException::of( 'RESTORE_COLUMN_MISMATCH', 'The dump no longer matches the preflight column census.' );
                             }
-                            $rows            += $this->insert_batch( $table, $batch['columns'], $batch['rows'] );
+                            $rows            += $this->insert_batch( $table, $batch['columns'], $batch['rows'], $map );
                             $counts[ $table ] = ( $counts[ $table ] ?? 0 ) + count( $batch['rows'] );
                         }
                         // Every completed pass, not only the last one, must be the plan's bytes.
                         $this->assert_completed_pass_digest( $reader, (string) $plan['digest'] );
+                    }
+                    // Map mode: patient_logins keys are recomputed from the mapped ids and bindings
+                    // closed, then WP sessions cleared — inside this transaction, before COMMIT.
+                    if ( null !== $map ) {
+                        $validator        = new RestorePatientLoginKeyValidator( $this->db );
+                        $summary          = $validator->validate_and_recompute();
+                        $bindings_closed += (int) $summary['bindings_closed'];
+                        $validator->clear_all_wp_sessions();
                     }
                     // The bytes this pass consumed must be the bytes the plan was built from:
                     // checked BEFORE the transaction commits, so a mismatch rolls back.
@@ -128,17 +157,21 @@ final class RestoreTableLoader {
                             throw BackupException::of( 'RESTORE_LOAD_INCOMPLETE', 'The dump lost rows between preflight and load.' );
                         }
                     }
-                    $bindings_closed = $this->close_bindings();
+                    if ( null === $map ) {
+                        $bindings_closed += $this->close_bindings();
+                    }
                 }
             );
         } catch ( BackupException $error ) {
             $failed = true;
             $this->clear_last_query();
+            $this->clean_planned_user_caches( $create_ids );
 
             throw $error;
         } catch ( \Throwable $error ) {
             $failed = true;
             $this->clear_last_query();
+            $this->clean_planned_user_caches( $create_ids );
 
             // Never surface driver text: the barrier/UI boundary owns messaging. A failed
             // transaction control leaves the rows' fate unproven, so no rollback is claimed.
@@ -164,6 +197,34 @@ final class RestoreTableLoader {
     private function clear_last_query(): void {
         $this->db->wpdb()->last_query = '';
         $this->db->wpdb()->last_error = '';
+    }
+
+    /**
+     * شناسهٔ کاربرانی که نقشه قرار است بسازد؛ پس از یک شکست، کشِ همان‌ها پاک می‌شود
+     * تا کاربرِ برگشت‌خورده در حافظهٔ فرایند باقی نماند.
+     *
+     * @return list<int>
+     */
+    private function planned_create_ids( RestoreUserIdMap $map ): array {
+        $ids = [];
+        foreach ( $map->plan() as $step ) {
+            if ( WpUserRestorePolicy::DECISION_CREATE === $step['decision'] ) {
+                $ids[] = (int) ( $step['user']['ID'] ?? 0 );
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param list<int> $ids
+     */
+    private function clean_planned_user_caches( array $ids ): void {
+        foreach ( $ids as $id ) {
+            if ( $id > 0 ) {
+                clean_user_cache( $id );
+            }
+        }
     }
 
     /**
@@ -251,10 +312,21 @@ final class RestoreTableLoader {
         return array_values( array_filter( $columns, static fn ( string $column ): bool => ! in_array( $column, $generated, true ) ) );
     }
 
-    /** @param list<array<string, string|null>> $rows */
-    private function insert_batch( string $table, array $columns, array $rows ): int {
+    /**
+     * @param list<array<string, string|null>> $rows
+     * @param RestoreUserIdMap|null            $map با نقشه، هر تکه پیش از INSERT بازنگاشت می‌شود؛
+     *                                          ارجاع به مدیرِ SKIPPED همین‌جا رد می‌شود.
+     */
+    private function insert_batch( string $table, array $columns, array $rows, ?RestoreUserIdMap $map = null ): int {
         $columns = $this->insertable_columns( $table, $columns );
+        $short   = null === $map ? '' : $this->short_name( $table );
         foreach ( array_chunk( $rows, self::CHUNK_ROWS ) as $chunk ) {
+            if ( null !== $map ) {
+                $chunk = array_map(
+                    static fn ( array $row ): array => $map->remap_row( $short, $row ),
+                    $chunk
+                );
+            }
             $values       = [];
             $placeholders = [];
             foreach ( $chunk as $row ) {
@@ -291,9 +363,12 @@ final class RestoreTableLoader {
     /**
      * @param list<string>                $dump_tables
      * @param array<string, list<string>> $tables ستون‌های dump هر جدول
+     * @param RestoreUserIdMap|null       $map با نقشه، به‌جای «هیچ ردیفی» allowlist هدفِ آماده
+     *                                    (RestorePreparedTarget) اعمال می‌شود و users/usermeta هم
+     *                                    باید InnoDB باشند.
      * @return list<string> ترتیب بارگذاری (والد قبل از فرزند)
      */
-    private function assert_target_ready( array $dump_tables, string $source_version, array $tables, ?string $expected_version = null ): array {
+    private function assert_target_ready( array $dump_tables, string $source_version, array $tables, ?string $expected_version = null, ?RestoreUserIdMap $map = null ): array {
         if ( '' === $source_version || [] === $dump_tables ) {
             throw BackupException::of( 'RESTORE_SCHEMA_MISMATCH', 'The dump declares no usable DB schema version or tables.' );
         }
@@ -333,13 +408,18 @@ final class RestoreTableLoader {
                 }
             }
         }
-        foreach ( $loadable as $table ) {
-            if ( [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $this->db->table( $this->short_name( $table ) ) ] ) ) {
-                throw BackupException::of( 'RESTORE_TARGET_NOT_EMPTY', 'Restore requires a prepared empty target.' );
+        if ( null !== $map ) {
+            // A prepared target may still hold the install-time seed rows (PR #60 allowlist).
+            ( new RestorePreparedTarget( $this->db ) )->assert_prepared();
+        } else {
+            foreach ( $loadable as $table ) {
+                if ( [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $this->db->table( $this->short_name( $table ) ) ] ) ) {
+                    throw BackupException::of( 'RESTORE_TARGET_NOT_EMPTY', 'Restore requires a prepared empty target.' );
+                }
             }
         }
 
-        $this->assert_engines_transactional( $loadable );
+        $this->assert_engines_transactional( $loadable, null !== $map );
 
         return $this->foreign_key_order( $loadable );
     }
@@ -349,10 +429,15 @@ final class RestoreTableLoader {
      * ناقص می‌شود و «صفر ردیف» دروغ است (nontransactional-tables).
      *
      * @param list<string> $loadable
+     * @param bool         $with_wp_tables users/usermeta هم نوشته می‌شوند (مسیر نقشه).
      */
-    private function assert_engines_transactional( array $loadable ): void {
+    private function assert_engines_transactional( array $loadable, bool $with_wp_tables = false ): void {
         $tables   = $loadable;
         $tables[] = $this->db->table( 'patient_logins' );
+        if ( $with_wp_tables ) {
+            $tables[] = $this->db->wpdb()->users;
+            $tables[] = $this->db->wpdb()->usermeta;
+        }
         $rows     = $this->db->fetch_all_strict(
             'SELECT TABLE_NAME AS table_name, ENGINE AS engine FROM information_schema.TABLES'
             . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (' . implode( ',', array_fill( 0, count( $tables ), '%s' ) ) . ')',
