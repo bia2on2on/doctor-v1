@@ -677,6 +677,36 @@ final class BookingService
                 $this->assert_patient_session_matches_clinic( $wp_user_id, (int) $locked_slot['clinic_id'] );
                 $this->assert_patient_profile_complete_for_booking( $patient_id_to_persist );
 
+                // HG-4 D5: close stale active rows of this (patient, slot) for the
+                // calling account or another one, after the locks and before the
+                // capacity claim, so the DB unique guard does not block a new hold.
+                // The conditional UPDATE plus the affected-rows gate below copy
+                // HoldsExpireHandler :49-63; the handler itself is untouched.
+                if ( $has_patient_col && null !== $patient_id_to_persist && $patient_id_to_persist > 0 ) {
+                    $stale_now_sql = $decision_now_utc->format( 'Y-m-d H:i:s.v' );
+                    $stale_rows    = $this->db->fetchAll(
+                        'SELECT id FROM ' . $this->db->table( 'cpms_slot_holds' )
+                        . " WHERE patient_id = %d AND slot_id = %d AND status = 'active' AND expires_at <= %s",
+                        [ $patient_id_to_persist, (int) $locked_slot['id'], $stale_now_sql ]
+                    );
+                    foreach ( $stale_rows as $stale_row ) {
+                        $stale_changed = $this->guarded_capacity_write(
+                            'UPDATE ' . $this->db->table( 'cpms_slot_holds' ) . " SET status = 'expired' WHERE id = %d AND status = 'active' AND expires_at <= %s",
+                            [ (int) $stale_row['id'], $stale_now_sql ]
+                        );
+                        if ( $stale_changed < 1 ) {
+                            // Another writer took the transition; capacity stays as it is.
+                            continue;
+                        }
+                        $this->guarded_capacity_write(
+                            'UPDATE ' . $this->db->table( 'cpms_schedule_slots' )
+                            . ' SET held_count = GREATEST(held_count - 1, 0), updated_at = %s
+                             WHERE id = %d AND held_count > 0',
+                            [ $stale_now_sql, (int) $locked_slot['id'] ]
+                        );
+                    }
+                }
+
                 if ( ! $this->slots->atomicHold( (int) $locked_slot['id'] ) ) {
                     // FR-4.6: پاکت/کد/پیام دست‌نخورده — فقط دادهٔ الحاقیِ nearby_slots
                     // از زمینهٔ trusted اسلاتِ باخته (همان ردیف persisted) ساخته می‌شود.
@@ -708,7 +738,25 @@ final class BookingService
                 }
                 // A capacity lock wait may have crossed signed T0; rollback the hold claim.
                 $this->assertLicense( LicenseGate::OP_APPOINTMENT_BOOK );
-                $this->db->insert( 'cpms_slot_holds', $row );
+                // HG-4 D3: the DB unique guard u_hold_active is the authority for
+                // "one active hold per patient and slot". A second account reaches
+                // this INSERT because the reuse lookup above is account-scoped, so
+                // the duplicate is mapped here, inside booking_transaction, and the
+                // atomicHold claim above rolls back with it. Other insert failures
+                // keep their existing handling.
+                try {
+                    $hold_inserted = $this->db->insert( 'cpms_slot_holds', $row );
+                    if ( ! $hold_inserted && $this->is_active_hold_duplicate( (string) $this->db->wpdb()->last_error ) ) {
+                        throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'این نوبت پیش‌تر گرفته شده', 409 );
+                    }
+                } catch ( BookingException $hold_guard_error ) {
+                    throw $hold_guard_error;
+                } catch ( \Throwable $hold_insert_error ) {
+                    if ( $this->is_active_hold_duplicate( $hold_insert_error->getMessage() ) ) {
+                        throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'این نوبت پیش‌تر گرفته شده', 409 );
+                    }
+                    throw $hold_insert_error;
+                }
                 $hold_id = $this->db->wpdb_last_insert_id();
                 // D6 audit atomicity: hold claim and mandatory audit in one boundary;
                 // a failed audit rolls the hold and the slot capacity change back.
@@ -2519,6 +2567,17 @@ final class BookingService
         }
 
         return $result;
+    }
+
+    /**
+     * HG-4 D3: recognise the DB unique guard of migration 0033 only. Same shape
+     * as AppointmentRepository::is_reference_collision :132-133 — the server
+     * error text must name both the duplicate and this index, so no other
+     * unique key (u_hold_token, for instance) is reported as a taken slot.
+     */
+    private function is_active_hold_duplicate( string $error ): bool {
+        return str_contains( $error, 'Duplicate entry' )
+            && str_contains( $error, 'u_hold_active' );
     }
 
     /**

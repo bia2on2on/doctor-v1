@@ -125,4 +125,30 @@ final class BackupSqlDumperTableFilterTest extends WP_UnitTestCase
             'the real CPMS table must still be dumped'
         );
     }
+
+    /**
+     * HG-4: the column list the dumper writes into INSERT must leave out the
+     * generated column of migration 0033. Removing the GENERATED skip in
+     * BackupSqlDumper::columns() puts `active_hold` back into this list and
+     * fails the assertion. The end-to-end dump/load proof lives in
+     * HoldDuplicateGuardTest::testFlow8DumpAndLoadCarryHoldRowsWithoutTheGeneratedColumn().
+     */
+    public function testColumnListLeavesOutTheGeneratedHoldColumn(): void
+    {
+        $db    = App::db();
+        $holds = $db->table('cpms_slot_holds');
+
+        // Fixture existence: the engine must really report a generated column here.
+        $row = $db->fetchRow('SHOW COLUMNS FROM %i LIKE %s', [$holds, 'active_hold']);
+        self::assertIsArray($row, 'fixture: migration 0033 must have added active_hold to ' . $holds);
+        self::assertStringContainsString('GENERATED', strtoupper((string) ($row['Extra'] ?? '')), 'column Extra: ' . (string) ($row['Extra'] ?? ''));
+
+        $columns = new \ReflectionMethod(BackupSqlDumper::class, 'columns');
+        $columns->setAccessible(true);
+        $listed = (array) $columns->invoke(new BackupSqlDumper($db), $holds);
+
+        self::assertNotContains('active_hold', $listed, 'dumped columns: ' . implode(',', $listed));
+        self::assertContains('patient_id', $listed, 'the subject column stays dumpable');
+        self::assertContains('status', $listed, 'the status column stays dumpable');
+    }
 }
