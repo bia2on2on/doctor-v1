@@ -9842,7 +9842,9 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 ### [2026-12-06 UTC] — SECURITY-FIX-1: tenant write parity and SMS log privacy
 
-- Booking returns the absent-patient 404 for active patients outside the trusted Clinic; the existing expectation follows that response.
+- Booking returns the absent-patient 404 for active patients outside the trusted Clinic; `Phase4Slice2BookingSharedProfessionalTest.php` now asserts the status, code, message and data envelope.
 - Recommendation, follow-up and prescription writes compare the Visit Clinic with active scope before license, ownership and Clinic permission checks.
 - LogSmsProvider records text length and the development-echo flag; message content, variables, template identity and recipient are excluded.
 - Added focused integration coverage for these boundaries with same-Clinic and role controls.
+- `docs/phase-reports/c6-census.md:176` records the former 422 as a historical checkpoint, not the live contract.
+- WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
