@@ -9875,3 +9875,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - OBSERVED: Regression methods cover datetime diagnostics, migration reloads and isolation predicates; not run locally (no PHP).
 - INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.
 - OBSERVED: The snapshot visibility test moved to CustomRoleSnapshotIsolationTest.php outside the fixed MariaDB file list.
+
+### [2026-12-06 UTC] — LICENSE-TESTS-1: license document validation matrix (branch arena/43ea1a6c-doctor-v1)
+
+- **Base:** main at 0d0524caa273edd1289dce35eb49d57cb682f8c7 (clean); fresh clone from GitHub (not shallow).
+- **Scope:** Added clinic-practice-management/tests/Integration/LicenseDocumentValidationMatrixTest.php with 10 cells covering malformed JSON, unconfigured gateway, wrong product, empty license_id, non-positive expiry, issued_after_expiry, unknown v2 key_id, suspended gate block/allow, refresh without state, plus positive control via LicenseService entry points only (no admin handlers); no src/migration/workflow change.
+- **Validation:** File read-hand executed (guards traced to LicenseService.php and LicenseSignature.php); no PHP runtime executed per task rule; CI evidence to be collected from PR checks.
+- **Delivery:** Commit on arena/43ea1a6c-doctor-v1 and draft PR to follow; merge not done.
