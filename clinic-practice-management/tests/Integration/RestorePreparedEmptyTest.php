@@ -11,6 +11,7 @@ use ClinicCore\Infrastructure\Backup\BackupSqlDumper;
 use ClinicCore\Infrastructure\Backup\ProtectedBackupStore;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Queue\JobQueue;
+use ClinicCore\Infrastructure\Security\ClientIp;
 use ClinicCore\Infrastructure\Security\LoginRateLimiter;
 use ClinicCore\Infrastructure\Security\RateLimiter;
 use WP_UnitTestCase;
@@ -75,6 +76,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * + has_disallowed_row() allowlist. Fresh install-time seeds pass.
      * Counterfactual: without the allowlist clauses (pre-slice zero-row rule),
      * the seed rows refuse and this cell fails.
+     * Reached guard: guard returns null on the install-time seeds.
+     * Fails without: the allowlist clauses or assertInstallSeedsPresent.
      */
     public function test_fresh_install_time_seeds_pass_empty_target_check(): void
     {
@@ -89,6 +92,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * table is refused.
      * Counterfactual: without the cpms_clinics clause, the extra row passes
      * and this cell fails.
+     * Reached guard: guard returns null, then RESTORE_TARGET_NOT_EMPTY with the extra row.
+     * Fails without: the cpms_clinics clause.
      */
     public function test_extra_row_in_allowlisted_clinics_table_refuses(): void
     {
@@ -117,6 +122,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * (id = 1 AND slug = 'default'). A modified seed row is refused.
      * Counterfactual: without the slug predicate, the modified seed passes
      * and this cell fails.
+     * Reached guard: guard returns null, then RESTORE_TARGET_NOT_EMPTY with the modified seed.
+     * Fails without: the cpms_clinics slug predicate.
      */
     public function test_modified_default_clinic_seed_refuses_empty_target(): void
     {
@@ -143,6 +150,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the type predicate the foreign job passes and
      * this cell fails.
      * Fails without: the jobs type predicate.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY on the foreign job row.
      */
     public function test_c7_foreign_job_type_refuses_empty_target(): void
     {
@@ -171,6 +179,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the key predicate the settings row passes
      * and this cell fails.
      * Fails without: the settings key predicate.
+     * Reached guard: guard returns null, then RESTORE_TARGET_NOT_EMPTY with the extra key.
      */
     public function test_settings_key_other_than_tick_refuses_empty_target(): void
     {
@@ -202,6 +211,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the ledger skip, ledger rows refuse and this
      * cell fails.
      * Fails without: the schema_migrations ledger skip in require_empty_restore_target.
+     * Reached guard: guard returns null beside the migration ledger rows.
      */
     public function test_migration_ledger_rows_are_exempt_from_empty_target(): void
     {
@@ -222,6 +232,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * and apply refuses with RESTORE_TARGET_NOT_EMPTY (same verdict).
      * Counterfactual: without the shared calls in preflight, the verdicts
      * diverge and this cell fails.
+     * Reached guard: fresh apply stops at RESTORE_FILE_LOCK_UNSUPPORTED; dirty apply returns RESTORE_TARGET_NOT_EMPTY.
+     * Fails without: the shared preflight/apply prepared-target calls.
      */
     public function test_preflight_and_apply_share_prepared_target_verdict(): void
     {
@@ -290,6 +302,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * state refuses and this cell fails.
      * Fails without: seedActivationOpLogRows/seedQueuedRecurringJobs
      * returning their ids or the operational_logs/jobs predicates.
+     * Reached guard: guard returns null with the activation fixtures.
      */
     public function test_c1_activation_state_is_prepared(): void
     {
@@ -330,6 +343,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * those clauses the post-tick state refuses and this cell fails.
      * Fails without: seedPostTickState returning its enqueued ids or the
      * jobs/settings predicates.
+     * Reached guard: guard returns null with the post-tick fixtures.
      */
     public function test_c2_after_tick_state_is_prepared(): void
     {
@@ -364,8 +378,9 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Production lines: has_disallowed_row() operational_logs allow-set and
      * cpms_rate_limits clause. Counterfactual: without those clauses the
      * failed-login state refuses and this cell fails.
-     * Fails without: seedFailedLoginState or the operational_logs allow-set
-     * and rate-limit clauses.
+     * Fails without: seedFailedLoginState, loginWindowProbe keys, or the
+     * operational_logs allow-set and rate-limit clauses.
+     * Reached guard: guard returns null with the failed-login fixtures.
      */
     public function test_c3_after_failed_login_is_prepared(): void
     {
@@ -376,16 +391,17 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
             'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
             ['LOGIN_FAILED']
         );
+        $probe = $this->loginWindowProbe();
         $ipBefore = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s',
-            ['login-ip:203.0.113.9']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['ip_key'], $probe['window_id']]
         );
         $userBefore = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
-            ['login-user:%']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['user_key'], $probe['window_id']]
         );
-        $this->assertLessThan(LoginRateLimiter::MAX_PER_IP, $ipBefore, 'precondition: IP-side hits below the cap, actual=' . $ipBefore);
-        $this->assertLessThan(LoginRateLimiter::MAX_PER_USERNAME, $userBefore, 'precondition: user-side hits below the cap, actual=' . $userBefore);
+        $this->assertLessThan(LoginRateLimiter::MAX_PER_IP, $ipBefore, 'precondition: current-window hits for ' . $probe['ip_key'] . ' below the cap, actual=' . $ipBefore);
+        $this->assertLessThan(LoginRateLimiter::MAX_PER_USERNAME, $userBefore, 'precondition: current-window hits for ' . $probe['user_key'] . ' below the cap, actual=' . $userBefore);
 
         $this->seedFailedLoginState();
 
@@ -395,15 +411,15 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
         $this->assertSame($loginBefore + 1, $loginAfter, 'LOGIN_FAILED rows after = before + 1 byte-exact, before=' . $loginBefore . ' after=' . $loginAfter);
         $ipAfter = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s',
-            ['login-ip:203.0.113.9']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['ip_key'], $probe['window_id']]
         );
-        $this->assertSame(1, $ipAfter - $ipBefore, 'IP-window hits after = before + 1, before=' . $ipBefore . ' after=' . $ipAfter);
+        $this->assertSame(1, $ipAfter - $ipBefore, 'current-window hits for ' . $probe['ip_key'] . ' after = before + 1, before=' . $ipBefore . ' after=' . $ipAfter);
         $userAfter = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
-            ['login-user:%']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['user_key'], $probe['window_id']]
         );
-        $this->assertSame(1, $userAfter - $userBefore, 'user-window hits after = before + 1, before=' . $userBefore . ' after=' . $userAfter);
+        $this->assertSame(1, $userAfter - $userBefore, 'current-window hits for ' . $probe['user_key'] . ' after = before + 1, before=' . $userBefore . ' after=' . $userAfter);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'failed-login state is prepared, actual=' . var_export($code, true));
@@ -420,8 +436,9 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * cpms_settings key and cpms_rate_limits clauses together.
      * Counterfactual: without one of them the combined state refuses and
      * this cell fails.
-     * Fails without: the seed helpers returning their ids or the four
-     * allowlist clauses.
+     * Fails without: the seed helpers returning their ids, loginWindowProbe
+     * keys, or the four allowlist clauses.
+     * Reached guard: guard returns null with the four prepared fixtures.
      */
     public function test_c4_combined_first_load_state_is_prepared(): void
     {
@@ -436,16 +453,17 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
             'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
             ['LOGIN_FAILED']
         );
+        $probe = $this->loginWindowProbe();
         $ipBefore = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s',
-            ['login-ip:203.0.113.9']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['ip_key'], $probe['window_id']]
         );
         $userBefore = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
-            ['login-user:%']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['user_key'], $probe['window_id']]
         );
-        $this->assertLessThan(LoginRateLimiter::MAX_PER_IP, $ipBefore, 'precondition: IP-side hits below the cap, actual=' . $ipBefore);
-        $this->assertLessThan(LoginRateLimiter::MAX_PER_USERNAME, $userBefore, 'precondition: user-side hits below the cap, actual=' . $userBefore);
+        $this->assertLessThan(LoginRateLimiter::MAX_PER_IP, $ipBefore, 'precondition: current-window hits for ' . $probe['ip_key'] . ' below the cap, actual=' . $ipBefore);
+        $this->assertLessThan(LoginRateLimiter::MAX_PER_USERNAME, $userBefore, 'precondition: current-window hits for ' . $probe['user_key'] . ' below the cap, actual=' . $userBefore);
 
         $jobIds = $this->seedPostTickState();
         foreach ($jobIds as $rowId) {
@@ -459,15 +477,15 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
         $this->assertSame($loginBefore + 1, $loginAfter, 'combined state LOGIN_FAILED after = before + 1, before=' . $loginBefore . ' after=' . $loginAfter);
         $ipAfter = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s',
-            ['login-ip:203.0.113.9']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['ip_key'], $probe['window_id']]
         );
-        $this->assertSame(1, $ipAfter - $ipBefore, 'IP-window hits after = before + 1, before=' . $ipBefore . ' after=' . $ipAfter);
+        $this->assertSame(1, $ipAfter - $ipBefore, 'current-window hits for ' . $probe['ip_key'] . ' after = before + 1, before=' . $ipBefore . ' after=' . $ipAfter);
         $userAfter = (int) App::db()->fetchValue(
-            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
-            ['login-user:%']
+            'SELECT COALESCE(SUM(hits), 0) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key = %s AND window_id = %d',
+            [$probe['user_key'], $probe['window_id']]
         );
-        $this->assertSame(1, $userAfter - $userBefore, 'user-window hits after = before + 1, before=' . $userBefore . ' after=' . $userAfter);
+        $this->assertSame(1, $userAfter - $userBefore, 'current-window hits for ' . $probe['user_key'] . ' after = before + 1, before=' . $userBefore . ' after=' . $userAfter);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'combined first-load state is prepared, actual=' . var_export($code, true));
@@ -488,6 +506,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the allow-set the other message passes and
      * this cell fails.
      * Fails without: the operational_logs allow-set predicate.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY with the extra message.
      */
     public function test_c5_other_oplog_message_refuses_empty_target(): void
     {
@@ -515,6 +534,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: without the key predicate the other settings row passes and
      * this cell fails.
      * Fails without: the settings key predicate.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY with the extra key.
      */
     public function test_c6_other_settings_key_refuses_empty_target(): void
     {
@@ -542,6 +562,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: widening the default branch lets the audit row pass and
      * this cell fails.
      * Fails without: the default branch of has_disallowed_row.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY with the audit row.
      */
     public function test_r1_audit_row_refuses_empty_target(): void
     {
@@ -570,6 +591,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: widening the default branch lets license state pass and
      * this cell fails.
      * Fails without: the default branch of has_disallowed_row.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY with the license row.
      */
     public function test_r2_license_state_refuses_empty_target(): void
     {
@@ -596,6 +618,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Counterfactual: widening the default branch lets the business row pass
      * and this cell fails.
      * Fails without: the default branch of has_disallowed_row.
+     * Reached guard: guard returns RESTORE_TARGET_NOT_EMPTY with the business row.
      */
     public function test_r3_business_row_refuses_empty_target(): void
     {
@@ -757,12 +780,46 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
     }
 
     /**
+     * Exact current-window rate-limit keys the login writer touches:
+     * 'login-ip:' . ClientIp::resolve() under REMOTE_ADDR 203.0.113.9 and
+     * 'login-user:' . LoginRateLimiter::user_key('stand-in-user') invoked
+     * through reflection on the private production function, with the window
+     * id intdiv(time(), WINDOW_SEC) exactly as RateLimiter::hit computes it
+     * (RateLimiter.php:29; LoginRateLimiter.php:158-182).
+     * Fails without: ClientIp::resolve, LoginRateLimiter::user_key or the
+     * REMOTE_ADDR fixture.
+     *
+     * @return array{ip_key: string, user_key: string, window_id: int}
+     */
+    private function loginWindowProbe(): array
+    {
+        $prev = $_SERVER['REMOTE_ADDR'] ?? null;
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+        $ip = ClientIp::resolve();
+        if ($prev === null) {
+            unset($_SERVER['REMOTE_ADDR']);
+        } else {
+            $_SERVER['REMOTE_ADDR'] = $prev;
+        }
+        $this->assertSame('203.0.113.9', (string) $ip, 'fixture IP as ClientIp::resolve sees it, actual=' . var_export($ip, true));
+        $probe = new LoginRateLimiter(new RateLimiter(App::db()), new OpLogger(App::db()));
+        $userKey = (new \ReflectionMethod(LoginRateLimiter::class, 'user_key'))->invoke($probe, 'stand-in-user');
+        return [
+            'ip_key' => 'login-ip:' . (string) $ip,
+            'user_key' => 'login-user:' . (string) $userKey,
+            'window_id' => intdiv(time(), LoginRateLimiter::WINDOW_SEC),
+        ];
+    }
+
+    /**
      * Cell R4 — case/space blindness: a seed clinic slug `DEFAULT` and an
      * operational-log message `login_failed` must both refuse because the
      * seed and allowlist comparisons run through CAST(... AS BINARY). The
      * state is built by INSERT/UPDATE in this test, not written by real code.
      * Counterfactual: without the byte-exact casts each row compares equal
      * to its allowed literal and this cell fails.
+     * Reached guard: guard alternates null and RESTORE_TARGET_NOT_EMPTY across both R4 variants.
+     * Fails without: the byte-exact casts on the clinics slug and op-log message predicates.
      */
     public function test_r4_case_variant_rows_refuse_empty_target(): void
     {
@@ -801,6 +858,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * this test fail because ordinary = matches DEFAULT against the 'default'
      * literal under utf8mb4_unicode_ci, so the variant passes and the refusal
      * assert fails. State built by UPDATE in this test, not written by real code.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on the variant, null after restore.
+     * Fails without: the clinics slug predicate's CAST.
      */
     public function test_predicate_clinics_slug_refuses_case_variant(): void
     {
@@ -830,6 +889,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * 'default' literal under utf8mb4_unicode_ci, so the variant passes and
      * the refusal assert fails. State built by UPDATE in this test, not
      * written by real code.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on the variant, null after restore.
+     * Fails without: the organizations slug predicate's CAST.
      */
     public function test_predicate_organizations_slug_refuses_case_variant(): void
     {
@@ -861,6 +922,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * the refusal assert fails. State built by UPDATE in this test, not
      * written by real code.
      * Fails without: the locations slug predicate's CAST.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on the variant, null after restore.
      */
     public function test_predicate_locations_slug_refuses_case_variant(): void
     {
@@ -869,8 +931,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
 
         global $wpdb;
         $db = App::db();
-        $wpdb->query('UPDATE ' . $db->table('cpms_locations') . " SET slug = 'main ' WHERE slug = 'main'");
-        $locId = (int) $db->fetchValue('SELECT id FROM ' . $db->table('cpms_locations') . ' WHERE slug = %s', ['main ']);
+        $locId = (int) $db->fetchValue('SELECT id FROM ' . $db->table('cpms_locations') . ' WHERE slug = %s', ['main']);
+        $wpdb->query($wpdb->prepare('UPDATE ' . $db->table('cpms_locations') . ' SET slug = %s WHERE id = %d', ['main ', $locId]));
         $ciMatch = $db->fetchValue('SELECT id FROM ' . $db->table('cpms_locations') . ' WHERE id = %d AND slug = %s', [$locId, 'main']);
         $this->assertNotSame(null, $ciMatch, 'ordinary = matches the trailing-space variant under the column collation, id=' . $locId . ' actual=' . var_export($ciMatch, true));
         $code = $this->invokeEmptyCheck();
@@ -893,6 +955,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * against its allowlisted literal under utf8mb4_unicode_ci, so the
      * variant passes and the refusal assert fails. State built by INSERT in
      * this test, not written by real code.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on each variant, null after removal.
+     * Fails without: the operational_logs message predicate's CAST.
      */
     public function test_predicate_operational_logs_message_refuses_case_variant(): void
     {
@@ -928,6 +992,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * and the refusal assert fails. State built by INSERT/UPDATE in this
      * test, not written by real code.
      * Fails without: the settings key predicate's CAST.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on the variant, null after restore.
      */
     public function test_predicate_settings_key_refuses_case_variant(): void
     {
@@ -969,6 +1034,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * 'holds.expire' under utf8mb4_unicode_ci, so the variant passes and the
      * refusal assert fails. State built by INSERT/UPDATE in this test, not
      * written by real code.
+     * Reached guard: guard returns null, RESTORE_TARGET_NOT_EMPTY on the variant, null after restore.
+     * Fails without: the jobs type predicate's CAST.
      */
     public function test_predicate_jobs_type_refuses_case_variant(): void
     {
