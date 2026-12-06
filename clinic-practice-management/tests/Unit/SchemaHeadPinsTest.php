@@ -107,7 +107,7 @@ final class SchemaHeadPinsTest extends TestCase
      */
     public function testFirstPracticeHarnessPinsHead(): void
     {
-        $path = __DIR__ . '/../bin/rwp-first-practice.py';
+        $path = __DIR__ . '/../../bin/rwp-first-practice.py';
         self::assertFileExists($path, 'clinic-practice-management/bin/rwp-first-practice.py must exist');
         $src = (string) file_get_contents($path);
         $head = self::derivedHead();
