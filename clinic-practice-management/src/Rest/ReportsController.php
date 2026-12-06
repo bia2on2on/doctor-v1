@@ -369,6 +369,12 @@ final class ReportsController extends RestBase
         try {
             return $this->success($fn(), $status ?? 200);
         } catch (ReportException $e) {
+            // A missing report capability is a role denial, not a report
+            // failure: answer the one Clinic-scoped permission envelope.
+            if ('CLINIC_PERMISSION_DENIED' === $e->errorCode && 403 === $e->httpStatus) {
+                return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
+            }
+
             return $this->error($e->errorCode, $e->httpStatus, $e->getMessage(), $e->data);
         } catch (ScopeRequiredException $e) {
             return $this->error($e->errorCode, $e->httpStatus(), $e->getMessage(), $e->data);

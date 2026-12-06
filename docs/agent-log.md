@@ -9831,3 +9831,20 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - FINDING: the two patient cells on the finance routes are left out — `FinancePortalController::permission()` reads `trusted_scope()` at `:1578-1581` before the capability loop at `:1583-1587` (`src/Rest/FinancePortalController.php`), and `RestClinicContext::beforeCallbacks()` skips binding for an actor that is not staff (`src/Rest/RestClinicContext.php:335-337`), so a patient request answers `CLINIC_SCOPE_REQUIRED` (400) instead of the uniform 403 body; `RestBase::requireClinicPermission()` maps the same state to the uniform 403 (`src/Rest/RestBase.php:239-242`) and in the five patient pricing cells that guard decides the answer before the capability check.
 - Docblocks of the 24 new cells carry a `Reached guard:` line (file:line read in the code) and a `Fails without:` line that names the guard and, where two independent guards deny the same request, says which one hides the other.
 - Secretary and accountant 403 bodies on the VisitPricing write routes stay unasserted: the handler answers with a service envelope there. Tests only; no product file changed; UNKNOWN: not run (no PHP for authors).
+
+---
+
+### [2026-12-06 UTC] — UNIFORM403-1: one 403 body for a disallowed role
+
+- Contract reuse: `RestClinicContext::normalize_uniform_403()` and `PatientAccess.php` are untouched; the marker key stays the only wire between a denial and the uniform body.
+- Item 1: `VisitPricingService::require_doctor()` (`:693`) tags its denial `reason => doctor_required`; `VisitPricingController::run()` marks that envelope and leaves the other finance failures as they are. The service still throws the same code and status, so the service-level role tests keep passing unchanged.
+- Item 2: `RestBase::require_patient_access()` gained an opt-in `uniform_role_denial` option that converts the `patient_role_required` decision alone; `BookingController` opts in on `/booking/hold`, `/booking/confirm`, `/booking/resume`. `/appointments/mine` and the appointment reschedule/cancel routes keep the proof-failure code.
+- Item 3: `ClinicReceptionRecoveryPage::handle_assign()` answers `wp_die(..., 403)` when `AdminClinicSelector::establish()` returns null and when the write transaction throws `ScopeRequiredException`/`AuthorizationException`; the validation branch keeps its notice and redirect.
+- Item 5: `FinancePortalController::permission()` answers the uniform 403 for a pure patient actor ahead of scope establishment (the 400 `CLINIC_SCOPE_REQUIRED` body recorded in the VP-ROLES-1 finding).
+- Item 6: `ReportsController::staff()` maps the `ReportException` carrying `CLINIC_PERMISSION_DENIED` and 403 to the uniform body; `ReportService` is read-only in this PR.
+- Item 7: `SettingsAdmin::save()` checks `cpms_config` first and answers `wp_die(..., 403)`; the combined capability+nonce gate and its message stay for the request-level failure.
+- Item 4: untouched. `src/Application/Clinical/VisitService.php` and `BookingService.php` are unchanged; the cross-Clinic and absent Visit reads answer the same 404 `CLINIC_NOT_FOUND` body.
+- Expectation-only change in one existing test file: `tests/Integration/PatientAccessSliceBIntegrationTest.php` (`:408-419`) expects `CLINIC_PERMISSION_DENIED` for the five bad actors on the three opt-in booking routes and keeps `PROOF_FAILED_CODE` on the four remaining routes.
+- New tests: `tests/Integration/Uniform403RestTest.php` (items 1, 2, 4, 5, 6, each with a forbidden and an allowed cell), `tests/Integration/Uniform403AdminTest.php` (items 3 and 7; the `wp_die` handler and the `wp_redirect` filter are replaced by throwers so the 403 and the redirect are observable).
+- FINDING (record only): `src/Application/Finance/VisitPricingService.php:167-189` documents `billing_for_visit()` as a pure read, yet the compatibility branch at `:179-184` writes a fee snapshot row on a draft Visit during that read. This PR does not change it.
+- PHP was not executed locally; the CI run supplies the runtime evidence.

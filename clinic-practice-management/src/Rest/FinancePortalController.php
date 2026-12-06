@@ -1568,6 +1568,12 @@ final class FinancePortalController extends RestBase {
 		if ( false === $user || ! $user->exists() ) {
 			return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید.', array( RestClinicContext::UNIFORM_403_MARKER => true ) );
 		}
+		// A pure patient actor holds no staff authority for these finance
+		// routes, so the answer is the uniform permission 403 instead of a
+		// scope-shaped 400.
+		if ( $this->patient_access()->is_pure_patient_actor( $user_id ) ) {
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید.', array( RestClinicContext::UNIFORM_403_MARKER => true ) );
+		}
 		// The Clinic-scoped authority decided below is the ONLY authority for
 		// these Staff Portal finance routes: an ACTIVE Clinic-local custom role
 		// is legitimate authority and can never satisfy a WordPress-GLOBAL

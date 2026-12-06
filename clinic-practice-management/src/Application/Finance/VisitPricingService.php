@@ -690,7 +690,7 @@ final class VisitPricingService {
             || ! $this->memberships->clinician_participates_in( (int) $clinician['id'], $ctx['clinic_id'] )
             || ! App::authorization_service()->can( $actor_user_id, $ctx['clinic_id'], self::DOCTOR_CAP )
         ) {
-            throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'تنظیم تعرفه فقط برای پزشک همان ویزیت مجاز است', 403 );
+            throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'تنظیم تعرفه فقط برای پزشک همان ویزیت مجاز است', 403, [ 'reason' => 'doctor_required' ] );
         }
 
         return $clinician;

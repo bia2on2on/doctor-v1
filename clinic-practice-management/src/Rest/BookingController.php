@@ -96,9 +96,10 @@ final class BookingController extends RestBase
                 'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
                     $request,
                     [
-                        'mode'      => PatientAccess::MODE_RECORDS_LIST,
-                        'clinic_id' => null,
-                        'link_id'   => null,
+                        'mode'                => PatientAccess::MODE_RECORDS_LIST,
+                        'clinic_id'           => null,
+                        'link_id'             => null,
+                        'uniform_role_denial' => true,
                     ]
                 ),
                 'args' => [
@@ -119,9 +120,10 @@ final class BookingController extends RestBase
                 'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
                     $request,
                     [
-                        'mode'      => PatientAccess::MODE_RECORDS_LIST,
-                        'clinic_id' => null,
-                        'link_id'   => null,
+                        'mode'                => PatientAccess::MODE_RECORDS_LIST,
+                        'clinic_id'           => null,
+                        'link_id'             => null,
+                        'uniform_role_denial' => true,
                     ]
                 ),
                 'args' => [
@@ -144,7 +146,10 @@ final class BookingController extends RestBase
                 'callback' => fn (WP_REST_Request $request) => $this->resume($request),
                 'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
                     $request,
-                    [ 'mode' => PatientAccess::MODE_RECORDS_LIST ]
+                    [
+                        'mode'                => PatientAccess::MODE_RECORDS_LIST,
+                        'uniform_role_denial' => true,
+                    ]
                 ),
                 'args' => [
                     'hold_token' => ['required' => true, 'type' => 'string'],

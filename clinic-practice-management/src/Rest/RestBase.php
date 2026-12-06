@@ -266,7 +266,7 @@ abstract class RestBase
      * and optional patient/link selectors.
      *
      * @param WP_REST_Request                                                          $request Incoming REST request.
-     * @param array{mode?: string, clinic_id?: ?int, patient_id?: ?int, link_id?: ?int} $options Gate options.
+     * @param array{mode?: string, clinic_id?: ?int, patient_id?: ?int, link_id?: ?int, uniform_role_denial?: bool} $options Gate options.
      */
     protected function require_patient_access( WP_REST_Request $request, array $options = [] ): bool|WP_Error {
         $nonce_error = $this->requireNonce( $request );
@@ -325,6 +325,16 @@ abstract class RestBase
                 null,
                 [ 'reason' => $decision['reason'] ]
             );
+        }
+
+        // Opt-in uniform 403 for a disallowed actor CLASS: a caller whose only
+        // obstacle is the patient-role gate answers the same envelope as other
+        // Clinic-scoped permission denials. The default stays the
+        // patient-specific proof-failure envelope, and the remaining denial
+        // reasons (invalid selector, failed proof, unauthenticated) keep their
+        // own code and message.
+        if ( ! empty( $options['uniform_role_denial'] ) && 'patient_role_required' === $decision['reason'] ) {
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
         return $this->error( $decision['code'], $decision['http_status'], $decision['message'] );
