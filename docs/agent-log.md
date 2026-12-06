@@ -9840,6 +9840,25 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
 - The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
 
+---
+
+### [2026-12-06 UTC] — UNIFORM403-1: one 403 body for a disallowed role
+
+- Contract reuse: `RestClinicContext::normalize_uniform_403()` and `PatientAccess.php` are untouched; the marker key stays the only wire between a denial and the uniform body.
+- Item 1: `VisitPricingService::require_doctor()` (`:693`) tags its denial `reason => doctor_required`; `VisitPricingController::run()` marks that envelope and leaves the other finance failures as they are. The service still throws the same code and status, so the service-level role tests keep passing unchanged.
+- Item 2: `RestBase::require_patient_access()` gained an opt-in `uniform_role_denial` option that converts the `patient_role_required` decision alone; `BookingController` opts in on `/booking/hold`, `/booking/confirm`, `/booking/resume`. `/appointments/mine` and the appointment reschedule/cancel routes keep the proof-failure code.
+- Item 3: `ClinicReceptionRecoveryPage::handle_assign()` answers `wp_die(..., 403)` when `AdminClinicSelector::establish()` returns null and when the write transaction throws `ScopeRequiredException`/`AuthorizationException`; the validation branch keeps its notice and redirect.
+- Item 5: `FinancePortalController::permission()` answers the uniform 403 for a pure patient actor ahead of scope establishment (the 400 `CLINIC_SCOPE_REQUIRED` body recorded in the VP-ROLES-1 finding).
+- Item 6: `ReportsController::staff()` maps the `ReportException` carrying `CLINIC_PERMISSION_DENIED` and 403 to the uniform body; `ReportService` is read-only in this PR.
+- Item 7: `SettingsAdmin::save()` checks `cpms_config` first and answers `wp_die(..., 403)`; the combined capability+nonce gate and its message stay for the request-level failure.
+- Item 4: untouched. `src/Application/Clinical/VisitService.php` and `BookingService.php` are unchanged; the cross-Clinic and absent Visit reads answer the same 404 `CLINIC_NOT_FOUND` body.
+- Expectation-only changes in three existing test files: `tests/Integration/PatientAccessSliceBIntegrationTest.php` (`:408-419`), `tests/Integration/RestBookingTest.php` (`:225`) and `tests/Integration/PatientAccessSliceBCompletenessTest.php` (`:397-415`). The five bad actors and the multi-role probe answer `CLINIC_PERMISSION_DENIED` on the three opt-in booking routes; the four remaining routes keep `PROOF_FAILED_CODE`, and the unauthenticated probe keeps it on the opt-in routes as well.
+- New tests: `tests/Integration/Uniform403RestTest.php` (items 1, 2, 4, 5, 6, each with a forbidden and an allowed cell), `tests/Integration/Uniform403AdminTest.php` (items 3 and 7; the `wp_die` handler and the `wp_redirect` filter are replaced by throwers so the 403 and the redirect are observable).
+- FINDING (record only): `src/Application/Finance/VisitPricingService.php:167-189` documents `billing_for_visit()` as a pure read, yet the compatibility branch at `:179-184` writes a fee snapshot row on a draft Visit during that read. This PR does not change it.
+- PHP was not executed locally; the CI run supplies the runtime evidence.
+
+---
+
 ### [2026-12-06 UTC] — SECURITY-FIX-1: tenant write parity and SMS log privacy
 
 - Booking returns the absent-patient 404 for active patients outside the trusted Clinic; `Phase4Slice2BookingSharedProfessionalTest.php` now asserts the status, code, message and data envelope.
@@ -9848,3 +9867,4 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Added focused integration coverage for these boundaries with same-Clinic and role controls.
 - `docs/phase-reports/c6-census.md:176` records the former 422 as a historical checkpoint, not the live contract.
 - WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
+- WPCS suppression comments added for the inherited BookingService hits, no code change.
