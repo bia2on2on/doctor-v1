@@ -29,7 +29,8 @@ final class MigrationRunner
 
     /** @return array<string, mixed> */
     private static function load_migration( string $path ): array {
-        $key = ( realpath( $path ) ?: $path ) . ':' . filemtime( $path );
+        $real_path = realpath( $path );
+        $key       = ( false === $real_path ? $path : $real_path ) . ':' . filemtime( $path );
         if ( ! isset( self::$loaded[ $key ] ) ) {
             self::$loaded[ $key ] = require $path;
         }

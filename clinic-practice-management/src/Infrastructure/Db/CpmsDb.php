@@ -635,10 +635,10 @@ final class CpmsDb
 
     /** Next-transaction opt-in for snapshot-isolation servers with row-capable logging. */
     private function snapshot_read_committed_enabled(): bool {
-        if ( null === $this->snapshot_isolation || $this->snapshot_connection !== $this->wpdb->dbh ) {
+        if ( null === $this->snapshot_isolation || $this->snapshot_connection !== $this->wpdb->__get( 'dbh' ) ) {
             $rows                      = $this->fetch_all_strict( "SHOW VARIABLES LIKE 'innodb_snapshot_isolation'" );
             $this->snapshot_isolation  = in_array( strtoupper( (string) ( $rows[0]['Value'] ?? 'OFF' ) ), [ 'ON', '1' ], true );
-            $this->snapshot_connection = $this->wpdb->dbh;
+            $this->snapshot_connection = $this->wpdb->__get( 'dbh' );
         }
         if ( ! $this->snapshot_isolation ) {
             return false;
