@@ -209,15 +209,37 @@ final class RestorePreparedTargetTest extends WP_UnitTestCase {
     }
 
     /**
-     * Cell settings — فقط کلید jobs.last_tick_at می‌گذرد.
-     * Reached guard: has_disallowed_row(settings) false با آن کلید، true با کلید دیگر.
-     * Fails without: بندِ settings.
+     * Cell settings — فقط کلید jobs.last_tick_at می‌گذرد. دقیقاً یک ردیفِ مجاز
+     * (clinic 1، key بایتیِ jobs.last_tick_at، همان شکلِ نوشتنِ App::recordTick)
+     * seed می‌شود و checkِ هدفِ آماده آن را می‌پذیرد؛ سپس کلیدِ همان ردیف به
+     * متغیرِ کوچک/بزرگ تغییر می‌کند (بدون INSERT دوم: UNIQUE key حساس به حالت نیست)
+     * و رد می‌شود؛ کلیدِ دیگر هم رد می‌شود.
+     * Reached guard: بندِ settings در has_disallowed_row() (`key` IS NULL OR CAST AS BINARY <> 'jobs.last_tick_at').
+     * Fails without: بدون آن بند، ردیفِ seed‌شدهٔ مجاز هم با شاخهٔ پیش‌فرض رد می‌شد (ACCEPTS ناموفق).
      */
     public function test_settings_allowlist_rule(): void {
         $table = $this->db->table( 'cpms_settings' );
         $now   = '2026-01-01 00:00:00.000';
 
+        // Exactly one allowed row, stored the way the legacy writer keeps it (Settings::set -> wp_json_encode of the tick).
+        self::assertTrue( $this->db->query( 'DELETE FROM %i', [ $table ] ), 'fixture: the settings table starts empty' );
+        $allowed = $this->insert_row( 'cpms_settings', [
+            'clinic_id'  => 1,
+            'key'        => 'jobs.last_tick_at',
+            'value_json' => '1767225600',
+            'updated_at' => $now,
+        ] );
+        self::assertNotNull( $this->row_exists( $table, $allowed ), 'fixture: the allowed settings row exists' );
         self::assertFalse( $this->target->has_disallowed_row( $table ), 'the jobs.last_tick_at setting passes' );
+        self::assertNull( $this->assert_prepared_code(), 'the prepared-target check accepts the allowed settings row' );
+
+        // Case variant of the SAME row: no second INSERT, the UNIQUE key (clinic_id, key) folds case.
+        $this->db->execute( 'UPDATE %i SET `key` = %s WHERE id = %d', [ $table, 'Jobs.Last_Tick_At', $allowed ] );
+        self::assertTrue( $this->target->has_disallowed_row( $table ), 'a case-variant settings key refuses (CAST AS BINARY)' );
+        self::assertSame( 'RESTORE_TARGET_NOT_EMPTY', $this->assert_prepared_code(), 'the prepared-target check refuses the case variant' );
+
+        $this->db->execute( 'UPDATE %i SET `key` = %s WHERE id = %d', [ $table, 'jobs.last_tick_at', $allowed ] );
+        self::assertFalse( $this->target->has_disallowed_row( $table ), 'the restored key passes again' );
 
         $other = $this->insert_row( 'cpms_settings', [
             'clinic_id'  => 1,
@@ -229,16 +251,7 @@ final class RestorePreparedTargetTest extends WP_UnitTestCase {
         self::assertTrue( $this->target->has_disallowed_row( $table ), 'another settings key refuses' );
         self::assertSame( 1, $this->db->delete( 'cpms_settings', [ 'id' => $other ] ), 'fixture cleanup: the other-key row is removed' );
 
-        $case = $this->insert_row( 'cpms_settings', [
-            'clinic_id'  => 1,
-            'key'        => 'Jobs.Last_Tick_At',
-            'value_json' => '{}',
-            'updated_at' => $now,
-        ] );
-        self::assertTrue( $this->target->has_disallowed_row( $table ), 'a case-variant settings key refuses (CAST AS BINARY)' );
-        self::assertSame( 1, $this->db->delete( 'cpms_settings', [ 'id' => $case ] ), 'fixture cleanup: the case-variant row is removed' );
-
-        self::assertFalse( $this->target->has_disallowed_row( $table ), 'the seed-only state passes again' );
+        self::assertFalse( $this->target->has_disallowed_row( $table ), 'the single allowed row passes again' );
     }
 
     /**

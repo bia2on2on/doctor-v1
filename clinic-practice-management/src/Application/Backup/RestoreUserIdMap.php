@@ -52,8 +52,8 @@ final class RestoreUserIdMap {
             $this->columns[ $db->table( $short ) ] = $columns;
         }
         $this->excluded[ $db->table( 'cpms_patient_logins' ) ] = [ 'account_key' ];
-        $this->excluded[ $db->table( 'cpms_audit_logs' ) ]      = [ 'actor_wp_user_id' ];
-        $this->invoices_table                               = $db->table( 'cpms_invoices' );
+        $this->excluded[ $db->table( 'cpms_audit_logs' ) ]     = [ 'actor_wp_user_id' ];
+        $this->invoices_table                                  = $db->table( 'cpms_invoices' );
     }
 
     /**
@@ -61,6 +61,11 @@ final class RestoreUserIdMap {
      * @throws BackupException RESTORE_USER_* on a refused entry.
      */
     public function build( array $snapshot, int $recovery_admin_id ): self {
+        // A second build() on the same object starts clean: nothing of the earlier call survives.
+        $this->ids     = [];
+        $this->skipped = [];
+        $this->plan    = [];
+
         $users = $snapshot['users'] ?? null;
         if ( ! is_array( $users ) ) {
             throw BackupException::of( 'RESTORE_USER_SNAPSHOT_INVALID', 'WP user snapshot users list is missing.' );
@@ -225,10 +230,10 @@ final class RestoreUserIdMap {
             'RESTORE_USER_UNMAPPED_REFERENCE',
             $message,
             [
-                'reason'      => self::REASON_UNMAPPED,
-                'wp_user_id'  => max( $old_id, 0 ),
-                'table'       => $table,
-                'column'      => $column,
+                'reason'     => self::REASON_UNMAPPED,
+                'wp_user_id' => max( $old_id, 0 ),
+                'table'      => $table,
+                'column'     => $column,
             ]
         );
     }

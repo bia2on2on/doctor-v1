@@ -438,7 +438,7 @@ final class RestoreTableLoader {
             $tables[] = $this->db->wpdb()->users;
             $tables[] = $this->db->wpdb()->usermeta;
         }
-        $rows     = $this->db->fetch_all_strict(
+        $rows = $this->db->fetch_all_strict(
             'SELECT TABLE_NAME AS table_name, ENGINE AS engine FROM information_schema.TABLES'
             . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (' . implode( ',', array_fill( 0, count( $tables ), '%s' ) ) . ')',
             $tables

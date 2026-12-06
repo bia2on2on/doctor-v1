@@ -283,6 +283,69 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
     }
 
     /**
+     * Cell second build on one object — build() دوباره روی همان شیء: X در buildِ
+     * اول غیرمدیر (CREATE) است و در buildِ دوم مدیرِ SKIPPED (recovery admin id دیگر).
+     * نقشه، plan و فهرستِ skip از buildِ قبلی باقی نمی‌مانند: plan هیچ CREATE برای X
+     * ندارد، remap_row روی صادرکنندهٔ X رد می‌شود و هر دو build صفر نوشتن دارند.
+     * Reached guard: بازنشانیِ ids/skipped/plan در ابتدای build().
+     * Fails without: بدون بازنشانی، CREATEِ قبلیِ X و ورودیِ نقشه می‌ماند و صادرکنندهٔ X پذیرفته می‌شد.
+     */
+    public function test_second_build_on_the_same_object_starts_clean(): void {
+        $db     = App::db();
+        $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
+        $x      = $max_id + 641;
+        $y      = $max_id + 642;
+
+        $writes = [];
+        $spy    = static function ( string $statement ) use ( &$writes ): string {
+            if ( preg_match( '/\A\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|TRUNCATE|RENAME)\b/i', $statement ) === 1 ) {
+                $writes[] = $statement;
+            }
+
+            return $statement;
+        };
+
+        add_filter( 'query', $spy );
+        try {
+            // First build: X is a free non-administrator id -> CREATE.
+            $map = ( new RestoreUserIdMap( $db ) )->build(
+                [ 'users' => [ self::snapshot_user( $x, 'mt_reuse_doc_' . bin2hex( random_bytes( 4 ) ), RolesAndCapabilities::ROLE_DOCTOR ) ] ],
+                1
+            );
+            self::assertCount( 1, $map->plan(), 'fixture: the first build plans one step' );
+            self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $map->plan()[0]['decision'], 'fixture: the first build plans a CREATE' );
+            self::assertSame( $x, $map->ids()[ $x ], 'fixture: X is mapped after the first build' );
+
+            // Second build on the SAME object: X is an administrator whose id is not the recovery admin -> SKIPPED; Y is created.
+            $map = $map->build(
+                [
+                    'users' => [
+                        self::snapshot_user( $x, 'mt_reuse_adm_' . bin2hex( random_bytes( 4 ) ), 'administrator' ),
+                        self::snapshot_user( $y, 'mt_reuse_doc2_' . bin2hex( random_bytes( 4 ) ), RolesAndCapabilities::ROLE_DOCTOR ),
+                    ],
+                ],
+                $max_id + 999
+            );
+        } finally {
+            remove_filter( 'query', $spy );
+        }
+
+        self::assertSame( [], $writes, 'both builds perform zero writes' );
+        self::assertArrayNotHasKey( $x, $map->ids(), 'the id entry of the first build does not survive the second build' );
+        self::assertSame( [ $x ], $map->skipped_ids(), 'X is skipped in the second build' );
+        self::assertSame( [ $y ], array_map( static fn ( array $step ): int => (int) $step['user']['ID'], $map->plan() ), 'the plan holds Y only: no step for X' );
+        self::assertSame( [ WpUserRestorePolicy::DECISION_CREATE ], array_map( static fn ( array $step ): string => (string) $step['decision'], $map->plan() ), 'the planned step for Y is a CREATE' );
+
+        $code = '';
+        try {
+            $map->remap_row( 'cpms_invoices', [ 'issued_by_wp_user_id' => (string) $x ] );
+        } catch ( BackupException $error ) {
+            $code = $error->getErrorCode();
+        }
+        self::assertSame( 'RESTORE_USER_UNMAPPED_REFERENCE', $code, 'an invoice issued by X refuses after the second build' );
+    }
+
+    /**
      * @param list<array<string, mixed>> $users
      */
     private function build_code( array $users, int $recovery_admin_id ): string {
