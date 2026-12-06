@@ -41,10 +41,10 @@ if ($stage === 'baseline') {
 }
 
 $expect(in_array($stage, ['fresh', 'fresh-repeat', 'candidate', 'candidate-repeat'], true), 'invalid-stage');
-$expect($schema === '2026_10_31_0031', 'candidate-not-0031');
+$expect($schema === '2026_11_20_0032', 'candidate-not-0032');
 $migration_count = (int) $db->fetchValue(
     'SELECT COUNT(*) FROM ' . $db->table('cpms_schema_migrations') . ' WHERE version = %s',
-    ['2026_10_31_0031']
+    ['2026_11_20_0032']
 );
 $expect($migration_count === 1, 'migration-not-exactly-once');
 $guard = $db->fetchRow('SELECT id, last_audit_id FROM ' . $db->table('cpms_audit_seq') . ' WHERE id = %d', [1]);

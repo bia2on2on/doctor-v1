@@ -1,8 +1,16 @@
-name: MariaDB 10.11 Compatibility (CPMS + WordPress)
+name: MySQL + MariaDB Compatibility matrix (CPMS + WordPress)
 
-# Weekly, real-server compatibility evidence for the WordPress-recommended
-# MariaDB 10.11 series. This is deliberately separate from the MySQL 8 PR
-# integration check and the MariaDB 11.4.13 browser acceptance lane.
+# Weekly, real-server compatibility evidence across the database families
+# WordPress supports (MySQL and MariaDB only): a 6-image service matrix of
+# MySQL 8.0.46 / 8.4.13 and MariaDB 10.11.19 / 11.4.13 / 11.4.14 / 11.8.10
+# — exact tags + index digests read from Docker Hub (2026-12-03;
+# mariadb:11.4.13 digest read 2026-12-04; mariadb:11.4.14 and
+# mariadb:11.8.10 digests read 2026-12-05; the 10.11.19 digest pin is this
+# lane's pre-existing verified pin).
+# The 18-test selection list in phpunit.mariadb-10.11.xml is unchanged; the
+# full Integration suite stays on MySQL 8 in ci.yml (record-only, not edited).
+# This is deliberately separate from the MySQL 8 PR integration check and the
+# MariaDB 11.4.13 browser acceptance lane.
 # No pull_request trigger: preserve the existing PR-check architecture.
 
 on:
@@ -26,35 +34,106 @@ defaults:
 env:
   WP_VERSION: '7.1.3'
   PHP_VERSION: '8.3'
-  MARIADB_IMAGE: mariadb:10.11.19@sha256:bb27bde261794d326398a9c998ddf9f35db45296d829123bff829cd076f68107
-  WP_DIR: /home/runner/wp-mariadb-10.11
-  WP_URL: http://mariadb1011.test
-  WP_TESTS_DIR: /tmp/wordpress-test-lib-mariadb-10.11
-  WP_CORE_DIR: /tmp/wordpress-core-mariadb-10.11
-  DB_NAME: cpms_mariadb_1011
-  TEST_DB_NAME: cpms_mariadb_1011_tests
-  RESTORE_DB_NAME: cpms_mariadb_1011_restore
   WP_ADMIN_USER: cpms_compat_admin
   WP_ADMIN_PASSWORD: 'Compat-2026-Local!'
   MYSQL_PWD: root
 
 jobs:
   compat:
-    name: WordPress 7.1.3 + PHP 8.3 + MariaDB 10.11.19
+    name: WordPress 7.1.3 + PHP 8.3 + ${{ matrix.label }}
     # EXPIRY 2026-12-15: temporary Ubuntu pin, see
     # docs/decisions/2026-11-06-ci-environment-repair.md.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      # One image failing must not cancel the sibling engines' evidence.
+      fail-fast: false
+      matrix:
+        # Exact tags + index digests from Docker Hub (library/mysql and
+        # library/mariadb tag API), read 2026-12-03. Health checks differ by
+        # image family and travel in `health_cmd` below: MySQL images use
+        # `mysqladmin ping -h 127.0.0.1` (the same command wp-compat.yml uses
+        # for its mysql:8 service); MariaDB images use their shipped
+        # `healthcheck.sh --connect --innodb_initialized` (this lane's original
+        # command). Only MySQL and MariaDB images appear — the two database
+        # families WordPress supports.
+        include:
+          # DatabaseCompatibilityGate.php accepts MariaDB 10.11.x, 11.4.x and
+          # 11.8.x (and MySQL 8.x); other MariaDB series are refused at
+          # activation, so they are left out of this matrix on purpose.
+          - slug: mysql80
+            label: MySQL 8.0.46
+            image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+            health_cmd: mysqladmin ping -h 127.0.0.1
+            client: mysql-client
+            dump: mysqldump
+            expected_server: 8.0.46
+            expected_comment: mysql
+          - slug: mysql84
+            label: MySQL 8.4.13
+            image: mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+            health_cmd: mysqladmin ping -h 127.0.0.1
+            client: mysql-client
+            dump: mysqldump
+            expected_server: 8.4.13
+            expected_comment: mysql
+          - slug: mariadb1011
+            label: MariaDB 10.11.19
+            image: mariadb:10.11.19@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
+            health_cmd: healthcheck.sh --connect --innodb_initialized
+            client: mariadb-client
+            dump: mariadb-dump
+            expected_server: 10.11.19-MariaDB
+            expected_comment: mariadb
+          - slug: mariadb114
+            label: MariaDB 11.4.13
+            image: mariadb:11.4.13@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
+            health_cmd: healthcheck.sh --connect --innodb_initialized
+            client: mariadb-client
+            dump: mariadb-dump
+            expected_server: 11.4.13-MariaDB
+            expected_comment: mariadb
+          - slug: mariadb11414
+            label: MariaDB 11.4.14
+            image: mariadb:11.4.14@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476
+            health_cmd: healthcheck.sh --connect --innodb_initialized
+            client: mariadb-client
+            dump: mariadb-dump
+            expected_server: 11.4.14-MariaDB
+            expected_comment: mariadb
+          - slug: mariadb11810
+            label: MariaDB 11.8.10
+            image: mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
+            health_cmd: healthcheck.sh --connect --innodb_initialized
+            client: mariadb-client
+            dump: mariadb-dump
+            expected_server: 11.8.10-MariaDB
+            expected_comment: mariadb
+
+    # Per-image paths/names so the six legs do not share a filesystem or a
+    # database (workflow-level env reads no matrix context).
+    env:
+      DB_IMAGE: ${{ matrix.image }}
+      WP_DIR: /home/runner/wp-${{ matrix.slug }}
+      WP_URL: http://${{ matrix.slug }}.test
+      WP_TESTS_DIR: /tmp/wordpress-test-lib-${{ matrix.slug }}
+      WP_CORE_DIR: /tmp/wordpress-core-${{ matrix.slug }}
+      DB_NAME: cpms_${{ matrix.slug }}
+      TEST_DB_NAME: cpms_${{ matrix.slug }}_tests
+      RESTORE_DB_NAME: cpms_${{ matrix.slug }}_restore
+      EXPECTED_SERVER: ${{ matrix.expected_server }}
+      EXPECTED_COMMENT: ${{ matrix.expected_comment }}
 
     services:
-      mariadb:
-        image: mariadb:10.11.19@sha256:bb27bde261794d326398a9c998ddf9f35db45296d829123bff829cd076f68107
+      db:
+        image: ${{ matrix.image }}
         env:
           MARIADB_ROOT_PASSWORD: root
+          MYSQL_ROOT_PASSWORD: root
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-cmd="${{ matrix.health_cmd }}"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=20
@@ -68,21 +147,24 @@ jobs:
           extensions: mysqli, mbstring, xml, pcntl, curl, zip, sodium
           coverage: none
 
-      # Apt package list unchanged (`mariadb-client` only) + pinned, verified WP-CLI.
-      - name: Install MariaDB client and WP-CLI
+      # Per-image client package: `mysql-client` on the MySQL legs (the same
+      # package wp-compat.yml installs), `mariadb-client` on the MariaDB legs
+      # (this lane's original package) + pinned, verified WP-CLI.
+      - name: Install database client and WP-CLI
         uses: ./.github/actions/wp-stack-tooling
         with:
-          apt-packages: mariadb-client
+          apt-packages: ${{ matrix.client }}
           apt-log-dir: /tmp/mariadb-compat
 
-      # The client binaries are the same assertion the combined step made.
+      # The client binaries are the same assertion the combined step made,
+      # for the engine's own dump binary (mysqldump or mariadb-dump).
       - name: Client binaries present
         run: |
           set -euo pipefail
           command -v mysql
-          command -v mariadb-dump
+          command -v ${{ matrix.dump }}
 
-      - name: Fail closed on database identity (exact MariaDB image release)
+      - name: Fail closed on database identity (pinned image release)
         id: database_identity
         run: |
           set -euo pipefail
@@ -90,27 +172,40 @@ jobs:
             --batch --skip-column-names --execute='SELECT VERSION()')"
           version_comment="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
             --batch --skip-column-names --execute='SELECT @@version_comment')"
-          check_constraints="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
-            --batch --skip-column-names --execute='SELECT @@SESSION.check_constraint_checks')"
-          printf 'MariaDB image ref: %s\n' "$MARIADB_IMAGE"
-          printf 'MariaDB server VERSION(): %s\n' "$server_version"
-          printf 'MariaDB version_comment: %s\n' "$version_comment"
-          printf '%s\n' "$MARIADB_IMAGE" > /tmp/mariadb-compat/database-image.txt
+          # check_constraint_checks is a MariaDB system variable (mariadb.com/docs/
+          # server/server-management/variables-and-modes/server-system-variables,
+          # read 2026-12-04); the MySQL 8.0 server-system-variable reference
+          # (dev.mysql.com/doc/refman/8.0/en/server-system-variable-reference.html,
+          # read 2026-12-04) goes character_sets_dir -> check_proxy_users with no
+          # such entry, so query it on MariaDB legs only.
+          if [ "$EXPECTED_COMMENT" = "mariadb" ]; then
+            check_constraints="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
+              --batch --skip-column-names --execute='SELECT @@SESSION.check_constraint_checks')"
+          else
+            check_constraints="skipped"
+            echo "check_constraint_checks skipped: not a MariaDB server"
+          fi
+          printf 'Database image ref: %s\n' "$DB_IMAGE"
+          printf 'Server VERSION(): %s\n' "$server_version"
+          printf 'version_comment: %s\n' "$version_comment"
+          printf '%s\n' "$DB_IMAGE" > /tmp/mariadb-compat/database-image.txt
           printf 'CHECK enforcement: %s\n' "$check_constraints"
           case "$server_version" in
-            10.11.19-MariaDB*) ;;
-            *) echo "Expected MariaDB 10.11.19, received: $server_version" >&2; exit 1 ;;
+            "$EXPECTED_SERVER"*) ;;
+            *) echo "Expected $EXPECTED_SERVER, received: $server_version" >&2; exit 1 ;;
           esac
-          printf '%s' "$version_comment" | grep -qi 'mariadb' \
-            || { echo "MariaDB identity missing from @@version_comment: $version_comment" >&2; exit 1; }
-          case "${check_constraints^^}" in
-            1|ON) ;;
-            *) echo "CHECK constraints must be enabled, got: $check_constraints" >&2; exit 1 ;;
-          esac
+          printf '%s' "$version_comment" | grep -qi "$EXPECTED_COMMENT" \
+            || { echo "Server identity missing from @@version_comment (expected $EXPECTED_COMMENT): $version_comment" >&2; exit 1; }
+          if [ "$EXPECTED_COMMENT" = "mariadb" ]; then
+            case "${check_constraints^^}" in
+              1|ON) ;;
+              *) echo "CHECK constraints must be enabled, got: $check_constraints" >&2; exit 1 ;;
+            esac
+          fi
           printf '%s\n' "$server_version" > /tmp/mariadb-compat/database-version.txt
           printf '%s\n' "$server_version" >> "$GITHUB_STEP_SUMMARY"
           printf '\n' >> "$GITHUB_STEP_SUMMARY"
-          echo "MariaDB image: \`$MARIADB_IMAGE\`; VERSION(): \`$server_version\`; CHECK enforcement: \`$check_constraints\`." >> "$GITHUB_STEP_SUMMARY"
+          echo "Database image: \`$DB_IMAGE\`; VERSION(): \`$server_version\`; CHECK enforcement: \`$check_constraints\`." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build release ZIP from this exact checkout
         run: |
@@ -143,7 +238,7 @@ jobs:
           wp config set WP_DEBUG_DISPLAY false --raw --allow-root
           wp config set DISALLOW_FILE_EDIT true --raw --allow-root
           wp config set DISABLE_WP_CRON true --raw --allow-root
-          wp core install --url="$WP_URL" --title="CPMS MariaDB 10.11 Compatibility" \
+          wp core install --url="$WP_URL" --title="CPMS ${{ matrix.label }} Compatibility" \
             --admin_user="$WP_ADMIN_USER" --admin_password="$WP_ADMIN_PASSWORD" \
             --admin_email=cpms-compat@example.test --skip-email --allow-root
           wp core version --allow-root | tee /tmp/mariadb-compat/wordpress-version.txt
@@ -162,7 +257,7 @@ jobs:
           mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root "$DB_NAME" \
             --batch --raw --execute='SELECT version, applied_at FROM wp_cpms_schema_migrations ORDER BY version' \
             | tee /tmp/mariadb-compat/schema-migrations.txt
-          grep -q '^2026_10_31_0031[[:space:]]' /tmp/mariadb-compat/schema-migrations.txt
+          grep -q '^2026_11_20_0032[[:space:]]' /tmp/mariadb-compat/schema-migrations.txt
           cat > /tmp/mariadb-compat/migrate-twice.php <<'PHP'
           <?php
           $migrations = \ClinicCore\Bootstrap\App::migrations();
@@ -172,19 +267,19 @@ jobs:
           echo 'schema_head=' . (string) $head . "\n";
           echo 'repeat_migrate_first=' . json_encode($first, JSON_THROW_ON_ERROR) . "\n";
           echo 'repeat_migrate_second=' . json_encode($second, JSON_THROW_ON_ERROR) . "\n";
-          exit($head === '2026_10_31_0031' && $first === [] && $second === [] ? 0 : 1);
+          exit($head === '2026_11_20_0032' && $first === [] && $second === [] ? 0 : 1);
           PHP
           wp eval-file /tmp/mariadb-compat/migrate-twice.php --path="$WP_DIR" --allow-root \
             | tee /tmp/mariadb-compat/migration-repeat.txt
-          grep -q 'schema_head=2026_10_31_0031' /tmp/mariadb-compat/migration-repeat.txt
+          grep -q 'schema_head=2026_11_20_0032' /tmp/mariadb-compat/migration-repeat.txt
           grep -q 'repeat_migrate_first=\[\]' /tmp/mariadb-compat/migration-repeat.txt
           grep -q 'repeat_migrate_second=\[\]' /tmp/mariadb-compat/migration-repeat.txt
 
-      - name: Safe MariaDB dump and isolated clone restore
+      - name: Safe database dump and isolated clone restore
         id: safe_db_clone
         run: |
           set -euo pipefail
-          mariadb-dump --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
+          ${{ matrix.dump }} --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
             --single-transaction --skip-lock-tables --default-character-set=utf8mb4 "$DB_NAME" \
             > /tmp/mariadb-compat/installation-db.sql
           test -s /tmp/mariadb-compat/installation-db.sql
@@ -202,20 +297,24 @@ jobs:
           clone_tables="$(mysql --protocol=TCP --host=127.0.0.1 --port=3306 --user=root \
             --batch --skip-column-names "$RESTORE_DB_NAME" \
             --execute="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'wp_cpms_%'")"
-          test "$source_head" = '2026_10_31_0031'
+          test "$source_head" = '2026_11_20_0032'
           test "$clone_head" = "$source_head"
           test "$source_tables" -gt 0
           test "$clone_tables" = "$source_tables"
           printf 'schema_head=%s tables=%s\n' "$clone_head" "$clone_tables" \
             | tee /tmp/mariadb-compat/backup-clone-summary.txt
           rm -f /tmp/mariadb-compat/installation-db.sql
-          echo "MariaDB dump imported into isolated clone; schema head and CPMS table count match." \
+          echo "Database dump imported into isolated clone; schema head and CPMS table count match." \
             >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install WP Test Suite and PHPUnit 9.6
         run: |
           set -euo pipefail
           composer install --prefer-dist --no-progress --no-interaction
+          # KEPT (COMPAT-1): this suite runs the WordPress test lib, so the
+          # `phpunit/phpunit:^9.6` requirement mirrors ci.yml:297's Integration
+          # install (locked Integration version: PHPUnit 9.6.39). The
+          # composer.lock 10.5.65 pin is the Unit lane; this step does not use it.
           composer require --dev phpunit/phpunit:^9.6 --no-interaction --no-progress --with-all-dependencies
           bash tests/bin/install-wp-tests.sh "$TEST_DB_NAME" root "$MYSQL_PWD" 127.0.0.1 "$WP_VERSION" 3306
 
@@ -244,6 +343,39 @@ jobs:
           fi
           echo "Reporter regression tests passed ($test_count); no GitHub workflow-command patterns were emitted."
 
+      - name: Select PHPUnit config for this engine leg
+        env:
+          CPMS_LEG_SLUG: ${{ matrix.slug }}
+          CPMS_BASE_CONFIG: phpunit.mariadb-10.11.xml
+          CPMS_EXCLUDED_FILE: tests/Compatibility/MariaDb1011CompatibilityTest.php
+          CPMS_GENERATED_CONFIG: phpunit.mariadb-10.11.generated.xml
+        run: |
+          set -euo pipefail
+          base_count="$(grep -c '<file>' "$CPMS_BASE_CONFIG")"
+          if [ "$base_count" -ne 18 ]; then
+            echo "expected 18 <file> entries in $CPMS_BASE_CONFIG, got $base_count" >&2
+            exit 1
+          fi
+          if [ "$CPMS_LEG_SLUG" = "mariadb1011" ]; then
+            echo "config=$CPMS_BASE_CONFIG files=$base_count"
+            echo "CPMS_SELECTED_CONFIG=$CPMS_BASE_CONFIG" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          excluded="$(grep -cF "$CPMS_EXCLUDED_FILE" "$CPMS_BASE_CONFIG" || true)"
+          if [ "$excluded" -ne 1 ]; then
+            echo "expected 1 exclusion line for $CPMS_EXCLUDED_FILE, got $excluded" >&2
+            exit 1
+          fi
+          grep -Fv "$CPMS_EXCLUDED_FILE" "$CPMS_BASE_CONFIG" > "$CPMS_GENERATED_CONFIG"
+          remaining="$(grep -c '<file>' "$CPMS_GENERATED_CONFIG")"
+          if [ "$remaining" -ne $((base_count - excluded)) ]; then
+            echo "expected $((base_count - excluded)) remaining <file> entries, got $remaining" >&2
+            exit 1
+          fi
+          python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' "$CPMS_GENERATED_CONFIG"
+          echo "config=$CPMS_GENERATED_CONFIG files=$remaining"
+          echo "CPMS_SELECTED_CONFIG=$CPMS_GENERATED_CONFIG" >> "$GITHUB_ENV"
+
       - name: Run focused database-backed CPMS compatibility suites
         id: focused_tests
         run: |
@@ -254,7 +386,7 @@ jobs:
           CPMS_MARIADB_STARTUP_DIAGNOSTICS=1 \
           CPMS_MARIADB_STARTUP_DIAGNOSTICS_FILE="$startup_diagnostics" \
           php -d memory_limit=1G vendor/bin/phpunit \
-            --configuration phpunit.mariadb-10.11.xml \
+            --configuration "$CPMS_SELECTED_CONFIG" \
             --log-junit /tmp/mariadb-compat/focused-junit.xml \
             > /tmp/mariadb-compat/phpunit-output.private 2>&1
           phpunit_exit=$?
@@ -268,7 +400,7 @@ jobs:
           exit "$phpunit_exit"
 
       - name: Publish sanitized JUnit summary and enforce completeness
-        if: always()
+        if: always() && matrix.slug == 'mariadb1011'
         run: |
           python3 tests/bin/mariadb_compat_report.py \
             --junit /tmp/mariadb-compat/focused-junit.xml \
@@ -283,7 +415,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mariadb-10.11-compat-${{ github.run_id }}-${{ github.run_attempt }}
+          name: db-compat-${{ matrix.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/mariadb-compat/database-image.txt
             /tmp/mariadb-compat/database-version.txt
@@ -293,7 +425,7 @@ jobs:
             /tmp/mariadb-compat/backup-clone-summary.txt
             /tmp/mariadb-compat/phpunit-exit-code.txt
             /tmp/mariadb-compat/focused-results.json
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Compatibility run summary
@@ -301,12 +433,12 @@ jobs:
         run: |
           {
             echo
-            echo '## MariaDB 10.11 Compatibility (separate, non-PR lane)'
+            echo '## Database image compatibility matrix (separate, non-PR lane)'
             echo
             echo "- run: \`${GITHUB_RUN_ID}\` attempt \`${GITHUB_RUN_ATTEMPT}\`"
             echo "- checkout: \`${GITHUB_SHA}\`"
-            echo "- MariaDB image: \`$MARIADB_IMAGE\`"
-            echo "- MariaDB: \`$(cat /tmp/mariadb-compat/database-version.txt 2>/dev/null || echo NOT VERIFIED)\`"
+            echo "- database image: \`$DB_IMAGE\`"
+            echo "- server VERSION(): \`$(cat /tmp/mariadb-compat/database-version.txt 2>/dev/null || echo NOT VERIFIED)\`"
             echo "- WordPress: \`$(cat /tmp/mariadb-compat/wordpress-version.txt 2>/dev/null || echo NOT INSTALLED)\`"
             echo "- CPMS plugin version: \`$(cat /tmp/mariadb-compat/plugin-version.txt 2>/dev/null || echo NOT ACTIVATED)\`"
             echo "- job conclusion: \`${{ job.status }}\`"

@@ -269,6 +269,7 @@ jobs:
         if: matrix.prefix == 'wp_' && !inputs.persian_coexistence
         run: |
           set -Eeuo pipefail
+          mkdir -p /tmp/acc
           cat > /tmp/acc/coexistence-plugin-pins.tsv <<'EOF'
           autodescription 5.1.4
           contact-form-7 6.1.7
@@ -276,11 +277,31 @@ jobs:
           wordfence 9.0.2
           woocommerce 10.3.8
           EOF
+          cat > /tmp/acc/coexistence-plugin-sha256.tsv <<'EOF'
+          autodescription	eeab006124d5ad2c263de84d861dfb4caa248023beb3cf549e2e09d0ce543be5
+          contact-form-7	aedc5cc878e1e62187882286e0711168491d744be547addc063311999ef1468d
+          autoptimize	ddac2916643822d4a18b798cc2e94e3d697ee9622b1a31b72c544d0953a14ac5
+          wordfence	4124ae2a5d7cff8faadf04c222583fa06f78e8e9c791e50447383e5e12ab5fb6
+          woocommerce	281ee1a7078985e9072db1fb66ec1e6f89088b2b89509663d1692a949fa9443a
+          EOF
           while read -r slug version; do
             [ -n "$slug" ] || continue
             package_url="https://downloads.wordpress.org/plugin/${slug}.${version}.zip"
+            zip_path="/tmp/acc/${slug}.${version}.zip"
             install_log="/tmp/acc/coexistence-install-${slug}.log"
-            if ! wp plugin install "$package_url" --path="$WP_DIR" --allow-root > "$install_log" 2>&1; then
+            expected_sha="$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' /tmp/acc/coexistence-plugin-sha256.tsv)"
+            if ! curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)' --retry 3 --connect-timeout 20 --max-time 300 "$package_url" -o "$zip_path" > "$install_log" 2>&1; then
+              cat "$install_log"
+              diagnostic="$(tail -20 "$install_log" | tr '\n\r' '  ' | sed 's/%/%25/g' | cut -c1-1600)"
+              echo "::error::Pinned WordPress.org package retrieval/installation failed for ${slug}@${version} before CPMS was installed; inspect the diagnostic and artifact to classify C (transport/provider) versus D (pin/fixture). This is not CPMS compatibility evidence. WP-CLI: ${diagnostic}"
+              exit 1
+            fi
+            actual_sha="$(sha256sum "$zip_path" | awk '{ print $1 }')"
+            if [ -z "$expected_sha" ] || [ "$actual_sha" != "$expected_sha" ]; then
+              echo "::error::checksum mismatch for ${slug}.${version}"
+              exit 1
+            fi
+            if ! wp plugin install "$zip_path" --path="$WP_DIR" --allow-root > "$install_log" 2>&1; then
               cat "$install_log"
               diagnostic="$(tail -20 "$install_log" | tr '\n\r' '  ' | sed 's/%/%25/g' | cut -c1-1600)"
               echo "::error::Pinned WordPress.org package retrieval/installation failed for ${slug}@${version} before CPMS was installed; inspect the diagnostic and artifact to classify C (transport/provider) versus D (pin/fixture). This is not CPMS compatibility evidence. WP-CLI: ${diagnostic}"
@@ -422,7 +443,7 @@ jobs:
           <?php
           $v = \ClinicCore\Bootstrap\App::migrations()->currentVersion();
           echo "schema: $v\n";
-          exit($v === '2026_10_31_0031' ? 0 : 1);
+          exit($v === '2026_11_20_0032' ? 0 : 1);
           PHPEOF
           wp eval-file /tmp/acc/check-schema.php --path="$WP_DIR" --allow-root
           wp role list --path="$WP_DIR" --allow-root | grep -E 'cpms_(doctor|secretary|patient|accountant|manager)' || { echo 'ROLES MISSING'; exit 1; }
@@ -441,6 +462,9 @@ jobs:
               : > /tmp/log-gate-phases/debug-before-d3.log 2>/dev/null || :
             fi
           fi
+          # Restore Apache on exit from the D3 probe window.
+          trap 'sudo service apache2 start || true' EXIT
+          sudo service apache2 stop
           MDIR="$WP_DIR/wp-content/plugins/clinic-practice-management/src/Migrations"
           # فایل‌های افزونه متعلق به root‌اند (wp-cli allow-root نصب کرده) → sudo
           sudo tee "$MDIR/2999_01_01_9999_acceptance_broken.php" >/dev/null <<'PHPEOF'
@@ -495,6 +519,7 @@ jobs:
           # پاک‌سازی probe و اثبات idempotency پس از آن
           sudo rm -f "$MDIR/2999_01_01_9999_acceptance_broken.php"
           wp eval '\ClinicCore\Bootstrap\App::migrations()->migrate();' --path="$WP_DIR" --allow-root
+          sudo service apache2 start
           echo 're-migrate after probe removal: OK (no-op idempotent)'
           if [ "$PREFIX" = 'wp_' ]; then
             if [ -f "$WP_DIR/wp-content/debug.log" ]; then

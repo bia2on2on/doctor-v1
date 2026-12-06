@@ -163,7 +163,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
     private function unsupportedProbe(): void
     {
         App::set_db_compatibility_probe_for_tests(
-            static fn (): array => DatabaseCompatibilityGate::check('11.8.6-MariaDB', 'mariadb.org binary distribution')
+            static fn (): array => DatabaseCompatibilityGate::check('11.9.0-MariaDB', 'mariadb.org binary distribution')
         );
     }
 
@@ -210,8 +210,9 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             App::activate();
         });
 
-        // The refusal is readable and uses migration 0027's accepted-set wording.
-        self::assertStringContainsString('11.8.6-MariaDB', $die['message']);
+        // The refusal is readable and uses the widened ACCEPTED_SET_WORDING constant
+        // (migration 0027:61 keeps its older literal; shared file, decided).
+        self::assertStringContainsString('11.9.0-MariaDB', $die['message']);
         self::assertStringContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $die['message']);
         self::assertStringContainsString('no CPMS roles, database tables, options or scheduled events have been created', $die['message']);
         self::assertArrayHasKey('back_link', $die['args']);
@@ -375,7 +376,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
         }
 
         self::assertStringContainsString('notice-error', $html);
-        self::assertStringContainsString('11.8.6-MariaDB', $html);
+        self::assertStringContainsString('11.9.0-MariaDB', $html);
         self::assertStringContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $html);
 
         // A non-administrator (staff) never sees the operational notice.
@@ -520,7 +521,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
         self::assertTrue($refused['sandbox_scraping_defined'], 'WP_SANDBOX_SCRAPING must be active during real activate_plugin()');
         self::assertNull($refused['wp_error_code'], 'activate_plugin() must reach CPMS activation rather than failing early');
         self::assertIsArray($refused['wp_die']);
-        self::assertStringContainsString('11.8.6-MariaDB', (string) ($refused['wp_die']['message'] ?? ''));
+        self::assertStringContainsString('11.9.0-MariaDB', (string) ($refused['wp_die']['message'] ?? ''));
         self::assertStringContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, (string) ($refused['wp_die']['message'] ?? ''));
         self::assertFalse($refused['plugin_active'], 'plugin must remain inactive after refusal');
         self::assertFalse($refused['jobs_tick_scheduled'], 'refused activate_plugin() must NOT leave cpms_jobs_tick scheduled');
@@ -579,7 +580,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             ob_start();
             App::render_unsupported_engine_notice();
             $noticeHtml = (string) ob_get_clean();
-            self::assertStringContainsString('11.8.6-MariaDB', $noticeHtml);
+            self::assertStringContainsString('11.9.0-MariaDB', $noticeHtml);
             self::assertStringContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $noticeHtml);
         }
     }
@@ -634,7 +635,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
                 self::assertSame(RuntimeSchemaGate::NEUTRAL_MESSAGE, $body['message'] ?? null);
                 self::assertSame(['status' => 503], $body['data'] ?? null, '503 envelope must carry no clinical or patient data');
                 $encodedBody = (string) wp_json_encode($body);
-                self::assertStringNotContainsString('11.8.6', $encodedBody, 'unauthenticated 503 does not reveal the database version');
+                self::assertStringNotContainsString('11.9.0', $encodedBody, 'unauthenticated 503 does not reveal the database version');
                 self::assertStringNotContainsString('MariaDB', $encodedBody, 'unauthenticated 503 does not reveal the database engine');
                 self::assertStringNotContainsString(DatabaseCompatibilityGate::ACCEPTED_SET_WORDING, $encodedBody, 'unauthenticated 503 does not reveal accepted environment details');
             }
@@ -727,7 +728,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             App::render_unsupported_engine_notice();
             $adminNotice = (string) ob_get_clean();
             self::assertStringContainsString('notice-error', $adminNotice);
-            self::assertStringContainsString('11.8.6-MariaDB', $adminNotice);
+            self::assertStringContainsString('11.9.0-MariaDB', $adminNotice);
 
             if (wp_next_scheduled('cpms_jobs_tick') === false) {
                 wp_schedule_event(time() + 60, 'hourly', 'cpms_jobs_tick');
@@ -815,7 +816,7 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
         $calls = 0;
         App::set_db_compatibility_probe_for_tests(static function () use (&$calls): array {
             ++$calls;
-            return DatabaseCompatibilityGate::check('11.8.6-MariaDB', 'mariadb.org binary distribution');
+            return DatabaseCompatibilityGate::check('11.9.0-MariaDB', 'mariadb.org binary distribution');
         });
 
         // Multiple gate evaluations in the same request read the probe once.

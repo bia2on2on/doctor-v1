@@ -9740,6 +9740,74 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Closes no release criterion. Release criteria 2-5 stay open, and the destroy-versus-write race stays documented as a WordPress-level limitation rather than fixed.
 - Reader: one. PHP was not executed by the author; CI is the oracle for PHP behaviour.
 
+### [2026-12-03 UTC] — COMPAT: schema-pin refresh + WP×PHP and database matrices (workflow/infra)
+
+- PART A: production-head pins moved from `2026_10_31_0031` to `2026_11_20_0032` on 13 lines across 8 files (real-wp-acceptance:425; first-practice-acceptance:224/229; disposable-site-acceptance:266; standalone-demo:332; mariadb-10.11-compat (Verify migration head and repeat migration no-op 3 lines; Safe database dump and isolated clone restore 1 line); pilot-gate:306; wp-activation-schema-proof.php:44/47; upgrade-path-fixture.php:22; string literals only in the proof files). scoped-demo.yml:265 and disposable-demo-installer.yml:270 stay at `2026_10_31_0031` because tools/disposable-demo-installer/compatibility.json (outside this PR) pins those two files through schema_pin_scan; a separate PR must decide; no claim here that those two lines match the production head. A later migration 2026_11_20_0033 will require the pins to move again; the later PR should also update the phpunit.mariadb-10.11.xml file list.
+- PART B: wp-compat.yml gains a 15-combination schedule/dispatch matrix (WP 6.9/7.0/7.1 x PHP 8.1-8.5); each job name carries the handbook status `(full)`; the pull_request leg stays 1 job; stable-check version resolution untouched; no continue-on-error (each combo full).
+- PART C: mariadb-10.11-compat.yml service becomes a 4-image matrix (MySQL 8.0.46/8.4.13, MariaDB 10.11.19/11.4.13; digests from Docker Hub read 2026-12-03, mariadb:11.4.13 index digest read 2026-12-04 = sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b; 11.8 omitted — `lts` alias → 12.3, LTS status UNKNOWN); digest re-read 2026-12-04: only mariadb:10.11.19 differed (updated bb27bde261794d32… → e5fe75b2b9de0eb9f…); MariaDB 10.6.28 and 11.4.14 legs removed 2026-12-04 — DatabaseCompatibilityGate.php:32 accepts 10.11.x and 11.4.13 only; 18-test list unchanged; PHPUnit ^9.6 step kept (Integration lane = lock 9.6.39); record-only: the full Integration suite stays on MySQL 8 in ci.yml.
+- COMPAT-4 leg scoping: the identity test (MariaDb1011CompatibilityTest.php) is selected only on the 10.11 leg; the three other legs run a runtime-generated copy of phpunit.mariadb-10.11.xml with that one file removed (Select PHPUnit config for this engine leg step), the committed config untouched; the artifact upload runs on each leg under a leg-specific name; only the publish/enforce step and focused-results.json are 10.11-only — trade-off: those three legs publish no sanitized summary and no focused-results file; the check_constraint_checks query runs on MariaDB legs only (MySQL 8.0 server-system-variable reference has no such entry; both pages read 2026-12-04). No release criterion is closed by this PR; ONE reader (infra-only PR).
+- COMPAT-5 delta re-read: gate DatabaseCompatibilityGate.php:32 pattern /\A(?:10\.11\.\d+|11\.4\.13)(?:-MariaDB)?…\z/i and ci.yml:255/:325 (image mariadb:11.4.13; case 11.4.13-MariaDB*) re-quoted; mariadb:11.4.13 digest from https://hub.docker.com/v2/repositories/library/mariadb/tags/11.4.13 read 2026-12-04; matrix now 4 legs (mariadb106 removed, mariadb114 → 11.4.13); upload wording corrected; statically checked, not executed; ONE reader (infra-only PR).
+- RECORD-ONLY: bin/rwp-first-practice.py:913 and tests/disposable-site/wp-cli/provision.php:36-37 still demand 2026_10_31_0031 (both re-read; untouched here); they are downstream acceptance pins, not readers of the edited lanes.
+- Digest status: 5 tags re-read 2026-12-04 — 1 updated (mariadb:10.11.19), 4 matched.
+- PART D: needs a separate PR (leg count pinned at 21 in test_result_propagation.py:925; coexistence GROUPS in .github/persian-coexistence/run.py, both outside this PR). Paid plugins need owner-provisioned credentials and are not automated.
+- Whole change set: edited, statically checked, not executed; workflows stay disabled; PHP executed: no.
+
+### [2026-12-04 UTC] — NOTIF-ROLES-1: Notifications route role matrix (tests only)
+
+- Added clinic-practice-management/tests/Integration/NotificationsRoleMatrixTest.php: 7 cells over GET /clinic/v1/notifications, POST /clinic/v1/notifications/read, GET /clinic/v1/rt/notifications, dispatched through rest_do_request with valid params (route layer, not wire bytes).
+- Dropped cells N1, N7, N10 as already asserted: PatientAccessSliceBIntegrationTest.php:741-743 (N1), Phase9Slice2PatientPortalNotificationsRedTest.php:605-639 and NotificationFlowTest.php:246-263 (N7), PatientAccessSliceBIntegrationTest.php:528-530 (N10).
+- Fixture rows are published through NotificationService and asserted to exist with read_at NULL before each call; the ACTOR table lives in the file docblock.
+- Tests-only; closes no release criterion; PHP executed: no.
+
+### [2026-12-04 UTC] — VISITPRICING-ROLES: three POST write-route role cells (tests only)
+
+- Tests only; no production file changed. Route table re-read at `91c6f84a60f6c4ee82d07cc235743f74324851ee`: `src/Rest/VisitPricingController.php:29` `WRITE_CAPS` = INVOICE_READ + INVOICE_CREATE, permission callback `:220`, anonymous branch `:226` (marked 401 `CLINIC_UNAUTHORIZED`, mapped to the uniform 403 by `src/Rest/RestClinicContext.php:220-223` behind the hook at `src/Bootstrap/App.php:398`).
+- Added 15 cells in `clinic-practice-management/tests/Integration/VisitPricingWriteRoleMatrixTest.php` for `POST /clinic/v1/staff/portal/pricing/default-fee`, `POST /clinic/v1/staff/portal/pricing/visits/{id}/consultation-fee` and `POST /clinic/v1/staff/portal/pricing/visits/{id}/charges`. The doctor cell is the positive control (200, 200, 201, with the stored fee row, the stored visit fee row and the charge count read back); manager, patient, logged-in no-member and anonymous are denied 403 `CLINIC_PERMISSION_DENIED` with message «دسترسی ندارید» and the stored value or charge count unchanged.
+- SURPRISE, not asserted by a cell: the secretary and accountant rows of the 3 x 7 grid. `VisitPricingService::require_doctor()` (`src/Application/Finance/VisitPricingService.php:685-697`) refuses an actor without a clinician identity inside the handler, so those two actors answer with a service envelope rather than the uniform 403 body.
+- Location grants, recorded for the next slice: a clinic-wide fee target (`location_id` 0) needs a clinic-scoped membership (`VisitPricingService.php:1054-1059`), and `assert_location_allowed()` (`:1064-1072`) returns early for location 0.
+- adds role cells for the three VisitPricing POST routes; the charge edit and charge delete routes and the GET routes remain uncovered.
+- closes no release criterion; tests use rest_do_request, not wire bytes; ONE reader; PHP was not executed by the author.
+
+---
+
+### [2026-12-05 UTC] — DB-GATE-1
+
+- Branch: `arena/b383368a-doctor-v1` (base `91c6f84a60f6c4ee82d07cc235743f74324851ee`).
+- Production changes: `clinic-practice-management/src/Infrastructure/Db/DatabaseCompatibilityGate.php` — widened `MARIADB_VERIFIED_PATTERN` from `10\.11\.\d+|11\.4\.13` to `10\.11\.\d+|11\.4\.\d+|11\.8\.\d+` (anchored `\A`..`\z`) and updated `ACCEPTED_SET_WORDING` to name MySQL 8, MariaDB 10.11.x, MariaDB 11.4.x, or MariaDB 11.8.x; `clinic-practice-management/src/Application/System/SystemHealthService.php` — updated MariaDB health detail texts/comments (delegation to gate and `MARIADB_TESTED_VERSION` unchanged); `docs/settings-reference.md` and `CHANGELOG.md` updated.
+- Approved exception: old assertions/fixtures refusing `11.4.x` non-13 or `11.8.x` or asserting old wording updated in `DatabaseCompatibilityGateActivationCheckTest.php` (renamed `testAcceptedSetWordingNamesTheDecidedVersions` and added `testMigration0027SourceStillNamesMysql8AndMariaDb1011`), `DatabaseCompatibilityGateParityTest.php`, `SystemHealthDatabaseEngineTest.php`, `CustomRoleArchivalMigrationTest.php`, `AppActivationDatabaseGateTest.php`, `DemoModeCapsTest.php`, and `clinic-practice-management/tests/bin/refused-activation-worker.php:166` (`11.8.6-MariaDB` -> `11.9.0-MariaDB`).
+- Added `clinic-practice-management/tests/Unit/DatabaseCompatibilityGateWidenedMatrixTest.php` (40 test methods covering 42 cells: 19 ACCEPT, 23 REFUSE including Debian/Ubuntu `+`/`~`/`:`/`-log` and MariaDB ` from <distro>` suffix shapes following package conventions, anchoring, and empty/garbage strings); updated live VERSION() guards in `CustomRoleArchivalMigrationTest.php:514,615`.
+- Note: CI runs the focused custom-role migration step on MariaDB 11.4.13 (`ci.yml:255,:345`); no CI run on MariaDB 10.11 or 11.8 in this PR. Closes no release criterion.
+
+### [2026-12-05 UTC] — COMPAT-ORDER: purge rows MigrationTest leaves behind (tests only)
+- Root cause: `phpunit.mariadb-10.11.xml:10` runs `MigrationTest` before `:13` `FirstPracticeSetupTest`. `MigrationTest::testPreflightAbortsOnDuplicateClinicianUser` (`tests/Integration/MigrationTest.php:255`) inserts two `cpms_clinicians` rows; the `ALTER TABLE … DROP INDEX` at `:264` and the real DDL inside `withRealTables()` commit implicitly, so the inserts are already durable when `parent::tearDown()` (`:60`) rolls the suite transaction back, and the next test sees the leftover rows, which makes `FirstPracticeSetupService::recovery_candidate()` return null at `FirstPracticeSetupTest.php:713`.
+- Fix: the test records `COUNT(*)` before its fixture (`:261`), records each `wpdb::insert_id` when `wpdb::query()` did not return false (`:286`; official source WordPress 7.1.3 `wp-includes/class-wpdb.php:2315`, return contract `:2205-2212` https://github.com/WordPress/WordPress/tree/7.1.3), and in the existing `finally` (`:307-315`) commits, deletes only those ids via `CpmsDb::delete()` (`src/Infrastructure/Db/CpmsDb.php:598`), then commits again. `CustomRoleArchivalMigrationTest::purgeOwnedRows()` (`:757-774`) is the precedence.
+- One additive assertion after the cleanup (`:321-325`) compares the start count with the end count and prints both numbers; the existing assertions keep their order and their messages, and the `UPDATE … wp_user_id = NULL` cleanup stays.
+- Not edited, recorded only: `RequestProfilerRestTest.php` ~`:233-234` and ~`:265` insert `cpms_clinicians` rows the same way.
+- Tests only; no production file, workflow or phpunit config changed; closes no release criterion. PHP executed: no.
+
+### [2026-12-05 UTC] — CI-LEGS-1: MariaDB 11.4.14 and 11.8.10 legs added (workflow only)
+
+- Added `mariadb11414` (MariaDB 11.4.14, `mariadb:11.4.14@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476`, `expected_server: 11.4.14-MariaDB`) and `mariadb11810` (MariaDB 11.8.10, `mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`, `expected_server: 11.8.10-MariaDB`) to `.github/workflows/mariadb-10.11-compat.yml`; versions read from https://archive.mariadb.org/mariadb-11.4/source/ and https://archive.mariadb.org/mariadb-11.8/source/ (2026-12-05); digests read from Docker Hub tag API for `library/mariadb` tags 11.4.14 and 11.8.10.
+- Fixed stale comment at matrix head and header counts (4-image -> 6-image); `DatabaseCompatibilityGate.php` pattern read only: `/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._+~:-]+)?(?: from [A-Za-z][A-Za-z0-9._-]{0,31})?\z/i` accepts patch series 11.4 and 11.8.
+- Contract check: `clinic-practice-management/tests/bin/test_mariadb_compat_report.py` reads the workflow and checks `STAGE=PHPUNIT_PROCESS_STARTED`, `--startup-diagnostics-file`, and absence of `phpunit-output.private --summary-file`; those strings remain present/absent as before. No `pull_request` trigger added; legs run on dispatch or weekly schedule. Closes no release criterion. PHP executed: no.
+
+---
+
+### [2026-12-06 UTC] — RWA-FIX: pinned plugin downloads and Apache-stop window in real-wp-acceptance.yml
+
+- Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
+- `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
+- Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
+
+---
+
+### [2026-12-06 UTC] — RESTORE-P1: prepared-target allowlist + manifest db.migration_version
+
+- BackupService: require_empty_restore_target()/has_disallowed_row() keep the install-time seeds and allow the first page-load rows (MIGRATION_START/MIGRATION_DONE/CPMS_ACTIVATED/PHASE2_TZ_DIVERGENCE/LOGIN_FAILED messages, jobs.last_tick_at setting, the 12 recurring job types, rate-limit windows); the six string predicates compare through CAST(... AS BINARY); other rows refuse with RESTORE_TARGET_NOT_EMPTY.
+- BackupManifest: validate() fails an artifact that carries wp_users without db.migration_version.
+- Tests: RestorePreparedEmptyTest holds the prepared-state and refusal cells, now with one method per allowlist predicate and fixtures that prove ordinary `=` matches the case variant while the CAST predicate refuses it; rows are identified by id/key or by before/after deltas around the real writers.
+- Restore stays closed (RESTORE_FILE_LOCK_UNSUPPORTED).
+
 ### [2026-12-04 UTC] — HOLD-GUARD: one active hold per patient and slot (DB unique guard)
 
 - Scope: core code + schema migration. Closes only the DB unique guard sub-item of release criterion 4; criterion 4 stays open (dual-clinic doctor gap, reschedule). Core code: two readers required.
