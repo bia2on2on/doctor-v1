@@ -16,8 +16,9 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
 /**
  * Staff REST role matrix for the three VisitPricing POST write routes.
  *
- * Scope: adds role cells for the three VisitPricing POST routes; the charge
- * edit and charge delete routes and the GET routes remain uncovered.
+ * Scope: role cells for the three VisitPricing POST routes, the charge edit
+ * and charge delete routes, the pricing GET routes, and the two finance
+ * billing / auto-issuance routes the pricing dialog consumes.
  *
  * Cells dispatch through rest_do_request and read the stored rows behind them.
  * They are not wire-byte HTTP tests.
@@ -26,6 +27,11 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
  * VisitPricingService::require_doctor() refuses an actor without a clinician
  * identity inside the handler, so those two actors answer with a service
  * envelope instead of the uniform 403 body this file asserts.
+ *
+ * The patient rows of the two finance routes are also left out: those routes
+ * read the trusted scope (:1578-1581) before the capability loop (:1583-1587)
+ * and, for an actor that is not staff, answer CLINIC_SCOPE_REQUIRED instead of
+ * this envelope (src/Rest/FinancePortalController.php:1578-1587).
  */
 final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
 {
@@ -34,6 +40,12 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     private const ROUTE_DEFAULT_FEE   = '/clinic/v1/staff/portal/pricing/default-fee';
     private const ROUTE_CONSULT_FEE   = '/clinic/v1/staff/portal/pricing/visits/%d/consultation-fee';
     private const ROUTE_VISIT_CHARGES = '/clinic/v1/staff/portal/pricing/visits/%d/charges';
+    private const ROUTE_PRICING_CONTEXT = '/clinic/v1/staff/portal/pricing/context';
+    private const ROUTE_PRICING_VISITS  = '/clinic/v1/staff/portal/pricing/visits';
+    private const ROUTE_PRICING_BILLING = '/clinic/v1/staff/portal/pricing/visits/%d/billing';
+    private const ROUTE_PRICING_CHARGE  = '/clinic/v1/staff/portal/pricing/visits/%d/charges/%d';
+    private const ROUTE_FINANCE_BILLING = '/clinic/v1/staff/portal/finance/visits/%d/billing';
+    private const ROUTE_FINANCE_AUTO    = '/clinic/v1/staff/portal/finance/visits/%d/invoice/auto';
 
     private const EXPECTED_BODY = [
         'code'    => 'CLINIC_PERMISSION_DENIED',
@@ -563,5 +575,757 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
         $this->assertDeniedUniform403($res, $label);
         self::assertSame($before_count, $this->chargeCount($world['visit']), sprintf('%s: the charge row count changed: %s', $label, $this->ctx($res)));
         self::assertSame($before_rows, $this->chargeUnitAmounts($world['visit']), sprintf('%s: the charge rows changed: %s', $label, $this->ctx($res)));
+    }
+
+    // ================= Pricing read/write role cells =================
+
+    /**
+     * One Clinic with an active membership per staff role, a patient user
+     * without a membership, and one draft Visit owned by the doctor clinician.
+     *
+     * @return array<string, int>
+     */
+    private function roleWorld(): array
+    {
+        $org        = $this->iv1_org('vrr');
+        $clinic     = $this->iv1_clinic($org);
+        $location   = $this->iv1_location($clinic);
+        $doctor     = $this->iv1_user(RolesAndCapabilities::ROLE_DOCTOR, 'vrr_doc');
+        $secretary  = $this->iv1_user(RolesAndCapabilities::ROLE_SECRETARY, 'vrr_sec');
+        $accountant = $this->iv1_user(RolesAndCapabilities::ROLE_ACCOUNTANT, 'vrr_acc');
+        $manager    = $this->iv1_user(RolesAndCapabilities::ROLE_MANAGER, 'vrr_mgr');
+        $patient    = $this->iv1_user(RolesAndCapabilities::ROLE_PATIENT, 'vrr_pat');
+        $this->iv1_membership($doctor, $clinic, RolesAndCapabilities::ROLE_DOCTOR);
+        $this->iv1_membership($secretary, $clinic, RolesAndCapabilities::ROLE_SECRETARY);
+        $this->iv1_membership($accountant, $clinic, RolesAndCapabilities::ROLE_ACCOUNTANT);
+        $this->iv1_membership($manager, $clinic, RolesAndCapabilities::ROLE_MANAGER);
+        $clinician  = $this->iv1_clinician($clinic, $doctor, 'پزشک نقش‌ها');
+        $patient_id = $this->iv1_patient($clinic, 'بیمار نقش‌ها');
+        $visit      = $this->iv1_visit($clinic, $location, $patient_id, $clinician);
+
+        return [
+            'clinic'     => $clinic,
+            'location'   => $location,
+            'doctor'     => $doctor,
+            'secretary'  => $secretary,
+            'accountant' => $accountant,
+            'manager'    => $manager,
+            'patient'    => $patient,
+            'clinician'  => $clinician,
+            'visit'      => $visit,
+        ];
+    }
+
+    /**
+     * A separate Org/Clinic world whose Visit must stay unreadable from the
+     * first Clinic.
+     *
+     * @return array<string, int>
+     */
+    private function foreignWorld(): array
+    {
+        $org      = $this->iv1_org('vrr-b');
+        $clinic   = $this->iv1_clinic($org);
+        $location = $this->iv1_location($clinic, 'محل دیگر');
+        $doctor   = $this->iv1_user(RolesAndCapabilities::ROLE_DOCTOR, 'vrrb_doc');
+        $this->iv1_membership($doctor, $clinic, RolesAndCapabilities::ROLE_DOCTOR);
+        $clinician  = $this->iv1_clinician($clinic, $doctor, 'پزشک دیگر');
+        $patient_id = $this->iv1_patient($clinic, 'بیمار دیگر');
+        $visit      = $this->iv1_visit($clinic, $location, $patient_id, $clinician);
+
+        return [
+            'clinic'    => $clinic,
+            'location'  => $location,
+            'doctor'    => $doctor,
+            'clinician' => $clinician,
+            'visit'     => $visit,
+        ];
+    }
+
+    /**
+     * @param array<string, int> $world
+     */
+    private function assertDoctorFixture(array $world, string $label): void
+    {
+        $this->assertActorFixture(
+            $world['doctor'],
+            RolesAndCapabilities::ROLE_DOCTOR,
+            true,
+            $world['clinic'],
+            $label
+        );
+        $this->assertClinicianFixture($world, $label);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function payload(WP_REST_Response $res): array
+    {
+        $data  = $res->get_data();
+        $inner = is_array($data) ? ($data['data'] ?? null) : null;
+
+        return is_array($inner) ? $inner : [];
+    }
+
+    /**
+     * Finance routes resolve the operational Location from the request header.
+     *
+     * @param array<string, int> $world
+     * @return WP_REST_Response
+     */
+    private function dispatchFinance(string $method, string $route, int $userId, array $world, array $body = []): WP_REST_Response
+    {
+        wp_set_current_user($userId);
+        $request = new WP_REST_Request($method, $route);
+        $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+        $request->set_header('X-CPMS-Clinic-Id', (string) $world['clinic']);
+        $request->set_header('X-CPMS-Location-Id', (string) $world['location']);
+        if ([] !== $body) {
+            $request->set_header('Content-Type', 'application/json');
+            $request->set_body((string) wp_json_encode($body));
+        }
+        $response = rest_do_request($request);
+        self::assertInstanceOf(WP_REST_Response::class, $response);
+
+        return $response;
+    }
+
+    private function seedDraftCharge(array $world, int $amount): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        self::assertNotFalse(
+            $wpdb->insert(
+                $wpdb->prefix . 'cpms_visit_charge_items',
+                [
+                    'clinic_id'             => $world['clinic'],
+                    'visit_id'              => $world['visit'],
+                    'clinician_id'          => $world['clinician'],
+                    'description'           => 'قلم نقش‌ها',
+                    'unit_amount'           => $amount,
+                    'quantity'              => 1,
+                    'created_by_wp_user_id' => $world['doctor'],
+                    'created_at'            => $now,
+                    'updated_at'            => $now,
+                ]
+            ),
+            'Fixture: the seeded draft charge must insert'
+        );
+
+        return (int) $wpdb->insert_id;
+    }
+
+    private function seedSnapshotFee(array $world, int $fee): void
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        self::assertNotFalse(
+            $wpdb->insert(
+                $wpdb->prefix . 'cpms_visit_consultation_fees',
+                [
+                    'visit_id'          => $world['visit'],
+                    'clinic_id'         => $world['clinic'],
+                    'clinician_id'      => $world['clinician'],
+                    'fee'               => $fee,
+                    'set_by_wp_user_id' => 0,
+                    'created_at'        => $now,
+                    'updated_at'        => $now,
+                ]
+            ),
+            'Fixture: the seeded check-in snapshot must insert'
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function chargeRowById(int $chargeId): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                'SELECT id, visit_id, description, unit_amount, quantity, removed_at,'
+                . ' invoiced_invoice_id FROM ' . $wpdb->prefix . 'cpms_visit_charge_items'
+                . ' WHERE id = %d',
+                $chargeId
+            ),
+            ARRAY_A
+        );
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function visitRowById(int $visitId): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                'SELECT id, clinic_id, clinician_id, location_id, status, active, visit_date,'
+                . ' updated_at FROM ' . $wpdb->prefix . 'cpms_visits WHERE id = %d',
+                $visitId
+            ),
+            ARRAY_A
+        );
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function invoiceRowForVisit(int $visitId): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                'SELECT id, visit_id, status, total FROM ' . $wpdb->prefix . 'cpms_invoices'
+                . ' WHERE visit_id = %d AND status <> %s',
+                $visitId,
+                'voided'
+            ),
+            ARRAY_A
+        );
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * @return array{visit: array<string, mixed>|null, charge: array<string, mixed>|null}
+     */
+    private function rowSnapshot(int $visitId, int $chargeId): array
+    {
+        return [
+            'visit'  => $this->visitRowById($visitId),
+            'charge' => $this->chargeRowById($chargeId),
+        ];
+    }
+
+    /**
+     * @param array{visit: array<string, mixed>|null, charge: array<string, mixed>|null} $before
+     */
+    private function assertRowsUnchanged(array $before, int $visitId, int $chargeId, string $label, WP_REST_Response $res): void
+    {
+        self::assertSame(
+            $before['visit'],
+            $this->visitRowById($visitId),
+            sprintf('%s: the seeded Visit row changed: %s', $label, $this->ctx($res))
+        );
+        self::assertSame(
+            $before['charge'],
+            $this->chargeRowById($chargeId),
+            sprintf('%s: the seeded charge row changed: %s', $label, $this->ctx($res))
+        );
+    }
+
+    // --- GET /clinic/v1/staff/portal/pricing/context (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — cpms_invoice_read passes (VisitPricingController.php:28 via
+     * RestBase.php:247-250) and VisitPricingService::require_doctor() resolves the clinician (:685-694).
+     * Fails without: the cpms_invoice_read element of READ_CAPS (:28) or the active clinician row;
+     * either removal turns this 200 into a denial.
+     */
+    public function test_get_pricing_context_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'GET pricing context doctor');
+        $this->seedDefaultFee($world, 210000);
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_CONTEXT, $world['doctor'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('GET pricing context doctor: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['clinic'], $body['clinic_id'] ?? null, sprintf('GET pricing context doctor: %s', $this->ctx($res)));
+        self::assertSame($world['clinician'], $body['clinician_id'] ?? null, sprintf('GET pricing context doctor: %s', $this->ctx($res)));
+        self::assertSame(210000, $body['default_fee'] ?? null, sprintf('GET pricing context doctor: %s', $this->ctx($res)));
+        self::assertSame('IRR', $body['currency'] ?? null, sprintf('GET pricing context doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 — the manager membership binds the
+     * scope (RestClinicContext.php:335) and the preset holds no invoice capability (RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at VisitPricingController.php:28; the scope guard stays, and the
+     * service deny that follows answers a different envelope, so removing one guard alone is hidden.
+     */
+    public function test_get_pricing_context_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'GET pricing context manager');
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_CONTEXT, $world['manager'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing context manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing context manager', $res);
+    }
+
+    /**
+     * Reached guard: the missing trusted scope, not the invoice capability — RestClinicContext.php:335-337
+     * skips binding for a non-staff actor, so RestBase.php:239-242 answers the uniform 403 before :247-250.
+     * Fails without: the scope-missing catch at RestBase.php:239-242. Removing a capability alone is hidden
+     * by that earlier guard: this cell reads «non-staff patient is refused here», not «the capability denies the patient».
+     */
+    public function test_get_pricing_context_patient_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'GET pricing context patient');
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_CONTEXT, $world['patient'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing context patient');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing context patient', $res);
+    }
+
+    // --- GET /clinic/v1/staff/portal/pricing/visits (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — cpms_invoice_read passes and VisitPricingRepository::visits_for_doctor()
+     * filters by clinician and operational date (:194-217).
+     * Fails without: the clinician or date filter at :194-217. Role-positive control only: no Visit of another
+     * clinician is seeded, so this cell does not prove list isolation.
+     */
+    public function test_get_pricing_visits_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'GET pricing visits doctor');
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_VISITS, $world['doctor'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('GET pricing visits doctor: %s', $this->ctx($res)));
+        $body  = $this->payload($res);
+        $visit = $this->visitRowById($world['visit']);
+        self::assertIsArray($visit, 'Fixture: the seeded Visit must be readable');
+        self::assertSame($world['clinician'], $body['clinician_id'] ?? null, sprintf('GET pricing visits doctor: %s', $this->ctx($res)));
+        self::assertSame((string) $visit['visit_date'], $body['date'] ?? null, sprintf('GET pricing visits doctor: %s', $this->ctx($res)));
+        $ids = array_map(static fn (array $row): int => (int) ($row['visit_id'] ?? 0), (array) ($body['visits'] ?? []));
+        self::assertContains($world['visit'], $ids, sprintf('GET pricing visits doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 for a bound manager scope
+     * (VisitPricingController.php:73, preset RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at :73; the scope guard stays, and the service deny that follows answers
+     * a different envelope, so removing one guard alone is hidden.
+     */
+    public function test_get_pricing_visits_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'GET pricing visits manager');
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_VISITS, $world['manager'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing visits manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing visits manager', $res);
+    }
+
+    /**
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (binding skipped at
+     * RestClinicContext.php:335-337), reached before the capability list is read.
+     * Fails without: the scope-missing catch; the capability deny that follows answers a service envelope,
+     * so removing a capability alone is hidden by the earlier scope guard.
+     */
+    public function test_get_pricing_visits_patient_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'GET pricing visits patient');
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', self::ROUTE_PRICING_VISITS, $world['patient'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing visits patient');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing visits patient', $res);
+    }
+
+    // --- GET .../pricing/visits/{id}/billing (5 cells) ---
+
+    /**
+     * Reached guard: allowed path — cpms_invoice_read passes (VisitPricingController.php:85) and
+     * VisitPricingService::billing_for_visit() projects the seeded snapshot (:167-189, :813-818); this read has no clinician gate.
+     * Fails without: the snapshot projection at :813-818 or the cpms_invoice_read element at :85.
+     */
+    public function test_get_pricing_billing_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'GET pricing billing doctor');
+        $this->seedSnapshotFee($world, 300000);
+
+        $res = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['doctor'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('GET pricing billing doctor: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['visit'], $body['visit_id'] ?? null, sprintf('GET pricing billing doctor: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['snapshot_fee'] ?? null, sprintf('GET pricing billing doctor: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['effective_fee'] ?? null, sprintf('GET pricing billing doctor: %s', $this->ctx($res)));
+        self::assertSame('checkin_snapshot', $body['fee_source'] ?? null, sprintf('GET pricing billing doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: allowed path — the secretary preset holds cpms_invoice_read (RolesAndCapabilities.php:128)
+     * and VisitPricingService::context_for() accepts the active membership (:663-673).
+     * Fails without: cpms_invoice_read in SECRETARY_CAPS or the active membership; either removal turns this 200 into a denial.
+     */
+    public function test_get_pricing_billing_secretary_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['secretary'], RolesAndCapabilities::ROLE_SECRETARY, true, $world['clinic'], 'GET pricing billing secretary');
+        $this->seedSnapshotFee($world, 300000);
+
+        $res = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['secretary'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('GET pricing billing secretary: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['visit'], $body['visit_id'] ?? null, sprintf('GET pricing billing secretary: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['effective_fee'] ?? null, sprintf('GET pricing billing secretary: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: allowed path — the accountant preset holds cpms_invoice_read (RolesAndCapabilities.php:161)
+     * and VisitPricingService::context_for() accepts the active membership (:663-673).
+     * Fails without: cpms_invoice_read in ACCOUNTANT_CAPS or the active membership; the read path has no
+     * clinician gate, so those two guard this 200.
+     */
+    public function test_get_pricing_billing_accountant_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['accountant'], RolesAndCapabilities::ROLE_ACCOUNTANT, true, $world['clinic'], 'GET pricing billing accountant');
+        $this->seedSnapshotFee($world, 300000);
+
+        $res = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['accountant'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('GET pricing billing accountant: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['visit'], $body['visit_id'] ?? null, sprintf('GET pricing billing accountant: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['snapshot_fee'] ?? null, sprintf('GET pricing billing accountant: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 (VisitPricingController.php:85,
+     * manager preset RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at :85 or the manager preset gap; the scope guard stays, so removing the
+     * capability alone is hidden.
+     */
+    public function test_get_pricing_billing_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'GET pricing billing manager');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['manager'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing billing manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing billing manager', $res);
+    }
+
+    /**
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337 skips
+     * binding for a non-staff actor), reached before the capability check at :247-250.
+     * Fails without: the scope-missing catch; the capability deny that follows answers a service envelope, so
+     * removing a capability alone is hidden by the earlier scope guard.
+     */
+    public function test_get_pricing_billing_patient_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'GET pricing billing patient');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['patient'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'GET pricing billing patient');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET pricing billing patient', $res);
+    }
+
+    // --- PUT .../pricing/visits/{id}/charges/{charge} (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — WRITE_CAPS passes (VisitPricingController.php:29) and
+     * VisitPricingService::update_charge() writes the row after require_doctor() and the ownership/draft checks (:331-338, :721-748).
+     * Fails without: the unit_amount persistence at :348-357 or the cpms_invoice_create element of WRITE_CAPS.
+     */
+    public function test_put_pricing_charge_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'PUT pricing charge doctor');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+
+        $res = $this->dispatch('PUT', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['doctor'], $world['clinic'], [
+            'amount' => 12000,
+        ]);
+        self::assertSame(200, $res->get_status(), sprintf('PUT pricing charge doctor: %s', $this->ctx($res)));
+        $body   = $this->payload($res);
+        $charge = $this->chargeRowById($charge_id);
+        self::assertIsArray($charge, sprintf('PUT pricing charge doctor: %s', $this->ctx($res)));
+        self::assertSame(12000, (int) $charge['unit_amount'], sprintf('PUT pricing charge doctor: %s', $this->ctx($res)));
+        self::assertSame($charge_id, (int) ($body['charges'][0]['id'] ?? 0), sprintf('PUT pricing charge doctor: %s', $this->ctx($res)));
+        self::assertSame(12000, (int) ($body['charges'][0]['unit_amount'] ?? 0), sprintf('PUT pricing charge doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250, reached before cpms_invoice_create
+     * because WRITE_CAPS lists read first (VisitPricingController.php:29).
+     * Fails without: the read element of WRITE_CAPS. Granting only cpms_invoice_create still stops at the read
+     * check, so this is a combined boundary and a one-capability mutation alone is hidden by the other element.
+     */
+    public function test_put_pricing_charge_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'PUT pricing charge manager');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('PUT', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['manager'], $world['clinic'], [
+            'amount' => 12000,
+        ]);
+        $this->assertDeniedUniform403($res, 'PUT pricing charge manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'PUT pricing charge manager', $res);
+    }
+
+    /**
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337), reached
+     * before the write permission list is evaluated.
+     * Fails without: the scope-missing catch; the read and create checks behind it would answer a service
+     * envelope, so removing a capability alone is hidden by the earlier scope guard.
+     */
+    public function test_put_pricing_charge_patient_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'PUT pricing charge patient');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('PUT', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['patient'], $world['clinic'], [
+            'amount' => 12000,
+        ]);
+        $this->assertDeniedUniform403($res, 'PUT pricing charge patient');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'PUT pricing charge patient', $res);
+    }
+
+    // --- DELETE .../pricing/visits/{id}/charges/{charge} (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — WRITE_CAPS passes (:29) and VisitPricingService::remove_charge() stamps
+     * removed_at after the same ownership/draft checks (:391-403).
+     * Fails without: the soft-delete stamp at :400-407 or the cpms_invoice_create element of WRITE_CAPS.
+     */
+    public function test_delete_pricing_charge_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'DELETE pricing charge doctor');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+
+        $res = $this->dispatch('DELETE', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['doctor'], $world['clinic']);
+        self::assertSame(200, $res->get_status(), sprintf('DELETE pricing charge doctor: %s', $this->ctx($res)));
+        $body   = $this->payload($res);
+        $charge = $this->chargeRowById($charge_id);
+        self::assertIsArray($charge, sprintf('DELETE pricing charge doctor: %s', $this->ctx($res)));
+        self::assertNotNull($charge['removed_at'], sprintf('DELETE pricing charge doctor: %s', $this->ctx($res)));
+        self::assertSame(9000, (int) $charge['unit_amount'], sprintf('DELETE pricing charge doctor: %s', $this->ctx($res)));
+        self::assertSame([], (array) ($body['charges'] ?? null), sprintf('DELETE pricing charge doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250, reached before cpms_invoice_create
+     * (WRITE_CAPS order, VisitPricingController.php:29).
+     * Fails without: the read element of WRITE_CAPS; granting only create still stops at the read check, so the
+     * two elements together are the boundary this cell pins.
+     */
+    public function test_delete_pricing_charge_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'DELETE pricing charge manager');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('DELETE', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['manager'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'DELETE pricing charge manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'DELETE pricing charge manager', $res);
+    }
+
+    /**
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337), reached
+     * before the write permission list is evaluated.
+     * Fails without: the scope-missing catch; the read and create checks behind it answer a service envelope, so
+     * removing a capability alone is hidden by the earlier scope guard.
+     */
+    public function test_delete_pricing_charge_patient_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['patient'], RolesAndCapabilities::ROLE_PATIENT, false, $world['clinic'], 'DELETE pricing charge patient');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatch('DELETE', sprintf(self::ROUTE_PRICING_CHARGE, $world['visit'], $charge_id), $world['patient'], $world['clinic']);
+        $this->assertDeniedUniform403($res, 'DELETE pricing charge patient');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'DELETE pricing charge patient', $res);
+    }
+
+    // --- Cross-Clinic Visit selector on the pricing billing read (1 cell) ---
+
+    /**
+     * Reached guard: allowed path for the own-Visit control; the foreign and absent ids both reach the clinic
+     * comparison at VisitPricingService.php:172-175 and answer 404 at :174.
+     * Fails without: the clinic mismatch branch at :173-174. The absent-id parity half still holds then, so the
+     * foreign half is the assertion that fails.
+     */
+    public function test_get_pricing_billing_foreign_clinic_visit_parity(): void
+    {
+        $world   = $this->roleWorld();
+        $foreign = $this->foreignWorld();
+        $this->assertDoctorFixture($world, 'GET pricing billing foreign clinic');
+        $this->seedSnapshotFee($world, 300000);
+        self::assertNotSame($world['clinic'], $foreign['clinic'], 'Fixture: the foreign Visit must sit in another Clinic');
+
+        $absent      = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, 987654321), $world['doctor'], $world['clinic']);
+        $other       = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $foreign['visit']), $world['doctor'], $world['clinic']);
+        $absent_data = is_array($absent->get_data()) ? $absent->get_data() : [];
+        $other_data  = is_array($other->get_data()) ? $other->get_data() : [];
+        self::assertSame(404, $absent->get_status(), sprintf('GET pricing billing absent id: %s', $this->ctx($absent)));
+        self::assertSame(404, $other->get_status(), sprintf('GET pricing billing foreign Visit: %s', $this->ctx($other)));
+        self::assertSame('CLINIC_NOT_FOUND', (string) ($absent_data['code'] ?? ''), sprintf('GET pricing billing absent id: %s', $this->ctx($absent)));
+        self::assertSame('CLINIC_NOT_FOUND', (string) ($other_data['code'] ?? ''), sprintf('GET pricing billing foreign Visit: %s', $this->ctx($other)));
+        self::assertSame(wp_json_encode($absent_data), wp_json_encode($other_data), 'the foreign Visit answer must match the absent id answer byte for byte');
+        self::assertArrayNotHasKey('effective_fee', $this->payload($other), 'a refused billing read must carry no billing data');
+
+        $own = $this->dispatch('GET', sprintf(self::ROUTE_PRICING_BILLING, $world['visit']), $world['doctor'], $world['clinic']);
+        self::assertSame(200, $own->get_status(), sprintf('control: own Visit billing must stay readable: %s', $this->ctx($own)));
+        self::assertSame($world['visit'], $this->payload($own)['visit_id'] ?? null, sprintf('control: own Visit billing: %s', $this->ctx($own)));
+    }
+
+    // --- GET /clinic/v1/staff/portal/finance/visits/{id}/billing (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — READ_CAPS [cpms_finance_read, cpms_invoice_read] pass at
+     * FinancePortalController.php:1583-1587, then billing_visit_in_current_location() (:1015-1042) and billing_for_visit() (:965-979).
+     * Fails without: either read capability in DOCTOR_CAPS (RolesAndCapabilities.php:149-151); the loop denies at
+     * the first missing one, so one capability alone is hidden.
+     */
+    public function test_get_finance_billing_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'GET finance billing doctor');
+        $this->seedSnapshotFee($world, 300000);
+
+        $res = $this->dispatchFinance('GET', sprintf(self::ROUTE_FINANCE_BILLING, $world['visit']), $world['doctor'], $world);
+        self::assertSame(200, $res->get_status(), sprintf('GET finance billing doctor: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['visit'], $body['visit_id'] ?? null, sprintf('GET finance billing doctor: %s', $this->ctx($res)));
+        self::assertSame($world['location'], $body['location_id'] ?? null, sprintf('GET finance billing doctor: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['snapshot_fee'] ?? null, sprintf('GET finance billing doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: allowed path — the accountant preset holds both read capabilities
+     * (RolesAndCapabilities.php:161-163) and the loop at FinancePortalController.php:1583-1587 passes.
+     * Fails without: cpms_finance_read or cpms_invoice_read in ACCOUNTANT_CAPS; the loop stops at the missing one.
+     */
+    public function test_get_finance_billing_accountant_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['accountant'], RolesAndCapabilities::ROLE_ACCOUNTANT, true, $world['clinic'], 'GET finance billing accountant');
+        $this->seedSnapshotFee($world, 300000);
+
+        $res = $this->dispatchFinance('GET', sprintf(self::ROUTE_FINANCE_BILLING, $world['visit']), $world['accountant'], $world);
+        self::assertSame(200, $res->get_status(), sprintf('GET finance billing accountant: %s', $this->ctx($res)));
+        $body = $this->payload($res);
+        self::assertSame($world['visit'], $body['visit_id'] ?? null, sprintf('GET finance billing accountant: %s', $this->ctx($res)));
+        self::assertSame(300000, $body['effective_fee'] ?? null, sprintf('GET finance billing accountant: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the loop at FinancePortalController.php:1583-1587 denies at cpms_finance_read; the manager
+     * preset holds neither cpms_finance_read nor cpms_invoice_read (RolesAndCapabilities.php:174-180).
+     * Fails without: the read list at FinancePortalController.php:70-73 or the preset gap; one capability alone
+     * is hidden by the other member of the pair.
+     */
+    public function test_get_finance_billing_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'GET finance billing manager');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 9000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatchFinance('GET', sprintf(self::ROUTE_FINANCE_BILLING, $world['visit']), $world['manager'], $world);
+        $this->assertDeniedUniform403($res, 'GET finance billing manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'GET finance billing manager', $res);
+    }
+
+    // --- POST .../finance/visits/{id}/invoice/auto (3 cells) ---
+
+    /**
+     * Reached guard: allowed path — cpms_invoice_create passes in the controller (FinancePortalController.php:76,
+     * :1583-1587) and the service repeats it in FinanceService::issue_invoice_from_pricing() (:481-484).
+     * Fails without: the pricing item build at VisitPricingService.php:438-498 or the cpms_invoice_create element
+     * in the controller; the service re-check is the second guard for the same request.
+     */
+    public function test_post_finance_auto_invoice_doctor_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertDoctorFixture($world, 'POST finance auto doctor');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 50000);
+        self::assertNull($this->invoiceRowForVisit($world['visit']), 'Fixture: the Visit must start without an invoice');
+
+        $res = $this->dispatchFinance('POST', sprintf(self::ROUTE_FINANCE_AUTO, $world['visit']), $world['doctor'], $world);
+        self::assertSame(201, $res->get_status(), sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        $body    = $this->payload($res);
+        $invoice = $this->invoiceRowForVisit($world['visit']);
+        self::assertIsArray($invoice, sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        self::assertSame((int) $invoice['id'], (int) ($body['id'] ?? 0), sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        self::assertSame(350000.0, (float) ($body['total'] ?? -1), sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        self::assertSame('open', (string) $invoice['status'], sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        $charge = $this->chargeRowById($charge_id);
+        self::assertIsArray($charge, sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+        self::assertSame((int) $invoice['id'], (int) $charge['invoiced_invoice_id'], sprintf('POST finance auto doctor: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: allowed path — the accountant preset holds cpms_invoice_create (RolesAndCapabilities.php:161)
+     * and the service re-check at FinanceService.php:482-484 passes with the same membership.
+     * Fails without: cpms_invoice_create in ACCOUNTANT_CAPS; the service re-check is the second guard, so a
+     * controller-only change is hidden.
+     */
+    public function test_post_finance_auto_invoice_accountant_allowed(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['accountant'], RolesAndCapabilities::ROLE_ACCOUNTANT, true, $world['clinic'], 'POST finance auto accountant');
+        $this->seedSnapshotFee($world, 300000);
+        $this->seedDraftCharge($world, 50000);
+
+        $res = $this->dispatchFinance('POST', sprintf(self::ROUTE_FINANCE_AUTO, $world['visit']), $world['accountant'], $world);
+        self::assertSame(201, $res->get_status(), sprintf('POST finance auto accountant: %s', $this->ctx($res)));
+        $body    = $this->payload($res);
+        $invoice = $this->invoiceRowForVisit($world['visit']);
+        self::assertIsArray($invoice, sprintf('POST finance auto accountant: %s', $this->ctx($res)));
+        self::assertSame((int) $invoice['id'], (int) ($body['id'] ?? 0), sprintf('POST finance auto accountant: %s', $this->ctx($res)));
+        self::assertSame(350000.0, (float) ($invoice['total'] ?? -1), sprintf('POST finance auto accountant: %s', $this->ctx($res)));
+    }
+
+    /**
+     * Reached guard: the cpms_invoice_create deny at FinancePortalController.php:1583-1587; the service repeats
+     * the same capability at FinanceService.php:482-484, so this is a combined boundary.
+     * Fails without: the write list at FinancePortalController.php:76 or the manager preset gap; a controller-only
+     * removal is hidden by the service re-check.
+     */
+    public function test_post_finance_auto_invoice_manager_denied(): void
+    {
+        $world = $this->roleWorld();
+        $this->assertActorFixture($world['manager'], RolesAndCapabilities::ROLE_MANAGER, true, $world['clinic'], 'POST finance auto manager');
+        $this->seedSnapshotFee($world, 300000);
+        $charge_id = $this->seedDraftCharge($world, 50000);
+        $before    = $this->rowSnapshot($world['visit'], $charge_id);
+
+        $res = $this->dispatchFinance('POST', sprintf(self::ROUTE_FINANCE_AUTO, $world['visit']), $world['manager'], $world);
+        $this->assertDeniedUniform403($res, 'POST finance auto manager');
+        $this->assertRowsUnchanged($before, $world['visit'], $charge_id, 'POST finance auto manager', $res);
+        self::assertNull($this->invoiceRowForVisit($world['visit']), sprintf('POST finance auto manager: an invoice appeared: %s', $this->ctx($res)));
     }
 }
