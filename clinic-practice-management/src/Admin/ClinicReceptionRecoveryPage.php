@@ -285,8 +285,9 @@ final class ClinicReceptionRecoveryPage {
         // re-establishes and re-authorizes it under the write transaction.
         $scope = AdminClinicSelector::establish( $actor_id, $clinic_id, RolesAndCapabilities::CONFIG );
         if ( $scope === null ) {
-            self::push_notice( 'error', 'دسترسی به این درمانگاه مجاز نیست.' );
-            self::redirect();
+            // A forbidden role is a permission failure, so the page answers the
+            // same 403 as other Clinic-scoped denials.
+            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
         }
         if ( $clinician_id <= 0 || $location_ids === [] || in_array( 0, $location_ids, true ) || $primary_id === 0 ) {
             self::push_notice( 'error', 'پزشک و حداقل یک محل معتبر را انتخاب کنید.' );
@@ -301,6 +302,10 @@ final class ClinicReceptionRecoveryPage {
                 App::audit()
             );
             $changed = $service->assign( $actor_id, $clinic_id, $clinician_id, $location_ids, $primary_id );
+        } catch ( \ClinicCore\Application\Scope\ScopeRequiredException | \ClinicCore\Application\Authorization\AuthorizationException ) {
+            // The write transaction re-authorizes the actor: a denial there is
+            // the same permission failure as the request-time guard.
+            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
         } catch ( \Throwable ) {
             // Do not log SQL, tenant data or arbitrary exception messages.
             self::push_notice( 'error', 'انتساب ثبت نشد. مجوز، وضعیت پزشک و محل و محل اصلی را بررسی کنید؛ در صورت خطای سامانه هیچ تغییری ثبت نشده است.' );

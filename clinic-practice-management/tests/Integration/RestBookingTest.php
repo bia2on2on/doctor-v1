@@ -222,7 +222,9 @@ final class RestBookingTest extends WP_UnitTestCase
         ]);
 
         $this->assertSame(403, $response->get_status());
-        $this->assertClinicError($response, PatientAccess::PROOF_FAILED_CODE);
+        // /booking/hold opts in to the uniform role 403 (UNIFORM403-1 item 2):
+        // a staff actor is denied as a disallowed role, not as a failed proof.
+        $this->assertClinicError($response, 'CLINIC_PERMISSION_DENIED');
 
         // Audit تلاش غیرمجاز ثبت شده است (TP-07/TP-09)
         $count = (int) App::db()->fetchValue(

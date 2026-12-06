@@ -406,11 +406,15 @@ final class PatientAccessSliceBIntegrationTest extends WP_UnitTestCase {
             self::assertSame( $expectUnauth, $unauth->get_status(), $method . ' ' . $route );
 
             // Multi-role, global-cap, and scoped-staff -> 403.
+            $optInRoleDenial = in_array( $route, [ self::NS . '/booking/hold', self::NS . '/booking/confirm', self::NS . '/booking/resume' ], true );
             foreach ( [ $this->multiRoleUser, $this->globalCapUser, $this->scopedMembershipUser, $this->customRoleUser, $this->explicitGrantUser ] as $badActor ) {
                 $forbidden = $this->dispatch( $method, $route, $params, $badActor, $headers );
                 self::assertSame( 403, $forbidden->get_status(), $method . ' ' . $route . ' actor=' . $badActor );
                 if ( $badActor === $this->multiRoleUser && str_ends_with( $route, '/cancel' ) ) {
                     self::assertContains( $forbidden->get_data()['code'] ?? null, [ PatientAccess::PROOF_FAILED_CODE, 'CLINIC_SCOPE_UNAVAILABLE', 'CLINIC_PERMISSION_DENIED' ] );
+                } elseif ( $optInRoleDenial ) {
+                    // The booking write routes opt in to the uniform role 403 (UNIFORM403-1 item 2).
+                    self::assertSame( 'CLINIC_PERMISSION_DENIED', $forbidden->get_data()['code'] ?? null, $method . ' ' . $route . ' actor=' . $badActor );
                 } else {
                     self::assertSame( PatientAccess::PROOF_FAILED_CODE, $forbidden->get_data()['code'] ?? null );
                 }
