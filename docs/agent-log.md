@@ -9876,6 +9876,19 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.
 - OBSERVED: The snapshot visibility test moved to CustomRoleSnapshotIsolationTest.php outside the fixed MariaDB file list.
 
+---
+
+### [2026-12-06 UTC] — SECURITY-FIX-1: tenant write parity and SMS log privacy
+
+- Booking returns the absent-patient 404 for active patients outside the trusted Clinic; `Phase4Slice2BookingSharedProfessionalTest.php` now asserts the status, code, message and data envelope.
+- Recommendation, follow-up and prescription writes compare the Visit Clinic with active scope before license, ownership and Clinic permission checks.
+- LogSmsProvider records text length and the development-echo flag; message content, variables, template identity and recipient are excluded.
+- Added focused integration coverage for these boundaries with same-Clinic and role controls.
+- `docs/phase-reports/c6-census.md:176` records the former 422 as a historical checkpoint, not the live contract.
+- WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
+- WPCS suppression comments added for the inherited BookingService hits, no code change.
+- Added scoped WPCS ignores for the plugin capability and error-object property names; no code changed.
+
 ### [2026-12-06 UTC] — PREFLIGHT-FIX-1: contain lazy migration failures
 
 - `App::ensureMigrated()` catches a pending migration exception, releases its request lock, and leaves the prior schema in service; activation and direct runner paths stay fail-loud.

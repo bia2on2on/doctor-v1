@@ -467,7 +467,7 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'ثبت نسخه');
         $this->requireCap($actorUserId, RolesAndCapabilities::RX_CREATE, 'rx');
-        $visit = $this->require_visit_for_write( $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         $this->requireOwnVisit($actorUserId, $visit);
         // Phase 3 Slice 5 — مالکیت شیء (ویزیتِ خودش) شرطِ لازمِ دوم است؛ مجوز
         // `cpms_rx_create` باید روی Clinicِ پایدارِ ویزیت اثبات شود.
@@ -719,7 +719,7 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'ثبت توصیه');
         $this->requireCap($actorUserId, RolesAndCapabilities::REC_CREATE, 'rec');
-        $visit = $this->require_visit_for_write( $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — مجوز Clinic-scoped روی Clinicِ پایدارِ ویزیت
         $this->authorizeScoped(
             $actorUserId,
@@ -800,7 +800,7 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'ثبت پیگیری');
         $this->requireCap($actorUserId, RolesAndCapabilities::REC_CREATE, 'rec');
-        $visit = $this->require_visit_for_write( $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — همان قاعده برای پیگیری (Clinicِ پایدارِ ویزیت)
         $this->authorizeScoped(
             $actorUserId,
@@ -1653,8 +1653,11 @@ final class ClinicalService
     /**
      * requireVisit + three-stage license assert for every clinical write lane.
      */
-    private function require_visit_for_write( int $visit_id ): array {
+    private function require_visit_for_write( int $visit_id, bool $require_active_clinic = false ): array {
         $visit = $this->requireVisit( $visit_id );
+        if ( $require_active_clinic ) {
+            $this->assertVisitInActiveClinic( $visit );
+        }
         $this->assert_visit_writable( $visit );
 
         return $visit;

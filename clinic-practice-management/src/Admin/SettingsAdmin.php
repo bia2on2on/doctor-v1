@@ -215,6 +215,7 @@ final class SettingsAdmin
     {
         // The capability gate answers 403 for a forbidden role; the request
         // gate below stays the generic validation failure.
+        // phpcs:ignore WordPress.WP.Capabilities.Unknown -- capability registered by this plugin
         if ( ! current_user_can( 'cpms_config' ) ) {
             wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
         }
