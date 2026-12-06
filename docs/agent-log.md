@@ -9798,3 +9798,11 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
 - `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
 - Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
+
+---
+
+### [2026-12-06 UTC] — VP-ROLES-1: role tests for VisitPricing and finance billing
+
+- `clinic-practice-management/tests/Integration/VisitPricingWriteRoleMatrixTest.php`: 26 role cells for `GET .../pricing/context`, `GET .../pricing/visits`, `GET .../pricing/visits/{id}/billing`, `PUT|DELETE .../pricing/visits/{id}/charges/{charge}`, `GET .../finance/visits/{id}/billing` and `POST .../finance/visits/{id}/invoice/auto`, plus a cross-Clinic billing read parity cell.
+- Refusals assert the uniform `CLINIC_PERMISSION_DENIED` envelope and the seeded Visit/charge rows by id; positives assert a response field or the persisted change.
+- Secretary and accountant 403 bodies on the VisitPricing write routes stay unasserted: the handler answers with a service envelope there, and a separate PR tracks that gap. Tests only; no product file changed; UNKNOWN: not run (no PHP for authors).
