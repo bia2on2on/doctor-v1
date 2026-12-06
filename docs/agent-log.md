@@ -9790,3 +9790,11 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Added `mariadb11414` (MariaDB 11.4.14, `mariadb:11.4.14@sha256:221c31c85c2243416cd7067326bc803694243bcf1d1edd3e655bee3e3124a476`, `expected_server: 11.4.14-MariaDB`) and `mariadb11810` (MariaDB 11.8.10, `mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`, `expected_server: 11.8.10-MariaDB`) to `.github/workflows/mariadb-10.11-compat.yml`; versions read from https://archive.mariadb.org/mariadb-11.4/source/ and https://archive.mariadb.org/mariadb-11.8/source/ (2026-12-05); digests read from Docker Hub tag API for `library/mariadb` tags 11.4.14 and 11.8.10.
 - Fixed stale comment at matrix head and header counts (4-image -> 6-image); `DatabaseCompatibilityGate.php` pattern read only: `/\A(?:10\.11\.\d+|11\.4\.\d+|11\.8\.\d+)(?:-MariaDB)?(?:[-+][a-zA-Z0-9._+~:-]+)?(?: from [A-Za-z][A-Za-z0-9._-]{0,31})?\z/i` accepts patch series 11.4 and 11.8.
 - Contract check: `clinic-practice-management/tests/bin/test_mariadb_compat_report.py` reads the workflow and checks `STAGE=PHPUNIT_PROCESS_STARTED`, `--startup-diagnostics-file`, and absence of `phpunit-output.private --summary-file`; those strings remain present/absent as before. No `pull_request` trigger added; legs run on dispatch or weekly schedule. Closes no release criterion. PHP executed: no.
+
+---
+
+### [2026-12-06 UTC] — RWA-FIX: pinned plugin downloads and Apache-stop window in real-wp-acceptance.yml
+
+- Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
+- `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
+- Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
