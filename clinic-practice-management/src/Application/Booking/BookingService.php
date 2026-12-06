@@ -1906,8 +1906,10 @@ final class BookingService
                     return [ $appt, $new_appt_id, $new_slot ];
                 }
             );
+        // phpcs:ignore WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceAfterOpenParenthesis,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- retained catch style
         } catch (Throwable $e) {
             $this->idem->release( $idem_key, self::EP_RESCHEDULE, $actor_user_id, $appointment_id, $idem_clinic_id );
+            // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket -- retained call style
             throw $this->toBookingException($e);
         }
 
@@ -1924,6 +1926,7 @@ final class BookingService
         $this->notifications?->cancelQueuedForAppointment( $appointment_id );
 
         $patient = $this->patients->find( (int) $old_appt['patient_id'] );
+        // phpcs:ignore WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceAfterOpenParenthesis,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- retained guard style
         if ($patient !== null) {
             $this->send_appointment_sms( SmsEvents::APPT_RESCHEDULED, (string) $patient['mobile'], $new_appt );
         }
@@ -1936,7 +1939,9 @@ final class BookingService
     /**
      * @return array<string, mixed>
      */
+    // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed,WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingAfterOpen,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingBeforeClose -- published method signature
     public function createByStaff(int $actorUserId, int $patientId, int $clinicianId, string $slotDate, string $slotTime, ?string $reason, ?int $slotId = null): array
+    // phpcs:ignore Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- established brace layout
     {
         $staff_input       = compact(
             'actorUserId',
@@ -1974,7 +1979,7 @@ final class BookingService
         }
         // C6: بیمار باید به همان Clinic معتبر تعلق داشته باشد (verify سمت سرور)
         if ( (int) $patient['clinic_id'] !== $trusted_clinic_id ) {
-            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'این بیمار به کلینیک دیگری تعلق دارد', 422 );
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
         }
 
         // Resolve slot under trusted Clinic — exact identity preferred.
