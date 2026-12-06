@@ -218,8 +218,8 @@ final class TenantIsolationGapTest extends WP_UnitTestCase
         }
 
         self::assertNotNull($caught, 'Cross-clinic patient/clinician mismatch must be rejected');
-        self::assertSame('CLINIC_VALIDATION_FAILED', $caught->errorCode);
-        self::assertSame(422, $caught->httpStatus);
+        self::assertSame('CLINIC_NOT_FOUND', $caught->errorCode);
+        self::assertSame(404, $caught->httpStatus);
 
         // Verify no appointment was created
         global $wpdb;

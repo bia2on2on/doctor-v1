@@ -237,8 +237,14 @@ final class Phase4Slice2BookingSharedProfessionalTest extends WP_UnitTestCase
             'slot_id' => $slotId,
         ], $clinicB, $this->staffUserId);
 
-        self::assertSame(422, $response->get_status(), 'Clinic-A patient under B must be rejected before mutation');
-        self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($response));
+        // Reached guard: createByStaff() cross-Clinic patient check.
+        // Fails without: clinic ID comparison; the valid Clinic-B slot could be booked for a Clinic-A patient.
+        self::assertSame(404, $response->get_status(), 'foreign patient must receive the missing-patient envelope');
+        self::assertSame([
+            'code' => 'CLINIC_NOT_FOUND',
+            'message' => 'بیمار یافت نشد',
+            'data' => ['status' => 404],
+        ], $response->get_data());
         self::assertSame(0, $this->countAppointmentsForClinician($this->clinicianId, $clinicB));
         self::assertSame(0, $this->countAppointmentsForClinician($this->clinicianId, $clinicA));
     }

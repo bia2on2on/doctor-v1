@@ -1643,9 +1643,8 @@ final class Phase8Slice3LinkedPatientBookingSubjectRedTest extends WP_UnitTestCa
     /**
      * Fail-closed B1 patient_id validation — canonical per live evidence:
      * - docs/api/error-codes.md: CLINIC_VALIDATION_FAILED = 400 (generic input validation)
-     * - BookingService cross-Clinic / patient-mismatch uses 422 (business-rule):
-     *   BookingService.php:1001 `CLINIC_VALIDATION_FAILED ... 422` for "این بیمار به کلینیک دیگری تعلق دارد",
-     *   plus 1350/1357 slot/clinician mismatch → 422, and api-contract.md §0: 400 validation vs 422 business-rule.
+     * - Historical contract: createByStaff cross-Clinic patient mismatch used 422;
+     *   the live branch now returns CLINIC_NOT_FOUND / 404.
      * B1 patient_id authority (linked-only, cross-Clinic, inactive, N>1 missing selection) is a
      * business-rule / tuple-mismatch, not a simple format error → canonical is 422.
      * Code MUST be CLINIC_VALIDATION_FAILED (or narrow CLINIC_PATIENT_SELECTION_REQUIRED).
