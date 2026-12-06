@@ -22,6 +22,8 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
 
     private string $migrationDir;
 
+    private ?string $recoveryDir = null;
+
     private int $logWatermark = 0;
 
     private MigrationRunner $runner;
@@ -73,10 +75,15 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
                 App::migrations()->migrate();
             });
         } finally {
-            foreach (glob($this->migrationDir . '/*.php') ?: [] as $file) {
-                unlink($file);
+            foreach ([$this->migrationDir, $this->recoveryDir] as $directory) {
+                if ($directory === null) {
+                    continue;
+                }
+                foreach (glob($directory . '/*.php') ?: [] as $file) {
+                    unlink($file);
+                }
+                rmdir($directory);
             }
-            rmdir($this->migrationDir);
             wp_set_current_user(0);
             parent::tearDown();
         }
@@ -150,7 +157,13 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
         });
         self::assertIsArray(get_transient('cpms_migration_failure_notice'));
 
-        $this->writeMigration(false);
+        $this->recoveryDir = sys_get_temp_dir()
+            . '/cpms-migration-recovery-'
+            . bin2hex(random_bytes(6));
+        mkdir($this->recoveryDir, 0700, true);
+        $this->writeMigration(false, $this->recoveryDir);
+        $this->runner = new MigrationRunner(App::db(), App::op(), $this->recoveryDir);
+        App::set_migrations_for_tests($this->runner);
         $this->withRealTables(function (): void {
             $this->invokeEnsureMigrated();
         });
@@ -185,7 +198,7 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
         $method->invoke(null);
     }
 
-    private function writeMigration(bool $fail): void
+    private function writeMigration(bool $fail, ?string $directory = null): void
     {
         $failure = "throw new RuntimeException('Migration "
             . self::MIGRATION_VERSION
@@ -209,8 +222,9 @@ PHP;
             [self::MIGRATION_VERSION, $up],
             $source
         );
+        $directory = $directory ?? $this->migrationDir;
         file_put_contents(
-            $this->migrationDir . '/' . self::MIGRATION_VERSION . '_boundary_fixture.php',
+            $directory . '/' . self::MIGRATION_VERSION . '_boundary_fixture.php',
             $source
         );
     }
