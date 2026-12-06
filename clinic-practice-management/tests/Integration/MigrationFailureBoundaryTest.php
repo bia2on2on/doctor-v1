@@ -106,7 +106,8 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: two failed calls in one throttle window retain one log row and a notice flag.
+     * Reached guard: two failed calls in one throttle window retain one log row
+     * and a notice flag.
      * Fails without: transient window throttling or the persistent notice flag.
      */
     public function testFailureLogsOncePerWindowAndShowsNotice(): void
@@ -196,7 +197,6 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
 <?php
 declare(strict_types=1);
 use ClinicCore\Infrastructure\Db\CpmsDb;
-use RuntimeException;
 return [
     'version' => '__VERSION__',
     'description' => 'Migration boundary fixture',
@@ -214,5 +214,4 @@ PHP;
             $source
         );
     }
-
 }
