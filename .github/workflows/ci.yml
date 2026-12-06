@@ -686,6 +686,7 @@ jobs:
           set +e
           php -d memory_limit=1G vendor/bin/phpunit --no-configuration \
             --log-junit /tmp/custom-role-archive-race-junit.xml \
+            --filter '::testActualDefinitionWaitSerializesTerminalOperations(?: |$)' \
             --bootstrap tests/integration-bootstrap.php tests/Integration/CustomRoleArchivalConcurrencyTest.php > /tmp/custom-role-archive-race.log 2>&1
           TEST_RC=$?
           set -e

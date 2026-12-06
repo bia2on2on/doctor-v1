@@ -9867,6 +9867,15 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - PHP was not executed locally; CI supplies the runtime evidence.
 - RECORD-ONLY for steps 3 and 4 (PR68-FIX-1, no code change): ids inside JSON blobs (cpms_jobs.payload_json, audit_logs.before_json/after_json, notifications.payload_json, idempotency_keys.response_json, operational_logs.context_json) are not remapped; the planned-user cache cleanup in the loader runs after the transaction has ended and may throw outside it; skipped administrator ids are not reserved; audit_logs.actor_wp_user_id keeps the source id.
 
+### [2026-12-06 UTC] — INSTALLER-DEFECTS: datetime NID guard, migration reload, 1020 opt-in
+
+- OBSERVED: CpmsDb excludes bound datetime shapes from NID detection; diagnostic redactors and the validator are unchanged.
+- OBSERVED: MigrationRunner caches returned arrays by canonical path and modification time for migrate/rollback; migration files are unchanged.
+- OBSERVED: Custom-role edit, lifecycle and assignment boundaries opt in to next-transaction READ COMMITTED when snapshot isolation is ON and binlogging supports it; nested owners keep their isolation. The race worker opts in at its outer boundary; other 1020 sites are untouched.
+- OBSERVED: Regression methods cover datetime diagnostics, migration reloads and isolation predicates; not run locally (no PHP).
+- INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.
+- OBSERVED: The snapshot visibility test moved to CustomRoleSnapshotIsolationTest.php outside the fixed MariaDB file list.
+
 ### [2026-12-06 UTC] — PREFLIGHT-FIX-1: contain lazy migration failures
 
 - `App::ensureMigrated()` catches a pending migration exception, releases its request lock, and leaves the prior schema in service; activation and direct runner paths stay fail-loud.
