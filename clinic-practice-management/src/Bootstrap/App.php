@@ -984,7 +984,7 @@ final class App
     private static function report_migration_failure( \Throwable $exception ): void {
         try {
             $exception_class = get_class( $exception );
-            $notice = [
+            $notice          = [
                 'text'            => 'مهاجرت ناموفق بود؛ سایت با نسخهٔ فعلی ادامه می‌دهد.',
                 'exception_class' => $exception_class,
             ];
