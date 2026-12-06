@@ -170,19 +170,29 @@ final class Uniform403RestTest extends WP_UnitTestCase {
 
         $foreign = $this->iv1_dispatch( 'GET', sprintf( self::BILLING, $this->foreignVisit ), array(), $this->iv1_headers( $this->clinic, $this->location ) );
 
-        // Reached guard: VisitPricingService::require_visit compares the Visit
-        // clinic with the trusted clinic before the role decision.
-        // Fails without: nothing — the tenant boundary this PR leaves untouched.
+        // Reached guard: FinancePortalController::billing_visit_in_current_location
+        // (src/Rest/FinancePortalController.php:1032-1039) compares the persisted
+        // row with the trusted Clinic and with the current Location; the route
+        // registered at :235-242 answers that 404 before billing_for_visit() is
+        // called at :972, so the pricing service is not involved for that id.
+        // Fails without: nothing in this PR — item 4 keeps the tenant guard as it
+        // is, and this cell pins the answer it gives.
         self::assertSame( 404, $foreign->get_status(), 'item 4 foreign object — status' );
         self::assertSame( 'CLINIC_NOT_FOUND', $this->iv1_code( $foreign ), 'item 4 foreign object — code' );
 
         $absent = $this->iv1_dispatch( 'GET', sprintf( self::BILLING, 987654321 ), array(), $this->iv1_headers( $this->clinic, $this->location ) );
-        self::assertSame( 404, $absent->get_status(), 'item 4 absent object — status' );
-        self::assertSame( $this->iv1_code( $foreign ), $this->iv1_code( $absent ), 'item 4 foreign and absent answer the same code' );
-        foreach ( array( 'item 4 foreign', 'item 4 absent' ) as $index => $label ) {
-            $body = ( 0 === $index ? $foreign : $absent )->get_data();
-            self::assertNotSame( self::UNIFORM_MSG, (string) ( is_array( $body ) ? ( $body['message'] ?? '' ) : '' ), $label . ' — message stays the not-found one' );
-        }
+
+        // Full parity with the absent id: status, code, message and data match.
+        // VisitPricingService::require_visit (:703-710) is not reachable from
+        // REST for a foreign or absent id: billing_for_visit does not call it,
+        // and its write-path callers reach locked_visit_for_write (:721-725)
+        // first, so a cell for that guard would need a product change and is
+        // not added here.
+        self::assertSame( $foreign->get_status(), $absent->get_status(), 'item 4 foreign and absent — same status' );
+        self::assertSame( $foreign->get_data(), $absent->get_data(), 'item 4 foreign and absent — same envelope' );
+        $absentBody = is_array( $absent->get_data() ) ? $absent->get_data() : array();
+        self::assertSame( 'ویزیت یافت نشد', (string) ( $absentBody['message'] ?? '' ), 'item 4 absent — the not-found message' );
+        self::assertNotSame( self::UNIFORM_MSG, (string) ( $absentBody['message'] ?? '' ), 'item 4 absent — not the uniform role body' );
     }
 
     public function testItem5PurePatientActorOnFinancePortalIsForbiddenUniformly(): void
