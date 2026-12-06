@@ -24,6 +24,20 @@ final class MigrationRunner
 {
     private const SCHEMA_TABLE = 'cpms_schema_migrations';
 
+    /** @var array<string, array<string, mixed>> */
+    private static array $loaded = [];
+
+    /** @return array<string, mixed> */
+    private static function load_migration( string $path ): array {
+        $real_path = realpath( $path );
+        $key       = ( false === $real_path ? $path : $real_path ) . ':' . filemtime( $path );
+        if ( ! isset( self::$loaded[ $key ] ) ) {
+            self::$loaded[ $key ] = require $path;
+        }
+
+        return self::$loaded[ $key ];
+    }
+
     public function __construct(
         private readonly CpmsDb $db,
         private readonly OpLogger $op,
@@ -84,10 +98,7 @@ final class MigrationRunner
                 continue;
             }
 
-            // require (نه require_once): فایل فقط آرایه برمی‌گرداند و بدون
-            // side-effect است؛ require_once در re-run پس از rollback() در همان
-            // process مقدار true برمی‌گرداند و Migration را می‌شکند (F9).
-            $migration = require $file['path'];
+            $migration = self::load_migration( $file['path'] );
             if (!is_array($migration) || !isset($migration['up'])) {
                 throw new RuntimeException("Invalid migration file: {$file['name']}");
             }
@@ -135,7 +146,7 @@ final class MigrationRunner
             if ($this->versionOf($file['name']) !== $last['version']) {
                 continue;
             }
-            $migration = require $file['path'];
+            $migration = self::load_migration( $file['path'] );
             if (!isset($migration['down'])) {
                 throw new RuntimeException("Migration {$last['version']} has no down() — manual restore from backup required");
             }

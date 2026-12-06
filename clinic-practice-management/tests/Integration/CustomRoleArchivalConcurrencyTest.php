@@ -222,6 +222,249 @@ final class CustomRoleArchivalConcurrencyTest extends WP_UnitTestCase
         ];
     }
 
+    private const SNAPSHOT_PROBE = "SHOW VARIABLES LIKE 'innodb_snapshot_isolation'";
+    private const BINLOG_PROBE = 'SELECT @@SESSION.binlog_format AS format';
+    private const READ_COMMITTED = 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
+    private const TX_START = '/*cpms*/ START TRANSACTION';
+    private const TX_COMMIT = '/*cpms*/ COMMIT';
+
+    /**
+     * Reached guard: an inner opt-in under an ordinary owner's transaction.
+     * Fails without: the depth-zero restriction on isolation preparation.
+     */
+    public function testNestedOptInDoesNotSetIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries);
+        $db->transactional(static function () use ($db): void {
+            $db->transactional(static function (): void {}, true);
+        });
+
+        self::assertSame([self::TX_START, '/*cpms*/ SAVEPOINT cpms_sp_nested_1', '/*cpms*/ RELEASE SAVEPOINT cpms_sp_nested_1', self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: an empty SHOW result on a MySQL-style connection.
+     * Fails without: treating an absent snapshot variable as disabled.
+     */
+    public function testOffOrAbsentSnapshotVariableSkipsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([], 'ROW', $queries);
+        $db->transactional(static function (): void {}, true);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::TX_START, self::TX_COMMIT, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: an OFF snapshot variable on a MariaDB-style connection.
+     * Fails without: checking the snapshot variable's value before binlog probing.
+     */
+    public function testOffSnapshotVariableSkipsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'OFF']], 'ROW', $queries);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: a numeric zero snapshot variable from the server.
+     * Fails without: recognizing the numeric disabled spelling.
+     */
+    public function testZeroSnapshotVariableSkipsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => '0']], 'ROW', $queries);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: an ordinary transaction on a snapshot-enabled connection.
+     * Fails without: opt-in defaulting to false and short-circuiting the probe.
+     */
+    public function testOrdinaryTransactionKeepsSessionDefault(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries);
+        $db->transactional(static function (): void {});
+
+        self::assertSame([self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: repeated depth-zero opt-ins with the snapshot variable ON.
+     * Fails without: cached detection and SET immediately before START.
+     */
+    public function testTopLevelSnapshotOptInSetsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'on']], 'ROW', $queries);
+        $db->transactional(static function (): void {}, true);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([
+            self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT,
+            self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT,
+        ], $queries);
+    }
+
+    /**
+     * Reached guard: a numeric enabled spelling with mixed-format binlogging.
+     * Fails without: recognizing numeric ON and permitting MIXED.
+     */
+    public function testNumericSnapshotValueOptsIn(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => '1']], 'MIXED', $queries);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: the opted-in connection uses STATEMENT binlogging.
+     * Fails without: refusing the isolation change for statement-format writes.
+     */
+    public function testStatementBinlogSkipsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'statement', $queries);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: the connection handle changes after a successful probe.
+     * Fails without: binding the cached snapshot answer to its connection.
+     */
+    public function testSnapshotCacheTracksConnection(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries);
+        $handle = new \ReflectionProperty(\wpdb::class, 'dbh');
+        $handle->setAccessible(true);
+        $handle->setValue($db->wpdb(), new \stdClass());
+        $db->transactional(static function (): void {}, true);
+        $handle->setValue($db->wpdb(), new \stdClass());
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame(array_merge(
+            [self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT],
+            [self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT]
+        ), $queries);
+    }
+
+    /**
+     * Reached guard: SHOW fails before transaction control starts.
+     * Fails without: strict probing that leaves a failed answer uncached.
+     */
+    public function testSnapshotProbeFailureDoesNotCacheOrStart(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries, self::SNAPSHOT_PROBE);
+        $entered = false;
+        $error = null;
+        try {
+            $db->transactional(static function () use (&$entered): void { $entered = true; }, true);
+        } catch (RuntimeException $caught) {
+            $error = $caught;
+        }
+        self::assertInstanceOf(RuntimeException::class, $error);
+        self::assertFalse($entered);
+        self::assertSame([self::SNAPSHOT_PROBE], $queries);
+        $db->transactional(static function (): void {}, true);
+        self::assertSame([self::SNAPSHOT_PROBE, self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: binlog probing fails after snapshot detection succeeds.
+     * Fails without: strict binlog probing before SET and START.
+     */
+    public function testBinlogProbeFailureDoesNotStart(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries, self::BINLOG_PROBE);
+        $error = null;
+        try {
+            $db->transactional(static function (): void {}, true);
+        } catch (RuntimeException $caught) {
+            $error = $caught;
+        }
+        self::assertInstanceOf(RuntimeException::class, $error);
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE], $queries);
+        $db->transactional(static function (): void {}, true);
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: rollback exits an opted-in transaction before an ordinary one.
+     * Fails without: preserving rollback control and clearing the nesting depth.
+     */
+    public function testOptInRollbackKeepsNextDefault(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], 'ROW', $queries);
+        $before = $db->rollback_epoch();
+        try {
+            $db->transactional(static function (): void { throw new RuntimeException('snapshot rollback'); }, true);
+            self::fail('Expected the rollback fixture exception.');
+        } catch (RuntimeException $error) {
+            self::assertSame('snapshot rollback', $error->getMessage());
+        }
+        self::assertSame($before + 1, $db->rollback_epoch());
+        $db->transactional(static function (): void {});
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::READ_COMMITTED, self::TX_START, '/*cpms*/ ROLLBACK', self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /**
+     * Reached guard: binlog probing returns no format value.
+     * Fails without: treating a missing format as unsuitable for READ COMMITTED.
+     */
+    public function testMissingBinlogValueSkipsIsolation(): void
+    {
+        $queries = [];
+        $db = $this->snapshotDb([['Value' => 'ON']], null, $queries);
+        $db->transactional(static function (): void {}, true);
+
+        self::assertSame([self::SNAPSHOT_PROBE, self::BINLOG_PROBE, self::TX_START, self::TX_COMMIT], $queries);
+    }
+
+    /** @param list<array<string, string>> $snapshot @param list<string> $queries */
+    private function snapshotDb(array $snapshot, ?string $binlog, array &$queries, ?string $failed_query = null): CpmsDb
+    {
+        $fake = $this->getMockBuilder(\wpdb::class)->disableOriginalConstructor()->onlyMethods(['get_results', 'query'])->getMock();
+        $fake->method('get_results')->willReturnCallback(static function ($sql) use ($fake, $snapshot, $binlog, &$queries, &$failed_query) {
+            $queries[] = $sql;
+            if ($failed_query === $sql) {
+                $failed_query = null;
+                $fake->last_error = 'probe failed';
+
+                return null;
+            }
+            $fake->last_error = '';
+
+            return match ($sql) {
+                self::SNAPSHOT_PROBE => $snapshot,
+                self::BINLOG_PROBE => null === $binlog ? [] : [['format' => $binlog]],
+                default => throw new RuntimeException('Unexpected snapshot probe SQL.'),
+            };
+        });
+        $fake->method('query')->willReturnCallback(static function ($sql) use (&$queries): int {
+            $queries[] = $sql;
+
+            return 0;
+        });
+
+        return new CpmsDb($fake);
+    }
+
     public static function winnerCases(): array
     {
         return [

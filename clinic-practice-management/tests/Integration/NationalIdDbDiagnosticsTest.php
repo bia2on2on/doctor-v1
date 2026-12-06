@@ -82,6 +82,113 @@ final class NationalIdDbDiagnosticsTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
+    /**
+     * Reached guard: a bound datetime on a soft database failure.
+     * Fails without: the datetime exclusion before digit extraction.
+     */
+    public function testDatetimeSoftFailureNotGuarded(): void
+    {
+        $datetime = '2026-12-06 00:21:00.000';
+        $sql = 'SELECT %s AS probe FROM ' . $this->db->table('cpms_patients')
+            . ' WHERE cpms_nid_diag_no_such_column = 1 LIMIT 1';
+
+        self::assertNull($this->db->fetchRow($sql, [$datetime]));
+        self::assertStringContainsString('cpms_nid_diag_no_such_column', (string) $this->wpdb->last_error);
+        self::assertStringContainsString($datetime, (string) $this->wpdb->last_query);
+        $log = (string) file_get_contents($this->error_log_path);
+        self::assertStringContainsString('cpms_nid_diag_no_such_column', $log);
+        self::assertStringNotContainsString('[cpms-nid-db]', $log);
+    }
+
+    /**
+     * Reached guard: a T-separated datetime on a strict database failure.
+     * Fails without: the datetime exclusion preserving the driver error.
+     */
+    public function testDatetimeStrictErrorNotRedacted(): void
+    {
+        $datetime = '2026-12-06T00:21:00.123456';
+        $sql = 'SELECT %s AS probe FROM ' . $this->db->table('cpms_patients')
+            . ' WHERE cpms_nid_diag_no_such_column = 1 LIMIT 1';
+        $thrown = null;
+        $this->db->setStrict(true);
+        try {
+            $this->db->fetchRow($sql, [$datetime]);
+        } catch (Throwable $error) {
+            $thrown = $error;
+        } finally {
+            $this->db->setStrict(false);
+        }
+
+        self::assertInstanceOf(RuntimeException::class, $thrown);
+        self::assertStringStartsWith('SQL error: ', $thrown->getMessage());
+        self::assertStringContainsString('cpms_nid_diag_no_such_column', $thrown->getMessage());
+        self::assertStringContainsString($datetime, (string) $this->wpdb->last_query);
+    }
+
+    /**
+     * Reached guard: successful reads with space, T and fractional datetime forms.
+     * Fails without: the datetime exclusion leaving wpdb diagnostics intact.
+     */
+    public function testDatetimeSelectKeepsWpdbState(): void
+    {
+        foreach (['2026-12-06 00:21:00', '2026-12-06T00:21:00', '2026-12-06 00:21:00.1', '2026-12-06T00:21:00.123456'] as $datetime) {
+            $sql = 'SELECT %s AS probe';
+            $expected = $this->db->prepare($sql, [$datetime]);
+
+            self::assertSame(['probe' => $datetime], $this->db->fetchRow($sql, [$datetime]));
+            self::assertSame($expected, $this->wpdb->last_query);
+            self::assertSame($datetime, $this->wpdb->last_result[0]->probe ?? null);
+            self::assertStringContainsString($datetime, (string) $this->wpdb->func_call);
+            self::assertSame('', $this->wpdb->last_error);
+        }
+    }
+
+    /**
+     * Reached guard: a real ten-digit NID following a datetime parameter.
+     * Fails without: scanning the remaining values after the datetime exclusion.
+     */
+    public function testDatetimeWithNationalIdStillGuarded(): void
+    {
+        $values = ['2026-12-06 00:21:00.000', self::NID_A];
+        $sql = 'SELECT %s AS stamped, %s AS nid_probe FROM ' . $this->db->table('cpms_patients')
+            . ' WHERE cpms_nid_diag_no_such_column = 1 LIMIT 1';
+
+        $this->assertGuardedFailureValueFree(
+            $this->db->prepare($sql, $values),
+            null,
+            fn () => $this->db->fetchRow($sql, $values),
+            [self::NID_A],
+            'datetime plus NID'
+        );
+    }
+
+    /**
+     * Reached guard: the SQL-template slot containing datetime-shaped text.
+     * Fails without: restricting the datetime exclusion to bound values.
+     */
+    public function testDatetimeTemplateRemainsScanned(): void
+    {
+        $guard = new ReflectionMethod(CpmsDb::class, 'has_nid_value');
+        $guard->setAccessible(true);
+
+        self::assertTrue($guard->invoke($this->db, ['2026-12-06 00:21:00.000']));
+        self::assertFalse($guard->invoke($this->db, ['SELECT %s', '2026-12-06 00:21:00.000']));
+    }
+
+    /**
+     * Reached guard: NIDs and values outside the complete datetime shape.
+     * Fails without: the anchored datetime pattern and its fractional limit.
+     */
+    public function testDatetimeShapeKeepsOtherValuesGuarded(): void
+    {
+        $guard = new ReflectionMethod(CpmsDb::class, 'has_nid_value');
+        $guard->setAccessible(true);
+
+        foreach ([self::NID_A, '049-937-0899', '2026-12-06 00:21:00.1234567', "2026-12-06 00:21:00.000\n", 'x2026-12-06 00:21:00', '2026-12-06 00:21:00' . self::NID_A] as $value) {
+            self::assertTrue($guard->invoke($this->db, ['SELECT %s', $value]), $value);
+        }
+    }
+
     // ---------------------------------------------------------------- T1/T2
 
     /** Flow 1 — patient create uniqueness lookup (PatientRepository.php:73-78). */

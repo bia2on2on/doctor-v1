@@ -245,7 +245,8 @@ final class CustomRoleManagementService {
                     'version'      => (int) $existing['version'] + 1,
                     'capabilities' => $existing['capabilities'],
                 ];
-            }
+            },
+            true
         );
     }
 
@@ -319,7 +320,8 @@ final class CustomRoleManagementService {
                     'version'      => (int) $existing['version'] + 1,
                     'capabilities' => $clean_capabilities,
                 ];
-            }
+            },
+            true
         );
     }
 
@@ -531,7 +533,8 @@ final class CustomRoleManagementService {
                 $result['changed'] = true;
 
                 return $result;
-            }
+            },
+            true
         );
     }
 
