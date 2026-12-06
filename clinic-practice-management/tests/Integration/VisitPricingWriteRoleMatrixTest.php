@@ -29,9 +29,9 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
  * envelope instead of the uniform 403 body this file asserts.
  *
  * The patient rows of the two finance routes are also left out: those routes
- * read the trusted scope before the capability loop and, for an actor that is
- * not staff, answer CLINIC_SCOPE_REQUIRED instead of this envelope
- * (src/Rest/FinancePortalController.php:1568-1574).
+ * read the trusted scope (:1578-1581) before the capability loop (:1583-1587)
+ * and, for an actor that is not staff, answer CLINIC_SCOPE_REQUIRED instead of
+ * this envelope (src/Rest/FinancePortalController.php:1578-1587).
  */
 final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
 {
@@ -824,8 +824,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- GET /clinic/v1/staff/portal/pricing/context (3 cells) ---
 
     /**
-     * Fails without: the doctor membership preset keeping cpms_invoice_read,
-     * or the active clinician row the context read resolves.
+     * Reached guard: allowed path — cpms_invoice_read passes (VisitPricingController.php:28 via
+     * RestBase.php:247-250) and VisitPricingService::require_doctor() resolves the clinician (:685-694).
+     * Fails without: the cpms_invoice_read element of READ_CAPS (:28) or the active clinician row;
+     * either removal turns this 200 into a denial.
      */
     public function test_get_pricing_context_doctor_allowed(): void
     {
@@ -843,8 +845,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_invoice_read, so the read
-     * would answer 200 instead of the uniform denial.
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 — the manager membership binds the
+     * scope (RestClinicContext.php:335) and the preset holds no invoice capability (RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at VisitPricingController.php:28; the scope guard stays, and the
+     * service deny that follows answers a different envelope, so removing one guard alone is hidden.
      */
     public function test_get_pricing_context_manager_denied(): void
     {
@@ -859,8 +863,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the patient preset lacking cpms_invoice_read, so the read
-     * would answer 200 instead of the uniform denial.
+     * Reached guard: the missing trusted scope, not the invoice capability — RestClinicContext.php:335-337
+     * skips binding for a non-staff actor, so RestBase.php:239-242 answers the uniform 403 before :247-250.
+     * Fails without: the scope-missing catch at RestBase.php:239-242. Removing a capability alone is hidden
+     * by that earlier guard: this cell reads «non-staff patient is refused here», not «the capability denies the patient».
      */
     public function test_get_pricing_context_patient_denied(): void
     {
@@ -877,8 +883,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- GET /clinic/v1/staff/portal/pricing/visits (3 cells) ---
 
     /**
-     * Fails without: the clinician-scoped Visit filter in
-     * VisitPricingRepository::visits_for_doctor.
+     * Reached guard: allowed path — cpms_invoice_read passes and VisitPricingRepository::visits_for_doctor()
+     * filters by clinician and operational date (:194-217).
+     * Fails without: the clinician or date filter at :194-217. Role-positive control only: no Visit of another
+     * clinician is seeded, so this cell does not prove list isolation.
      */
     public function test_get_pricing_visits_doctor_allowed(): void
     {
@@ -897,8 +905,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the uniform denial of the pricing read permission for a
-     * manager without cpms_invoice_read.
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 for a bound manager scope
+     * (VisitPricingController.php:73, preset RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at :73; the scope guard stays, and the service deny that follows answers
+     * a different envelope, so removing one guard alone is hidden.
      */
     public function test_get_pricing_visits_manager_denied(): void
     {
@@ -913,8 +923,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the uniform denial of the pricing read permission for a
-     * patient without a membership.
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (binding skipped at
+     * RestClinicContext.php:335-337), reached before the capability list is read.
+     * Fails without: the scope-missing catch; the capability deny that follows answers a service envelope,
+     * so removing a capability alone is hidden by the earlier scope guard.
      */
     public function test_get_pricing_visits_patient_denied(): void
     {
@@ -931,8 +943,9 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- GET .../pricing/visits/{id}/billing (5 cells) ---
 
     /**
-     * Fails without: the billing projection reporting the persisted check-in
-     * snapshot fee and its source.
+     * Reached guard: allowed path — cpms_invoice_read passes (VisitPricingController.php:85) and
+     * VisitPricingService::billing_for_visit() projects the seeded snapshot (:167-189, :813-818); this read has no clinician gate.
+     * Fails without: the snapshot projection at :813-818 or the cpms_invoice_read element at :85.
      */
     public function test_get_pricing_billing_doctor_allowed(): void
     {
@@ -950,8 +963,9 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the secretary preset keeping cpms_invoice_read on the
-     * billing read.
+     * Reached guard: allowed path — the secretary preset holds cpms_invoice_read (RolesAndCapabilities.php:128)
+     * and VisitPricingService::context_for() accepts the active membership (:663-673).
+     * Fails without: cpms_invoice_read in SECRETARY_CAPS or the active membership; either removal turns this 200 into a denial.
      */
     public function test_get_pricing_billing_secretary_allowed(): void
     {
@@ -967,8 +981,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the accountant preset keeping cpms_invoice_read plus an
-     * active membership in the Clinic.
+     * Reached guard: allowed path — the accountant preset holds cpms_invoice_read (RolesAndCapabilities.php:161)
+     * and VisitPricingService::context_for() accepts the active membership (:663-673).
+     * Fails without: cpms_invoice_read in ACCOUNTANT_CAPS or the active membership; the read path has no
+     * clinician gate, so those two guard this 200.
      */
     public function test_get_pricing_billing_accountant_allowed(): void
     {
@@ -984,8 +1000,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_invoice_read, so the
-     * billing read would answer 200.
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 (VisitPricingController.php:85,
+     * manager preset RolesAndCapabilities.php:174-180).
+     * Fails without: the read element at :85 or the manager preset gap; the scope guard stays, so removing the
+     * capability alone is hidden.
      */
     public function test_get_pricing_billing_manager_denied(): void
     {
@@ -1001,8 +1019,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the patient preset lacking cpms_invoice_read, so the
-     * billing read would answer 200.
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337 skips
+     * binding for a non-staff actor), reached before the capability check at :247-250.
+     * Fails without: the scope-missing catch; the capability deny that follows answers a service envelope, so
+     * removing a capability alone is hidden by the earlier scope guard.
      */
     public function test_get_pricing_billing_patient_denied(): void
     {
@@ -1020,8 +1040,9 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- PUT .../pricing/visits/{id}/charges/{charge} (3 cells) ---
 
     /**
-     * Fails without: the charge update persisting unit_amount from the request
-     * body onto the existing draft row.
+     * Reached guard: allowed path — WRITE_CAPS passes (VisitPricingController.php:29) and
+     * VisitPricingService::update_charge() writes the row after require_doctor() and the ownership/draft checks (:331-338, :721-748).
+     * Fails without: the unit_amount persistence at :348-357 or the cpms_invoice_create element of WRITE_CAPS.
      */
     public function test_put_pricing_charge_doctor_allowed(): void
     {
@@ -1043,8 +1064,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_invoice_create on the
-     * charge route, so the write would answer 200.
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250, reached before cpms_invoice_create
+     * because WRITE_CAPS lists read first (VisitPricingController.php:29).
+     * Fails without: the read element of WRITE_CAPS. Granting only cpms_invoice_create still stops at the read
+     * check, so this is a combined boundary and a one-capability mutation alone is hidden by the other element.
      */
     public function test_put_pricing_charge_manager_denied(): void
     {
@@ -1062,8 +1085,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the patient preset lacking cpms_invoice_create on the
-     * charge route, so the write would answer 200.
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337), reached
+     * before the write permission list is evaluated.
+     * Fails without: the scope-missing catch; the read and create checks behind it would answer a service
+     * envelope, so removing a capability alone is hidden by the earlier scope guard.
      */
     public function test_put_pricing_charge_patient_denied(): void
     {
@@ -1083,8 +1108,9 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- DELETE .../pricing/visits/{id}/charges/{charge} (3 cells) ---
 
     /**
-     * Fails without: the soft removal stamping removed_at on the charge row
-     * and dropping it from the projection.
+     * Reached guard: allowed path — WRITE_CAPS passes (:29) and VisitPricingService::remove_charge() stamps
+     * removed_at after the same ownership/draft checks (:391-403).
+     * Fails without: the soft-delete stamp at :400-407 or the cpms_invoice_create element of WRITE_CAPS.
      */
     public function test_delete_pricing_charge_doctor_allowed(): void
     {
@@ -1104,8 +1130,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_invoice_create on the
-     * charge route, so the removal would answer 200.
+     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250, reached before cpms_invoice_create
+     * (WRITE_CAPS order, VisitPricingController.php:29).
+     * Fails without: the read element of WRITE_CAPS; granting only create still stops at the read check, so the
+     * two elements together are the boundary this cell pins.
      */
     public function test_delete_pricing_charge_manager_denied(): void
     {
@@ -1121,8 +1149,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the patient preset lacking cpms_invoice_create on the
-     * charge route, so the removal would answer 200.
+     * Reached guard: the missing trusted scope at RestBase.php:239-242 (RestClinicContext.php:335-337), reached
+     * before the write permission list is evaluated.
+     * Fails without: the scope-missing catch; the read and create checks behind it answer a service envelope, so
+     * removing a capability alone is hidden by the earlier scope guard.
      */
     public function test_delete_pricing_charge_patient_denied(): void
     {
@@ -1140,8 +1170,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- Cross-Clinic Visit selector on the pricing billing read (1 cell) ---
 
     /**
-     * Fails without: the persisted Clinic re-check that turns a foreign Visit
-     * into the same CLINIC_NOT_FOUND answer an absent id produces.
+     * Reached guard: allowed path for the own-Visit control; the foreign and absent ids both reach the clinic
+     * comparison at VisitPricingService.php:172-175 and answer 404 at :174.
+     * Fails without: the clinic mismatch branch at :173-174. The absent-id parity half still holds then, so the
+     * foreign half is the assertion that fails.
      */
     public function test_get_pricing_billing_foreign_clinic_visit_parity(): void
     {
@@ -1170,8 +1202,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- GET /clinic/v1/staff/portal/finance/visits/{id}/billing (3 cells) ---
 
     /**
-     * Fails without: the finance billing read accepting cpms_finance_read for
-     * the doctor preset.
+     * Reached guard: allowed path — READ_CAPS [cpms_finance_read, cpms_invoice_read] pass at
+     * FinancePortalController.php:1583-1587, then billing_visit_in_current_location() (:1015-1042) and billing_for_visit() (:965-979).
+     * Fails without: either read capability in DOCTOR_CAPS (RolesAndCapabilities.php:149-151); the loop denies at
+     * the first missing one, so one capability alone is hidden.
      */
     public function test_get_finance_billing_doctor_allowed(): void
     {
@@ -1188,8 +1222,9 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the accountant preset keeping cpms_finance_read and
-     * cpms_invoice_read on the finance billing read.
+     * Reached guard: allowed path — the accountant preset holds both read capabilities
+     * (RolesAndCapabilities.php:161-163) and the loop at FinancePortalController.php:1583-1587 passes.
+     * Fails without: cpms_finance_read or cpms_invoice_read in ACCOUNTANT_CAPS; the loop stops at the missing one.
      */
     public function test_get_finance_billing_accountant_allowed(): void
     {
@@ -1205,8 +1240,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_finance_read, so the
-     * finance billing read would answer 200.
+     * Reached guard: the loop at FinancePortalController.php:1583-1587 denies at cpms_finance_read; the manager
+     * preset holds neither cpms_finance_read nor cpms_invoice_read (RolesAndCapabilities.php:174-180).
+     * Fails without: the read list at FinancePortalController.php:70-73 or the preset gap; one capability alone
+     * is hidden by the other member of the pair.
      */
     public function test_get_finance_billing_manager_denied(): void
     {
@@ -1224,8 +1261,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     // --- POST .../finance/visits/{id}/invoice/auto (3 cells) ---
 
     /**
-     * Fails without: auto issuance building the invoice from the persisted
-     * snapshot fee plus the draft charge rows.
+     * Reached guard: allowed path — cpms_invoice_create passes in the controller (FinancePortalController.php:76,
+     * :1583-1587) and the service repeats it in FinanceService::issue_invoice_from_pricing() (:481-484).
+     * Fails without: the pricing item build at VisitPricingService.php:438-498 or the cpms_invoice_create element
+     * in the controller; the service re-check is the second guard for the same request.
      */
     public function test_post_finance_auto_invoice_doctor_allowed(): void
     {
@@ -1249,8 +1288,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the accountant preset keeping cpms_invoice_create for
-     * auto issuance in the Clinic.
+     * Reached guard: allowed path — the accountant preset holds cpms_invoice_create (RolesAndCapabilities.php:161)
+     * and the service re-check at FinanceService.php:482-484 passes with the same membership.
+     * Fails without: cpms_invoice_create in ACCOUNTANT_CAPS; the service re-check is the second guard, so a
+     * controller-only change is hidden.
      */
     public function test_post_finance_auto_invoice_accountant_allowed(): void
     {
@@ -1269,8 +1310,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Fails without: the manager preset lacking cpms_invoice_create, so auto
-     * issuance would answer 201.
+     * Reached guard: the cpms_invoice_create deny at FinancePortalController.php:1583-1587; the service repeats
+     * the same capability at FinanceService.php:482-484, so this is a combined boundary.
+     * Fails without: the write list at FinancePortalController.php:76 or the manager preset gap; a controller-only
+     * removal is hidden by the service re-check.
      */
     public function test_post_finance_auto_invoice_manager_denied(): void
     {
