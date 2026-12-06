@@ -9847,3 +9847,4 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - OBSERVED: Custom-role edit, lifecycle and assignment boundaries opt in to next-transaction READ COMMITTED when snapshot isolation is ON and binlogging supports it; nested owners keep their isolation. The race worker opts in at its outer boundary; other 1020 sites are untouched.
 - OBSERVED: Regression methods cover datetime diagnostics, migration reloads and isolation predicates; not run locally (no PHP).
 - INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.
+- OBSERVED: The snapshot visibility test moved to CustomRoleSnapshotIsolationTest.php outside the fixed MariaDB file list.
