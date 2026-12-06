@@ -9834,6 +9834,14 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 ---
 
+### [2026-12-06 UTC] — ROLES-STAFF-1: role tests for queue, appointment, reception, booking
+
+- Added role-denial coverage for queue, appointment, Reception no-show, and public booking quote routes.
+- Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
+- The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
+
+---
+
 ### [2026-12-06 UTC] — UNIFORM403-1: one 403 body for a disallowed role
 
 - Contract reuse: `RestClinicContext::normalize_uniform_403()` and `PatientAccess.php` are untouched; the marker key stays the only wire between a denial and the uniform body.
