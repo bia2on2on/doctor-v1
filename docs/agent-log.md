@@ -9839,3 +9839,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Added role-denial coverage for queue, appointment, Reception no-show, and public booking quote routes.
 - Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
 - The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
+
+### [2026-12-06 UTC] — SECURITY-FIX-1: tenant write parity and SMS log privacy
+
+- Booking returns the absent-patient 404 for active patients outside the trusted Clinic; the existing expectation follows that response.
+- Recommendation, follow-up and prescription writes compare the Visit Clinic with active scope before license, ownership and Clinic permission checks.
+- LogSmsProvider records text length and the development-echo flag; message content, variables, template identity and recipient are excluded.
+- Added focused integration coverage for these boundaries with same-Clinic and role controls.

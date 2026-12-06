@@ -60,15 +60,15 @@ final class LogSmsProvider implements SmsProviderInterface
 
     public function sendText(array $creds, string $mobile, string $message, array $opts = []): array
     {
-        $this->log($mobile, $message);
+        $this->log(mb_strlen($message));
 
         return ['provider_ref' => 'log-' . bin2hex(random_bytes(4))];
     }
 
     public function sendTemplate(array $creds, string $mobile, string $templateId, array $variables, array $opts = []): array
     {
-        // Provider توسعه: Template را همان‌طور شبیه‌سازی می‌کند (متن از SmsService می‌آید)
-        $this->log($mobile, '[template:' . $templateId . '] ' . json_encode($variables, JSON_UNESCAPED_UNICODE));
+        $encodedVariables = json_encode($variables, JSON_UNESCAPED_UNICODE);
+        $this->log(mb_strlen(is_string($encodedVariables) ? $encodedVariables : ''));
 
         return ['provider_ref' => 'log-' . bin2hex(random_bytes(4))];
     }
@@ -93,15 +93,10 @@ final class LogSmsProvider implements SmsProviderInterface
         return ['balance' => 'unlimited', 'currency' => 'dev'];
     }
 
-    private function log(string $mobile, string $message): void
+    private function log(int $textLength): void
     {
-        $text = $message;
-        if (!defined('CPMS_DEV_OTP_ECHO')) {
-            $text = preg_replace_callback('/\d{3,}/', static fn (array $m): string => '***', $message) ?? $message;
-        }
         $this->op->info('SMS_LOG_SENT', [
-            'to' => $mobile,
-            'message' => $text,
+            'text_length' => $textLength,
             'dev_echo' => defined('CPMS_DEV_OTP_ECHO'),
         ]);
     }

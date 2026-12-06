@@ -1974,7 +1974,7 @@ final class BookingService
         }
         // C6: بیمار باید به همان Clinic معتبر تعلق داشته باشد (verify سمت سرور)
         if ( (int) $patient['clinic_id'] !== $trusted_clinic_id ) {
-            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'این بیمار به کلینیک دیگری تعلق دارد', 422 );
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
         }
 
         // Resolve slot under trusted Clinic — exact identity preferred.
