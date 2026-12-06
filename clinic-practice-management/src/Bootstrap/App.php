@@ -1004,21 +1004,9 @@ final class App
             }
             set_transient( self::MIGRATION_FAILURE_LOG_THROTTLE, 1, self::DB_ENGINE_LOG_WINDOW );
 
-            $message = $exception->getMessage();
-            $message = function_exists( 'mb_substr' )
-                ? mb_substr( $message, 0, 300 )
-                : substr( $message, 0, 300 );
             $context = [
                 'exception_class' => $exception_class,
-                'message'         => $message,
             ];
-            if ( 1 === preg_match(
-                '/\bMigration\s+([0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{4}|[0-9]{4})\b/i',
-                $exception->getMessage(),
-                $matches
-            ) ) {
-                $context['migration_id'] = $matches[1];
-            }
 
             self::op()->error( 'CPMS_MIGRATION_FAILURE', $context );
         } catch ( \Throwable $reporting_error ) {

@@ -20,6 +20,8 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
 
     private const FAILURE_EVENT = 'CPMS_MIGRATION_FAILURE';
 
+    private const LEAK_MARKER = 'LEAKMARKER-q7x2';
+
     private string $migrationDir;
 
     private ?string $recoveryDir = null;
@@ -113,9 +115,8 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: two failed calls in one throttle window retain one log row
-     * and a notice flag.
-     * Fails without: request guard, transient window throttling, or the notice flag.
+     * Reached guard: two failed calls retain one row, class metadata and no fixture text.
+     * Fails without: prior reporting stored exception text, so the marker assertion fails.
      */
     public function testFailureLogsOncePerWindowAndShowsNotice(): void
     {
@@ -134,6 +135,17 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
             [$this->logWatermark, self::FAILURE_EVENT]
         );
         self::assertSame(1, $count, 'two failures in one throttle window add one operational row');
+        $stored = App::db()->fetchRow(
+            'SELECT message, context_json FROM ' . App::db()->table('cpms_operational_logs')
+                . ' WHERE id > %d AND message = %s ORDER BY id DESC LIMIT 1',
+            [$this->logWatermark, self::FAILURE_EVENT]
+        );
+        self::assertIsArray($stored);
+        $storedMessage = (string) ($stored['message'] ?? '');
+        $storedContext = (string) ($stored['context_json'] ?? '');
+        self::assertStringContainsString(RuntimeException::class, $storedContext);
+        self::assertStringNotContainsString(self::LEAK_MARKER, $storedMessage);
+        self::assertStringNotContainsString(self::LEAK_MARKER, $storedContext);
         $notice = get_transient('cpms_migration_failure_notice');
         self::assertIsArray($notice);
         self::assertSame(RuntimeException::class, $notice['exception_class'] ?? null);
@@ -201,7 +213,7 @@ final class MigrationFailureBoundaryTest extends WP_UnitTestCase
 
     private function writeMigration(bool $fail, ?string $directory = null): void
     {
-        $failure = "throw new RuntimeException('Migration "
+        $failure = "throw new RuntimeException('" . self::LEAK_MARKER . " Migration "
             . self::MIGRATION_VERSION
             . " fixture failure.');";
         $up = $fail
