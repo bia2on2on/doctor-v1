@@ -94,9 +94,12 @@ final class LogSmsProvider implements SmsProviderInterface
     }
 
     private function log( int $message_length ): void {
-        $this->op->info( 'SMS_LOG_SENT', [
-            'message_length' => $message_length,
-            'dev_echo'       => defined( 'CPMS_DEV_OTP_ECHO' ),
-        ] );
+        $this->op->info(
+            'SMS_LOG_SENT',
+            [
+                'message_length' => $message_length,
+                'dev_echo'       => defined( 'CPMS_DEV_OTP_ECHO' ),
+            ]
+        );
     }
 }
