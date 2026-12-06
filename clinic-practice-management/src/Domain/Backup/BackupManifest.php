@@ -15,7 +15,8 @@ namespace ClinicCore\Domain\Backup;
  *     "engine_version": "1.0.0",
  *     "created_at": "2026-09-06T10:00:00+00:00",
  *     "note": "...",
- *     "db":   {"file": "db.sql", "sha256": "...", "tables": [{"name":"...","rows":N}]},
+ *     "db":   {"file": "db.sql", "sha256": "...", "migration_version": "YYYY_MM_DD_NNNN",
+ *              "tables": [{"name":"...","rows":N}]},
  *     "storage": {"root": "storage", "files": [{"path":"1/a3/...","size":N,"sha256":"..."}],
  *                 "count": N, "bytes": N},
  *     "meta": {"wp_version":"...", "php_version":"...", "cpms_version":"..."}
@@ -58,6 +59,19 @@ final class BackupManifest
                     $errors[] = 'invalid db.tables entry';
                     break;
                 }
+            }
+            // Current-format manifests (those carrying the wp_users snapshot section)
+            // must record the schema head read from the migration ledger at backup
+            // time. Manifests predating both sections carry neither key; they stay
+            // structurally verifiable and are refused at restore by
+            // BackupService::require_restore_schema().
+            // Refusal class: «wp_users without migration_version».
+            if ( array_key_exists( 'wp_users', $raw )
+                && ( ! is_string( $db['migration_version'] ?? null )
+                    || '' === $db['migration_version']
+                    || 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/', $db['migration_version'] ) )
+            ) {
+                $errors[] = 'invalid db.migration_version';
             }
         }
         $st = $raw['storage'] ?? null;

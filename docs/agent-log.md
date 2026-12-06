@@ -9798,3 +9798,12 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Branch: `arena/79e5ed54-doctor-v1` (base `c43d977fa2299a5f146e798b8b8e78e130c31580`).
 - `.github/workflows/real-wp-acceptance.yml`: added `/tmp/acc/coexistence-plugin-sha256.tsv` (5 pinned sha256 digests), replaced direct WP-CLI URL download with `curl -fsSL -A 'cpms-rwp/1.0 (+github-actions)'` + sha256 verification + local `wp plugin install`, and wrapped the D3 broken-migration probe window (`:444-:497`) with `sudo service apache2 stop` / `start` plus a restore-on-exit `EXIT` trap.
 - Scope: workflow-only change; workflow stays disabled until enabled by the owner after an installer re-run; closes no release criterion; UNKNOWN: not run on a real runner.
+
+---
+
+### [2026-12-06 UTC] — RESTORE-P1: prepared-target allowlist + manifest db.migration_version
+
+- BackupService: require_empty_restore_target()/has_disallowed_row() keep the install-time seeds and allow the first page-load rows (MIGRATION_START/MIGRATION_DONE/CPMS_ACTIVATED/PHASE2_TZ_DIVERGENCE/LOGIN_FAILED messages, jobs.last_tick_at setting, the 12 recurring job types, rate-limit windows); the six string predicates compare through CAST(... AS BINARY); other rows refuse with RESTORE_TARGET_NOT_EMPTY.
+- BackupManifest: validate() fails an artifact that carries wp_users without db.migration_version.
+- Tests: RestorePreparedEmptyTest holds the prepared-state and refusal cells, now with one method per allowlist predicate and fixtures that prove ordinary `=` matches the case variant while the CAST predicate refuses it; rows are identified by id/key or by before/after deltas around the real writers.
+- Restore stays closed (RESTORE_FILE_LOCK_UNSUPPORTED).
