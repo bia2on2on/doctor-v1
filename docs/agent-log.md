@@ -9822,6 +9822,24 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - MariaDB and MySQL were not executed locally; PHP was not executed locally. CI supplies the runtime evidence.
 - Follow-up PR: move the stale workflow pins and the tests/bin proof files to the new head, and add 0033 to phpunit.mariadb-10.11.xml (file list 18 -> 19).
 
+---
+
+### [2026-12-06 UTC] — VP-ROLES-1: role tests for VisitPricing and finance billing
+
+- `clinic-practice-management/tests/Integration/VisitPricingWriteRoleMatrixTest.php`: 24 role cells for `GET .../pricing/context`, `GET .../pricing/visits`, `GET .../pricing/visits/{id}/billing`, `PUT|DELETE .../pricing/visits/{id}/charges/{charge}`, `GET .../finance/visits/{id}/billing` and `POST .../finance/visits/{id}/invoice/auto`, plus a cross-Clinic billing read parity cell.
+- Refusals assert the uniform `CLINIC_PERMISSION_DENIED` envelope and the seeded Visit/charge rows by id; positives assert a response field or the persisted change.
+- FINDING: the two patient cells on the finance routes are left out — `FinancePortalController::permission()` reads `trusted_scope()` at `:1578-1581` before the capability loop at `:1583-1587` (`src/Rest/FinancePortalController.php`), and `RestClinicContext::beforeCallbacks()` skips binding for an actor that is not staff (`src/Rest/RestClinicContext.php:335-337`), so a patient request answers `CLINIC_SCOPE_REQUIRED` (400) instead of the uniform 403 body; `RestBase::requireClinicPermission()` maps the same state to the uniform 403 (`src/Rest/RestBase.php:239-242`) and in the five patient pricing cells that guard decides the answer before the capability check.
+- Docblocks of the 24 new cells carry a `Reached guard:` line (file:line read in the code) and a `Fails without:` line that names the guard and, where two independent guards deny the same request, says which one hides the other.
+- Secretary and accountant 403 bodies on the VisitPricing write routes stay unasserted: the handler answers with a service envelope there. Tests only; no product file changed; UNKNOWN: not run (no PHP for authors).
+
+---
+
+### [2026-12-06 UTC] — ROLES-STAFF-1: role tests for queue, appointment, reception, booking
+
+- Added role-denial coverage for queue, appointment, Reception no-show, and public booking quote routes.
+- Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
+- The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
+
 ### [2026-12-06 UTC] — INSTALLER-DEFECTS: datetime NID guard, migration reload, 1020 opt-in
 
 - OBSERVED: CpmsDb excludes bound datetime shapes from NID detection; diagnostic redactors and the validator are unchanged.
