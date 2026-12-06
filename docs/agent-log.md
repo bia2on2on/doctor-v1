@@ -9832,6 +9832,14 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Docblocks of the 24 new cells carry a `Reached guard:` line (file:line read in the code) and a `Fails without:` line that names the guard and, where two independent guards deny the same request, says which one hides the other.
 - Secretary and accountant 403 bodies on the VisitPricing write routes stay unasserted: the handler answers with a service envelope there. Tests only; no product file changed; UNKNOWN: not run (no PHP for authors).
 
+---
+
+### [2026-12-06 UTC] — ROLES-STAFF-1: role tests for queue, appointment, reception, booking
+
+- Added role-denial coverage for queue, appointment, Reception no-show, and public booking quote routes.
+- Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
+- The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
+
 ### [2026-12-06 UTC] — RESTORE-STEP2: user id map, prepared target, loader
 
 - New `src/Application/Backup/RestoreUserIdMap.php` (M): `build(snapshot, recovery_admin_id)` validates before the first write (SELECTs only). Non-administrators map old id -> old id through `WpUserRestorePolicy::evaluate_user` (ID/login/email collision = refuse with the policy's RESTORE_USER_* code). An `administrator` entry maps to itself only when its old id equals `recovery_admin_id` and the target user at that id is an administrator; otherwise it is SKIPPED and stays out of the plan (not created). Duplicate snapshot id/login/email refuses with RESTORE_USER_SNAPSHOT_DUPLICATE. `remap_row(table,row)` walks `WpUserSnapshotExporter::REFERENCE_COLUMNS` (both key forms, `cpms_x` and `x`, fold through `CpmsDb::table()`), leaves NULL and 0 and the two excluded columns (`patient_logins.account_key`, `audit_logs.actor_wp_user_id`) untouched, maps known ids, and refuses a reference to an unmapped id with RESTORE_USER_UNMAPPED_REFERENCE (data reason `E_UNMAPPED`; invoices get «فاکتور صادرشده توسط مدیری که ساخته نمی‌شود.»). Authorship is re-attributed to nobody.
