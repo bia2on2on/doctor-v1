@@ -312,7 +312,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * JobQueue::enqueue/claim/complete (payload [], max_attempts 3, run_after
      * -1h, status success, attempts 1, started_at/completed_at — JobQueue.php:
      * 55-65, 95-112), plus cpms_settings jobs.last_tick_at copied from
-     * App::recordTick (App.php:1191 time(), App.php:1195 set(...),
+     * App::recordTick (App.php:1189 time(), App.php:1200 set(...),
      * Settings.php:251 wp_json_encode → integer), not written by real code
      * in this cell.
      * Production lines: has_disallowed_row() jobs type clause (whatever status
@@ -324,15 +324,14 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $baseline = $this->invokeEmptyCheck();
         $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
 
-        $this->seedPostTickState();
+        $jobId = $this->seedPostTickState();
+        $this->assertCompletedJobRow($jobId);
 
-        $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
-        $this->assertGreaterThanOrEqual(36, $jobRows, 'fixture: 12 types x 3 job rows exist, actual=' . $jobRows);
         $tickRows = (int) App::db()->fetchValue(
             'SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings') . ' WHERE `key` = %s',
             ['jobs.last_tick_at']
         );
-        $this->assertSame(1, $tickRows, 'fixture: jobs.last_tick_at row exists, actual=' . $tickRows);
+        $this->assertSame(1, $tickRows, 'fixture: jobs.last_tick_at row exists by key, actual=' . $tickRows);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'post-tick state is prepared, actual=' . var_export($code, true));
@@ -354,18 +353,27 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $baseline = $this->invokeEmptyCheck();
         $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
 
-        $this->seedFailedLoginState();
-
-        $loginRows = (int) App::db()->fetchValue(
-            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE message = %s',
+        $loginBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
             ['LOGIN_FAILED']
         );
-        $this->assertGreaterThanOrEqual(1, $loginRows, 'fixture: LOGIN_FAILED row exists, actual=' . $loginRows);
-        $limitRows = (int) App::db()->fetchValue(
+        $limitBefore = (int) App::db()->fetchValue(
             'SELECT COUNT(*) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
             ['login-%']
         );
-        $this->assertGreaterThanOrEqual(2, $limitRows, 'fixture: rate-limit windows exist, actual=' . $limitRows);
+
+        $this->seedFailedLoginState();
+
+        $loginAfter = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
+            ['LOGIN_FAILED']
+        );
+        $this->assertSame($loginBefore + 1, $loginAfter, 'LOGIN_FAILED rows after = before + 1 byte-exact, before=' . $loginBefore . ' after=' . $loginAfter);
+        $limitAfter = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
+            ['login-%']
+        );
+        $this->assertGreaterThanOrEqual($limitBefore + 1, $limitAfter, 'rate-limit windows after >= before + 1, before=' . $limitBefore . ' after=' . $limitAfter);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'failed-login state is prepared, actual=' . var_export($code, true));
@@ -375,7 +383,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Cell C4 — PROBE-9 accumulation: activation op-log rows, the post-tick
      * job rows and jobs.last_tick_at, and the failed-login rows together —
      * the same real-writer states as C1-C3 (JobQueue.php:55-65, 95-112;
-     * App.php:1191/1195; LoginRateLimiter.php:117, 158-172; RateLimiter.php:
+     * App.php:1189/1200; LoginRateLimiter.php:117, 158-172; RateLimiter.php:
      * 24-39). The activation op-log rows are inserted by this test, not
      * written by real code here.
      * Production lines: the operational_logs allow-set, jobs type,
@@ -389,11 +397,28 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->assertNull($baseline, 'positive control: prepared baseline, actual=' . var_export($baseline, true));
 
         $this->seedActivationOpLogRows();
-        $this->seedPostTickState();
+        $loginBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
+            ['LOGIN_FAILED']
+        );
+        $limitBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
+            ['login-%']
+        );
+        $jobId = $this->seedPostTickState();
         $this->seedFailedLoginState();
 
-        $jobRows = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs'));
-        $this->assertGreaterThanOrEqual(36, $jobRows, 'fixture: 12 types x 3 job rows exist, actual=' . $jobRows);
+        $loginAfter = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_operational_logs') . ' WHERE CAST(message AS BINARY) = %s',
+            ['LOGIN_FAILED']
+        );
+        $this->assertSame($loginBefore + 1, $loginAfter, 'combined state LOGIN_FAILED after = before + 1, before=' . $loginBefore . ' after=' . $loginAfter);
+        $limitAfter = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_rate_limits') . ' WHERE window_key LIKE %s',
+            ['login-%']
+        );
+        $this->assertGreaterThanOrEqual($limitBefore + 1, $limitAfter, 'combined state rate-limit windows after >= before + 1, before=' . $limitBefore . ' after=' . $limitAfter);
+        $this->assertCompletedJobRow($jobId);
 
         $code = $this->invokeEmptyCheck();
         $this->assertNull($code, 'combined first-load state is prepared, actual=' . var_export($code, true));
@@ -568,22 +593,31 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * status success, attempts 1, started_at/completed_at — JobQueue.php:55-65
      * and 95-112), 3 rows per recurring type (installer OBSERVED 12 x 3 after
      * one tick), plus jobs.last_tick_at copied from App::recordTick
-     * (App.php:1191 time(), App.php:1195 set('jobs.last_tick_at', $now),
+     * (App.php:1189 time(), App.php:1200 set('jobs.last_tick_at', $now),
      * Settings.php:251 wp_json_encode → integer value), not written by real
-     * code in this cell.
+     * code in this cell. Returns the id enqueue returned for the last row;
+     * the claim loop keeps claiming/completing until that enqueued id is
+     * completed, so callers assert on their own job by id.
      */
-    private function seedPostTickState(): void
+    private function seedPostTickState(): int
     {
         global $wpdb;
         $db = App::db();
         $now = $db->nowUtcSql();
         $queue = new JobQueue($db, new OpLogger($db));
+        $lastId = 0;
         foreach (App::RECURRING_JOBS as $type => $priority) {
             for ($i = 0; $i < 3; $i++) {
-                $queue->enqueue($type, [], new \DateTimeImmutable('-1 hour', new \DateTimeZone('UTC')), (int) $priority, 3);
-                $row = $queue->claim('restore-p1-fix3');
-                if ($row !== null) {
-                    $queue->complete((int) $row['id']);
+                $lastId = $queue->enqueue($type, [], new \DateTimeImmutable('-1 hour', new \DateTimeZone('UTC')), (int) $priority, 3);
+                for ($guard = 0; $guard < 100; $guard++) {
+                    $claimed = $queue->claim('restore-p1-fix4');
+                    if ($claimed === null) {
+                        break;
+                    }
+                    $queue->complete((int) $claimed['id']);
+                    if ((int) $claimed['id'] === $lastId) {
+                        break;
+                    }
                 }
             }
         }
@@ -594,6 +628,27 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
                 ['jobs.last_tick_at', (string) json_encode((int) time()), $now]
             ));
         }
+        return $lastId;
+    }
+
+    /**
+     * Assert the enqueued job's own row, selected by the id enqueue returned:
+     * status success, attempts 1, payload [], max_attempts 3, started_at and
+     * completed_at present.
+     */
+    private function assertCompletedJobRow(int $jobId): void
+    {
+        $job = App::db()->fetchRow(
+            'SELECT status, attempts, payload_json, max_attempts, started_at, completed_at FROM ' . App::db()->table('cpms_jobs') . ' WHERE id = %d',
+            [$jobId]
+        );
+        $this->assertIsArray($job, 'enqueued job row exists by id, actual=' . var_export($job, true));
+        $this->assertSame('success', (string) ($job['status'] ?? ''), 'job status, actual=' . var_export($job['status'] ?? null, true));
+        $this->assertSame(1, (int) ($job['attempts'] ?? -1), 'job attempts, actual=' . var_export($job['attempts'] ?? null, true));
+        $this->assertSame('[]', (string) ($job['payload_json'] ?? ''), 'job payload_json, actual=' . var_export($job['payload_json'] ?? null, true));
+        $this->assertSame(3, (int) ($job['max_attempts'] ?? -1), 'job max_attempts, actual=' . var_export($job['max_attempts'] ?? null, true));
+        $this->assertNotNull($job['started_at'] ?? null, 'job started_at, actual=' . var_export($job['started_at'] ?? null, true));
+        $this->assertNotNull($job['completed_at'] ?? null, 'job completed_at, actual=' . var_export($job['completed_at'] ?? null, true));
     }
 
     /**
@@ -652,10 +707,211 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
             'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
             ['warning', 'login_failed', $db->nowUtcSql()]
         ));
-        $lower = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_operational_logs') . ' WHERE message = %s', ['login_failed']);
-        $this->assertSame(1, $lower, 'fixture precondition: login_failed row exists, actual=' . $lower);
+        $msgId = (int) $wpdb->insert_id;
+        $msgRow = App::db()->fetchValue('SELECT message FROM ' . $db->table('cpms_operational_logs') . ' WHERE id = %d', [$msgId]);
+        $this->assertSame('login_failed', (string) $msgRow, 'fixture: inserted row read back by its id, actual=' . var_export($msgRow, true));
         $codeMsg = $this->invokeEmptyCheck();
         $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $codeMsg, 'message login_failed must refuse, actual=' . var_export($codeMsg, true));
+    }
+
+    /**
+     * Predicate: cpms_clinics.slug = 'default'. Fixture variant: id 1 slug
+     * DEFAULT via UPDATE (the unique key blocks a second row).
+     * Removing CAST(... AS BINARY) from the clinics slug predicate makes
+     * this test fail because ordinary = matches DEFAULT against the 'default'
+     * literal under utf8mb4_unicode_ci, so the variant passes and the refusal
+     * assert fails. State built by UPDATE in this test, not written by real code.
+     */
+    public function test_predicate_clinics_slug_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query('UPDATE ' . $db->table('cpms_clinics') . " SET slug = 'DEFAULT' WHERE id = 1");
+        $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = 1 AND slug = %s', ['default']);
+        $this->assertSame(1, $ciMatch, 'ordinary = matches the variant under the column collation, actual=' . $ciMatch);
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'clinics slug variant must refuse, actual=' . var_export($code, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_clinics') . " SET slug = 'default' WHERE id = 1");
+        $restored = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = 1 AND slug = %s', ['default']);
+        $this->assertSame(1, $restored, 'seed slug restored, actual=' . $restored);
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after restore, actual=' . var_export($again, true));
+    }
+
+    /**
+     * Predicate: cpms_organizations.slug = 'default'. Fixture variant: id 1
+     * slug DEFAULT via UPDATE (the unique key blocks a second row).
+     * Removing CAST(... AS BINARY) from the organizations slug predicate
+     * makes this test fail because ordinary = matches DEFAULT against the
+     * 'default' literal under utf8mb4_unicode_ci, so the variant passes and
+     * the refusal assert fails. State built by UPDATE in this test, not
+     * written by real code.
+     */
+    public function test_predicate_organizations_slug_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query('UPDATE ' . $db->table('cpms_organizations') . " SET slug = 'DEFAULT' WHERE id = 1");
+        $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_organizations') . ' WHERE id = 1 AND slug = %s', ['default']);
+        $this->assertSame(1, $ciMatch, 'ordinary = matches the variant under the column collation, actual=' . $ciMatch);
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'organizations slug variant must refuse, actual=' . var_export($code, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_organizations') . " SET slug = 'default' WHERE id = 1");
+        $restored = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_organizations') . ' WHERE id = 1 AND slug = %s', ['default']);
+        $this->assertSame(1, $restored, 'seed slug restored, actual=' . $restored);
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after restore, actual=' . var_export($again, true));
+    }
+
+    /**
+     * Predicate: cpms_locations.slug = 'main'. Fixture variant: the seed row
+     * updated to a trailing space form `main ` (VARCHAR stores it; the
+     * unique key blocks a second row).
+     * Removing CAST(... AS BINARY) from the locations slug predicate makes
+     * this test fail because ordinary = matches `main ` against 'main' under
+     * the PAD SPACE collation utf8mb4_unicode_ci, so the variant passes and
+     * the refusal assert fails. State built by UPDATE in this test, not
+     * written by real code.
+     */
+    public function test_predicate_locations_slug_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $wpdb->query('UPDATE ' . $db->table('cpms_locations') . " SET slug = 'main ' WHERE slug = 'main'");
+        $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_locations') . ' WHERE slug = %s', ['main']);
+        $this->assertSame(1, $ciMatch, 'ordinary = matches the trailing-space variant under the column collation, actual=' . $ciMatch);
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'locations slug variant must refuse, actual=' . var_export($code, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_locations') . " SET slug = 'main' WHERE slug = 'main '");
+        $restored = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_locations') . ' WHERE slug = %s', ['main']);
+        $this->assertSame(1, $restored, 'seed slug restored, actual=' . $restored);
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after restore, actual=' . var_export($again, true));
+    }
+
+    /**
+     * Predicate: cpms_operational_logs message allow-set. Fixture variants,
+     * one row at a time: `login_failed` (case variant of the allowlisted
+     * LOGIN_FAILED) and `migration_start` (allowlisted legal message in
+     * other case), each inserted as its own row and removed by its id.
+     * Removing CAST(... AS BINARY) from the operational_logs message
+     * predicate makes this test fail because ordinary = matches each variant
+     * against its allowlisted literal under utf8mb4_unicode_ci, so the
+     * variant passes and the refusal assert fails. State built by INSERT in
+     * this test, not written by real code.
+     */
+    public function test_predicate_operational_logs_message_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $variants = ['login_failed' => 'LOGIN_FAILED', 'migration_start' => 'MIGRATION_START'];
+        foreach ($variants as $variant => $allowed) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_operational_logs') . ' (level, message, created_at) VALUES (%s, %s, %s)',
+                ['warning', $variant, $db->nowUtcSql()]
+            ));
+            $rowId = (int) $wpdb->insert_id;
+            $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_operational_logs') . ' WHERE id = %d AND message = %s', [$rowId, $allowed]);
+            $this->assertSame(1, $ciMatch, 'ordinary = matches variant ' . $variant . ' under the column collation, actual=' . $ciMatch);
+            $code = $this->invokeEmptyCheck();
+            $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'message variant ' . $variant . ' must refuse, actual=' . var_export($code, true));
+            $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_operational_logs') . ' WHERE id = %d', [$rowId]));
+        }
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after removing the variants, actual=' . var_export($again, true));
+    }
+
+    /**
+     * Predicate: cpms_settings key = 'jobs.last_tick_at'. Fixture variant:
+     * the legal tick row updated to JOBS.LAST_TICK_AT (the unique key
+     * (clinic_id, key) blocks a second row).
+     * Removing CAST(... AS BINARY) from the settings key predicate makes
+     * this test fail because ordinary = matches JOBS.LAST_TICK_AT against
+     * 'jobs.last_tick_at' under utf8mb4_unicode_ci, so the variant passes
+     * and the refusal assert fails. State built by INSERT/UPDATE in this
+     * test, not written by real code.
+     */
+    public function test_predicate_settings_key_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $tick = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['jobs.last_tick_at']);
+        if ($tick === 0) {
+            $wpdb->query($wpdb->prepare(
+                'INSERT INTO ' . $db->table('cpms_settings') . ' (clinic_id, `key`, value_json, updated_at) VALUES (1, %s, %s, %s)',
+                ['jobs.last_tick_at', (string) json_encode((int) time()), $db->nowUtcSql()]
+            ));
+        }
+        $legal = $this->invokeEmptyCheck();
+        $this->assertNull($legal, 'positive control: legal tick key passes, actual=' . var_export($legal, true));
+
+        $wpdb->query($wpdb->prepare('UPDATE ' . $db->table('cpms_settings') . ' SET `key` = %s WHERE `key` = %s', ['JOBS.LAST_TICK_AT', 'jobs.last_tick_at']));
+        $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['jobs.last_tick_at']);
+        $this->assertSame(1, $ciMatch, 'ordinary = matches the key variant under the column collation, actual=' . $ciMatch);
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'settings key variant must refuse, actual=' . var_export($code, true));
+
+        $wpdb->query($wpdb->prepare('UPDATE ' . $db->table('cpms_settings') . ' SET `key` = %s WHERE `key` = %s', ['jobs.last_tick_at', 'JOBS.LAST_TICK_AT']));
+        $restored = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_settings') . ' WHERE `key` = %s', ['jobs.last_tick_at']);
+        $this->assertSame(1, $restored, 'tick key restored, actual=' . $restored);
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after restore, actual=' . var_export($again, true));
+    }
+
+    /**
+     * Predicate: cpms_jobs type IN the App::RECURRING_JOBS list. Fixture
+     * variant: a legal holds.expire row updated to HOLDS.EXPIRE.
+     * Removing CAST(... AS BINARY) from the jobs type predicate makes this
+     * test fail because ordinary = matches HOLDS.EXPIRE against
+     * 'holds.expire' under utf8mb4_unicode_ci, so the variant passes and the
+     * refusal assert fails. State built by INSERT/UPDATE in this test, not
+     * written by real code.
+     */
+    public function test_predicate_jobs_type_refuses_case_variant(): void
+    {
+        $baseline = $this->invokeEmptyCheck();
+        $this->assertNull($baseline, 'positive control: prepared baseline passes, actual=' . var_export($baseline, true));
+
+        global $wpdb;
+        $db = App::db();
+        $now = $db->nowUtcSql();
+        $wpdb->query($wpdb->prepare(
+            'INSERT INTO ' . $db->table('cpms_jobs') . ' (type, status, priority, attempts, run_after, created_at) VALUES (%s, %s, %d, 0, %s, %s)',
+            ['holds.expire', 'queued', 10, $now, $now]
+        ));
+        $jobId = (int) $wpdb->insert_id;
+        $legal = $this->invokeEmptyCheck();
+        $this->assertNull($legal, 'positive control: legal recurring job passes, actual=' . var_export($legal, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_jobs') . " SET type = 'HOLDS.EXPIRE' WHERE id = " . $jobId);
+        $ciMatch = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE id = %d AND type = %s', [$jobId, 'holds.expire']);
+        $this->assertSame(1, $ciMatch, 'ordinary = matches the type variant under the column collation, actual=' . $ciMatch);
+        $code = $this->invokeEmptyCheck();
+        $this->assertSame('RESTORE_TARGET_NOT_EMPTY', $code, 'jobs type variant must refuse, actual=' . var_export($code, true));
+
+        $wpdb->query('UPDATE ' . $db->table('cpms_jobs') . " SET type = 'holds.expire' WHERE id = " . $jobId);
+        $restored = (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_jobs') . ' WHERE id = %d AND type = %s', [$jobId, 'holds.expire']);
+        $this->assertSame(1, $restored, 'job type restored, actual=' . $restored);
+        $again = $this->invokeEmptyCheck();
+        $this->assertNull($again, 'baseline accepted after restore, actual=' . var_export($again, true));
     }
 
     /** Fixture-existence proof for the install-time seed rows of the allowlist. */
