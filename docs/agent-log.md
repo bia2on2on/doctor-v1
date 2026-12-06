@@ -9856,3 +9856,8 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - New tests: `tests/Integration/Uniform403RestTest.php` (items 1, 2, 4, 5, 6, each with a forbidden and an allowed cell), `tests/Integration/Uniform403AdminTest.php` (items 3 and 7; the `wp_die` handler and the `wp_redirect` filter are replaced by throwers so the 403 and the redirect are observable).
 - FINDING (record only): `src/Application/Finance/VisitPricingService.php:167-189` documents `billing_for_visit()` as a pure read, yet the compatibility branch at `:179-184` writes a fee snapshot row on a draft Visit during that read. This PR does not change it.
 - PHP was not executed locally; the CI run supplies the runtime evidence.
+
+### [2026-12-06 UTC] — PREFLIGHT-FIX-1: contain lazy migration failures
+
+- `App::ensureMigrated()` catches a pending migration exception, releases its request lock, and leaves the prior schema in service; activation and direct runner paths stay fail-loud.
+- Added a throttled `CPMS_MIGRATION_FAILURE` operational row, a transient administrator notice, and integration coverage with a generated runner fixture. PHP was not run locally.
