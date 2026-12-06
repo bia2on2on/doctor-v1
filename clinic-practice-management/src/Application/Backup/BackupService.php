@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Application\Backup;
 
+use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Backup\BackupManifest;
 use ClinicCore\Domain\Backup\SqlStatementSplitter;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
@@ -131,6 +132,7 @@ final class BackupService
                 'cpms_version' => defined('CPMS_VERSION') ? CPMS_VERSION : 'dev',
             ],
         ];
+        $manifest['db']['migration_version'] = $this->schema_head();
         $errors = BackupManifest::validate($manifest);
         if ($errors !== []) {
             throw BackupException::of('CLINIC_BACKUP_MANIFEST', 'manifest invalid: ' . implode('; ', $errors));
@@ -156,6 +158,20 @@ final class BackupService
         $this->pruneStore($destination);
 
         return $this->backupMetaIn($destination, $backupId) ?? ['backup_id' => $backupId];
+    }
+
+    /**
+     * Schema head: MAX(version) over the migration ledger — the value
+     * require_restore_schema() compares against below. MigrationRunner::
+     * currentVersion() reads the same ledger with ORDER BY version DESC
+     * LIMIT 1 (MigrationRunner.php), which yields the same value.
+     */
+    private function schema_head(): string {
+        $ledger = $this->db->table( 'schema_migrations' );
+        $rows   = $this->db->fetch_all_strict( 'SELECT MAX(version) AS version FROM %i', [ $ledger ] );
+        $head   = $rows[0]['version'] ?? null;
+
+        return is_string( $head ) ? $head : '';
     }
 
     /**
@@ -306,6 +322,21 @@ final class BackupService
         $rows = array_sum(array_map(static fn (array $t): int => (int) $t['rows'], (array) ($raw['db']['tables'] ?? [])));
         $dbOk = $this->dbOk();
 
+        // Shared restore gates: preflight reports the verdicts that restoreApply
+        // enforces by throwing; both call the same functions (no second copy).
+        $target_prepared = true;
+        try {
+            $this->require_empty_restore_target();
+        } catch ( \Throwable ) {
+            $target_prepared = false;
+        }
+        $schema_ok = true;
+        try {
+            $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
+        } catch ( \Throwable ) {
+            $schema_ok = false;
+        }
+
         return [
             'backup_id' => $backupId,
             'created_at' => (string) $raw['created_at'],
@@ -322,6 +353,8 @@ final class BackupService
             'disk_free_bytes' => function_exists('disk_free_space') ? @disk_free_space($source->basePath()) : null,
             'engine_version' => (string) ($raw['engine_version'] ?? ''),
             'restore_safe' => $verify['ok'] && $dbOk,
+            'target_prepared'    => $target_prepared,
+            'schema_ok'          => $schema_ok,
         ];
     }
 
@@ -409,7 +442,14 @@ final class BackupService
         return $pre;
     }
 
-    /** Refuse populated targets; the migration ledger is schema metadata. */
+    /**
+     * Refuse targets outside the prepared-restore allowlist; the migration
+     * ledger is schema metadata. Preflight and apply both call this function:
+     * an install after activation plus the first page load passes, rows outside
+     * the allowlist are refused with RESTORE_TARGET_NOT_EMPTY. Restore must
+     * happen before license registration and system use; audit rows and
+     * license state still count as non-empty.
+     */
     private function require_empty_restore_target(): void {
         $ledger = $this->db->table( 'schema_migrations' );
         $tables = $this->db->fetch_all_strict(
@@ -424,10 +464,65 @@ final class BackupService
             if ( 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/', $table ) ) {
                 throw BackupException::of( 'RESTORE_TARGET_NOT_PREPARED', 'Unsupported target table name.' );
             }
-            if ( [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $table ] ) ) {
+            if ( $this->has_disallowed_row( $table ) ) {
                 throw BackupException::of( 'RESTORE_TARGET_NOT_EMPTY', 'Restore requires a prepared empty target.' );
             }
         }
+    }
+
+    /**
+     * True when $table holds a row outside the prepared-restore allowlist.
+     * Unlisted tables hold zero rows. Allowed rows: install-time seeds
+     * (clinics/organizations id 1 + default slug, locations main slug,
+     * license_install id 1, audit_seq id 1), the MIGRATION_START,
+     * MIGRATION_DONE, CPMS_ACTIVATED, PHASE2_TZ_DIVERGENCE and LOGIN_FAILED
+     * operational-log messages, the jobs.last_tick_at setting, recurring job
+     * rows regardless of status or attempt count, and rate-limit window rows.
+     * Column string comparisons use CAST(... AS BINARY) so case and trailing
+     * spaces are byte-exact; NULL checks are unchanged.
+     */
+    private function has_disallowed_row( string $table ): bool {
+        if ( $table === $this->db->table( 'cpms_clinics' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND CAST(slug AS BINARY) = %s) LIMIT 1', [ $table, 'default' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_organizations' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE NOT (id = 1 AND CAST(slug AS BINARY) = %s) LIMIT 1', [ $table, 'default' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_locations' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE (slug IS NULL OR CAST(slug AS BINARY) <> %s) LIMIT 1', [ $table, 'main' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_license_install' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
+        }
+        if ( $table === $this->db->table( 'cpms_audit_seq' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE id <> 1 LIMIT 1', [ $table ] );
+        }
+        if ( $table === $this->db->table( 'cpms_operational_logs' ) ) {
+            $messages = [ 'MIGRATION_START', 'MIGRATION_DONE', 'CPMS_ACTIVATED', 'PHASE2_TZ_DIVERGENCE', 'LOGIN_FAILED' ];
+            $in_m     = implode( ', ', array_fill( 0, count( $messages ), '%s' ) );
+
+            return [] !== $this->db->fetch_all_strict(
+                "SELECT 1 FROM %i WHERE message IS NULL OR CAST(message AS BINARY) NOT IN ($in_m) LIMIT 1",
+                array_merge( [ $table ], $messages )
+            );
+        }
+        if ( $table === $this->db->table( 'cpms_settings' ) ) {
+            return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE `key` IS NULL OR CAST(`key` AS BINARY) <> %s LIMIT 1', [ $table, 'jobs.last_tick_at' ] );
+        }
+        if ( $table === $this->db->table( 'cpms_jobs' ) ) {
+            $types = array_keys( App::RECURRING_JOBS );
+            $in    = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+
+            return [] !== $this->db->fetch_all_strict(
+                "SELECT 1 FROM %i WHERE type IS NULL OR CAST(type AS BINARY) NOT IN ($in) LIMIT 1",
+                array_merge( [ $table ], $types )
+            );
+        }
+        if ( $table === $this->db->table( 'cpms_rate_limits' ) ) {
+            return false;
+        }
+
+        return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i LIMIT 1', [ $table ] );
     }
 
     /** Require DB migration metadata, not the backup format version. */

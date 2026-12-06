@@ -1828,6 +1828,10 @@ final class Phase8Slice2OtpHoldConfirmRedTest extends WP_UnitTestCase
         self::assertIsString($versionBeforeRollback, 'The applied migration version must be readable.');
         $originalVersion = $versionBeforeRollback;
         try {
+            if ($versionBeforeRollback === '2026_11_20_0033') {
+                $this->withRealTables(static fn (): ?string => App::migrations()->rollbackOne());
+                $versionBeforeRollback = App::migrations()->currentVersion();
+            }
             if ($versionBeforeRollback === '2026_11_20_0032') {
                 $this->withRealTables(static fn (): ?string => App::migrations()->rollbackOne());
                 $versionBeforeRollback = App::migrations()->currentVersion();
