@@ -9868,3 +9868,4 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - `docs/phase-reports/c6-census.md:176` records the former 422 as a historical checkpoint, not the live contract.
 - WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
 - WPCS suppression comments added for the inherited BookingService hits, no code change.
+- Added scoped WPCS ignores for the plugin capability and error-object property names; no code changed.
