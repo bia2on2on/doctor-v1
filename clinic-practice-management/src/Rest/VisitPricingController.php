@@ -265,7 +265,14 @@ final class VisitPricingController extends RestBase {
         try {
             return $this->success( $callback(), $status );
         } catch ( FinanceException $exception ) {
-            return $this->error( $exception->errorCode, $exception->httpStatus, $exception->getMessage(), $exception->data ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established FinanceException API.
+            $data = $exception->data; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established FinanceException API.
+            // Only the doctor-only write denial becomes the uniform role 403;
+            // other finance failures keep their own envelope.
+            if ( 'doctor_required' === ( $data['reason'] ?? null ) ) {
+                $data[ RestClinicContext::UNIFORM_403_MARKER ] = true;
+            }
+
+            return $this->error( $exception->errorCode, $exception->httpStatus, $exception->getMessage(), $data ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established FinanceException API.
         } catch ( \Throwable $exception ) {
             // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- established controller convention; no request data is logged.
             error_log( '[CPMS][VisitPricingController] unexpected: ' . get_class( $exception ) );
