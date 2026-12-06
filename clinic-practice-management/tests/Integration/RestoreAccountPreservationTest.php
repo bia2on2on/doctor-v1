@@ -802,4 +802,132 @@ final class RestoreAccountPreservationTest extends WP_UnitTestCase {
         }
         self::assertTrue( $db->query( 'SET FOREIGN_KEY_CHECKS = 1' ) );
     }
+
+    /**
+     * T-A4 (RESTORE-STEP2, cell account_key_recompute): with a RestoreUserIdMap the
+     * loader remaps `wp_user_id` through the map, then the validator recomputes the
+     * account row's `account_key` from that mapped id (`live_key` stays NULL) and
+     * closes the binding row — preserving the account row itself.
+     * Reached guard: K::validate_and_recompute() called from the map branch of load().
+     * Fails without: the account row would keep its NULL key and the binding its live key.
+     */
+    public function testRestoreLoadWithUserIdMapRecomputesAccountKeyFromMappedUser(): void {
+        $db        = App::db();
+        $loginsTbl = $db->table( 'cpms_patient_logins' );
+        $patient   = $this->seedMapModeLoginFixture( false );
+        $map       = $this->buildUserIdMap( $patient['user'] );
+
+        $loader = new RestoreTableLoader( $db );
+        $plan   = $loader->preflight( new RestoreDumpReader( $this->dumpFile ), $patient['version'], $map );
+        $result = $loader->load( $plan, new RestoreDumpReader( $this->dumpFile ), $map );
+
+        self::assertSame( 1, $result['bindings_closed'], 'the single binding row is closed' );
+        self::assertSame(
+            [
+                'id'          => '21',
+                'kind'        => 'binding',
+                'wp_user_id'  => (string) $patient['user'],
+                'state'       => 'closed',
+                'live_key'    => null,
+                'account_key' => null,
+            ],
+            $db->fetchRow( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i WHERE id = %d', [ $loginsTbl, 21 ] ),
+            'the binding row is closed with no keys'
+        );
+        self::assertSame(
+            [
+                'id'          => '22',
+                'kind'        => 'account',
+                'wp_user_id'  => (string) $patient['user'],
+                'state'       => 'active',
+                'live_key'    => null,
+                'account_key' => (string) $patient['user'],
+            ],
+            $db->fetchRow( 'SELECT id, kind, wp_user_id, state, live_key, account_key FROM %i WHERE id = %d', [ $loginsTbl, 22 ] ),
+            'the account key is recomputed from the mapped user id and the row stays active'
+        );
+        self::assertSame( 'MR-RAP-A4', $db->fetchValue( 'SELECT mrn FROM %i WHERE id = %d', [ $db->table( 'cpms_patients' ), 15 ] ), 'the patient row is loaded' );
+    }
+
+    /**
+     * T-A5 (RESTORE-STEP2, cell account_key_recompute refusal): an account row whose
+     * `account_key` differs from its (mapped) `wp_user_id` is refused with
+     * RESTORE_ACCOUNT_KEY_MISMATCH and the whole load rolls back.
+     * Reached guard: the mismatch branch of K::validate_and_recompute() inside the single transaction.
+     * Fails without: the inconsistent account row would be written as-is.
+     */
+    public function testRestoreLoadWithUserIdMapRefusesMismatchedAccountKeyWithZeroRows(): void {
+        $db        = App::db();
+        $loginsTbl = $db->table( 'cpms_patient_logins' );
+        $patient   = $this->seedMapModeLoginFixture( true );
+        $map       = $this->buildUserIdMap( $patient['user'] );
+
+        $loader = new RestoreTableLoader( $db );
+        $plan   = $loader->preflight( new RestoreDumpReader( $this->dumpFile ), $patient['version'], $map );
+        $code   = '';
+        try {
+            $loader->load( $plan, new RestoreDumpReader( $this->dumpFile ), $map );
+        } catch ( \ClinicCore\Infrastructure\Backup\BackupException $error ) {
+            $code = $error->getErrorCode();
+        }
+
+        self::assertSame( 'RESTORE_ACCOUNT_KEY_MISMATCH', $code, 'a mismatched account key refuses the load' );
+        self::assertNull( $db->fetchValue( 'SELECT id FROM %i WHERE id = %d', [ $loginsTbl, 22 ] ), 'the account row is rolled back' );
+        self::assertNull( $db->fetchValue( 'SELECT id FROM %i WHERE id = %d', [ $loginsTbl, 21 ] ), 'the binding row is rolled back' );
+        self::assertNull( $db->fetchValue( 'SELECT id FROM %i WHERE id = %d', [ $db->table( 'cpms_patients' ), 15 ] ), 'the patient row is rolled back' );
+        self::assertNull( $db->fetchValue( 'SELECT id FROM %i WHERE id = %d', [ $db->table( 'cpms_organizations' ), 11 ] ), 'the organization row is rolled back' );
+    }
+
+    /**
+     * Seeds org 11 / clinic 12 / patient 15 / binding 21 / account 22, dumps them with
+     * BackupSqlDumper and empties the target. The account row carries a NULL key (to be
+     * recomputed) or, with $mismatchedKey, a key that differs from its wp_user_id.
+     * Returns the dump inputs of the map-mode load.
+     *
+     * @return array{user: int, version: string}
+     */
+    private function seedMapModeLoginFixture( bool $mismatchedKey ): array {
+        $db             = App::db();
+        $ledger         = $db->table( 'schema_migrations' );
+        $version        = (string) $db->fetchValue( 'SELECT MAX(version) FROM %i', [ $ledger ] );
+        $this->dumpFile = sys_get_temp_dir() . '/cpms-rap-map-' . bin2hex( random_bytes( 6 ) ) . '.sql';
+        $user           = $this->makeUser( 'rap_a4_' . $this->nextUniqueToken(), RolesAndCapabilities::ROLE_PATIENT );
+        $accountKey     = $mismatchedKey ? $user + 100000 : null;
+        $mobile         = $this->nextUniqueMobile();
+        $nid            = $this->nextUniqueValidNationalId();
+
+        $this->emptyTarget();
+
+        self::assertTrue( $db->insert( 'cpms_organizations', [ 'id' => 11, 'name' => 'RAP Org', 'slug' => 'rap-org-a4', 'status' => 'active', 'created_at' => '2026-11-20 00:00:00.000', 'updated_at' => '2026-11-20 00:00:00.000' ] ) );
+        self::assertTrue( $db->insert( 'cpms_clinics', [ 'id' => 12, 'organization_id' => 11, 'name' => 'RAP Clinic', 'slug' => 'rap-clinic-a4', 'timezone' => 'UTC', 'status' => 'active', 'created_at' => '2026-11-20 00:00:00.000', 'updated_at' => '2026-11-20 00:00:00.000' ] ) );
+        self::assertTrue( $db->insert( 'cpms_patients', [ 'id' => 15, 'clinic_id' => 12, 'mrn' => 'MR-RAP-A4', 'first_name' => 'Mina', 'last_name' => 'Karimi', 'mobile' => $mobile, 'national_id' => $nid, 'status' => 'active', 'created_at' => '2026-11-20 00:00:00.000', 'updated_at' => '2026-11-20 00:00:00.000' ] ) );
+        self::assertTrue( $db->insert( 'cpms_patient_logins', [ 'id' => 21, 'kind' => 'binding', 'wp_user_id' => $user, 'state' => 'active', 'clinic_id' => 12, 'patient_id' => 15, 'live_key' => '12:15', 'created_at' => '2026-11-20 00:00:00.000', 'updated_at' => '2026-11-20 00:00:00.000' ] ) );
+        self::assertTrue( $db->insert( 'cpms_patient_logins', [ 'id' => 22, 'kind' => 'account', 'wp_user_id' => $user, 'mobile' => $mobile, 'state' => 'active', 'account_key' => $accountKey, 'created_at' => '2026-11-20 00:00:00.000', 'updated_at' => '2026-11-20 00:00:00.000' ] ) );
+
+        ( new BackupSqlDumper( $db ) )->dumpToFile( $this->dumpFile );
+        $this->emptyTarget();
+        self::assertSame( 0, (int) $db->fetchValue( 'SELECT COUNT(*) FROM %i', [ $db->table( 'cpms_patient_logins' ) ] ) );
+
+        return [ 'user' => $user, 'version' => $version ];
+    }
+
+    /** Builds the map for one already-existing non-administrator target user (old id => old id). */
+    private function buildUserIdMap( int $userId ): \ClinicCore\Application\Backup\RestoreUserIdMap {
+        $user = get_userdata( $userId );
+        self::assertNotFalse( $user );
+
+        return ( new \ClinicCore\Application\Backup\RestoreUserIdMap( App::db() ) )->build(
+            [
+                'users' => [
+                    [
+                        'ID'         => $userId,
+                        'user_login' => (string) $user->user_login,
+                        'user_email' => (string) $user->user_email,
+                        'roles'      => array_values( array_map( 'strval', (array) $user->roles ) ),
+                    ],
+                ],
+            ],
+            1
+        );
+    }
 }
