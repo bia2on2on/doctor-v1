@@ -395,6 +395,9 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
      * @param list<array<string, mixed>> $gateEvents
      */
     private function assertSingleEndpointListExecutesGate( WP_REST_Server $server, array $pairs, array &$gateEvents ): void {
+        // The three booking write routes opt in to the uniform role 403
+        // (UNIFORM403-1 item 2); the remaining routes keep the proof code.
+        $roleDenialRoutes = [ 'POST /clinic/v1/booking/hold', 'POST /clinic/v1/booking/confirm', 'GET /clinic/v1/booking/resume' ];
         foreach ( $pairs as $pair ) {
             [$method, $pattern] = explode( ' ', $pair, 2 );
             $concreteRoute      = $this->instantiateRoutePattern( $pattern );
@@ -408,7 +411,8 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
             $response = $server->dispatch( $request );
             self::assertSame( $before + 1, count( $gateEvents ), 'Route did not execute PatientAccess gate: ' . $pair );
             self::assertSame( 403, $response->get_status(), 'Multi-role user must be denied at gate before handler on ' . $pair );
-            self::assertSame( PatientAccess::PROOF_FAILED_CODE, $response->get_data()['code'] ?? null, $pair );
+            $expectedCode = in_array( $pair, $roleDenialRoutes, true ) ? 'CLINIC_PERMISSION_DENIED' : PatientAccess::PROOF_FAILED_CODE;
+            self::assertSame( $expectedCode, $response->get_data()['code'] ?? null, $pair );
             self::assertFalse( (bool) $gateEvents[ $before ]['allowed'], $pair );
         }
     }

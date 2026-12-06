@@ -213,6 +213,11 @@ final class SettingsAdmin
 
     public static function save(): void
     {
+        // The capability gate answers 403 for a forbidden role; the request
+        // gate below stays the generic validation failure.
+        if ( ! current_user_can( 'cpms_config' ) ) {
+            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
+        }
         if (!current_user_can('cpms_config') || !isset($_POST['_wpnonce']) || !wp_verify_nonce($_POST['_wpnonce'], 'cpms_save_settings')) {
             wp_die('اعتبارسنجی ناموفق');
         }
