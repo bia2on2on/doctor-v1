@@ -31,6 +31,9 @@ final class CpmsDb
      */
     private int $tx_depth = 0;
 
+    private ?bool $snapshot_isolation  = null;
+    private mixed $snapshot_connection = null;
+
     /**
      * Rollback generation of this connection: incremented whenever a
      * transaction (or nested savepoint) is rolled back, including the
@@ -237,6 +240,9 @@ final class CpmsDb
                 continue;
             }
             if ( is_string( $value ) ) {
+                if ( ! $is_template && 1 === preg_match( '/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D', $value ) ) {
+                    continue;
+                }
                 if ( ! $is_template ) {
                     $digits = $this->nid_digits( $value );
                     if ( null === $digits || strlen( $digits ) >= 10 ) {
@@ -627,6 +633,22 @@ final class CpmsDb
         }
     }
 
+    /** Next-transaction opt-in for snapshot-isolation servers with row-capable logging. */
+    private function snapshot_read_committed_enabled(): bool {
+        if ( null === $this->snapshot_isolation || $this->snapshot_connection !== $this->wpdb->dbh ) {
+            $rows                      = $this->fetch_all_strict( "SHOW VARIABLES LIKE 'innodb_snapshot_isolation'" );
+            $this->snapshot_isolation  = in_array( strtoupper( (string) ( $rows[0]['Value'] ?? 'OFF' ) ), [ 'ON', '1' ], true );
+            $this->snapshot_connection = $this->wpdb->dbh;
+        }
+        if ( ! $this->snapshot_isolation ) {
+            return false;
+        }
+
+        $rows = $this->fetch_all_strict( 'SELECT @@SESSION.binlog_format AS format' );
+
+        return 'STATEMENT' !== strtoupper( (string) ( $rows[0]['format'] ?? 'STATEMENT' ) );
+    }
+
     /**
      * Transaction + Row Lock انتخابی.
      *
@@ -637,11 +659,12 @@ final class CpmsDb
      *
      * @template T
      *
-     * @param callable(): T $callback
+     * @param callable(): T $callback       Transaction body.
+     * @param bool          $read_committed Opt in on snapshot-isolation servers at depth zero.
      *
      * @return T
      */
-    public function transactional( callable $callback ) {
+    public function transactional( callable $callback, bool $read_committed = false ) {
         // F2-1 (atomicidade): فراخوانی تودرتو نباید COMMIT ضمنی روی تراکنش
         // بیرونی بزند. MySQL با START TRANSACTION تراکنش باز را COMMIT
         // می‌کند، پس هر فراخوانیِ تودرتو به SAVEPOINT تبدیل می‌شود: مرزِ
@@ -651,6 +674,9 @@ final class CpmsDb
         $savepoint = $this->tx_depth > 0 ? 'cpms_sp_nested_' . $this->tx_depth : null;
 
         if ( $savepoint === null ) {
+            if ( $read_committed && $this->snapshot_read_committed_enabled() ) {
+                $this->tx_control( 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED' );
+            }
             $this->tx_control( '/*cpms*/ START TRANSACTION' );
         } else {
             $this->tx_control( '/*cpms*/ SAVEPOINT ' . $savepoint );

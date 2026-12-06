@@ -9807,3 +9807,11 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - BackupManifest: validate() fails an artifact that carries wp_users without db.migration_version.
 - Tests: RestorePreparedEmptyTest holds the prepared-state and refusal cells, now with one method per allowlist predicate and fixtures that prove ordinary `=` matches the case variant while the CAST predicate refuses it; rows are identified by id/key or by before/after deltas around the real writers.
 - Restore stays closed (RESTORE_FILE_LOCK_UNSUPPORTED).
+
+### [2026-12-06 UTC] — INSTALLER-DEFECTS: datetime NID guard, migration reload, 1020 opt-in
+
+- OBSERVED: CpmsDb excludes bound datetime shapes from NID detection; diagnostic redactors and the validator are unchanged.
+- OBSERVED: MigrationRunner caches returned arrays by canonical path and modification time for migrate/rollback; migration files are unchanged.
+- OBSERVED: Custom-role edit, lifecycle and assignment boundaries opt in to next-transaction READ COMMITTED when snapshot isolation is ON and binlogging supports it; nested owners keep their isolation. The race worker opts in at its outer boundary; other 1020 sites are untouched.
+- OBSERVED: Regression methods cover datetime diagnostics, migration reloads and isolation predicates; not run locally (no PHP).
+- INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.

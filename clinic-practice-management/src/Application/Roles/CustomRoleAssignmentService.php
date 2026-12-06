@@ -302,7 +302,8 @@ final class CustomRoleAssignmentService {
                 );
 
                 return $result;
-            }
+            },
+            true
         );
     }
 
