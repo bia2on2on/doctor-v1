@@ -9880,3 +9880,4 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 - `App::ensureMigrated()` catches a pending migration exception, releases its request lock, and leaves the prior schema in service; activation and direct runner paths stay fail-loud.
 - Added a throttled `CPMS_MIGRATION_FAILURE` operational row, a transient administrator notice, and integration coverage with a generated runner fixture. PHP was not run locally.
+- Activation and `bin/cpms migrate` remain unchanged; their runtime behavior was not exercised locally.
