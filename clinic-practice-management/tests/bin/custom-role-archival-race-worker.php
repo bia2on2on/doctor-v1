@@ -343,7 +343,7 @@ try {
             }
             // The waiter must stay reversible: its work is never committed.
             throw new \RuntimeException('intentional archival race rollback');
-        });
+        }, true);
     } catch (\RuntimeException $rollback) {
         if ($rollback->getMessage() !== 'intentional archival race rollback') {
             if ($rollback->getMessage() === 'cpms-race-unknown-operation') {
