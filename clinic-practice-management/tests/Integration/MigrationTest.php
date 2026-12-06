@@ -257,6 +257,8 @@ final class MigrationTest extends WP_UnitTestCase
         global $wpdb;
         $t = App::db()->table('cpms_clinicians');
         $now = App::db()->nowUtcSql();
+        // Rows present before this test adds its fixture, re-checked after cleanup.
+        $baseline = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t}"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
         // شبیه‌سازی نصب قدیمی: ایندکس نیست + دو پزشک به یک کاربر متصل
         $wpdb->query("ALTER TABLE {$t} DROP INDEX `u_clinician_user`"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -267,8 +269,11 @@ final class MigrationTest extends WP_UnitTestCase
         if ($u !== false) {
             $u->set_role('cpms_doctor');
         }
+        // Ids of the rows inserted below; real DDL in this test commits implicitly,
+        // so the cleanup needs these ids to remove precisely these rows.
+        $ids = [];
         foreach ([1, 2] as $i) {
-            $wpdb->query(
+            $inserted = $wpdb->query(
                 $wpdb->prepare(
                     "INSERT INTO {$t} (clinic_id, full_name, wp_user_id, is_active, created_at, updated_at) VALUES (1, %s, %d, 1, %s, %s)", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
                     'Dr Dup ' . $i,
@@ -277,6 +282,9 @@ final class MigrationTest extends WP_UnitTestCase
                     $now
                 )
             );
+            if ($inserted !== false) {
+                $ids[] = (int) $wpdb->insert_id; // wpdb::query() returns false on error
+            }
         }
 
         try {
@@ -294,7 +302,27 @@ final class MigrationTest extends WP_UnitTestCase
         } finally {
             // رفع دستی (NULL کردن پیوند اضافی) — حتی اگر assertion شکست بخورد
             $wpdb->query($wpdb->prepare("UPDATE {$t} SET wp_user_id = NULL WHERE wp_user_id = %d AND full_name = 'Dr Dup 2'", $uid)); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            // Remove the two fixtures by their ids and commit: the real DDL above
+            // commits implicitly, so these rows outlive the suite transaction.
+            if ($ids !== []) {
+                $wpdb->query('COMMIT');
+                foreach ($ids as $id) {
+                    if ($id > 0) {
+                        App::db()->delete('cpms_clinicians', ['id' => $id]);
+                    }
+                }
+                $wpdb->query('COMMIT');
+            }
         }
+
+        // Rows left behind here would be still present for the next test in this
+        // suite; checked after cleanup so a failure points at the leftover rows.
+        $after = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$t}"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $this->assertSame(
+            $baseline,
+            $after,
+            "cpms_clinicians row count changed across this test: before={$baseline}, after={$after}"
+        );
 
         $applied = $this->withRealTables(static fn (): array => App::migrations()->migrate());
         $this->assertContains('2026_09_07_0007', $applied);
