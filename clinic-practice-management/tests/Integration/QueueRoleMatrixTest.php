@@ -12,7 +12,7 @@ use WP_REST_Request;
 use WP_REST_Response;
 use WP_UnitTestCase;
 
-abstract class StaffRoleMatrixFixture extends WP_UnitTestCase
+final class QueueRoleMatrixTest extends WP_UnitTestCase
 {
     private int $organizationId = 0;
     protected array $clinics = [];
@@ -315,11 +315,8 @@ abstract class StaffRoleMatrixFixture extends WP_UnitTestCase
         $wpdb->delete($wpdb->prefix . 'cpms_clinics', ['id' => $clinicB]);
         $wpdb->delete($wpdb->prefix . 'cpms_organizations', ['id' => $this->organizationId]);
     }
-}
 
-final class QueueRoleMatrixTest extends StaffRoleMatrixFixture
-{
-    /** Fails without: accountant queue-checkin denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testAccountantCheckinDenied(): void
     {
         $appointment = $this->appointment('A');
@@ -334,7 +331,7 @@ final class QueueRoleMatrixTest extends StaffRoleMatrixFixture
         ));
     }
 
-    /** Fails without: manager queue-checkin denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testManagerWalkInDenied(): void
     {
         $response = $this->dispatch('POST', '/clinic/v1/visits/walk-in', $this->actors['manager'], [
@@ -348,7 +345,7 @@ final class QueueRoleMatrixTest extends StaffRoleMatrixFixture
         ));
     }
 
-    /** Fails without: doctor queue-advance denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testDoctorVisitStatusDenied(): void
     {
         $visitId = $this->visit('A', 'called');
@@ -359,7 +356,7 @@ final class QueueRoleMatrixTest extends StaffRoleMatrixFixture
         self::assertSame('called', $this->status('cpms_visits', $visitId));
     }
 
-    /** Fails without: accountant queue-checkout denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testAccountantVisitCheckoutDenied(): void
     {
         $visitId = $this->visit('A', 'waiting');
@@ -367,11 +364,8 @@ final class QueueRoleMatrixTest extends StaffRoleMatrixFixture
         $this->assertUniform($response);
         self::assertSame('waiting', $this->status('cpms_visits', $visitId));
     }
-}
 
-final class AppointmentRoleMatrixTest extends StaffRoleMatrixFixture
-{
-    /** Fails without: accountant appointment-create denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testAccountantAppointmentCreateDenied(): void
     {
         $slot = $this->slot('A');
@@ -389,7 +383,7 @@ final class AppointmentRoleMatrixTest extends StaffRoleMatrixFixture
         ));
     }
 
-    /** Fails without: manager appointment-create denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testManagerAppointmentCreateDenied(): void
     {
         $slot = $this->slot('A');
@@ -407,7 +401,7 @@ final class AppointmentRoleMatrixTest extends StaffRoleMatrixFixture
         ));
     }
 
-    /** Fails without: accountant appointment no-show denial at the REST boundary. */
+    /** Fails without: BOTH route permission callback and controller re-check; each independently denies this role. */
     public function testAccountantAppointmentNoShowDenied(): void
     {
         $appointment = $this->appointment('A');
@@ -417,11 +411,8 @@ final class AppointmentRoleMatrixTest extends StaffRoleMatrixFixture
         $this->assertUniform($response);
         self::assertSame('confirmed', $this->status('cpms_appointments', $appointment['id']));
     }
-}
 
-final class ReceptionRoleMatrixTest extends StaffRoleMatrixFixture
-{
-    /** Fails without: accountant reception no-show denial at the portal boundary. */
+    /** Fails without: BOTH Reception capability gate and secretary-role gate; each independently denies this role. */
     public function testAccountantReceptionNoShowDenied(): void
     {
         $appointment = $this->appointment('A');
@@ -432,7 +423,7 @@ final class ReceptionRoleMatrixTest extends StaffRoleMatrixFixture
         self::assertSame('confirmed', $this->status('cpms_appointments', $appointment['id']));
     }
 
-    /** Fails without: manager reception no-show denial at the portal boundary. */
+    /** Fails without: BOTH Reception capability gate and secretary-role gate; each independently denies this role. */
     public function testManagerReceptionNoShowDenied(): void
     {
         $appointment = $this->appointment('A');
@@ -469,10 +460,7 @@ final class ReceptionRoleMatrixTest extends StaffRoleMatrixFixture
         $this->assertUniform($response);
         self::assertSame('confirmed', $this->status('cpms_appointments', $appointment['id']));
     }
-}
 
-final class BookingRoleMatrixTest extends StaffRoleMatrixFixture
-{
     /** Fails without: public booking quote returning its concrete availability field. */
     public function testManagerPublicBookingQuote(): void
     {
@@ -489,4 +477,5 @@ final class BookingRoleMatrixTest extends StaffRoleMatrixFixture
         self::assertArrayHasKey('available', $response->get_data()['data']);
         self::assertTrue($response->get_data()['data']['available']);
     }
+
 }

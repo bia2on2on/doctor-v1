@@ -9805,3 +9805,4 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 - Added role-denial coverage for queue, appointment, Reception no-show, and public booking quote routes.
 - Omitted cross-Clinic answers with non-uniform bodies; booking patient gates return patient-proof errors.
+- The 12 test cells are in `clinic-practice-management/tests/Integration/QueueRoleMatrixTest.php`.
