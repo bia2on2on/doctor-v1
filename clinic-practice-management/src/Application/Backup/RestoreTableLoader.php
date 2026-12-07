@@ -375,7 +375,10 @@ final class RestoreTableLoader {
                         ++$dropped;
                         continue;
                     }
-                    $kept[] = $map->remap_row( $short, $row );
+                    $mapped = $map->remap_row( $short, $row );
+                    if ( null !== $mapped ) {
+                        $kept[] = $mapped;
+                    }
                 }
                 $chunk = $kept;
             }

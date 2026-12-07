@@ -393,15 +393,10 @@ final class BackupService
 
         $applied = 0;
         $dropped = 0;
-        // Dump names are physical (SHOW TABLES), so they carry the WordPress prefix (wp_cpms_*).
         $stem = $this->db->dbPrefix() . 'cpms_';
         $this->db->transactional(function () use ($raw, $sql, $stem, &$applied, &$dropped): void {
             $this->db->query('SET FOREIGN_KEY_CHECKS = 0');
-            foreach ((array) ($raw['db']['tables'] ?? []) as $t) {
-                $name = (string) $t['name'];
-                if (!str_starts_with($name, $stem)) {
-                    continue;
-                }
+            foreach ($this->tables_to_drop((array) ($raw['db']['tables'] ?? []), $stem) as $name) {
                 $this->db->query('DROP TABLE IF EXISTS `' . $name . '`');
                 $dropped++;
             }
@@ -542,6 +537,27 @@ final class BackupService
         if ( $source_version !== ( $rows[0]['version'] ?? null ) ) {
             throw BackupException::of( 'RESTORE_SCHEMA_MISMATCH', 'Backup and target DB migration versions differ.' );
         }
+    }
+
+    /**
+     * Physical table names of a dump that a restore drops before it applies the SQL.
+     * Dump names come from SHOW TABLES, so they carry the WordPress prefix (wp_cpms_*); a name
+     * without the prefix stem is not a CPMS table and is kept.
+     *
+     * @param array<int, mixed> $tables dump table entries, each with a `name`.
+     * @return list<string>
+     */
+    private function tables_to_drop(array $tables, string $stem): array
+    {
+        $names = [];
+        foreach ($tables as $t) {
+            $name = (string) $t['name'];
+            if (str_starts_with($name, $stem)) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 
     /** Refuse until the restore worker can prove the designed lock fence. */

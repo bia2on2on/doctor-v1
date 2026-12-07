@@ -1540,6 +1540,90 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         );
     }
 
+    /**
+     * W5 branch 1: orphan credential rows keyed by a free snapshot id are removed when the user is created.
+     * Reached guard: WpUserRestorePolicy::clear_orphan_credentials() runs before wp_insert_user().
+     * Fails without: a later user that takes the snapshot id would inherit the old application passwords and sessions.
+     */
+    public function testW5OrphanCredentialsUnderAFreeSnapshotIdAreCleared(): void {
+        $db     = App::db();
+        $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
+        $old_id = $max_id + 621;
+        self::assertFalse( get_userdata( $old_id ), 'fixture precondition: the snapshot id is free' );
+        $db->execute(
+            'INSERT INTO %i (user_id, meta_key, meta_value) VALUES (%d, %s, %s), (%d, %s, %s)',
+            [
+                $db->wpdb()->usermeta,
+                $old_id,
+                '_application_passwords',
+                'a:1:{i:0;a:1:{s:4:"uuid";s:6:"w5orph";}}',
+                $old_id,
+                'session_tokens',
+                'a:1:{s:6:"w5orph";a:1:{s:10:"expiration";i:1999999999;}}',
+            ]
+        );
+        $login    = 'wb1_w5_' . $this->next_token();
+        $snapshot = [
+            'schema_version' => WpUserSnapshotExporter::SNAPSHOT_SCHEMA_VERSION,
+            'users'          => [
+                [
+                    'ID'              => $old_id,
+                    'user_login'      => $login,
+                    'user_nicename'   => $login,
+                    'user_email'      => $login . '@example.test',
+                    'user_url'        => '',
+                    'user_registered' => '2026-11-20 10:00:00',
+                    'user_status'     => 0,
+                    'display_name'    => 'W5 Patient',
+                    'roles'           => [ RolesAndCapabilities::ROLE_PATIENT ],
+                    'usermeta'        => [],
+                ],
+            ],
+        ];
+        $policy   = new WpUserRestorePolicy( $db );
+        $assigned = [];
+        $policy->apply_plan( $policy->plan( $snapshot ), $assigned );
+
+        self::assertArrayHasKey( $old_id, $assigned, 'fixture: the user is created' );
+        self::assertNotSame( $old_id, $assigned[ $old_id ], 'fixture: the created user has a new id' );
+        self::assertSame(
+            0,
+            (int) $db->fetchValue(
+                'SELECT COUNT(*) FROM %i WHERE user_id = %d AND meta_key IN (%s, %s)',
+                [ $db->wpdb()->usermeta, $old_id, '_application_passwords', 'session_tokens' ]
+            ),
+            'the orphan credential rows under the snapshot id are gone'
+        );
+    }
+
+    /**
+     * W5 branch 2: when an existing user holds the snapshot id, its credentials are not touched.
+     * Reached guard: clear_orphan_credentials() returns early when the snapshot id is held (called by reflection;
+     * the create path refuses an id that is held, so this branch is reachable only through this unit).
+     * Fails without: the existing user would lose its application passwords and sessions.
+     */
+    public function testW5SnapshotIdHeldByAnExistingUserKeepsItsCredentials(): void {
+        $db   = App::db();
+        $held = (int) self::factory()->user->create(
+            [
+                'user_login' => 'wb1_w5h_' . $this->next_token(),
+                'user_email' => 'wb1_w5h_' . $this->next_token() . '@example.test',
+                'role'       => RolesAndCapabilities::ROLE_PATIENT,
+            ]
+        );
+        $apps     = [ [ 'uuid' => 'w5held', 'name' => 'kept' ] ];
+        $sessions = [ 'w5held' => [ 'expiration' => 1999999999 ] ];
+        update_user_meta( $held, '_application_passwords', $apps );
+        update_user_meta( $held, 'session_tokens', $sessions );
+
+        $method = new \ReflectionMethod( WpUserRestorePolicy::class, 'clear_orphan_credentials' );
+        $method->setAccessible( true );
+        $method->invoke( new WpUserRestorePolicy( $db ), $held );
+
+        self::assertSame( $apps, get_user_meta( $held, '_application_passwords', true ), 'the holder keeps its application passwords' );
+        self::assertSame( $sessions, get_user_meta( $held, 'session_tokens', true ), 'the holder keeps its sessions' );
+    }
+
     private function next_token(): string {
         ++self::$seq;
 
