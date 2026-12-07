@@ -6,6 +6,7 @@ namespace ClinicCore\Application\Clinical;
 
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Application\Visits\VisitService;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
@@ -1286,13 +1287,25 @@ final class ClinicalService
     {
         $this->requireCap($actorUserId, RolesAndCapabilities::RX_READ, 'print');
         $visit = $this->requireVisit($visitId);
-        try {
-            $this->assertVisitInActiveClinic( $visit );
-        } catch ( ClinicalException $e ) {
-            if ( 'CLINIC_SCOPE_REQUIRED' === $e->errorCode ) {
-                throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+        $visitClinicId = (int) $visit['clinic_id'];
+        $explicitScope = ScopeContext::tryGet();
+        if ($explicitScope !== null) {
+            if ($explicitScope->clinicId !== $visitClinicId) {
+                throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
             }
-            throw $e;
+        } else {
+            try {
+                if (App::scope()->clinicId !== $visitClinicId) {
+                    throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
+                }
+            } catch (ScopeRequiredException) {
+                try {
+                    (new TrustedClinicEstablisher($this->db, new MembershipRepository($this->db)))
+                        ->establish($actorUserId, $visitClinicId);
+                } catch (ScopeRequiredException) {
+                    throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
+                }
+            }
         }
         $this->requireOwnVisit($actorUserId, $visit);
         // Phase 3 Slice 5 — چاپ هم روی Clinicِ پایدارِ ویزیت مجوز می‌خواهد

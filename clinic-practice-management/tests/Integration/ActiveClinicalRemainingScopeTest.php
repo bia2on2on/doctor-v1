@@ -106,7 +106,7 @@ final class ActiveClinicalRemainingScopeTest extends WP_UnitTestCase
         self::assertSame($versionsBefore, $this->relatedRows('cpms_clinical_note_versions', (int) $noteB['id'], 'note_id'));
     }
 
-    /** Reached guard: assertVisitInActiveClinic in prescriptionForPrint. Fails without: Clinic B print data is returned and audited. */
+    /** Reached guard: explicit Clinic comparison and candidate membership validation in prescriptionForPrint. Fails without: Clinic B print data is returned or an unauthorized attempt writes a print audit. */
     public function testBPrintUsesActiveClinicAndFailsClosedForAmbiguousScope(): void
     {
         $this->switchClinic($this->clinicB);
@@ -126,11 +126,55 @@ final class ActiveClinicalRemainingScopeTest extends WP_UnitTestCase
         self::assertSame($printedBefore, $this->actionCount('PRESCRIPTION_PRINTED'));
 
         App::replaceExplicitScope(null);
-        $ambiguous = $this->clinicalError(fn () => App::clinicalService()->prescriptionForPrint($this->doctorA, $this->visitA, (int) $ownRx['id']));
-        self::assertSame('CLINIC_NOT_FOUND', $ambiguous->errorCode);
-        self::assertSame(404, $ambiguous->httpStatus);
-        self::assertSame('ویزیت یافت نشد', $ambiguous->getMessage());
+        $ownPrintWithoutScope = App::clinicalService()->prescriptionForPrint($this->doctorA, $this->visitA, (int) $ownRx['id']);
+        self::assertSame((int) $ownRx['id'], (int) $ownPrintWithoutScope['prescription']['id']);
         $this->switchClinic($this->clinicA);
+    }
+
+    /** Reached guard: TrustedClinicEstablisher validates the visit Clinic against the multi-clinic member. Fails without: the member is blocked from printing A and B visits without an explicit selector. */
+    public function testMultiClinicMemberPrintsBothClinicsWithoutExplicitScope(): void
+    {
+        cpms_test_seed_membership($this->doctorA, $this->clinicB, RolesAndCapabilities::ROLE_DOCTOR);
+        $visitB = $this->insertVisit($this->clinicB, $this->locationB, $this->clinicianA, $this->patientB, 'in_consultation');
+
+        $this->switchClinic($this->clinicA);
+        $rxA = App::clinicalService()->createPrescription($this->doctorA, $this->visitA, ['items' => [$this->validDrug()]]);
+        $this->switchClinic($this->clinicB);
+        $rxB = App::clinicalService()->createPrescription($this->doctorA, $visitB, ['items' => [$this->validDrug()]]);
+        App::replaceExplicitScope(null);
+
+        $printA = App::clinicalService()->prescriptionForPrint($this->doctorA, $this->visitA, (int) $rxA['id']);
+        $printB = App::clinicalService()->prescriptionForPrint($this->doctorA, $visitB, (int) $rxB['id']);
+        self::assertSame((int) $rxA['id'], (int) $printA['prescription']['id']);
+        self::assertSame((int) $rxB['id'], (int) $printB['prescription']['id']);
+    }
+
+    /** Reached guard: candidate membership validation rejects Clinic B before print authorization. Fails without: the absent-visit parity or the unchanged print-audit count. */
+    public function testSingleClinicMemberGetsAbsentForOtherClinicWithoutScope(): void
+    {
+        $this->switchClinic($this->clinicB);
+        $rxB = App::clinicalService()->createPrescription($this->doctorB, $this->visitB, ['items' => [$this->validDrug()]]);
+        App::replaceExplicitScope(null);
+        $printedBefore = $this->actionCount('PRESCRIPTION_PRINTED');
+
+        $missing = $this->clinicalError(fn () => App::clinicalService()->prescriptionForPrint($this->doctorA, $this->missingId('cpms_visits'), (int) $rxB['id']));
+        $foreign = $this->clinicalError(fn () => App::clinicalService()->prescriptionForPrint($this->doctorA, $this->visitB, (int) $rxB['id']));
+        $this->assertClinicalParity($missing, $foreign);
+        self::assertSame($printedBefore, $this->actionCount('PRESCRIPTION_PRINTED'));
+    }
+
+    /** Reached guard: explicit scope Clinic A is compared with the loaded Clinic B visit. Fails without: the foreign visit and missing visit return different responses or the print audit changes. */
+    public function testExplicitClinicScopeHidesOtherClinicPrint(): void
+    {
+        $this->switchClinic($this->clinicB);
+        $rxB = App::clinicalService()->createPrescription($this->doctorB, $this->visitB, ['items' => [$this->validDrug()]]);
+        $this->switchClinic($this->clinicA);
+        $printedBefore = $this->actionCount('PRESCRIPTION_PRINTED');
+
+        $missing = $this->clinicalError(fn () => App::clinicalService()->prescriptionForPrint($this->doctorB, $this->missingId('cpms_visits'), (int) $rxB['id']));
+        $foreign = $this->clinicalError(fn () => App::clinicalService()->prescriptionForPrint($this->doctorB, $this->visitB, (int) $rxB['id']));
+        $this->assertClinicalParity($missing, $foreign);
+        self::assertSame($printedBefore, $this->actionCount('PRESCRIPTION_PRINTED'));
     }
 
     /** Reached guard: require_visit_for_write with active-clinic check before license/validation. Fails without: foreign visit lookup or validation changes. */
