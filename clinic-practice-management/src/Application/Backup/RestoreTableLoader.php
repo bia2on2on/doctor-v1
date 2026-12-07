@@ -139,6 +139,7 @@ final class RestoreTableLoader {
         $failed        = false;
         // old id => new id of the users this run creates (filled by the transaction, read on failure).
         $assigned      = [];
+
         $this->rate_rows_dropped = 0;
         try {
             // The plan belongs to specific bytes: a different dump with the same columns must not load.
