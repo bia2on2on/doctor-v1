@@ -9932,6 +9932,19 @@ Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and 
 
 DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
 
+### [2026-12-07 UTC] — UPGRADE-TESTS-1: Release 1.0 -> head upgrade cells
+
+- New `clinic-practice-management/tests/Integration/UpgradeFromRelease100Test.php` (three cells, no providers): (a) rollback to 2026_10_31_0031 on a populated Clinic seeded through `App::patientService()` and `App::clinic_profile_service()`, then migrate — the seeded patient, Clinic and hold rows are read before the rollback (the hold as a full `SELECT *` row, with its Clinic/slot/patient association asserted non-null) and compared after the upgrade column by column, so a NULL `patient_id` or a re-pointed `slot_id` fails; `cpms_patient_logins` is created empty, `active_hold` + `u_hold_active` exist with the published column order, the second run returns `[]`; (b) deleting only the 0033 ledger row re-applies the guard with one ledger row and one three-column index, the seeded hold keeps its patient association, and the next run returns `[]`; (c) a `cpms_config` removal from `cpms_manager` is restored by `RolesAndCapabilities::register()` in both the role object and the stored role option, while a role outside the five CPMS roles keeps its bytes.
+- Each cell carries «Reached guard» (production file:line) and «Fails without» comments; DDL runs only inside `withRealTables()`; the rollback loop matches `UpgradeSafetyTest::rollbackToVersion`. Cell (b) records that its guard early return at :50 is not the only path: the per-object checks at :71 and :77 skip the same two ALTERs.
+- Slot and hold rows are fixtures: `BookingService::hold()` needs a two-proof patient session whose binding path reads `cpms_patient_logins`, a table a Release 1.0 database does not have yet. The guard migration only reads `cpms_slot_holds`.
+- The login table and the guard objects are asserted present before the rollback, so the absent/zero assertions after it are backed by a positive read first.
+- PHP was not executed locally; CI supplies the runtime evidence.
+
+### [2026-12-07 UTC] — role matrix tests: system actions, staff and role writes
+- Files: `clinic-practice-management/tests/Integration/SystemAdminActionsRoleMatrixTest.php` (38 cells: system backup request, system restore request, offline license entry form, uninstall-mode setting) and `clinic-practice-management/tests/Integration/StaffAndRoleWritesRoleMatrixTest.php` (36 cells: custom role create, custom role capability edit, clinician save, patient create by staff). Each cell enters through the admin-post handler or the admin page render that a browser reaches.
+- Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
+- DISAGREE: none. The staff and role admin-post handlers deny with wp_die and HTTP 403; SystemPage::guard passes no status argument, and the uninstall-mode save answers with a redirect notice instead of wp_die. The cells record what the code sends.
+- OPEN ITEM: a successful offline license activation through the form needs a real signed document and the sodium extension, so the covered license cells stop at the rejection and validation branch.
 ### [2026-12-06 UTC] — RELEASE-PREP-4: companion pins held pending workflow alignment
 
 - OBSERVED: Tool-side schema pins in the manifest, plugin constant and test fixtures are 0031 pending owner workflow edits; migration count stays 33 and production-derived facts stay 0033/33/62.
