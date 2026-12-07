@@ -333,7 +333,7 @@ final class VisitService
             // صریحِ درخواست: ویزیتِ Clinic دیگر «مثل نبودن» است (404 parity)؛
             // انکار پیش از Transaction = صفر اثر جانبی پایدار.
             $this->guardVisitWithinExplicitScope($preVisit);
-            $this->guardDoctorTransitionOwnership( $actorUserId, $preVisit );
+            $this->guardDoctorTransitionOwnership( $actorUserId, $preVisit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing PSR-style parameters and local.
         }
 
         return $this->db->transactional(function () use ($actorUserId, $visitId, $event, $meta): array {

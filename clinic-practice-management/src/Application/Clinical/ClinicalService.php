@@ -953,7 +953,7 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'بازگشایی ویزیت');
         $this->requireCap($actorUserId, RolesAndCapabilities::CONSULT_REOPEN, 'reopen');
-        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit  = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         $reason = trim($reason);
         if ($reason === '') {
             throw ClinicalException::of('CLINIC_VALIDATION_FAILED', 'دلیل بازگشایی الزامی است', 422);
@@ -1287,23 +1287,23 @@ final class ClinicalService
     {
         $this->requireCap($actorUserId, RolesAndCapabilities::RX_READ, 'print');
         $visit = $this->requireVisit($visitId);
-        $visitClinicId = (int) $visit['clinic_id'];
-        $explicitScope = ScopeContext::tryGet();
-        if ($explicitScope !== null) {
-            if ($explicitScope->clinicId !== $visitClinicId) {
-                throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
+        $visitClinicId = (int) $visit['clinic_id']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+        $explicitScope = ScopeContext::tryGet(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+        if ( $explicitScope !== null ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+            if ( $explicitScope->clinicId !== $visitClinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing API names.
+                throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
             }
         } else {
             try {
-                if (App::scope()->clinicId !== $visitClinicId) {
-                    throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
+                if ( App::scope()->clinicId !== $visitClinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing API names.
+                    throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
-            } catch (ScopeRequiredException) {
+            } catch ( ScopeRequiredException ) {
                 try {
-                    (new TrustedClinicEstablisher($this->db, new MembershipRepository($this->db)))
-                        ->establish($actorUserId, $visitClinicId);
-                } catch (ScopeRequiredException) {
-                    throw ClinicalException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
+                    $establisher = new TrustedClinicEstablisher( $this->db, new MembershipRepository( $this->db ) );
+                    $establisher->establish( $actorUserId, $visitClinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method parameters.
+                } catch ( ScopeRequiredException ) {
+                    throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
             }
         }
