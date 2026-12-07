@@ -9876,6 +9876,25 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - INFERENCE: Source traces cover absent/OFF/ON, nesting, rollback and probe failure. UNKNOWN: 11.8 proof by installer after push.
 - OBSERVED: The snapshot visibility test moved to CustomRoleSnapshotIsolationTest.php outside the fixed MariaDB file list.
 
+---
+
+### [2026-12-06 UTC] — SECURITY-FIX-1: tenant write parity and SMS log privacy
+
+- Booking returns the absent-patient 404 for active patients outside the trusted Clinic; `Phase4Slice2BookingSharedProfessionalTest.php` now asserts the status, code, message and data envelope.
+- Recommendation, follow-up and prescription writes compare the Visit Clinic with active scope before license, ownership and Clinic permission checks.
+- LogSmsProvider records text length and the development-echo flag; message content, variables, template identity and recipient are excluded.
+- Added focused integration coverage for these boundaries with same-Clinic and role controls.
+- `docs/phase-reports/c6-census.md:176` records the former 422 as a historical checkpoint, not the live contract.
+- WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
+- WPCS suppression comments added for the inherited BookingService hits, no code change.
+- Added scoped WPCS ignores for the plugin capability and error-object property names; no code changed.
+
+### [2026-12-06 UTC] — PINS-0033-1: harness schema-head pins follow the derived head
+
+- Bumped the current-head literals in `tests/bin/upgrade-path-fixture.php`, `tests/bin/wp-activation-schema-proof.php`, `bin/rwp-first-practice.py` (label `precondition.schema_0033`) and root `tests/disposable-site/wp-cli/provision.php` to the newest migration id; historical pins (0023 previous release, 0030 baseline) stay in place.
+- New `tests/Unit/SchemaHeadPinsTest.php` derives the head from `src/Migrations` at run time and fails when each of the four pins goes stale.
+- PHP was not executed locally; CI supplies the runtime evidence.
+
 ### [2026-12-06 UTC] — LICENSE-TESTS-1: license document validation matrix (branch arena/43ea1a6c-doctor-v1)
 
 - **Base:** main at 0d0524caa273edd1289dce35eb49d57cb682f8c7 (clean); fresh clone from GitHub (not shallow).

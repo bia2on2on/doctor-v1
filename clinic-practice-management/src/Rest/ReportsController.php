@@ -371,6 +371,7 @@ final class ReportsController extends RestBase
         } catch (ReportException $e) {
             // A missing report capability is a role denial, not a report
             // failure: answer the one Clinic-scoped permission envelope.
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- property names come from the error object
             if ( 'CLINIC_PERMISSION_DENIED' === $e->errorCode && 403 === $e->httpStatus ) {
                 return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
             }
