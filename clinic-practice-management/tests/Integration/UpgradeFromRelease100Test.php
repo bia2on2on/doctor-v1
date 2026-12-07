@@ -380,14 +380,10 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
                     [self::HOLD_GUARD_VERSION]
                 )
             );
-            self::assertSame(
-                1,
-                (int) $db->fetchValue(
-                    'SELECT COUNT(DISTINCT Key_name) FROM information_schema.STATISTICS'
-                    . ' WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND Key_name = %s',
-                    [$db->table('cpms_slot_holds'), 'u_hold_active']
-                )
-            );
+            // SHOW INDEX carries one row per indexed column, so three rows and
+            // three distinct column names prove a single three-column index.
+            self::assertCount(3, $this->indexRows($db, 'u_hold_active'));
+            self::assertCount(3, array_unique($this->indexColumns($db, 'u_hold_active')));
 
             // Data is untouched and the next run is a no-op.
             self::assertSame($patientBefore, $this->patientRow($db, $this->patientId));
