@@ -325,8 +325,8 @@ final class Phase4Slice3WalkInSharedProfessionalTest extends WP_UnitTestCase
         $response = $this->dispatchWalkIn($patientA, $clinicianId, $clinicB, $secretaryUserId);
 
         self::assertSame($clinicB, $this->capturedRestClinicId, 'trusted REST Clinic remains B');
-        self::assertSame(422, $response->get_status(), 'Clinic-A patient under trusted B keeps validation contract');
-        self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($response), 'stable validation code is preserved');
+        self::assertSame(404, $response->get_status(), 'Clinic-A patient under trusted B shares the missing-patient response');
+        self::assertSame('CLINIC_NOT_FOUND', $this->errorCode($response), 'foreign patient uses the absent-object code');
         self::assertSame($before, $this->countVisitsForPatient($patientA), 'patient ownership failure precedes Visit creation');
         self::assertSame(1, $this->countClinicianRowsForUser($professionalUserId), 'professional identity remains singular');
     }

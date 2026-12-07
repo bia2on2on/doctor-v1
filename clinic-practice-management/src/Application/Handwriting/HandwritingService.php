@@ -125,7 +125,12 @@ final class HandwritingService
             throw HandwritingException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
         }
         if ( (int) $locked_visit['clinic_id'] !== $trusted_clinic_id ) {
-            throw HandwritingException::of( 'CLINIC_NOT_FOUND', 'سند/صفحه یافت نشد', 404 );
+            $missing_message = match ( $scope ) {
+                'add_page' => 'سند دست‌خط یافت نشد',
+                'save_page' => 'صفحه دست‌خط یافت نشد',
+                default => 'ویزیت یافت نشد',
+            };
+            throw HandwritingException::of( 'CLINIC_NOT_FOUND', $missing_message, 404 );
         }
         $clinician_id = $this->db->fetchValue(
             'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE wp_user_id = %d AND is_active = 1 LIMIT 1',
@@ -908,21 +913,13 @@ final class HandwritingService
             throw HandwritingException::of('CLINIC_NOT_FOUND', 'سند/صفحه یافت نشد', 404);
         }
         if ($objectClinicId !== $trustedClinicId) {
-            $this->audit->log(
-                'FORBIDDEN_ACCESS_ATTEMPT',
-                $this->actor($actorUserId),
-                'handwriting',
-                0,
-                null,
-                null,
-                null,
-                // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- PSR camelCase locals, established file style.
-                ['reason' => 'cross_clinic_access', 'scope' => $scope, 'trusted_clinic_id' => $trustedClinicId, 'object_clinic_id' => $objectClinicId],
-                // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- PSR camelCase local, established file style.
-                $trustedClinicId
-            );
-
-            throw HandwritingException::of('CLINIC_NOT_FOUND', 'سند/صفحه یافت نشد', 404);
+            $missing_message = match ( $scope ) {
+                'create_document', 'list_documents' => 'ویزیت یافت نشد',
+                'add_page' => 'سند دست‌خط یافت نشد',
+                'get_page', 'save_page' => 'صفحه دست‌خط یافت نشد',
+                default => 'سند/صفحه یافت نشد',
+            };
+            throw HandwritingException::of('CLINIC_NOT_FOUND', $missing_message, 404);
         }
         try {
             App::authorization_service()->authorize($actorUserId, $trustedClinicId, $permission);

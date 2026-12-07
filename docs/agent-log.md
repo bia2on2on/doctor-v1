@@ -9888,3 +9888,8 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
 - WPCS suppression comments added for the inherited BookingService hits, no code change.
 - Added scoped WPCS ignores for the plugin capability and error-object property names; no code changed.
+
+### [2026-12-06 UTC] — SECURITY-STAGE2-2: clinical scope parity
+
+- Added active-Clinic checks for note correction, prescription print, visit completion/reopen, reception, queue, and handwriting; added focused parity coverage.
+- Updated two legacy assertions to the absent-object contract.
