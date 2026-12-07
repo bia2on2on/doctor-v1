@@ -9901,3 +9901,8 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - **Scope:** Added clinic-practice-management/tests/Integration/LicenseDocumentValidationMatrixTest.php with 10 cells covering malformed JSON, unconfigured gateway, wrong product, empty license_id, non-positive expiry, issued_after_expiry, unknown v2 key_id, suspended gate block/allow, refresh without state, plus positive control via LicenseService entry points only (no admin handlers); no src/migration/workflow change.
 - **Validation:** File read-hand executed (guards traced to LicenseService.php and LicenseSignature.php); no PHP runtime executed per task rule; CI evidence to be collected from PR checks.
 - **Delivery:** Commit on arena/43ea1a6c-doctor-v1 and draft PR to follow; merge not done.
+
+### [2026-12-07 UTC] — role matrix tests: patient login and SMS configuration
+- Added `clinic-practice-management/tests/Integration/PatientLoginRoleMatrixTest.php` (19 cells) and `clinic-practice-management/tests/Integration/SmsConfigRoleMatrixTest.php` (39 cells); production code unchanged.
+- DISAGREE: `PatientLoginRoleMatrixTest::testOtpNationalIdParityObserved` records mobile-only OTP routes; `PatientLoginRoleMatrixTest::testPatientForeignLinkParityObserved` records 403 parity for foreign and absent links; `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrixObserved` records a status-less page denial.
+- FINDING: none; no matrix cell skipped. DOC-DEBT: role-matrix docs should record the observed NID, foreign-link, and page-denial envelopes.
