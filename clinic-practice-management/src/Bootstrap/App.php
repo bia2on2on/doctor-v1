@@ -191,6 +191,10 @@ final class App
     /** F2 — throttleِ جداگانه برای لاگِ «شواهدِ نسخهٔ دیتابیس ناخوانا/مخدوش است». */
     private const DB_EVIDENCE_LOG_THROTTLE = 'cpms_db_engine_unreadable_throttle';
 
+    private const MIGRATION_FAILURE_LOG_THROTTLE = 'cpms_migration_failure_log_throttle';
+
+    private const MIGRATION_FAILURE_NOTICE = 'cpms_migration_failure_notice';
+
     private const DB_ENGINE_LOG_WINDOW = 21600;
 
     private static ?CpmsDb $db = null;
@@ -268,6 +272,8 @@ final class App
      * (هیچ کشِ بین-درخواستی در Option/Transient/Object-Cache نوشته نمی‌شود).
      */
     private static ?bool $pending_migrations_memo = null;
+
+    private static bool $migration_failure_reported = false;
 
 
     /**
@@ -530,6 +536,8 @@ final class App
         // مهاجرت را fail-closed رد کرده است (صفحهٔ سلامت سیستم دست‌نخورده می‌ماند).
         add_action( 'admin_notices', [ self::class, 'render_unsupported_engine_notice' ] );
         add_action( 'network_admin_notices', [ self::class, 'render_unsupported_engine_notice' ] );
+        add_action( 'admin_notices', [ self::class, 'render_migration_failure_notice' ] );
+        add_action( 'network_admin_notices', [ self::class, 'render_migration_failure_notice' ] );
         RuntimeSchemaGate::register();
 
         // F10 — به‌روزرسانی امن (ADR-0029): فقط slug خودمان؛ کش‌شده؛ بدون شبکه در
@@ -865,6 +873,28 @@ final class App
     }
 
     /**
+     * @internal فقط برای تست‌ها — runner موقت برای آزمون مرز شکست مهاجرت.
+     */
+    public static function set_migrations_for_tests( ?MigrationRunner $runner ): void {
+        self::assert_test_seam_allowed();
+        self::$migrations = $runner;
+        unset( self::$singleton_pids['migrations'] );
+        if ( $runner !== null ) {
+            self::singleton_pid_record( 'migrations' );
+        }
+    }
+
+    /**
+     * @internal فقط برای تست‌ها — بازنشانیِ throttle و اعلانِ شکست مهاجرت.
+     */
+    public static function reset_migration_failure_state_for_tests(): void {
+        self::assert_test_seam_allowed();
+        self::$migration_failure_reported = false;
+        delete_transient( self::MIGRATION_FAILURE_LOG_THROTTLE );
+        delete_transient( self::MIGRATION_FAILURE_NOTICE );
+    }
+
+    /**
      * گزارشِ «موتورِ پشتیبانی‌نشده» در مسیرِ ensureMigrated()/RuntimeSchemaGate:
      *  - نتیجه را برای اعلانِ admin_notices/network_admin_noticesِ همین درخواست
      *    نگه می‌دارد (بدونِ نوشتنِ Option؛ دقیق و بدون کهنگی)؛
@@ -948,6 +978,69 @@ final class App
         );
     }
 
+    /**
+     * ثبتِ شکست مهاجرت بدونِ شکستنِ درخواست‌های عادی.
+     */
+    private static function report_migration_failure( \Throwable $exception ): void {
+        try {
+            $exception_class = get_class( $exception );
+            $notice          = [
+                'text'            => 'مهاجرت ناموفق بود؛ سایت با نسخهٔ فعلی ادامه می‌دهد.',
+                'exception_class' => $exception_class,
+            ];
+            set_transient(
+                self::MIGRATION_FAILURE_NOTICE,
+                $notice,
+                defined( 'DAY_IN_SECONDS' ) ? DAY_IN_SECONDS : 86400
+            );
+
+            if ( self::$migration_failure_reported ) {
+                return;
+            }
+            self::$migration_failure_reported = true;
+
+            if ( false !== get_transient( self::MIGRATION_FAILURE_LOG_THROTTLE ) ) {
+                return;
+            }
+            set_transient( self::MIGRATION_FAILURE_LOG_THROTTLE, 1, self::DB_ENGINE_LOG_WINDOW );
+
+            $context = [
+                'exception_class' => $exception_class,
+            ];
+
+            self::op()->error( 'CPMS_MIGRATION_FAILURE', $context );
+        } catch ( \Throwable $reporting_error ) {
+            unset( $reporting_error );
+        }
+    }
+
+    /**
+     * اعلان شکست مهاجرت برای مدیران افزونه.
+     */
+    public static function render_migration_failure_notice(): void {
+        $notice = get_transient( self::MIGRATION_FAILURE_NOTICE );
+        if ( ! is_array( $notice ) ) {
+            return;
+        }
+        if ( ! function_exists( 'current_user_can' ) || ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+
+        $text            = is_string( $notice['text'] ?? null ) ? $notice['text'] : '';
+        $exception_class = is_string( $notice['exception_class'] ?? null )
+            ? $notice['exception_class']
+            : '';
+        if ( $text === '' ) {
+            return;
+        }
+
+        printf(
+            '<div class="notice notice-error"><p><strong>CPMS:</strong> %s %s</p></div>',
+            esc_html( $text ),
+            esc_html( $exception_class )
+        );
+    }
+
 
     /**
      * بازهٔ یک‌دقیقه‌ایِ CPMS در `cron_schedules`.
@@ -1004,8 +1097,13 @@ final class App
             $compatibility   = self::database_compatibility();
             $evidence_status = self::runtime_evidence_status( $compatibility );
             if ( $evidence_status === DatabaseCompatibilityGate::RUNTIME_EVIDENCE_SUPPORTED ) {
-                self::migrations()->migrate();
-                self::$pending_migrations_memo = false;
+                try {
+                    self::migrations()->migrate();
+                    self::$pending_migrations_memo = false;
+                    delete_transient( self::MIGRATION_FAILURE_NOTICE );
+                } catch ( \Throwable $exception ) {
+                    self::report_migration_failure( $exception );
+                }
             } elseif ( $evidence_status === DatabaseCompatibilityGate::RUNTIME_EVIDENCE_UNSUPPORTED ) {
                 self::report_unsupported_database_engine( $compatibility );
                 // Skip only schema migrations; private-storage initialization remains
