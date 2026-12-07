@@ -1277,7 +1277,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_visits'), 3]), 'the visit row is rolled back');
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_patients'), 7]), 'the patient row is rolled back');
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_organizations'), 1]), 'the organization row is rolled back');
-        self::assertFalse(get_userdata($fresh), 'the created user is rolled back too');
+        self::assertFalse(get_user_by('login', 'lt_fresh_' . $fresh), 'the created user is rolled back too');
     }
 
     /**
@@ -1316,8 +1316,9 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         );
         self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_visits'), 3]), 'the visit row is loaded');
         self::assertNotNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_patients'), 7]), 'the patient row is loaded');
-        $created = get_userdata($fresh);
+        $created = get_user_by('login', 'lt_fresh2_' . $fresh);
         self::assertInstanceOf(\WP_User::class, $created, 'the planned user is created');
+        self::assertSame($created->ID, $map->ids()[$fresh] ?? null, 'the created user carries the id the map holds');
         self::assertSame('!', (string) $created->user_pass, 'the restored user has no password (sentinel only)');
     }
 
@@ -1371,7 +1372,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$notices, 1]), 'chunk one is rolled back');
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$notices, 205]), 'the refused row is not written');
         self::assertNull($db->fetchValue('SELECT id FROM %i WHERE id = %d', [$db->table('cpms_organizations'), 1]), 'the parent rows are rolled back');
-        self::assertFalse(get_userdata($fresh), 'the created user is rolled back');
+        self::assertFalse(get_user_by('login', 'lt_fresh3_' . $fresh), 'the created user is rolled back');
     }
 
     /** @return int شناسهٔ کاربرِ تازه‌ای که هنوز در هدف نیست */

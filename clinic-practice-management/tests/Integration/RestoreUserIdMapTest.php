@@ -212,6 +212,9 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
         $admin    = self::snapshot_user( $admin_id, $admin_login, 'administrator' );
         $map      = ( new RestoreUserIdMap( App::db() ) )->build( [ 'users' => [ $admin, $doctor ] ], $max_id + 999 );
         $doc_id   = $max_id + 621;
+        $new_doc_id = $doc_id + 1;
+        // A created user enters the map only through assign_created(); without it remap_row() refuses.
+        $map->assign_created( [ $doc_id => $new_doc_id ] );
 
         $code    = '';
         $message = '';
@@ -244,7 +247,7 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
             'NULL and 0 references stay unchanged'
         );
         self::assertSame(
-            [ 'issued_by_wp_user_id' => (string) $doc_id ],
+            [ 'issued_by_wp_user_id' => (string) $new_doc_id ],
             $map->remap_row( 'cpms_invoices', [ 'issued_by_wp_user_id' => (string) $doc_id ] ),
             'a mapped reference resolves through the map'
         );
@@ -256,7 +259,7 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
             'audit_logs.actor_wp_user_id keeps the source id'
         );
         self::assertSame(
-            [ 'wp_user_id' => (string) $doc_id, 'account_key' => (string) $admin_id ],
+            [ 'wp_user_id' => (string) $new_doc_id, 'account_key' => (string) $admin_id ],
             $map->remap_row( 'cpms_patient_logins', [ 'wp_user_id' => (string) $doc_id, 'account_key' => (string) $admin_id ] ),
             'patient_logins.account_key keeps the source id'
         );
@@ -314,7 +317,8 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
             );
             self::assertCount( 1, $map->plan(), 'fixture: the first build plans one step' );
             self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $map->plan()[0]['decision'], 'fixture: the first build plans a CREATE' );
-            self::assertSame( $x, $map->ids()[ $x ], 'fixture: X is mapped after the first build' );
+            self::assertSame( [ $x ], $map->pending_ids(), 'fixture: X waits for its target id after the first build' );
+            self::assertArrayNotHasKey( $x, $map->ids(), 'fixture: X is not mapped before the user API returns its id' );
 
             // Second build on the SAME object: X is an administrator whose id is not the recovery admin -> SKIPPED; Y is created.
             $map = $map->build(

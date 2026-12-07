@@ -29,7 +29,7 @@ use WP_User;
  * - T1   | BackupService + WpUserSnapshotExporter | Referenced doctor & patient exported; unrelated subscriber excluded.
  * - T1b  | WpUserSnapshotExporter                 | `REFERENCE_COLUMNS` covers 31 tables and 38 WP-user-id columns plus `cpms_patient_logins.account_key` in the migrated DB.
  * - T2   | BackupService + WpUserSnapshotExporter | Planted secrets verified in DB before export; snapshot excludes them and retains allowlisted fields & CPMS roles.
- * - T3   | WpUserRestorePolicy                    | Missing target users with seeded orphan credential meta created with preserved IDs, `!` pass, zero sessions/app passwords, valid cpms_* roles.
+ * - T3   | WpUserRestorePolicy                    | Missing target users created through the WordPress user API (new ids) with seeded orphan credential meta, `!` pass, zero sessions/app passwords, valid cpms_* roles.
  * - T4   | WpUserRestorePolicy                    | Matching existing user (`already_same_person`) succeeds without overwriting login, email, role, password, or display_name.
  * - T5a  | WpUserRestorePolicy                    | `WpUserRestorePolicy::plan()` refuses ID collision (`RESTORE_USER_ID_COLLISION`) and leaves existing user row and uncreated ID unchanged; `apply_plan()` is not called by this test.
  * - T5b  | WpUserRestorePolicy                    | Login/email collisions on different IDs fail closed (`RESTORE_USER_LOGIN_COLLISION`, `RESTORE_USER_EMAIL_COLLISION`).
@@ -381,8 +381,8 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertArrayNotHasKey( '_application_passwords', $exported['usermeta'] );
     }
 
-    /** T3: Restore creates missing WP users with preserved IDs, no usable password, no app passwords, no sessions, and valid CPMS roles. */
-    public function testT3RestoreCreatesMissingUsersWithPreservedIdsAndNoCredentials(): void {
+    /** T3: Restore creates missing WP users through the WordPress user API (new ids), no usable password, no app passwords, no sessions, and valid CPMS roles. */
+    public function testT3RestoreCreatesMissingUsersWithNewIdsAndNoCredentials(): void {
         $db     = App::db();
         $max_id = (int) $db->fetchValue( 'SELECT COALESCE(MAX(ID), 0) FROM %i', [ $db->wpdb()->users ] );
         $id_doc = $max_id + 501;
@@ -448,18 +448,21 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $plan[0]['decision'] );
         self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $plan[1]['decision'] );
 
-        $result = $policy->apply_plan( $plan );
+        $assigned = [];
+        $result   = $policy->apply_plan( $plan, $assigned );
         self::assertSame( [ 'created' => 2, 'preserved' => 0 ], $result );
+        self::assertSame( [ $id_doc, $id_pat ], array_keys( $assigned ), 'each created snapshot id is recorded once, in plan order' );
 
-        $doc_user = get_userdata( $id_doc );
-        $pat_user = get_userdata( $id_pat );
+        $doc_user = get_userdata( (int) $assigned[ $id_doc ] );
+        $pat_user = get_userdata( (int) $assigned[ $id_pat ] );
         self::assertInstanceOf( WP_User::class, $doc_user );
         self::assertInstanceOf( WP_User::class, $pat_user );
-        self::assertSame( $id_doc, $doc_user->ID );
-        self::assertSame( $id_pat, $pat_user->ID );
+        self::assertSame( $doc_login, $doc_user->user_login );
+        self::assertSame( $pat_login, $pat_user->user_login );
+        self::assertSame( (string) $id_doc, (string) get_user_meta( $doc_user->ID, WpUserRestorePolicy::SOURCE_ID_META, true ), 'the created user journals its snapshot id' );
         self::assertSame( [ RolesAndCapabilities::ROLE_DOCTOR ], array_values( $doc_user->roles ) );
         self::assertSame( [ RolesAndCapabilities::ROLE_PATIENT ], array_values( $pat_user->roles ) );
-        self::assertSame( 'Reza', get_user_meta( $id_doc, 'first_name', true ) );
+        self::assertSame( 'Reza', get_user_meta( $doc_user->ID, 'first_name', true ) );
 
         foreach ( [ $doc_user, $pat_user ] as $restored ) {
             self::assertSame( WpUserRestorePolicy::UNUSABLE_PASSWORD_SENTINEL, $restored->user_pass );

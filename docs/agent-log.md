@@ -9945,6 +9945,10 @@ DISAGREE: none observed in the selected cells. FINDING: none requiring a product
 - Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
 - DISAGREE: none. The staff and role admin-post handlers deny with wp_die and HTTP 403; SystemPage::guard passes no status argument, and the uninstall-mode save answers with a redirect notice instead of wp_die. The cells record what the code sends.
 - OPEN ITEM: a successful offline license activation through the form needs a real signed document and the sodium extension, so the covered license cells stop at the rejection and validation branch.
+
+### [2026-12-07 UTC] — RESTORE-STEP3-2: user id remap in the map-mode restore
+
+Non-administrator users missing from the target are created through `wp_insert_user()` without an explicit ID (new ids), the old-to-new map is completed before the first remap, and the users are sealed with the `!` sentinel. Each created user journals its snapshot id in usermeta. Account keys follow the mapped id, rate buckets that name a user id are dropped inside the load transaction, and a new test class covers the cells. `restoreApply()` and both hard-close codes are unchanged. Teardown does not yet consume the journal, and a full `restoreApply()` proof stays open for step 4. Production defect fixed in this mission: RATE_LIMIT_SHORT compared the prefixed name with the short name, so the user-keyed rate-bucket drop did not run; it now compares against rate_limits. OI-3 for restore step 4: apply_plan() clears credential usermeta only for the new id, so orphan rows under a snapshot id stay and a later user with that id could inherit them; not fixed here, a new empty install normally has no such rows. No PHP execution or CI rerun.
 ### [2026-12-06 UTC] — RELEASE-PREP-4: companion pins held pending workflow alignment
 
 - OBSERVED: Tool-side schema pins in the manifest, plugin constant and test fixtures are 0031 pending owner workflow edits; migration count stays 33 and production-derived facts stay 0033/33/62.
