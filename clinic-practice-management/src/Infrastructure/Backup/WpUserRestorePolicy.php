@@ -298,6 +298,7 @@ final class WpUserRestorePolicy {
      */
     private function create_user_through_wp_api( array $snapshot_user, array &$assigned ): void {
         $old_id         = (int) $snapshot_user['ID'];
+        $this->clear_orphan_credentials( $old_id );
         $login          = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
         $email          = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
         $raw_nicename   = is_string( $snapshot_user['user_nicename'] ?? null ) ? trim( $snapshot_user['user_nicename'] ) : '';
@@ -357,10 +358,14 @@ final class WpUserRestorePolicy {
 
         $cap_key = $this->db->dbPrefix() . 'capabilities';
         $lvl_key = $this->db->dbPrefix() . 'user_level';
-        update_user_meta( $id, $cap_key, array_fill_keys( $roles, true ) );
+        $caps_value = array_fill_keys( $roles, true );
+        update_user_meta( $id, $cap_key, $caps_value );
+        $this->assert_user_meta_reads_back( $id, $cap_key, $caps_value );
         update_user_meta( $id, $lvl_key, 0 );
+        $this->assert_user_meta_reads_back( $id, $lvl_key, '0' );
         // Journal (not an account key): lets teardown and step 4 find the users this restore created.
         update_user_meta( $id, self::SOURCE_ID_META, (string) $old_id );
+        $this->assert_user_meta_reads_back( $id, self::SOURCE_ID_META, (string) $old_id );
 
         $usermeta = is_array( $snapshot_user['usermeta'] ?? null ) ? $snapshot_user['usermeta'] : [];
         foreach ( $usermeta as $meta_key => $meta_value ) {
@@ -369,13 +374,60 @@ final class WpUserRestorePolicy {
             }
             if ( is_scalar( $meta_value ) ) {
                 update_user_meta( $id, $meta_key, (string) $meta_value );
+                $this->assert_user_meta_reads_back( $id, $meta_key, (string) $meta_value );
             }
         }
 
         delete_user_meta( $id, '_application_passwords' );
         WP_Session_Tokens::get_instance( $id )->destroy_all();
         delete_user_meta( $id, 'session_tokens' );
+        $this->assert_user_meta_absent( $id, '_application_passwords' );
+        $this->assert_user_meta_absent( $id, 'session_tokens' );
         clean_user_cache( $id );
+    }
+
+    /**
+     * Credential rows keyed by the snapshot id are removed when no user holds that id, so a later
+     * user that takes over the id does not receive the old application passwords or sessions.
+     */
+    private function clear_orphan_credentials( int $old_id ): void {
+        if ( $old_id <= 0 || ( new WP_User( $old_id ) )->exists() ) {
+            return;
+        }
+        $this->db->execute(
+            'DELETE FROM %i WHERE user_id = %d AND meta_key IN (%s, %s)',
+            [ $this->db->wpdb()->usermeta, $old_id, '_application_passwords', 'session_tokens' ]
+        );
+        wp_cache_delete( $old_id, 'user_meta' );
+    }
+
+    /**
+     * Reads a usermeta value back after a write; a value that differs is refused.
+     *
+     * @param mixed $expected
+     * @throws BackupException RESTORE_USER_CREATE_FAILED
+     */
+    private function assert_user_meta_reads_back( int $id, string $key, mixed $expected ): void {
+        if ( get_user_meta( $id, $key, true ) !== $expected ) {
+            throw BackupException::of(
+                'RESTORE_USER_CREATE_FAILED',
+                'WP user meta write did not read back.',
+                [ 'wp_user_id' => $id ]
+            );
+        }
+    }
+
+    /**
+     * @throws BackupException RESTORE_USER_CREATE_FAILED
+     */
+    private function assert_user_meta_absent( int $id, string $key ): void {
+        if ( metadata_exists( 'user', $id, $key ) ) {
+            throw BackupException::of(
+                'RESTORE_USER_CREATE_FAILED',
+                'WP user meta delete did not take effect.',
+                [ 'wp_user_id' => $id ]
+            );
+        }
     }
 
     /**

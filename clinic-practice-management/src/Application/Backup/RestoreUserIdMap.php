@@ -22,6 +22,8 @@ use WP_User;
  * remap_row() ارجاع‌های کاربر در ستون‌های WpUserSnapshotExporter::REFERENCE_COLUMNS
  * را از نقشه می‌گذراند؛ ارجاع به مدیرِ SKIPPED با RESTORE_USER_UNMAPPED_REFERENCE
  * و برچسب E_UNMAPPED رد می‌شود — ارجاع‌ها به کاربر دیگری منتقل نمی‌شوند.
+ * ارجاع به مدیرِ SKIPPED در ستونِ nullable (مثلاً cpms_payments.voided_by_wp_user_id)
+ * به NULL تبدیل می‌شود؛ هرگز به شناسهٔ کاربر دیگری متصل نمی‌شود.
  * ستون‌های patient_logins.account_key و audit_logs.actor_wp_user_id عمداً
  * دست‌نخورده می‌مانند (شناسهٔ مبدأ).
  */
@@ -49,6 +51,9 @@ final class RestoreUserIdMap {
 
     private string $invoices_table = '';
 
+    /** @var array<string, array<string, true>> physical table => nullable column set (information_schema) */
+    private array $nullable = [];
+
     public function __construct( private readonly CpmsDb $db ) {
         // `cpms_invoices` (X's keys) and `invoices` (loader's short names) name the same physical table.
         foreach ( WpUserSnapshotExporter::REFERENCE_COLUMNS as $short => $columns ) {
@@ -69,6 +74,7 @@ final class RestoreUserIdMap {
         $this->skipped = [];
         $this->pending = [];
         $this->plan    = [];
+        $this->nullable = [];
 
         $users = $snapshot['users'] ?? null;
         if ( ! is_array( $users ) ) {
@@ -236,6 +242,12 @@ final class RestoreUserIdMap {
                 continue;
             }
 
+            // A skipped administrator's reference in a nullable column is cleared, and is not re-attributed.
+            if ( $old_id > 0 && isset( $this->skipped[ $old_id ] ) && $this->is_nullable( $physical, $column ) ) {
+                $row[ $column ] = null;
+                continue;
+            }
+
             $this->refuse_reference( $physical, $column, $old_id );
         }
 
@@ -291,6 +303,27 @@ final class RestoreUserIdMap {
         }
 
         return array_values( array_unique( $roles ) );
+    }
+
+    /**
+     * Whether a column accepts NULL, read once per table from information_schema during build().
+     */
+    private function is_nullable( string $table, string $column ): bool {
+        if ( ! isset( $this->nullable[ $table ] ) ) {
+            $rows = $this->db->fetch_all_strict(
+                'SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = %s',
+                [ $table ]
+            );
+            $set  = [];
+            foreach ( $rows as $row ) {
+                if ( 'YES' === strtoupper( (string) $row['is_nullable'] ) ) {
+                    $set[ (string) $row['column_name'] ] = true;
+                }
+            }
+            $this->nullable[ $table ] = $set;
+        }
+
+        return isset( $this->nullable[ $table ][ $column ] );
     }
 
     private function target_user_is_administrator( int $id ): bool {

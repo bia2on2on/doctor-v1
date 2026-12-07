@@ -393,11 +393,13 @@ final class BackupService
 
         $applied = 0;
         $dropped = 0;
-        $this->db->transactional(function () use ($raw, $sql, &$applied, &$dropped): void {
+        // Dump names are physical (SHOW TABLES), so they carry the WordPress prefix (wp_cpms_*).
+        $stem = $this->db->dbPrefix() . 'cpms_';
+        $this->db->transactional(function () use ($raw, $sql, $stem, &$applied, &$dropped): void {
             $this->db->query('SET FOREIGN_KEY_CHECKS = 0');
             foreach ((array) ($raw['db']['tables'] ?? []) as $t) {
                 $name = (string) $t['name'];
-                if (!str_starts_with($name, 'cpms_')) {
+                if (!str_starts_with($name, $stem)) {
                     continue;
                 }
                 $this->db->query('DROP TABLE IF EXISTS `' . $name . '`');
@@ -410,7 +412,9 @@ final class BackupService
             $this->db->query('SET FOREIGN_KEY_CHECKS = 1');
         });
 
-        $wp_user_policy->apply_plan( $wp_user_plan );
+        // Old => new id of each created user. Collected for the loader's assign_created(); restoreApply stays closed.
+        $wp_user_assigned = [];
+        $wp_user_policy->apply_plan( $wp_user_plan, $wp_user_assigned );
         $login_validator = new RestorePatientLoginKeyValidator( $this->db );
         $login_validator->validate_and_recompute();
         $login_validator->clear_all_wp_sessions();
