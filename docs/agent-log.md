@@ -9919,3 +9919,9 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 ### [2026-12-06 UTC] — SECURITY-STAGE2-5: prescription print candidate
 
 - Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
+
+### [2026-12-07 UTC] — role matrix tests: system actions, staff and role writes
+- Files: `clinic-practice-management/tests/Integration/SystemAdminActionsRoleMatrixTest.php` (38 cells: system backup request, system restore request, offline license entry form, uninstall-mode setting) and `clinic-practice-management/tests/Integration/StaffAndRoleWritesRoleMatrixTest.php` (36 cells: custom role create, custom role capability edit, clinician save, patient create by staff). Each cell enters through the admin-post handler or the admin page render that a browser reaches.
+- Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
+- DISAGREE: none. The denied admin-post paths send no HTTP status (the 403 handed to wp_die lands in the title argument), and the uninstall-mode save answers with a redirect notice instead of wp_die; the cells record what the code sends.
+- OPEN ITEM: a successful offline license activation through the form needs a real signed document and the sodium extension, so the covered license cells stop at the rejection and validation branch.
