@@ -164,7 +164,11 @@ final class RestoreUserIdMap {
         }
         foreach ( $created as $old_id => $new_id ) {
             if ( ! isset( $this->pending[ $old_id ] ) || $new_id <= 0 || isset( $targets[ $new_id ] ) ) {
-                throw BackupException::of( 'RESTORE_USER_MAP_INVALID', 'A created user id does not fit the restore map.', [ 'wp_user_id' => $old_id ] );
+                throw BackupException::of(
+                    'RESTORE_USER_MAP_INVALID',
+                    'A created user id does not fit the restore map.',
+                    [ 'wp_user_id' => $old_id ]
+                );
             }
             $targets[ $new_id ] = true;
         }
@@ -251,7 +255,9 @@ final class RestoreUserIdMap {
      * @throws BackupException RESTORE_ACCOUNT_KEY_MISMATCH
      */
     private function source_account_key( string $physical, array $row ): ?int {
-        if ( $physical !== $this->db->table( 'cpms_patient_logins' ) || ( $row['kind'] ?? null ) !== 'account' || null === ( $row['account_key'] ?? null ) ) {
+        if ( $physical !== $this->db->table( 'cpms_patient_logins' )
+            || ( $row['kind'] ?? null ) !== 'account'
+            || null === ( $row['account_key'] ?? null ) ) {
             return null;
         }
         $source_user = is_numeric( $row['wp_user_id'] ?? null ) ? (int) $row['wp_user_id'] : 0;

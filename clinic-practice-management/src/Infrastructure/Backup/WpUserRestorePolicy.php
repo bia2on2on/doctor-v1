@@ -245,7 +245,7 @@ final class WpUserRestorePolicy {
      * (new ids) with unusable passwords, while leaving `already_same_person` users untouched.
      *
      * @param list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}> $plan Validated restore plan.
-     * @param array<int, int>                                                                                                  $assigned Filled as old id => new id, one entry per created user, before the next user is created.
+     * @param array<int, int> $assigned old id => new id, one entry per created user.
      *
      * @return array{created: int, preserved: int}
      */
@@ -311,7 +311,10 @@ final class WpUserRestorePolicy {
         $display_name   = substr( is_string( $snapshot_user['display_name'] ?? null ) ? $snapshot_user['display_name'] : $login, 0, 250 );
         $roles          = $this->normalize_roles( $snapshot_user['roles'] ?? null );
 
-        if ( $old_id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles || null !== $this->first_disallowed_role( $roles ) ) {
+        if (
+            $old_id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles
+            || null !== $this->first_disallowed_role( $roles )
+        ) {
             throw BackupException::of( 'RESTORE_USER_DISALLOWED_ROLE', 'Refusing to create WP user with invalid payload or disallowed role.' );
         }
 
@@ -329,7 +332,11 @@ final class WpUserRestorePolicy {
             ]
         );
         if ( is_wp_error( $created ) || (int) $created <= 0 ) {
-            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'WordPress refused to create the restored WP user.', [ 'wp_user_id' => $old_id ] );
+            throw BackupException::of(
+                'RESTORE_USER_CREATE_FAILED',
+                'WordPress refused to create the restored WP user.',
+                [ 'wp_user_id' => $old_id ]
+            );
         }
         $id                  = (int) $created;
         $assigned[ $old_id ] = $id;

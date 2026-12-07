@@ -33,7 +33,10 @@ final class RestoreTableLoader {
      * PatientNidHmac (`pl-ip:`, `pl-mob:`, `nid:`), PatientRegistrationService (`reg-ip:` via
      * ip_rate_limit_key_with_domain, `reg-mob:`, `reg-nid:` via the HMAC helpers).
      */
-    public const RATE_KEY_PREFIXES = [ 'login-ip:', 'login-user:', 'otp-ip:', 'otp-verify-ip:', 'otp-day:', 'otp-hour:', 'pl-ip:', 'pl-mob:', 'nid:', 'reg-ip:', 'reg-mob:', 'reg-nid:' ];
+    public const RATE_KEY_PREFIXES = [
+        'login-ip:', 'login-user:', 'otp-ip:', 'otp-verify-ip:', 'otp-day:', 'otp-hour:',
+        'pl-ip:', 'pl-mob:', 'nid:', 'reg-ip:', 'reg-mob:', 'reg-nid:',
+    ];
 
     /** Shape of `cpms_rate_limits` in the restore (map mode) path; short name as used by the loader. */
     private const RATE_LIMIT_SHORT = 'cpms_rate_limits';
@@ -148,7 +151,8 @@ final class RestoreTableLoader {
             $this->db->transactional(
                 function () use ( $reader, $plan, $map, &$counts, &$rows, &$bindings_closed, &$assigned ): void {
                     if ( null !== $map ) {
-                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند؛ شناسهٔ تازهٔ هر کاربرِ ساخته‌شده
+                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند؛
+                        //     شناسهٔ تازهٔ هر کاربرِ ساخته‌شده
                         //     در نقشه می‌نشیند و پیش از نخستین remap کامل می‌شود.
                         ( new WpUserRestorePolicy( $this->db ) )->apply_plan( $map->plan(), $assigned );
                         $map->assign_created( $assigned );
@@ -173,7 +177,13 @@ final class RestoreTableLoader {
                             if ( ( $plan['columns'][ $table ] ?? null ) !== $batch['columns'] ) {
                                 throw BackupException::of( 'RESTORE_COLUMN_MISMATCH', 'The dump no longer matches the preflight column census.' );
                             }
-                            $rows            += $this->insert_batch( $table, $batch['columns'], $batch['rows'], $map, $this->rate_rows_dropped );
+                            $rows            += $this->insert_batch(
+                                $table,
+                                $batch['columns'],
+                                $batch['rows'],
+                                $map,
+                                $this->rate_rows_dropped
+                            );
                             $counts[ $table ] = ( $counts[ $table ] ?? 0 ) + count( $batch['rows'] );
                         }
                         // Every completed pass, not only the last one, must be the plan's bytes.
@@ -239,8 +249,8 @@ final class RestoreTableLoader {
     }
 
     /**
-     * شناسهٔ کاربرانِ ساخته‌شده (هدف) پس از یک شکست پاک می‌شود تا کاربرِ برگشت‌خورده در
-     * حافظهٔ فرایند باقی نماند.
+     * شناسهٔ کاربرانِ ساخته‌شده (هدف) پس از یک شکست پاک می‌شود تا
+     * کاربرِ برگشت‌خورده در حافظهٔ فرایند باقی نماند.
      *
      * @param list<int> $ids
      */
@@ -341,10 +351,16 @@ final class RestoreTableLoader {
      * @param list<array<string, string|null>> $rows
      * @param RestoreUserIdMap|null            $map با نقشه، هر تکه پیش از INSERT بازنگاشت می‌شود؛
      *                                          ارجاع به مدیرِ SKIPPED همین‌جا رد می‌شود.
-     * @param int                              $dropped شمارندهٔ ردیف‌های rate-limit که با نقشه حذف شدند.
+     * @param int $dropped شمارندهٔ ردیف‌های rate-limit حذف‌شده.
      * @return int تعداد ردیف‌های درج‌شده
      */
-    private function insert_batch( string $table, array $columns, array $rows, ?RestoreUserIdMap $map = null, int &$dropped = 0 ): int {
+    private function insert_batch(
+        string $table,
+        array $columns,
+        array $rows,
+        ?RestoreUserIdMap $map = null,
+        int &$dropped = 0
+    ): int {
         $columns  = $this->insertable_columns( $table, $columns );
         $short    = null === $map ? '' : $this->short_name( $table );
         $inserted = 0;
@@ -353,7 +369,8 @@ final class RestoreTableLoader {
                 $kept = [];
                 foreach ( $chunk as $row ) {
                     // Rate state is not data: a bucket that may name a WP user is dropped inside this transaction.
-                    if ( self::RATE_LIMIT_SHORT === $short && ! self::rate_key_is_restorable( (string) ( $row['window_key'] ?? '' ) ) ) {
+                    $key = (string) ( $row['window_key'] ?? '' );
+                    if ( self::RATE_LIMIT_SHORT === $short && ! self::rate_key_is_restorable( $key ) ) {
                         ++$dropped;
                         continue;
                     }
