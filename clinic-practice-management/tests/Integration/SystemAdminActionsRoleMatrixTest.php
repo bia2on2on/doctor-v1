@@ -10,6 +10,7 @@ use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Uninstall\DeleteModeResolver;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Licensing\LicenseStatus;
 use WP_UnitTestCase;
 
 /**
@@ -623,15 +624,17 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
 
     /**
      * The offline licence form renders only for a pre-activation licence status
-     * (SystemPage::render decision), so this probe drops the dev-mode filter for
-     * the render and puts it back afterwards.
+     * (SystemPage::render decision). This probe answers the documented dev-mode
+     * filter with false for the render, so the real licence state is drawn, and
+     * restores the development answer afterwards.
      */
     private function renderSystemPage(string $actor): array
     {
         wp_set_current_user($this->actors[$actor]);
         ScopeContext::clear();
         App::resetScope();
-        remove_filter('cpms_license_dev_mode', '__return_true');
+        $development = static fn (): bool => false;
+        add_filter('cpms_license_dev_mode', $development, 99);
 
         $html = '';
         try {
@@ -644,7 +647,7 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
                 }
             });
         } finally {
-            add_filter('cpms_license_dev_mode', '__return_true');
+            remove_filter('cpms_license_dev_mode', $development, 99);
         }
         $this->clearRequest();
 
@@ -659,6 +662,20 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
     {
         $rendered = $this->renderSystemPage('administrator');
         self::assertFalse($rendered['result']['died'], 'the administrator reaches the system page');
+        $status = (string) App::licenseService()->statusMeta()['status'];
+        self::assertContains(
+            $status,
+            [
+                LicenseStatus::NOT_CONFIGURED,
+                LicenseStatus::ACTIVATION_PENDING,
+                LicenseStatus::ACTIVATION_GRACE,
+                LicenseStatus::UNREACHABLE,
+                LicenseStatus::INVALID,
+                LicenseStatus::RESTRICTED,
+            ],
+            'the form section needs a pre-activation licence status, actual: ' . $status
+        );
+        self::assertStringContainsString('<h2>مجوز</h2>', $rendered['html'], 'the licence section is drawn');
         self::assertStringContainsString('name="payload_json"', $rendered['html'], 'the offline document field is rendered');
         self::assertStringContainsString('name="signature_b64"', $rendered['html'], 'the signature field is rendered');
         self::assertStringContainsString('value="cpms_license_offline"', $rendered['html'], 'the form posts to the offline licence action');
