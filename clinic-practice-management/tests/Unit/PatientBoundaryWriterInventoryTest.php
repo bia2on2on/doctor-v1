@@ -60,6 +60,7 @@ final class PatientBoundaryWriterInventoryTest extends TestCase
      * @var array<string, string>
      */
     private const ALLOWLIST = array(
+        'src/Infrastructure/Backup/WpUserRestorePolicy.php' => 'NOT NEEDED - restore-only writer. Its callers are BackupService::restoreApply(), which throws RESTORE_FILE_LOCK_UNSUPPORTED (require_restore_host) before this writer runs, and RestoreTableLoader, which no request path calls. Re-classify when restore opens (step 4).',
         'src/Admin/ClinicianAdminPage.php'                                  => 'GUARDED: G7 guard on create/update/activation clinician links.',
         'src/Admin/CustomRoleDefinitionsPage.php'                            => 'GUARDED: delegates to CustomRoleManagementService, which requires clinic-manager authority.',
         'src/Admin/FinanceDelegationPage.php'                               => 'GUARDED: delegates to FinanceDelegationService (G5 guard + revocation rules).',

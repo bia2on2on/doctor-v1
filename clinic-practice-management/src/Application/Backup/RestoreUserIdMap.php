@@ -35,6 +35,9 @@ final class RestoreUserIdMap {
     /** @var array<int, true> skipped administrator old ids */
     private array $skipped = [];
 
+    /** @var array<int, true> created (missing, non-administrator) old ids that await their target id */
+    private array $pending = [];
+
     /** @var list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}> */
     private array $plan = [];
 
@@ -64,6 +67,7 @@ final class RestoreUserIdMap {
         // A second build() on the same object starts clean: nothing of the earlier call survives.
         $this->ids     = [];
         $this->skipped = [];
+        $this->pending = [];
         $this->plan    = [];
 
         $users = $snapshot['users'] ?? null;
@@ -121,16 +125,68 @@ final class RestoreUserIdMap {
                 );
             }
 
-            $this->ids[ $id ] = $id;
-            $this->plan[]     = $evaluation;
+            // A created user takes a new id from the WordPress user API; only that id may enter the map.
+            if ( WpUserRestorePolicy::DECISION_CREATE === $evaluation['decision'] ) {
+                $this->pending[ $id ] = true;
+            } else {
+                $this->ids[ $id ] = $id;
+            }
+            $this->plan[] = $evaluation;
         }
 
         return $this;
     }
 
-    /** @return array<int, int> old id => target id */
+    /** @return array<int, int> old id => target id (created users appear only after assign_created()) */
     public function ids(): array {
         return $this->ids;
+    }
+
+    /** @return list<int> old ids of created users that still wait for their target id */
+    public function pending_ids(): array {
+        $ids = array_keys( $this->pending );
+        sort( $ids, SORT_NUMERIC );
+
+        return $ids;
+    }
+
+    /**
+     * Completes the map with the ids the WordPress user API returned for the created users.
+     * Validated in full before the first change; the map is then the only source of target ids.
+     *
+     * @param array<int, int> $created old id => new id
+     * @throws BackupException RESTORE_USER_MAP_INVALID on an unknown, repeated, or non-positive id.
+     */
+    public function assign_created( array $created ): void {
+        $targets = [];
+        foreach ( $this->ids as $target ) {
+            $targets[ $target ] = true;
+        }
+        foreach ( $created as $old_id => $new_id ) {
+            if ( ! isset( $this->pending[ $old_id ] ) || $new_id <= 0 || isset( $targets[ $new_id ] ) ) {
+                throw BackupException::of(
+                    'RESTORE_USER_MAP_INVALID',
+                    'A created user id does not fit the restore map.',
+                    [ 'wp_user_id' => $old_id ]
+                );
+            }
+            $targets[ $new_id ] = true;
+        }
+        foreach ( $created as $old_id => $new_id ) {
+            $this->ids[ $old_id ] = $new_id;
+            unset( $this->pending[ $old_id ] );
+        }
+    }
+
+    /**
+     * Refuses to load rows while a created user still has no target id.
+     *
+     * @throws BackupException RESTORE_USER_MAP_INCOMPLETE
+     */
+    public function assert_complete(): void {
+        if ( [] !== $this->pending ) {
+            throw BackupException::of( 'RESTORE_USER_MAP_INCOMPLETE', 'A created restore user has no target id yet.' );
+        }
     }
 
     /** @return list<int> old ids of the skipped administrators */
@@ -159,8 +215,9 @@ final class RestoreUserIdMap {
      * @throws BackupException RESTORE_USER_UNMAPPED_REFERENCE (reason E_UNMAPPED).
      */
     public function remap_row( string $table, array $row ): array {
-        $physical = $this->db->table( $table );
-        $excluded = $this->excluded[ $physical ] ?? [];
+        $physical   = $this->db->table( $table );
+        $excluded   = $this->excluded[ $physical ] ?? [];
+        $source_key = $this->source_account_key( $physical, $row );
         foreach ( $this->columns[ $physical ] ?? [] as $column ) {
             if ( in_array( $column, $excluded, true ) ) {
                 continue;
@@ -182,7 +239,37 @@ final class RestoreUserIdMap {
             $this->refuse_reference( $physical, $column, $old_id );
         }
 
+        // The account key of an account row is the same user id, so it follows the mapped id.
+        if ( null !== $source_key ) {
+            $row['account_key'] = $row['wp_user_id'] ?? null;
+        }
+
         return $row;
+    }
+
+    /**
+     * Source wp_user_id of an account row with a non-NULL account_key, or null when the row has none to follow.
+     * A key that differs from the source wp_user_id is refused here, so no mismatched key reaches the target.
+     *
+     * @param array<string, string|null> $row
+     * @throws BackupException RESTORE_ACCOUNT_KEY_MISMATCH
+     */
+    private function source_account_key( string $physical, array $row ): ?int {
+        if ( $physical !== $this->db->table( 'cpms_patient_logins' )
+            || ( $row['kind'] ?? null ) !== 'account'
+            || null === ( $row['account_key'] ?? null ) ) {
+            return null;
+        }
+        $source_user = is_numeric( $row['wp_user_id'] ?? null ) ? (int) $row['wp_user_id'] : 0;
+        if ( ! is_numeric( $row['account_key'] ) || (int) $row['account_key'] !== $source_user ) {
+            throw BackupException::of(
+                'RESTORE_ACCOUNT_KEY_MISMATCH',
+                'Patient login account_key does not match wp_user_id.',
+                [ 'wp_user_id' => $source_user ]
+            );
+        }
+
+        return $source_user;
     }
 
     /**
