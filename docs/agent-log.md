@@ -9939,3 +9939,9 @@ DISAGREE: none observed in the selected cells. FINDING: none requiring a product
 - Slot and hold rows are fixtures: `BookingService::hold()` needs a two-proof patient session whose binding path reads `cpms_patient_logins`, a table a Release 1.0 database does not have yet. The guard migration only reads `cpms_slot_holds`.
 - The login table and the guard objects are asserted present before the rollback, so the absent/zero assertions after it are backed by a positive read first.
 - PHP was not executed locally; CI supplies the runtime evidence.
+
+### [2026-12-07 UTC] — role matrix tests: system actions, staff and role writes
+- Files: `clinic-practice-management/tests/Integration/SystemAdminActionsRoleMatrixTest.php` (38 cells: system backup request, system restore request, offline license entry form, uninstall-mode setting) and `clinic-practice-management/tests/Integration/StaffAndRoleWritesRoleMatrixTest.php` (36 cells: custom role create, custom role capability edit, clinician save, patient create by staff). Each cell enters through the admin-post handler or the admin page render that a browser reaches.
+- Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
+- DISAGREE: none. The staff and role admin-post handlers deny with wp_die and HTTP 403; SystemPage::guard passes no status argument, and the uninstall-mode save answers with a redirect notice instead of wp_die. The cells record what the code sends.
+- OPEN ITEM: a successful offline license activation through the form needs a real signed document and the sodium extension, so the covered license cells stop at the rejection and validation branch.
