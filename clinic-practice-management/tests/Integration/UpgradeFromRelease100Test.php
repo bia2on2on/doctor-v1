@@ -244,9 +244,11 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
      *
      * Fails without: the 0032 create (the login table is absent and the
      * emptiness assertion has nothing to read), the 0033 ALTERs (the guard
-     * objects stay absent), or the ledger dedupe in
+     * objects stay absent), the ledger dedupe in
      * src/Migrations/MigrationRunner.php:97 (the second migrate() run would
-     * return the versions again instead of an empty list).
+     * return the versions again instead of an empty list), or an upgrade that
+     * wrote to cpms_slot_holds: the held row must keep its clinic, slot and
+     * patient association, which a NULL patient_id would break.
      */
     public function testARelease100SchemaUpgradesToHeadAndKeepsSeededRows(): void
     {
@@ -260,7 +262,27 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
         self::assertNotNull($clinicBefore, 'fixture: the seeded Clinic exists before the upgrade');
         self::assertNotNull($holdBefore, 'fixture: the seeded hold exists before the upgrade');
 
-        $this->withRealTables(function () use ($db, $patientBefore, $clinicBefore, $holdBefore): void {
+        // Full row of the real hold table, so the association the fixture set
+        // (Clinic, slot, patient) is compared after the upgrade instead of the
+        // token alone. active_hold and patient_id come from 0033 and 0022.
+        $holdColumnsBefore = $this->holdAllColumns($db, $this->holdId);
+        self::assertNotNull($holdColumnsBefore, 'fixture: the full hold row must be readable before the upgrade');
+        foreach (['id', 'clinic_id', 'slot_id', 'patient_id', 'token', 'status'] as $column) {
+            self::assertArrayHasKey($column, $holdColumnsBefore, 'fixture: the hold row carries ' . $column);
+        }
+        self::assertNotNull($holdColumnsBefore['clinic_id'], 'fixture: the seeded hold carries its Clinic association');
+        self::assertNotNull($holdColumnsBefore['slot_id'], 'fixture: the seeded hold carries its slot association');
+        self::assertNotNull($holdColumnsBefore['patient_id'], 'fixture: the seeded hold carries its patient association');
+        self::assertSame($this->clinicId, (int) $holdColumnsBefore['clinic_id'], 'fixture: the hold belongs to the seeded Clinic');
+        self::assertSame($this->slotId, (int) $holdColumnsBefore['slot_id'], 'fixture: the hold belongs to the seeded slot');
+        self::assertSame($this->patientId, (int) $holdColumnsBefore['patient_id'], 'fixture: the hold belongs to the seeded patient');
+
+        // The positive state the absence assertions below need to be meaningful:
+        // the login table and the guard objects exist before the rollback.
+        self::assertSame(1, $this->tableCount($db, 'cpms_patient_logins'), 'fixture: the login table exists before the rollback');
+        self::assertSame([true, true], $this->guardObjectFlags($db), 'fixture: the guard objects exist before the rollback');
+
+        $this->withRealTables(function () use ($db, $patientBefore, $clinicBefore, $holdBefore, $holdColumnsBefore): void {
             $this->rollbackToVersion(self::UPGRADE_FROM_VERSION);
             self::assertSame(self::UPGRADE_FROM_VERSION, App::migrations()->currentVersion());
             self::assertSame(
@@ -315,12 +337,27 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
                 'each column of u_hold_active belongs to one unique index'
             );
 
-            // The pre-existing active hold stays and the engine recomputes the column.
+            // The pre-existing active hold stays, keeps its Clinic/slot/patient
+            // association, and the engine recomputes the generated column.
             $holdAfter = $this->holdRow($db, $this->holdId);
             self::assertNotNull($holdAfter, 'the seeded hold must survive the upgrade');
             self::assertSame('active', (string) $holdAfter['status']);
             self::assertSame('1', (string) $holdAfter['active_hold']);
             self::assertSame((string) $holdBefore['token'], (string) $holdAfter['token']);
+
+            $holdColumnsAfter = $this->holdAllColumns($db, $this->holdId);
+            self::assertNotNull($holdColumnsAfter, 'the full hold row must be readable after the upgrade');
+            foreach (['clinic_id', 'slot_id', 'patient_id'] as $column) {
+                self::assertNotNull($holdColumnsAfter[$column] ?? null, 'the upgraded hold keeps ' . $column);
+                self::assertSame(
+                    $holdColumnsBefore[$column],
+                    $holdColumnsAfter[$column],
+                    'the upgrade must not change the hold association column ' . $column
+                );
+            }
+            self::assertSame($this->clinicId, (int) $holdColumnsAfter['clinic_id'], 'the hold still belongs to the seeded Clinic');
+            self::assertSame($this->slotId, (int) $holdColumnsAfter['slot_id'], 'the hold still belongs to the seeded slot');
+            self::assertSame($this->patientId, (int) $holdColumnsAfter['patient_id'], 'the hold still belongs to the seeded patient');
 
             // Second run is a no-op.
             self::assertSame([], App::migrations()->migrate());
@@ -337,10 +374,13 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
      *   (the early return when both guard objects are already present, so the
      *   re-apply writes the ledger row without a second ALTER).
      *
-     * Fails without: that idempotence check the second ALTER would collide with
-     * the existing column/index and the run would end in an error instead of
-     * ['2026_11_20_0033']; without the ledger insert in
+     * Fails without: the SHOW COLUMNS / SHOW INDEX reads at :47-48 — if either
+     * reported nothing, the early return would not be taken and the re-apply
+     * would try to ADD an existing object, ending in an error instead of the
+     * single ledger row; and without the ledger insert at
      * src/Migrations/MigrationRunner.php:115 the version would stay pending.
+     * Removing the early return alone does not change the outcome: the
+     * per-object checks at :71 and :77 skip the same two ALTERs.
      */
     public function testBDeletedHoldGuardLedgerRowReappliesOnceAndStaysAtHead(): void
     {
@@ -348,9 +388,14 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
         $this->didDdl = true;
 
         self::assertSame([true, true], $this->guardObjectFlags($db), 'fixture: the guard objects exist before the ledger row is removed');
+        self::assertSame(1, $this->tableCount($db, 'cpms_patient_logins'), 'fixture: the login table exists before the ledger row is removed');
         $patientBefore = $this->patientRow($db, $this->patientId);
+        self::assertNotNull($patientBefore, 'fixture: the seeded patient exists before the ledger row is removed');
+        $holdBefore = $this->holdRow($db, $this->holdId);
+        self::assertNotNull($holdBefore, 'fixture: the seeded hold exists before the ledger row is removed');
+        self::assertSame($this->patientId, (int) $holdBefore['patient_id'], 'fixture: the seeded hold keeps its patient association');
 
-        $this->withRealTables(function () use ($db, $patientBefore): void {
+        $this->withRealTables(function () use ($db, $patientBefore, $holdBefore): void {
             $deleted = $db->execute(
                 'DELETE FROM ' . $db->table('cpms_schema_migrations') . ' WHERE version = %s',
                 [self::HOLD_GUARD_VERSION]
@@ -387,6 +432,10 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
 
             // Data is untouched and the next run is a no-op.
             self::assertSame($patientBefore, $this->patientRow($db, $this->patientId));
+            $holdAfter = $this->holdRow($db, $this->holdId);
+            self::assertNotNull($holdAfter, 'the seeded hold survives the re-apply');
+            self::assertSame((string) $holdBefore['token'], (string) $holdAfter['token']);
+            self::assertSame($this->patientId, (int) $holdAfter['patient_id'], 'the re-apply keeps the hold patient association');
             self::assertSame([], App::migrations()->migrate());
             self::assertSame(self::HEAD_VERSION, App::migrations()->currentVersion());
         });
@@ -578,6 +627,20 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     /**
      * @return array<string, mixed>|null
      */
+    /**
+     * The whole cpms_slot_holds row by id, so a column the fixture set writes
+     * is compared as a whole: patient_id (0022) and active_hold (0033) included.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function holdAllColumns(CpmsDb $db, int $holdId): ?array
+    {
+        return $db->fetchRow(
+            'SELECT * FROM ' . $db->table('cpms_slot_holds') . ' WHERE id = %d',
+            [$holdId]
+        );
+    }
+
     private function holdRow(CpmsDb $db, int $holdId): ?array
     {
         return $db->fetchRow(
