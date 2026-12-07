@@ -255,7 +255,7 @@ final class VisitService
 
             $patient = $this->lockPatient($patientId);
             if ( (int) $patient['clinic_id'] !== $clinicId) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- legacy PSR-style, established contract
-                throw VisitException::of('CLINIC_VALIDATION_FAILED', 'این بیمار به کلینیک دیگری تعلق دارد', 422);
+                throw VisitException::of( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
             }
 
             $this->assert_license(
@@ -329,11 +329,11 @@ final class VisitService
         // رد شدن (FORBIDDEN_ACCESS_ATTEMPT) با Rollback از بین نرود.
         $preVisit = $this->visits->find($visitId);
         if ( $preVisit !== null ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
-            $this->guardDoctorTransitionOwnership($actorUserId, $preVisit);
             // Phase 3 Slice 6B — مالکیت پایدار ویزیت در برابر Clinic معتبرِ
             // صریحِ درخواست: ویزیتِ Clinic دیگر «مثل نبودن» است (404 parity)؛
             // انکار پیش از Transaction = صفر اثر جانبی پایدار.
             $this->guardVisitWithinExplicitScope($preVisit);
+            $this->guardDoctorTransitionOwnership( $actorUserId, $preVisit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing PSR-style parameters and local.
         }
 
         return $this->db->transactional(function () use ($actorUserId, $visitId, $event, $meta): array {
