@@ -9931,3 +9931,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and staff writes, and `RemainingHighRiskRoleMatrixTest.php` with 12 denied REST cells for patient reads, report-export listing, and handwriting creation. Selection followed Integration test grep for RoleMatrix, RoleManagement, CustomRole, Permission, plus route and capability review. Existing feature tests cover these flows but the inspected role-matrix suites do not cover these selected role-operation combinations.
 
 DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
+
+### [2026-12-07 UTC] — RESTORE-STEP3-2: user id remap in the map-mode restore
+
+Non-administrator users missing from the target are created through `wp_insert_user()` without an explicit ID (new ids), the old-to-new map is completed before the first remap, and the users are sealed with the `!` sentinel. Each created user journals its snapshot id in usermeta. Account keys follow the mapped id, rate buckets that name a user id are dropped inside the load transaction, and a new test class covers the cells. `restoreApply()` and both hard-close codes are unchanged. Teardown does not yet consume the journal, and a full `restoreApply()` proof stays open for step 4. No PHP execution or CI rerun.

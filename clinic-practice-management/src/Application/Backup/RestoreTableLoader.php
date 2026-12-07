@@ -26,7 +26,41 @@ final class RestoreTableLoader {
 
     private const CHUNK_ROWS = 200;
 
+    /**
+     * Rate buckets that carry no WordPress user id: client IP, hashed mobile, hashed national id,
+     * hashed username. Their builders: LoginRateLimiter (`login-ip:`, `login-user:`), OtpService
+     * (`otp-ip:`, `otp-verify-ip:`, `otp-day:`/`otp-hour:` via mobile_rate_limit_key_with_domain),
+     * PatientNidHmac (`pl-ip:`, `pl-mob:`, `nid:`), PatientRegistrationService (`reg-ip:` via
+     * ip_rate_limit_key_with_domain, `reg-mob:`, `reg-nid:` via the HMAC helpers).
+     */
+    public const RATE_KEY_PREFIXES = [ 'login-ip:', 'login-user:', 'otp-ip:', 'otp-verify-ip:', 'otp-day:', 'otp-hour:', 'pl-ip:', 'pl-mob:', 'nid:', 'reg-ip:', 'reg-mob:', 'reg-nid:' ];
+
+    /** Shape of `cpms_rate_limits` in the restore (map mode) path; short name as used by the loader. */
+    private const RATE_LIMIT_SHORT = 'cpms_rate_limits';
+
+    /** Rate-limit rows dropped by the last map-mode load (user-keyed or unclassified buckets). */
+    private int $rate_rows_dropped = 0;
+
     public function __construct( private readonly CpmsDb $db ) {
+    }
+
+    /**
+     * True only for a bucket whose key is positively known to carry no WordPress user id.
+     * Every other key (user-keyed or unclassified) is dropped by the map-mode load.
+     */
+    public static function rate_key_is_restorable( string $key ): bool {
+        foreach ( self::RATE_KEY_PREFIXES as $prefix ) {
+            if ( str_starts_with( $key, $prefix ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Number of `cpms_rate_limits` rows the last map-mode load dropped (rate state is not data). */
+    public function rate_rows_dropped(): int {
+        return $this->rate_rows_dropped;
     }
 
     /**
@@ -100,7 +134,9 @@ final class RestoreTableLoader {
         $ez_count      = isset( $GLOBALS['EZSQL_ERROR'] ) && is_array( $GLOBALS['EZSQL_ERROR'] ) ? count( $GLOBALS['EZSQL_ERROR'] ) : 0;
         $queries_count = is_array( $this->db->wpdb()->queries ?? null ) ? count( $this->db->wpdb()->queries ) : 0;
         $failed        = false;
-        $create_ids    = null === $map ? [] : $this->planned_create_ids( $map );
+        // old id => new id of the users this run creates (filled by the transaction, read on failure).
+        $assigned      = [];
+        $this->rate_rows_dropped = 0;
         try {
             // The plan belongs to specific bytes: a different dump with the same columns must not load.
             if ( ( $plan['digest'] ?? '' ) === '' || $reader->digest() !== $plan['digest'] ) {
@@ -110,10 +146,13 @@ final class RestoreTableLoader {
                 throw BackupException::of( 'RESTORE_FK_ORDER_CHANGED', 'The target foreign-key graph changed after preflight.' );
             }
             $this->db->transactional(
-                function () use ( $reader, $plan, $map, &$counts, &$rows, &$bindings_closed ): void {
+                function () use ( $reader, $plan, $map, &$counts, &$rows, &$bindings_closed, &$assigned ): void {
                     if ( null !== $map ) {
-                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند.
-                        ( new WpUserRestorePolicy( $this->db ) )->apply_plan( $map->plan() );
+                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند؛ شناسهٔ تازهٔ هر کاربرِ ساخته‌شده
+                        //     در نقشه می‌نشیند و پیش از نخستین remap کامل می‌شود.
+                        ( new WpUserRestorePolicy( $this->db ) )->apply_plan( $map->plan(), $assigned );
+                        $map->assign_created( $assigned );
+                        $map->assert_complete();
                         // (2) seedهای هدف با ردیف‌های dump جایگزین می‌شوند: فرزند پیش از والد،
                         //     ledger و audit_seq دست‌نخورده می‌مانند.
                         foreach ( array_reverse( $plan['order'] ) as $table ) {
@@ -134,7 +173,7 @@ final class RestoreTableLoader {
                             if ( ( $plan['columns'][ $table ] ?? null ) !== $batch['columns'] ) {
                                 throw BackupException::of( 'RESTORE_COLUMN_MISMATCH', 'The dump no longer matches the preflight column census.' );
                             }
-                            $rows            += $this->insert_batch( $table, $batch['columns'], $batch['rows'], $map );
+                            $rows            += $this->insert_batch( $table, $batch['columns'], $batch['rows'], $map, $this->rate_rows_dropped );
                             $counts[ $table ] = ( $counts[ $table ] ?? 0 ) + count( $batch['rows'] );
                         }
                         // Every completed pass, not only the last one, must be the plan's bytes.
@@ -165,13 +204,13 @@ final class RestoreTableLoader {
         } catch ( BackupException $error ) {
             $failed = true;
             $this->clear_last_query();
-            $this->clean_planned_user_caches( $create_ids );
+            $this->clean_planned_user_caches( array_values( $assigned ) );
 
             throw $error;
         } catch ( \Throwable $error ) {
             $failed = true;
             $this->clear_last_query();
-            $this->clean_planned_user_caches( $create_ids );
+            $this->clean_planned_user_caches( array_values( $assigned ) );
 
             // Never surface driver text: the barrier/UI boundary owns messaging. A failed
             // transaction control leaves the rows' fate unproven, so no rollback is claimed.
@@ -200,23 +239,9 @@ final class RestoreTableLoader {
     }
 
     /**
-     * شناسهٔ کاربرانی که نقشه قرار است بسازد؛ پس از یک شکست، کشِ همان‌ها پاک می‌شود
-     * تا کاربرِ برگشت‌خورده در حافظهٔ فرایند باقی نماند.
+     * شناسهٔ کاربرانِ ساخته‌شده (هدف) پس از یک شکست پاک می‌شود تا کاربرِ برگشت‌خورده در
+     * حافظهٔ فرایند باقی نماند.
      *
-     * @return list<int>
-     */
-    private function planned_create_ids( RestoreUserIdMap $map ): array {
-        $ids = [];
-        foreach ( $map->plan() as $step ) {
-            if ( WpUserRestorePolicy::DECISION_CREATE === $step['decision'] ) {
-                $ids[] = (int) ( $step['user']['ID'] ?? 0 );
-            }
-        }
-
-        return $ids;
-    }
-
-    /**
      * @param list<int> $ids
      */
     private function clean_planned_user_caches( array $ids ): void {
@@ -316,16 +341,28 @@ final class RestoreTableLoader {
      * @param list<array<string, string|null>> $rows
      * @param RestoreUserIdMap|null            $map با نقشه، هر تکه پیش از INSERT بازنگاشت می‌شود؛
      *                                          ارجاع به مدیرِ SKIPPED همین‌جا رد می‌شود.
+     * @param int                              $dropped شمارندهٔ ردیف‌های rate-limit که با نقشه حذف شدند.
+     * @return int تعداد ردیف‌های درج‌شده
      */
-    private function insert_batch( string $table, array $columns, array $rows, ?RestoreUserIdMap $map = null ): int {
-        $columns = $this->insertable_columns( $table, $columns );
-        $short   = null === $map ? '' : $this->short_name( $table );
+    private function insert_batch( string $table, array $columns, array $rows, ?RestoreUserIdMap $map = null, int &$dropped = 0 ): int {
+        $columns  = $this->insertable_columns( $table, $columns );
+        $short    = null === $map ? '' : $this->short_name( $table );
+        $inserted = 0;
         foreach ( array_chunk( $rows, self::CHUNK_ROWS ) as $chunk ) {
             if ( null !== $map ) {
-                $chunk = array_map(
-                    static fn ( array $row ): array => $map->remap_row( $short, $row ),
-                    $chunk
-                );
+                $kept = [];
+                foreach ( $chunk as $row ) {
+                    // Rate state is not data: a bucket that may name a WP user is dropped inside this transaction.
+                    if ( self::RATE_LIMIT_SHORT === $short && ! self::rate_key_is_restorable( (string) ( $row['window_key'] ?? '' ) ) ) {
+                        ++$dropped;
+                        continue;
+                    }
+                    $kept[] = $map->remap_row( $short, $row );
+                }
+                $chunk = $kept;
+            }
+            if ( [] === $chunk ) {
+                continue;
             }
             $values       = [];
             $placeholders = [];
@@ -347,9 +384,10 @@ final class RestoreTableLoader {
             if ( ! $this->db->query( $sql, $params ) ) {
                 throw BackupException::of( 'RESTORE_LOAD_FAILED', 'A restore INSERT was refused.' );
             }
+            $inserted += count( $chunk );
         }
 
-        return count( $rows );
+        return $inserted;
     }
 
     /** بستنِ همهٔ bindingها با حفظ account و hash (`patient-identity-login-design.md:65-66,79`). */

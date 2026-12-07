@@ -15,7 +15,9 @@ use WP_User;
  * Guarantees:
  *  - Decides per user: `create`, `already_same_person`, or `refuse`.
  *  - Never overwrites, demotes, or re-passwords existing users.
- *  - Never remaps CPMS user IDs; created users preserve their snapshot ID.
+ *  - Created users get a NEW id from the WordPress user API (no explicit ID);
+ *    the caller receives old => new ids and completes the restore map before
+ *    any reference is remapped.
  *  - Created users receive an unusable password sentinel (`!`), zero
  *    application passwords, zero sessions, and only the 5 allowed `cpms_*`
  *    roles (never `administrator` or arbitrary WordPress roles).
@@ -32,6 +34,9 @@ final class WpUserRestorePolicy {
      * Non-hash password sentinel rejected by WordPress `wp_check_password()`.
      */
     public const UNUSABLE_PASSWORD_SENTINEL = '!';
+
+    /** Usermeta journal of a created user: the snapshot (source) id it was restored from. */
+    public const SOURCE_ID_META = 'cpms_restore_source_id';
 
     /**
      * Closed set of roles permitted for restored CPMS-referenced users.
@@ -170,7 +175,7 @@ final class WpUserRestorePolicy {
         return [
             'decision'    => self::DECISION_CREATE,
             'error_code'  => null,
-            'reason'      => 'Target has no conflicting user; safe to create with preserved ID.',
+            'reason'      => 'Target has no conflicting user; safe to create through the WordPress user API.',
             'user'        => $snapshot_user,
             'existing_id' => null,
         ];
@@ -236,14 +241,15 @@ final class WpUserRestorePolicy {
     }
 
     /**
-     * Applies a validated plan: creates missing users with preserved IDs and
-     * unusable passwords, while leaving `already_same_person` users untouched.
+     * Applies a validated plan: creates missing users through the WordPress user API
+     * (new ids) with unusable passwords, while leaving `already_same_person` users untouched.
      *
      * @param list<array{decision: string, error_code: ?string, reason: string, user: array<string, mixed>, existing_id: ?int}> $plan Validated restore plan.
+     * @param array<int, int>                                                                                                  $assigned Filled as old id => new id, one entry per created user, before the next user is created.
      *
      * @return array{created: int, preserved: int}
      */
-    public function apply_plan( array $plan ): array {
+    public function apply_plan( array $plan, array &$assigned = [] ): array {
         foreach ( $plan as $step ) {
             if ( self::DECISION_REFUSE === $step['decision'] ) {
                 throw BackupException::of(
@@ -268,7 +274,7 @@ final class WpUserRestorePolicy {
                     throw BackupException::of( 'RESTORE_USER_REFUSED', 'Unsupported WP user restore decision.' );
                 }
 
-                $this->create_preserved_id_user( $step['user'] );
+                $this->create_user_through_wp_api( $step['user'], $assigned );
                 ++$created;
             }
         } finally {
@@ -282,13 +288,16 @@ final class WpUserRestorePolicy {
     }
 
     /**
-     * Inserts a new WP user at its exact snapshot `ID` with an unusable password,
-     * zero sessions, zero application passwords, and allowlisted CPMS roles/meta.
+     * Creates a WP user through `wp_insert_user()` WITHOUT an explicit ID (WordPress treats a
+     * supplied ID as an update), then gives it an unusable password, zero sessions, zero
+     * application passwords, and allowlisted CPMS roles/meta. The new id is recorded in
+     * `$assigned` as soon as WordPress returns it, so a later failure still reports it.
      *
      * @param array<string, mixed> $snapshot_user Exported snapshot user entry.
+     * @param array<int, int>      $assigned      old id => new id (written here).
      */
-    private function create_preserved_id_user( array $snapshot_user ): void {
-        $id             = (int) $snapshot_user['ID'];
+    private function create_user_through_wp_api( array $snapshot_user, array &$assigned ): void {
+        $old_id         = (int) $snapshot_user['ID'];
         $login          = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
         $email          = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
         $raw_nicename   = is_string( $snapshot_user['user_nicename'] ?? null ) ? trim( $snapshot_user['user_nicename'] ) : '';
@@ -302,29 +311,35 @@ final class WpUserRestorePolicy {
         $display_name   = substr( is_string( $snapshot_user['display_name'] ?? null ) ? $snapshot_user['display_name'] : $login, 0, 250 );
         $roles          = $this->normalize_roles( $snapshot_user['roles'] ?? null );
 
-        if ( $id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles || null !== $this->first_disallowed_role( $roles ) ) {
+        if ( $old_id <= 0 || '' === $login || '' === $email || null === $roles || [] === $roles || null !== $this->first_disallowed_role( $roles ) ) {
             throw BackupException::of( 'RESTORE_USER_DISALLOWED_ROLE', 'Refusing to create WP user with invalid payload or disallowed role.' );
         }
 
-        $affected = $this->db->execute(
-            'INSERT INTO %i (ID, user_login, user_pass, user_nicename, user_email, user_url, user_registered, user_activation_key, user_status, display_name)'
-            . ' VALUES (%d, %s, %s, %s, %s, %s, %s, %s, %d, %s)',
+        // A random password satisfies WordPress (an empty one only warns); the sentinel replaces it below.
+        $created = wp_insert_user(
             [
-                $this->db->wpdb()->users,
-                $id,
-                $login,
-                self::UNUSABLE_PASSWORD_SENTINEL,
-                $nicename,
-                $email,
-                $url,
-                $registered,
-                '',
-                $status,
-                $display_name,
+                'user_login'      => $login,
+                'user_pass'       => wp_generate_password( 64, true, true ),
+                'user_email'      => $email,
+                'user_nicename'   => $nicename,
+                'user_url'        => $url,
+                'user_registered' => $registered,
+                'display_name'    => $display_name,
+                'role'            => $roles[0],
             ]
         );
+        if ( is_wp_error( $created ) || (int) $created <= 0 ) {
+            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'WordPress refused to create the restored WP user.', [ 'wp_user_id' => $old_id ] );
+        }
+        $id                  = (int) $created;
+        $assigned[ $old_id ] = $id;
+
+        $affected = $this->db->execute(
+            'UPDATE %i SET user_pass = %s, user_activation_key = %s, user_status = %d WHERE ID = %d',
+            [ $this->db->wpdb()->users, self::UNUSABLE_PASSWORD_SENTINEL, '', $status, $id ]
+        );
         if ( 1 !== $affected ) {
-            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Failed to insert restored WP user.' );
+            throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Failed to seal the restored WP user password.' );
         }
 
         clean_user_cache( $id );
@@ -337,6 +352,8 @@ final class WpUserRestorePolicy {
         $lvl_key = $this->db->dbPrefix() . 'user_level';
         update_user_meta( $id, $cap_key, array_fill_keys( $roles, true ) );
         update_user_meta( $id, $lvl_key, 0 );
+        // Journal (not an account key): lets teardown and step 4 find the users this restore created.
+        update_user_meta( $id, self::SOURCE_ID_META, (string) $old_id );
 
         $usermeta = is_array( $snapshot_user['usermeta'] ?? null ) ? $snapshot_user['usermeta'] : [];
         foreach ( $usermeta as $meta_key => $meta_value ) {

@@ -314,7 +314,8 @@ final class RestoreUserIdMapTest extends WP_UnitTestCase {
             );
             self::assertCount( 1, $map->plan(), 'fixture: the first build plans one step' );
             self::assertSame( WpUserRestorePolicy::DECISION_CREATE, $map->plan()[0]['decision'], 'fixture: the first build plans a CREATE' );
-            self::assertSame( $x, $map->ids()[ $x ], 'fixture: X is mapped after the first build' );
+            self::assertSame( [ $x ], $map->pending_ids(), 'fixture: X waits for its target id after the first build' );
+            self::assertArrayNotHasKey( $x, $map->ids(), 'fixture: X is not mapped before the user API returns its id' );
 
             // Second build on the SAME object: X is an administrator whose id is not the recovery admin -> SKIPPED; Y is created.
             $map = $map->build(
