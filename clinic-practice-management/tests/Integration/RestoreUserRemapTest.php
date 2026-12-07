@@ -31,7 +31,7 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
 
     private string $dump_file;
     private string $tmp_base;
-    /** @var array<int, string> one stable login per snapshot id: the map entry and every lookup must name the same user */
+    /** @var array<int, string> one stable login per snapshot id: the map entry and each lookup must name the same user */
     private array $logins = [];
 
     protected function setUp(): void {

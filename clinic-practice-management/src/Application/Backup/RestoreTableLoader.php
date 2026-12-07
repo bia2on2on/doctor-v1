@@ -49,7 +49,7 @@ final class RestoreTableLoader {
 
     /**
      * True only for a bucket whose key is positively known to carry no WordPress user id.
-     * Any key outside that list (user-keyed or unclassified) is dropped by the map-mode load.
+     * A key outside that list (user-keyed or unclassified) is dropped by the map-mode load.
      */
     public static function rate_key_is_restorable( string $key ): bool {
         foreach ( self::RATE_KEY_PREFIXES as $prefix ) {
