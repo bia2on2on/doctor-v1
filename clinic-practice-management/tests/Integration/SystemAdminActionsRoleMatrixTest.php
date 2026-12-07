@@ -636,9 +636,13 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
         $development = static fn (): bool => false;
         add_filter('cpms_license_dev_mode', $development, 99);
 
-        $html = '';
+        $html   = '';
+        $status = '';
         try {
-            $result = $this->runHandler(static function () use (&$html): void {
+            $result = $this->runHandler(static function () use (&$html, &$status): void {
+                // Read the state the render itself will branch on, while the
+                // development answer is still switched off for this request.
+                $status = (string) App::licenseService()->statusMeta()['status'];
                 ob_start();
                 try {
                     SystemPage::render();
@@ -651,7 +655,7 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
         }
         $this->clearRequest();
 
-        return ['result' => $result, 'html' => $html];
+        return ['result' => $result, 'html' => $html, 'status' => $status];
     }
 
     /**
@@ -662,7 +666,7 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
     {
         $rendered = $this->renderSystemPage('administrator');
         self::assertFalse($rendered['result']['died'], 'the administrator reaches the system page');
-        $status = (string) App::licenseService()->statusMeta()['status'];
+        $status = $rendered['status'];
         self::assertContains(
             $status,
             [
