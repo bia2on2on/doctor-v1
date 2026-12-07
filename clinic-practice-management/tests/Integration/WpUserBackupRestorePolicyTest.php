@@ -462,7 +462,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( (string) $id_doc, (string) get_user_meta( $doc_user->ID, WpUserRestorePolicy::SOURCE_ID_META, true ), 'the created user journals its snapshot id' );
         self::assertSame( [ RolesAndCapabilities::ROLE_DOCTOR ], array_values( $doc_user->roles ) );
         self::assertSame( [ RolesAndCapabilities::ROLE_PATIENT ], array_values( $pat_user->roles ) );
-        self::assertSame( 'Reza', get_user_meta( $id_doc, 'first_name', true ) );
+        self::assertSame( 'Reza', get_user_meta( $doc_user->ID, 'first_name', true ) );
 
         foreach ( [ $doc_user, $pat_user ] as $restored ) {
             self::assertSame( WpUserRestorePolicy::UNUSABLE_PASSWORD_SENTINEL, $restored->user_pass );

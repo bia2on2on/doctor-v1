@@ -31,6 +31,8 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
 
     private string $dump_file;
     private string $tmp_base;
+    /** @var array<int, string> one stable login per snapshot id: the map entry and every lookup must name the same user */
+    private array $logins = [];
 
     protected function setUp(): void {
         parent::setUp();
@@ -812,7 +814,7 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
     }
 
     private function login_of(int $id): string {
-        return 'rur_u' . $id . '_' . $this->token();
+        return $this->logins[$id] ??= 'rur_u' . $id . '_' . $this->token();
     }
 
     private function make_administrator(): int {

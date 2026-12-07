@@ -39,7 +39,7 @@ final class RestoreTableLoader {
     ];
 
     /** Shape of `cpms_rate_limits` in the restore (map mode) path; short name as used by the loader. */
-    private const RATE_LIMIT_SHORT = 'cpms_rate_limits';
+    private const RATE_LIMIT_SHORT = 'rate_limits';
 
     /** Rate-limit rows dropped by the last map-mode load (user-keyed or unclassified buckets). */
     private int $rate_rows_dropped = 0;
@@ -49,7 +49,7 @@ final class RestoreTableLoader {
 
     /**
      * True only for a bucket whose key is positively known to carry no WordPress user id.
-     * Every other key (user-keyed or unclassified) is dropped by the map-mode load.
+     * Any key outside that list (user-keyed or unclassified) is dropped by the map-mode load.
      */
     public static function rate_key_is_restorable( string $key ): bool {
         foreach ( self::RATE_KEY_PREFIXES as $prefix ) {
