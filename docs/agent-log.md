@@ -9888,3 +9888,9 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - WPCS cleanup: no BookingService formatting edits; its 23 findings include naming and unused-parameter diagnostics, so the formatting-only condition is not met.
 - WPCS suppression comments added for the inherited BookingService hits, no code change.
 - Added scoped WPCS ignores for the plugin capability and error-object property names; no code changed.
+
+### [2026-12-06 UTC] — PINS-0033-1: harness schema-head pins follow the derived head
+
+- Bumped the current-head literals in `tests/bin/upgrade-path-fixture.php`, `tests/bin/wp-activation-schema-proof.php`, `bin/rwp-first-practice.py` (label `precondition.schema_0033`) and root `tests/disposable-site/wp-cli/provision.php` to the newest migration id; historical pins (0023 previous release, 0030 baseline) stay in place.
+- New `tests/Unit/SchemaHeadPinsTest.php` derives the head from `src/Migrations` at run time and fails when each of the four pins goes stale.
+- PHP was not executed locally; CI supplies the runtime evidence.

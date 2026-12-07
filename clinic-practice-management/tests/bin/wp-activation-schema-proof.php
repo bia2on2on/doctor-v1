@@ -41,10 +41,10 @@ if ($stage === 'baseline') {
 }
 
 $expect(in_array($stage, ['fresh', 'fresh-repeat', 'candidate', 'candidate-repeat'], true), 'invalid-stage');
-$expect($schema === '2026_11_20_0032', 'candidate-not-0032');
+$expect($schema === '2026_11_20_0033', 'candidate-not-0033');
 $migration_count = (int) $db->fetchValue(
     'SELECT COUNT(*) FROM ' . $db->table('cpms_schema_migrations') . ' WHERE version = %s',
-    ['2026_11_20_0032']
+    ['2026_11_20_0033']
 );
 $expect($migration_count === 1, 'migration-not-exactly-once');
 $guard = $db->fetchRow('SELECT id, last_audit_id FROM ' . $db->table('cpms_audit_seq') . ' WHERE id = %d', [1]);
@@ -53,7 +53,7 @@ $max_id = (int) $db->fetchValue('SELECT COALESCE(MAX(id), 0) FROM ' . $logs);
 $expect((int) ($guard['last_audit_id'] ?? -1) === $max_id, 'guard-tail-mismatch');
 
 if ($stage === 'fresh' || $stage === 'fresh-repeat') {
-    echo 'ACTIVATION_PROOF ' . $stage . " schema=0031 migration_count=1 guard=present\n";
+    echo 'ACTIVATION_PROOF ' . $stage . " schema=0033 migration_count=1 guard=present\n";
     return;
 }
 
@@ -94,4 +94,4 @@ $tail = $db->fetchRow('SELECT id, prev_hash FROM ' . $logs . ' ORDER BY id DESC 
 $expect(is_array($tail), 'tail-missing');
 $predecessor = $db->fetchRow('SELECT row_hash FROM ' . $logs . ' WHERE id < %d ORDER BY id DESC LIMIT 1', [(int) $tail['id']]);
 $expect(is_array($predecessor) && hash_equals((string) ($predecessor['row_hash'] ?? ''), (string) ($tail['prev_hash'] ?? '')), 'suffix-predecessor-mismatch');
-echo 'ACTIVATION_PROOF ' . $stage . " schema=0031 baseline_history=preserved full_chain=ok suffix_predecessor=ok" . ($stage === 'candidate' ? ' audit_rollback=ok' : '') . "\n";
+echo 'ACTIVATION_PROOF ' . $stage . " schema=0033 baseline_history=preserved full_chain=ok suffix_predecessor=ok" . ($stage === 'candidate' ? ' audit_rollback=ok' : '') . "\n";
