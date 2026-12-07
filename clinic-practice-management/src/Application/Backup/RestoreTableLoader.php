@@ -138,7 +138,7 @@ final class RestoreTableLoader {
         $queries_count = is_array( $this->db->wpdb()->queries ?? null ) ? count( $this->db->wpdb()->queries ) : 0;
         $failed        = false;
         // old id => new id of the users this run creates (filled by the transaction, read on failure).
-        $assigned      = [];
+        $assigned = [];
 
         $this->rate_rows_dropped = 0;
         try {
