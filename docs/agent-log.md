@@ -9902,6 +9902,15 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - **Validation:** File read-hand executed (guards traced to LicenseService.php and LicenseSignature.php); no PHP runtime executed per task rule; CI evidence to be collected from PR checks.
 - **Delivery:** Commit on arena/43ea1a6c-doctor-v1 and draft PR to follow; merge not done.
 
+### [2026-12-06 UTC] — PREFLIGHT-FIX-1: contain lazy migration failures
+
+- OBSERVED: `App::ensureMigrated()` catches pending migration exceptions at the lazy request boundary and releases its request lock; activation and direct runner paths stay fail-loud.
+- OBSERVED: MigrationRunner wraps each migration in a transaction; MySQL DDL commits implicitly, so failure after partial DDL can leave partial changes. Migration 0033 has two ALTER statements and is unchanged.
+- Added a throttled `CPMS_MIGRATION_FAILURE` operational row, a transient administrator notice, and integration coverage with a generated runner fixture. PHP was not run locally.
+- Activation and `bin/cpms migrate` remain unchanged; their runtime behavior was not exercised locally.
+- DOC-DEBT: Two simultaneous admin or REST requests can pass the non-atomic lock and throttle reads and both write a log row in one window; transient get/set is not an atomic claim.
+- DOC-DEBT: Repeated admin or REST requests may retry an expensive migration after each failure; a short lock and log throttle are the only limits.
+
 ### [2026-12-07 UTC] — role matrix tests: patient login and SMS configuration
 - Added `clinic-practice-management/tests/Integration/PatientLoginRoleMatrixTest.php` (19 cells) and `clinic-practice-management/tests/Integration/SmsConfigRoleMatrixTest.php` (39 cells); production code unchanged.
 - DISAGREE: `PatientLoginRoleMatrixTest::testOtpNationalIdParityObserved` records mobile-only OTP routes; `PatientLoginRoleMatrixTest::testPatientForeignLinkParityObserved` records 403 parity for foreign and absent links; `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrixObserved` records a status-less page denial.
