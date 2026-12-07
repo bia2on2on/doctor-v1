@@ -128,9 +128,9 @@ final class SmsConfigRoleMatrixTest extends WP_UnitTestCase
 
     /**
      * Reached guard: SmsSettingsPage::render checks cpms_sms_config before page output.
-     * Fails without: the observed capability gate and status-less wp_die call.
+     * Fails without: the observed capability gate and 403 wp_die call.
      */
-    public function testSmsSettingsPageRoleMatrixObserved(): void
+    public function testSmsSettingsPageRoleMatrix(): void
     {
         foreach ($this->roleUsers as $role => $userId) {
             PatientTwoProofTestHelper::acting_as($userId);
@@ -141,7 +141,7 @@ final class SmsConfigRoleMatrixTest extends WP_UnitTestCase
                 self::assertStringContainsString('cpms-sms-wrap', $result['html'], $role . ' page output');
             } else {
                 self::assertTrue($result['died'], $role . ' page denial');
-                self::assertSame(0, $result['code'], $role . ' observed response code');
+                self::assertSame(403, $result['code'], $role . ' page denial response code');
                 self::assertSame('دسترسی ندارید', $result['message'], $role . ' page message');
                 self::assertSame('', $result['html'], $role . ' denied page output');
             }
@@ -345,10 +345,11 @@ final class SmsConfigRoleMatrixTest extends WP_UnitTestCase
             return;
         }
         if ($role === 'anonymous') {
-            self::assertSame(401, $response->get_status(), $role . ' authentication status');
+            self::assertSame(403, $response->get_status(), $role . ' denial status');
             $data = $response->get_data();
             self::assertIsArray($data);
-            self::assertSame('CLINIC_UNAUTHORIZED', (string) ($data['code'] ?? ''), $role . ' authentication code');
+            self::assertSame('CLINIC_PERMISSION_DENIED', (string) ($data['code'] ?? ''), $role . ' denial code');
+            self::assertSame('دسترسی ندارید', (string) ($data['message'] ?? ''), $role . ' denial message');
             return;
         }
         self::assertSame(403, $response->get_status(), $role . ' denial status');
