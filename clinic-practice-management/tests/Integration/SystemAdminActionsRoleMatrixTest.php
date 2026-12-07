@@ -624,12 +624,19 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
 
     /**
      * The offline licence form renders only for a pre-activation licence status
-     * (SystemPage::render decision). This probe answers the documented dev-mode
-     * filter with false for the render, so the real licence state is drawn, and
-     * restores the development answer afterwards.
+     * (SystemPage::render decision). The integration bootstrap activates a demo
+     * document, so this probe clears the stored document for the length of the
+     * test transaction to reach the branch a fresh install has, answers the
+     * documented dev-mode filter with false, and restores the development answer
+     * afterwards.
      */
     private function renderSystemPage(string $actor): array
     {
+        global $wpdb;
+        // The bootstrap document is fixture data, not a role decision: without it the
+        // page takes the pre-activation branch, which carries the offline entry form.
+        $wpdb->query($wpdb->prepare('DELETE FROM %i', $wpdb->prefix . 'cpms_license_state'));
+
         wp_set_current_user($this->actors[$actor]);
         ScopeContext::clear();
         App::resetScope();
