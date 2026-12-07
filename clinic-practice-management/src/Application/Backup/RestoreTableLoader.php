@@ -152,7 +152,7 @@ final class RestoreTableLoader {
             $this->db->transactional(
                 function () use ( $reader, $plan, $map, &$counts, &$rows, &$bindings_closed, &$assigned ): void {
                     if ( null !== $map ) {
-                        // (1) کاربران مجاز پیش از نوشتن جدول‌ها ساخته/حفظ می‌شوند؛
+                        // (1) کاربران مجاز پیش از جدول‌ها ساخته/حفظ می‌شوند؛
                         //     شناسهٔ تازهٔ هر کاربرِ ساخته‌شده
                         //     در نقشه می‌نشیند و پیش از نخستین remap کامل می‌شود.
                         ( new WpUserRestorePolicy( $this->db ) )->apply_plan( $map->plan(), $assigned );
