@@ -113,7 +113,7 @@ final class ActiveClinicalRemainingScopeTest extends WP_UnitTestCase
         $rx = App::clinicalService()->createPrescription($this->doctorB, $this->visitB, ['items' => [$this->validDrug()]]);
         $this->switchClinic($this->clinicA);
 
-        $note = $this->addNote($this->doctorA, $this->visitA, 'Chief complaint');
+        $note = $this->addNote($this->doctorA, $this->visitA, 'Chief complaint', 'chief_complaint');
         self::assertSame('chief_complaint', $note['category']);
         $ownRx = App::clinicalService()->createPrescription($this->doctorA, $this->visitA, ['items' => [$this->validDrug()]]);
         $ownPrint = App::clinicalService()->prescriptionForPrint($this->doctorA, $this->visitA, (int) $ownRx['id']);
