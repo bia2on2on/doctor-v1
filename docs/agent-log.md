@@ -9920,6 +9920,18 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 - Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
 
+### [2026-12-07 UTC] — role matrix tests: patient login and SMS configuration
+- Added `clinic-practice-management/tests/Integration/PatientLoginRoleMatrixTest.php` (19 cells) and `clinic-practice-management/tests/Integration/SmsConfigRoleMatrixTest.php` (39 cells); production code unchanged.
+- DISAGREE: `PatientLoginRoleMatrixTest::testOtpNationalIdParityObserved` records mobile-only OTP routes; `PatientLoginRoleMatrixTest::testPatientForeignLinkParityObserved` records 403 parity for foreign and absent links.
+- OBSERVED: `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrix` records the uniform 403 page denial.
+- FINDING: none; no matrix cell skipped. DOC-DEBT: role-matrix docs should record the observed NID and foreign-link envelopes.
+
+### [2026-12-07 UTC] — role matrix tests: administrator writes and remaining high-risk operations
+
+Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and staff writes, and `RemainingHighRiskRoleMatrixTest.php` with 12 denied REST cells for patient reads, report-export listing, and handwriting creation. Selection followed Integration test grep for RoleMatrix, RoleManagement, CustomRole, Permission, plus route and capability review. Existing feature tests cover these flows but the inspected role-matrix suites do not cover these selected role-operation combinations.
+
+DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
+
 ### [2026-12-07 UTC] — UPGRADE-TESTS-1: Release 1.0 -> head upgrade cells
 
 - New `clinic-practice-management/tests/Integration/UpgradeFromRelease100Test.php` (three cells, no providers): (a) rollback to 2026_10_31_0031 on a populated Clinic seeded through `App::patientService()` and `App::clinic_profile_service()`, then migrate — the seeded patient, Clinic and hold rows are read before the rollback (the hold as a full `SELECT *` row, with its Clinic/slot/patient association asserted non-null) and compared after the upgrade column by column, so a NULL `patient_id` or a re-pointed `slot_id` fails; `cpms_patient_logins` is created empty, `active_hold` + `u_hold_active` exist with the published column order, the second run returns `[]`; (b) deleting only the 0033 ledger row re-applies the guard with one ledger row and one three-column index, the seeded hold keeps its patient association, and the next run returns `[]`; (c) a `cpms_config` removal from `cpms_manager` is restored by `RolesAndCapabilities::register()` in both the role object and the stored role option, while a role outside the five CPMS roles keeps its bytes.
