@@ -9901,3 +9901,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - **Scope:** Added clinic-practice-management/tests/Integration/LicenseDocumentValidationMatrixTest.php with 10 cells covering malformed JSON, unconfigured gateway, wrong product, empty license_id, non-positive expiry, issued_after_expiry, unknown v2 key_id, suspended gate block/allow, refresh without state, plus positive control via LicenseService entry points only (no admin handlers); no src/migration/workflow change.
 - **Validation:** File read-hand executed (guards traced to LicenseService.php and LicenseSignature.php); no PHP runtime executed per task rule; CI evidence to be collected from PR checks.
 - **Delivery:** Commit on arena/43ea1a6c-doctor-v1 and draft PR to follow; merge not done.
+
+### [2026-12-07 UTC] — UPGRADE-TESTS-1: Release 1.0 -> head upgrade cells
+
+- New `clinic-practice-management/tests/Integration/UpgradeFromRelease100Test.php` (three cells, no providers): (a) rollback to 2026_10_31_0031 on a populated Clinic seeded through `App::patientService()` and `App::clinic_profile_service()`, then migrate — seeded patient/Clinic/hold ids survive, `cpms_patient_logins` is created empty, `active_hold` + `u_hold_active` exist with the published column order, the second run returns `[]`; (b) deleting only the 0033 ledger row re-applies the guard through its `SHOW COLUMNS`/`SHOW INDEX` early return with one ledger row and one index left; (c) a `cpms_config` removal from `cpms_manager` is restored by `RolesAndCapabilities::register()` in both the role object and the stored role option, while a role outside the five CPMS roles keeps its bytes.
+- Each cell carries «Reached guard» (production file:line) and «Fails without» comments; DDL runs only inside `withRealTables()`; the rollback loop matches `UpgradeSafetyTest::rollbackToVersion`.
+- Slot and hold rows are fixtures: `BookingService::hold()` needs a two-proof patient session whose binding path reads `cpms_patient_logins`, a table a Release 1.0 database does not have yet. The guard migration only reads `cpms_slot_holds`.
+- PHP was not executed locally; CI supplies the runtime evidence.
