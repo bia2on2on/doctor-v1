@@ -9894,3 +9894,10 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Bumped the current-head literals in `tests/bin/upgrade-path-fixture.php`, `tests/bin/wp-activation-schema-proof.php`, `bin/rwp-first-practice.py` (label `precondition.schema_0033`) and root `tests/disposable-site/wp-cli/provision.php` to the newest migration id; historical pins (0023 previous release, 0030 baseline) stay in place.
 - New `tests/Unit/SchemaHeadPinsTest.php` derives the head from `src/Migrations` at run time and fails when each of the four pins goes stale.
 - PHP was not executed locally; CI supplies the runtime evidence.
+
+### [2026-12-06 UTC] — LICENSE-TESTS-1: license document validation matrix (branch arena/43ea1a6c-doctor-v1)
+
+- **Base:** main at 0d0524caa273edd1289dce35eb49d57cb682f8c7 (clean); fresh clone from GitHub (not shallow).
+- **Scope:** Added clinic-practice-management/tests/Integration/LicenseDocumentValidationMatrixTest.php with 10 cells covering malformed JSON, unconfigured gateway, wrong product, empty license_id, non-positive expiry, issued_after_expiry, unknown v2 key_id, suspended gate block/allow, refresh without state, plus positive control via LicenseService entry points only (no admin handlers); no src/migration/workflow change.
+- **Validation:** File read-hand executed (guards traced to LicenseService.php and LicenseSignature.php); no PHP runtime executed per task rule; CI evidence to be collected from PR checks.
+- **Delivery:** Commit on arena/43ea1a6c-doctor-v1 and draft PR to follow; merge not done.
