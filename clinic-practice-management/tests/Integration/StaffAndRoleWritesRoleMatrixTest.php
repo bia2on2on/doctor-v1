@@ -201,6 +201,26 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
     }
 
     /** @return list<string> */
+    private function clinicianCreatedAuditRows(string $fullName): int
+    {
+        global $wpdb;
+        $clinicianId = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$wpdb->prefix}cpms_clinicians WHERE clinic_id = %d AND full_name = %s ORDER BY id DESC LIMIT 1",
+            $this->clinicId,
+            $fullName
+        ));
+        if ($clinicianId <= 0) {
+            return 0;
+        }
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM {$wpdb->prefix}cpms_audit_logs WHERE action = %s AND resource_type = %s AND resource_id = %d",
+            'CLINICIAN_CREATED',
+            'clinician',
+            $clinicianId
+        ));
+    }
+
     private function clinicianNames(): array
     {
         global $wpdb;
@@ -525,11 +545,14 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
             return;
         }
 
+        // The harness simulates the terminal redirect with an exception, which
+        // ClinicianAdminPage::saveClinician() catches on its own \RuntimeException
+        // branch and reports as an error notice; the committed outcome is read from
+        // the stored row and its audit event instead of the notice text.
         self::assertFalse($result['died'], $actor . ' passes the clinician guard');
         self::assertStringContainsString('page=cpms-clinicians', $result['redirect'], $actor . ' returns to the clinician page');
         self::assertContains($name, $after, $actor . ' stores the posted profile name');
-        $notice = (string) get_transient('cpms_clinic_notice');
-        self::assertStringContainsString('پزشک ثبت شد', $notice, 'the notice reports the created profile, actual: ' . $notice);
+        self::assertSame(1, $this->clinicianCreatedAuditRows((string) $name), 'the create writes its CLINICIAN_CREATED audit event');
     }
 
     /**

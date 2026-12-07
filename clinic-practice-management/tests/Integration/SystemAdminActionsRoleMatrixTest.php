@@ -280,16 +280,19 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
             return;
         }
 
+        // The harness simulates the terminal redirect with an exception. SystemPage::backupRun
+        // wraps its service call in catch (\Throwable), so that simulation re-notifies the
+        // operator branch; the committed outcome is therefore read from the artifact itself.
         self::assertFalse($result['died'], $actor . ' passes the guard');
         self::assertStringContainsString('page=cpms-system', $result['redirect'], $actor . ' backup returns to the system page');
-        $notice = (string) get_transient('cpms_sys_notice');
-        self::assertStringStartsWith('✅ بکاپ ساخته شد: ', $notice, 'administrator backup reports a created backup, actual: ' . $notice);
-        $backupId = trim(substr($notice, strlen('✅ بکاپ ساخته شد: ')));
-        self::assertNotSame('', $backupId);
-        self::assertContains($backupId, $this->backupIds(), 'the handler wrote the artifact it reports');
+
+        $created = array_values(array_diff($this->backupIds(), $before));
+        self::assertCount(1, $created, $actor . ' backup request creates exactly one artifact');
+        $backupId = (string) $created[0];
 
         $manifest = $this->tmpBase . '/backups/' . $backupId . '/manifest.json';
         self::assertFileExists($manifest, 'the backup carries its manifest');
+        self::assertFileExists($this->tmpBase . '/backups/' . $backupId . '/db.sql', 'the backup carries its database dump');
         $decoded = json_decode((string) file_get_contents($manifest), true);
         self::assertIsArray($decoded);
         self::assertSame('manual-admin', $decoded['note'] ?? null, 'the artifact records the admin-post origin');
@@ -306,7 +309,7 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: SystemPage::backupRun() calls the backup service with the admin-post note.
+     * Reached guard: SystemPage::backupRun() runs the backup service and writes its artifact.
      * Fails without: removing guard() lets a role without cpms_config create a backup artifact.
      */
     public function testBackupRequestAdministrator(): void
@@ -342,7 +345,7 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: SystemPage::guard() admits cpms_config, then the backup service runs.
+     * Reached guard: SystemPage::backupRun() runs the backup service and writes its artifact.
      * Fails without: removing guard() lets a role without cpms_config create a backup artifact.
      */
     public function testBackupRequestManager(): void
@@ -618,21 +621,31 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
         $this->attemptOfflineLicense('patient');
     }
 
+    /**
+     * The offline licence form renders only for a pre-activation licence status
+     * (SystemPage::render decision), so this probe drops the dev-mode filter for
+     * the render and puts it back afterwards.
+     */
     private function renderSystemPage(string $actor): array
     {
         wp_set_current_user($this->actors[$actor]);
         ScopeContext::clear();
         App::resetScope();
+        remove_filter('cpms_license_dev_mode', '__return_true');
 
         $html = '';
-        $result = $this->runHandler(static function () use (&$html): void {
-            ob_start();
-            try {
-                SystemPage::render();
-            } finally {
-                $html = (string) ob_get_clean();
-            }
-        });
+        try {
+            $result = $this->runHandler(static function () use (&$html): void {
+                ob_start();
+                try {
+                    SystemPage::render();
+                } finally {
+                    $html = (string) ob_get_clean();
+                }
+            });
+        } finally {
+            add_filter('cpms_license_dev_mode', '__return_true');
+        }
         $this->clearRequest();
 
         return ['result' => $result, 'html' => $html];
