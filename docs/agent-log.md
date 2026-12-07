@@ -9920,6 +9920,12 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 
 - Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
 
+### [2026-12-07 UTC] — role matrix tests: patient login and SMS configuration
+- Added `clinic-practice-management/tests/Integration/PatientLoginRoleMatrixTest.php` (19 cells) and `clinic-practice-management/tests/Integration/SmsConfigRoleMatrixTest.php` (39 cells); production code unchanged.
+- DISAGREE: `PatientLoginRoleMatrixTest::testOtpNationalIdParityObserved` records mobile-only OTP routes; `PatientLoginRoleMatrixTest::testPatientForeignLinkParityObserved` records 403 parity for foreign and absent links.
+- OBSERVED: `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrix` records the uniform 403 page denial.
+- FINDING: none; no matrix cell skipped. DOC-DEBT: role-matrix docs should record the observed NID and foreign-link envelopes.
+
 ### [2026-12-07 UTC] — role matrix tests: system actions, staff and role writes
 - Files: `clinic-practice-management/tests/Integration/SystemAdminActionsRoleMatrixTest.php` (38 cells: system backup request, system restore request, offline license entry form, uninstall-mode setting) and `clinic-practice-management/tests/Integration/StaffAndRoleWritesRoleMatrixTest.php` (36 cells: custom role create, custom role capability edit, clinician save, patient create by staff). Each cell enters through the admin-post handler or the admin page render that a browser reaches.
 - Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
