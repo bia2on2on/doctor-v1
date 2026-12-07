@@ -9932,8 +9932,9 @@ Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and 
 
 DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
 
-### [2026-12-07 UTC] — release prep: schema head pin refresh
+### [2026-12-06 UTC] — RELEASE-PREP-4: companion pins held pending workflow alignment
 
-- Updated current-head values to `2026_11_20_0033` in companion gate expectations, compatibility metadata, installer schema constant and installer test fixtures.
-- `Requires at least: 6.9` already matches the owner decision; no readme field changed.
-- The local Python gate remains blocked by the unclassified `cpms_patient_logins` table, two unclaimed patient routes and owner-only workflow pins; no workflow or teardown-policy change was made.
+- OBSERVED: Tool-side schema pins in the manifest, plugin constant and test fixtures are 0031 pending owner workflow edits; migration count stays 33 and production-derived facts stay 0033/33/62.
+- OBSERVED: D-A Python comparison: workflow-contract suite 190 passed, PHP failure-text suite 7 passed, compatibility gate 7 failures versus the 8-name live-main baseline.
+- OBSERVED: Section C was read-only; login-table ownership and teardown remain UNKNOWN. Route claims are proposed for part 2.
+- OBSERVED: Workflow files were not edited; PHP was not run.

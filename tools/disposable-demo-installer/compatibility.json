@@ -31,10 +31,10 @@
   },
   "compatibility": {
     "companion_plugin_version": "1.0.0",
-    "companion_schema_pin": "2026_11_20_0033",
+    "companion_schema_pin": "2026_10_31_0031",
     "core_plugin": "clinic-practice-management/clinic-practice-management.php",
     "migration_count": 33,
-    "production_schema_head": "2026_11_20_0033"
+    "production_schema_head": "2026_10_31_0031"
   },
   "contract_version": 1,
   "critical_options": {
