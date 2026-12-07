@@ -65,9 +65,9 @@ class DerivedProductionFacts(unittest.TestCase):
         cls.surface = pf.load(PLUGIN)
 
     def test_schema_head_matches_the_pinned_contract(self) -> None:
-        self.assertEqual("2026_10_31_0031", self.schema.head)
-        self.assertEqual(31, len(self.schema.versions))
-        self.assertEqual(61, len(self.schema.live_tables()))
+        self.assertEqual("2026_11_20_0033", self.schema.head)
+        self.assertEqual(33, len(self.schema.versions))
+        self.assertEqual(62, len(self.schema.live_tables()))
 
     def test_schema_0030_tables_are_discovered(self) -> None:
         live = self.schema.live_tables()
@@ -126,8 +126,8 @@ class CompanionDeclaredState(unittest.TestCase):
         cls.manifest = load_manifest()
 
     def test_schema_pin_is_current(self) -> None:
-        self.assertEqual("2026_10_31_0031", self.state.schema_version)
-        self.assertEqual("2026_10_31_0031", self.manifest["compatibility"]["companion_schema_pin"])
+        self.assertEqual("2026_11_20_0033", self.state.schema_version)
+        self.assertEqual("2026_11_20_0033", self.manifest["compatibility"]["companion_schema_pin"])
 
     def test_inventory_is_the_manifest_inventory(self) -> None:
         self.assertEqual(sorted(self.manifest["tables"]), sorted(self.state.known_tables))

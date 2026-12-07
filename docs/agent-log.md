@@ -9931,3 +9931,9 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and staff writes, and `RemainingHighRiskRoleMatrixTest.php` with 12 denied REST cells for patient reads, report-export listing, and handwriting creation. Selection followed Integration test grep for RoleMatrix, RoleManagement, CustomRole, Permission, plus route and capability review. Existing feature tests cover these flows but the inspected role-matrix suites do not cover these selected role-operation combinations.
 
 DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
+
+### [2026-12-07 UTC] — release prep: schema head pin refresh
+
+- Updated current-head values to `2026_11_20_0033` in companion gate expectations, compatibility metadata, installer schema constant and installer test fixtures.
+- `Requires at least: 6.9` already matches the owner decision; no readme field changed.
+- The local Python gate remains blocked by the unclassified `cpms_patient_logins` table, two unclaimed patient routes and owner-only workflow pins; no workflow or teardown-policy change was made.
