@@ -9926,6 +9926,12 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - OBSERVED: `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrix` records the uniform 403 page denial.
 - FINDING: none; no matrix cell skipped. DOC-DEBT: role-matrix docs should record the observed NID and foreign-link envelopes.
 
+### [2026-12-07 UTC] — role matrix tests: administrator writes and remaining high-risk operations
+
+Added `AdminWriteRoleMatrixTest.php` with 16 role cells for clinic location and staff writes, and `RemainingHighRiskRoleMatrixTest.php` with 12 denied REST cells for patient reads, report-export listing, and handwriting creation. Selection followed Integration test grep for RoleMatrix, RoleManagement, CustomRole, Permission, plus route and capability review. Existing feature tests cover these flows but the inspected role-matrix suites do not cover these selected role-operation combinations.
+
+DISAGREE: none observed in the selected cells. FINDING: none requiring a production or helper change among the implemented cells. DOC-DEBT: admin-post transport behavior for these pure write boundaries remains outside these assertions. No PHP execution or CI rerun.
+
 ### [2026-12-07 UTC] — role matrix tests: system actions, staff and role writes
 - Files: `clinic-practice-management/tests/Integration/SystemAdminActionsRoleMatrixTest.php` (38 cells: system backup request, system restore request, offline license entry form, uninstall-mode setting) and `clinic-practice-management/tests/Integration/StaffAndRoleWritesRoleMatrixTest.php` (36 cells: custom role create, custom role capability edit, clinician save, patient create by staff). Each cell enters through the admin-post handler or the admin page render that a browser reaches.
 - Restore and uninstall cells stop at the denial and validation boundary; no restore and no uninstall runs.
