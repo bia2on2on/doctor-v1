@@ -77,7 +77,7 @@ final class ActiveClinicalRemainingScopeTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
-    /** Reached guard: assertVisitInActiveClinic after note lookup. Fails without: the B note snapshot and update commit. */
+    /** Reached guard: assert_note_visit_in_active_clinic after note lookup. Fails without: the B note snapshot and update commit. */
     public function testANoteCorrectionHasActiveClinicParityAndOwnClinicControl(): void
     {
         $noteA = $this->addNote($this->doctorA, $this->visitA, 'A note');

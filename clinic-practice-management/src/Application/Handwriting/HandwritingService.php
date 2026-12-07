@@ -919,7 +919,7 @@ final class HandwritingService
                 'get_page', 'save_page' => 'صفحه دست‌خط یافت نشد',
                 default => 'سند/صفحه یافت نشد',
             };
-            throw HandwritingException::of('CLINIC_NOT_FOUND', $missing_message, 404);
+            throw HandwritingException::of( 'CLINIC_NOT_FOUND', $missing_message, 404 );
         }
         try {
             App::authorization_service()->authorize($actorUserId, $trustedClinicId, $permission);

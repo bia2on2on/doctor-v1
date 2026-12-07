@@ -365,7 +365,7 @@ final class ClinicalService
             throw ClinicalException::of('CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404);
         }
         $visit = $this->requireVisit( (int) $existing['visit_id'] );
-        $this->assertVisitInActiveClinic( $visit );
+        $this->assert_note_visit_in_active_clinic( $visit );
         $this->assert_visit_writable( $visit );
         if ((int) $existing['is_archived'] === 1) {
             throw ClinicalException::of('CLINIC_POLICY_VIOLATION', 'یادداشت آرشیو شده قابل ویرایش نیست', 409);
@@ -410,7 +410,8 @@ final class ClinicalService
             if ($note === null) {
                 throw ClinicalException::of('CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404);
             }
-            $this->assertVisitInActiveClinic( $this->requireVisit( (int) $note['visit_id'] ) );
+            $note_visit = $this->requireVisit( (int) $note['visit_id'] );
+            $this->assert_note_visit_in_active_clinic( $note_visit );
             if ((int) $note['is_archived'] === 1) {
                 throw ClinicalException::of('CLINIC_POLICY_VIOLATION', 'یادداشت آرشیو شده قابل ویرایش نیست', 409);
             }
@@ -1682,6 +1683,13 @@ final class ClinicalService
         }
 
         return $visit;
+    }
+
+    /** Hide a linked note when its Visit belongs to a different active Clinic. */
+    private function assert_note_visit_in_active_clinic( array $visit ): void {
+        if ( (int) $visit['clinic_id'] !== $this->trustedClinicId() ) {
+            throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404 );
+        }
     }
 
     /**
