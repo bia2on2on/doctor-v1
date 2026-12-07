@@ -401,13 +401,14 @@ final class HandwritingFlowTest extends WP_UnitTestCase
             'updated_at' => $nowSql,
         ]);
         $foreignVisitId = (int) $wpdb->insert_id;
+        $auditBeforeForeign = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs'));
         try {
             $svc->createDocument($this->doctorUserId, $foreignVisitId, null, []);
             $this->fail('expected 404 for cross-clinic visit');
         } catch (HandwritingException $e) {
             $this->assertSame('CLINIC_NOT_FOUND', $e->errorCode);
         }
-        $this->assertAudit('FORBIDDEN_ACCESS_ATTEMPT', 'handwriting', 0);
+        $this->assertSame($auditBeforeForeign, (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs')));
 
         // 3. Missing capability (secretary) & non-owner doctor
         try {

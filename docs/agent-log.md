@@ -9911,6 +9911,15 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - DOC-DEBT: Two simultaneous admin or REST requests can pass the non-atomic lock and throttle reads and both write a log row in one window; transient get/set is not an atomic claim.
 - DOC-DEBT: Repeated admin or REST requests may retry an expensive migration after each failure; a short lock and log throttle are the only limits.
 
+### [2026-12-06 UTC] — SECURITY-STAGE2-2: clinical scope parity
+
+- Added active-Clinic checks for note correction, prescription print, visit completion/reopen, reception, queue, and handwriting; added focused parity coverage.
+- Updated two legacy assertions to the absent-object contract.
+
+### [2026-12-06 UTC] — SECURITY-STAGE2-5: prescription print candidate
+
+- Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
+
 ### [2026-12-07 UTC] — UPGRADE-TESTS-1: Release 1.0 -> head upgrade cells
 
 - New `clinic-practice-management/tests/Integration/UpgradeFromRelease100Test.php` (three cells, no providers): (a) rollback to 2026_10_31_0031 on a populated Clinic seeded through `App::patientService()` and `App::clinic_profile_service()`, then migrate — the seeded patient, Clinic and hold rows are read before the rollback (the hold as a full `SELECT *` row, with its Clinic/slot/patient association asserted non-null) and compared after the upgrade column by column, so a NULL `patient_id` or a re-pointed `slot_id` fails; `cpms_patient_logins` is created empty, `active_hold` + `u_hold_active` exist with the published column order, the second run returns `[]`; (b) deleting only the 0033 ledger row re-applies the guard with one ledger row and one three-column index, the seeded hold keeps its patient association, and the next run returns `[]`; (c) a `cpms_config` removal from `cpms_manager` is restored by `RolesAndCapabilities::register()` in both the role object and the stored role option, while a role outside the five CPMS roles keeps its bytes.
