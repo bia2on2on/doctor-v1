@@ -499,20 +499,38 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     }
 
     /**
+     * Indexed column names in index order.
+     *
+     * SHOW accepts a WHERE clause only, so the ordering is applied here.
+     *
      * @return list<string>
      */
     private function indexColumns(CpmsDb $db, string $indexName): array
     {
-        $rows = $db->fetchAll(
-            'SHOW INDEX FROM ' . $db->table('cpms_slot_holds') . ' WHERE Key_name = %s ORDER BY Seq_in_index ASC',
-            [$indexName]
-        );
+        $rows = $this->indexRows($db, $indexName);
         $columns = [];
         foreach ($rows as $row) {
             $columns[] = (string) $row['Column_name'];
         }
 
         return $columns;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function indexRows(CpmsDb $db, string $indexName): array
+    {
+        $rows = $db->fetchAll(
+            'SHOW INDEX FROM ' . $db->table('cpms_slot_holds') . ' WHERE Key_name = %s',
+            [$indexName]
+        );
+        usort(
+            $rows,
+            static fn (array $left, array $right): int => (int) $left['Seq_in_index'] <=> (int) $right['Seq_in_index']
+        );
+
+        return $rows;
     }
 
     private function tableCount(CpmsDb $db, string $table): int
@@ -530,10 +548,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
      */
     private function indexUniqueness(CpmsDb $db, string $indexName): array
     {
-        $rows = $db->fetchAll(
-            'SHOW INDEX FROM ' . $db->table('cpms_slot_holds') . ' WHERE Key_name = %s ORDER BY Seq_in_index ASC',
-            [$indexName]
-        );
+        $rows = $this->indexRows($db, $indexName);
         $flags = [];
         foreach ($rows as $row) {
             $flags[] = (int) $row['Non_unique'];
