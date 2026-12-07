@@ -6,6 +6,7 @@ namespace ClinicCore\Application\Clinical;
 
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Application\Visits\VisitService;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
@@ -364,7 +365,9 @@ final class ClinicalService
         if ($existing === null) {
             throw ClinicalException::of('CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404);
         }
-        $this->assert_visit_writable( $this->requireVisit( (int) $existing['visit_id'] ) );
+        $visit = $this->requireVisit( (int) $existing['visit_id'] );
+        $this->assert_note_visit_in_active_clinic( $visit );
+        $this->assert_visit_writable( $visit );
         if ((int) $existing['is_archived'] === 1) {
             throw ClinicalException::of('CLINIC_POLICY_VIOLATION', 'یادداشت آرشیو شده قابل ویرایش نیست', 409);
         }
@@ -408,6 +411,8 @@ final class ClinicalService
             if ($note === null) {
                 throw ClinicalException::of('CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404);
             }
+            $note_visit = $this->requireVisit( (int) $note['visit_id'] );
+            $this->assert_note_visit_in_active_clinic( $note_visit );
             if ((int) $note['is_archived'] === 1) {
                 throw ClinicalException::of('CLINIC_POLICY_VIOLATION', 'یادداشت آرشیو شده قابل ویرایش نیست', 409);
             }
@@ -887,7 +892,7 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'پایان ویزیت');
         $this->requireCap($actorUserId, RolesAndCapabilities::CONSULT_COMPLETE, 'complete');
-        $visit = $this->require_visit_for_write( $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — رد **پیش از** هر validation/transition (هیچ جهشی
         // در cpms_visits و هیچ ردیفِ history نوشته نمی‌شود)
         $this->authorizeScoped(
@@ -948,11 +953,11 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'بازگشایی ویزیت');
         $this->requireCap($actorUserId, RolesAndCapabilities::CONSULT_REOPEN, 'reopen');
+        $visit  = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         $reason = trim($reason);
         if ($reason === '') {
             throw ClinicalException::of('CLINIC_VALIDATION_FAILED', 'دلیل بازگشایی الزامی است', 422);
         }
-        $visit = $this->require_visit_for_write( $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — Reopen مجوزِ خودش را Clinic-scoped می‌خواهد
         $this->authorizeScoped(
             $actorUserId,
@@ -1282,6 +1287,26 @@ final class ClinicalService
     {
         $this->requireCap($actorUserId, RolesAndCapabilities::RX_READ, 'print');
         $visit = $this->requireVisit($visitId);
+        $visitClinicId = (int) $visit['clinic_id']; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+        $explicitScope = ScopeContext::tryGet(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+        if ( $explicitScope !== null ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method variable style.
+            if ( $explicitScope->clinicId !== $visitClinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing API names.
+                throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+            }
+        } else {
+            try {
+                if ( App::scope()->clinicId !== $visitClinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing API names.
+                    throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+                }
+            } catch ( ScopeRequiredException ) {
+                try {
+                    $establisher = new TrustedClinicEstablisher( $this->db, new MembershipRepository( $this->db ) );
+                    $establisher->establish( $actorUserId, $visitClinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method parameters.
+                } catch ( ScopeRequiredException ) {
+                    throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+                }
+            }
+        }
         $this->requireOwnVisit($actorUserId, $visit);
         // Phase 3 Slice 5 — چاپ هم روی Clinicِ پایدارِ ویزیت مجوز می‌خواهد
         $this->authorizeScoped(
@@ -1671,6 +1696,13 @@ final class ClinicalService
         }
 
         return $visit;
+    }
+
+    /** Hide a linked note when its Visit belongs to a different active Clinic. */
+    private function assert_note_visit_in_active_clinic( array $visit ): void {
+        if ( (int) $visit['clinic_id'] !== $this->trustedClinicId() ) {
+            throw ClinicalException::of( 'CLINIC_NOT_FOUND', 'یادداشت یافت نشد', 404 );
+        }
     }
 
     /**

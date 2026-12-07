@@ -751,7 +751,9 @@ final class FinanceClinicIsolationTest extends WP_UnitTestCase
                 'content_text' => 'درد و تهوع',
             ]);
         });
-        App::clinicalService()->completeConsultation($fx['doctor'], $id);
+        $this->withScope((int) $fx['clinic'], function () use ($fx, $id): void {
+            App::clinicalService()->completeConsultation($fx['doctor'], $id);
+        });
 
         return $id;
     }
