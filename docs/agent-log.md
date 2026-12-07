@@ -9919,3 +9919,9 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 ### [2026-12-06 UTC] — SECURITY-STAGE2-5: prescription print candidate
 
 - Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
+
+### [2026-12-07 UTC] — role matrix tests: patient login and SMS configuration
+- Added `clinic-practice-management/tests/Integration/PatientLoginRoleMatrixTest.php` (19 cells) and `clinic-practice-management/tests/Integration/SmsConfigRoleMatrixTest.php` (39 cells); production code unchanged.
+- DISAGREE: `PatientLoginRoleMatrixTest::testOtpNationalIdParityObserved` records mobile-only OTP routes; `PatientLoginRoleMatrixTest::testPatientForeignLinkParityObserved` records 403 parity for foreign and absent links.
+- OBSERVED: `SmsConfigRoleMatrixTest::testSmsSettingsPageRoleMatrix` records the uniform 403 page denial.
+- FINDING: none; no matrix cell skipped. DOC-DEBT: role-matrix docs should record the observed NID and foreign-link envelopes.
