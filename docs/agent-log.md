@@ -9910,3 +9910,12 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Activation and `bin/cpms migrate` remain unchanged; their runtime behavior was not exercised locally.
 - DOC-DEBT: Two simultaneous admin or REST requests can pass the non-atomic lock and throttle reads and both write a log row in one window; transient get/set is not an atomic claim.
 - DOC-DEBT: Repeated admin or REST requests may retry an expensive migration after each failure; a short lock and log throttle are the only limits.
+
+### [2026-12-06 UTC] — SECURITY-STAGE2-2: clinical scope parity
+
+- Added active-Clinic checks for note correction, prescription print, visit completion/reopen, reception, queue, and handwriting; added focused parity coverage.
+- Updated two legacy assertions to the absent-object contract.
+
+### [2026-12-06 UTC] — SECURITY-STAGE2-5: prescription print candidate
+
+- Prescription printing retains RX_READ as its first guard; explicit scope must match the visit. When system scope is ambiguous, the visit Clinic is checked as a candidate through TrustedClinicEstablisher; rejection maps to the absent response before print audit.
