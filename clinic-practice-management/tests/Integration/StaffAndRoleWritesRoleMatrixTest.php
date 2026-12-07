@@ -163,10 +163,15 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
         return $userId;
     }
 
+    /**
+     * These pages deny through wp_die('دسترسی ندارید', 403). WordPress moves an
+     * integer second argument into the response code, so the browser receives
+     * HTTP 403 with that message.
+     */
     private function assertPageDenial(array $result, string $actor): void
     {
         self::assertTrue($result['died'], $actor . ' must be stopped by the handler guard');
-        self::assertSame(0, $result['code'], $actor . ' denial is sent without a response code');
+        self::assertSame(403, $result['code'], $actor . ' denial carries the page 403 status');
         self::assertSame(self::PAGE_MESSAGE, $result['message'], $actor . ' denial message');
         self::assertSame('', $result['redirect'], $actor . ' denial does not redirect');
     }

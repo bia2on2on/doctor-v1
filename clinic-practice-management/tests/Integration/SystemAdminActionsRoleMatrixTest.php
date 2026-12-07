@@ -64,7 +64,12 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
 
         $this->tmpBase = sys_get_temp_dir() . '/cpms-rolematrix-' . bin2hex(random_bytes(4));
         self::assertTrue(@mkdir($this->tmpBase, 0700, true) || is_dir($this->tmpBase));
+        self::assertTrue(@mkdir($this->tmpBase . '/clinic-files', 0700, true) || is_dir($this->tmpBase . '/clinic-files'));
         App::installationSettings()->setBackupStoragePath($this->tmpBase . '/backups');
+        // Active clinical roots are read while a backup runs; keep the fixture root
+        // in the documented place (outside the web root) instead of inheriting a default.
+        App::settingsFactory()->forClinic($this->clinicId)->set('files.storage_path', $this->tmpBase . '/clinic-files');
+        \ClinicCore\Settings\Settings::flushCache();
 
         $this->deleteModeRow = $this->optionRow(DeleteModeResolver::OPTION_SETTING);
 
