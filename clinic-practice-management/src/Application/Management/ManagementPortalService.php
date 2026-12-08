@@ -427,7 +427,7 @@ final class ManagementPortalService {
 		try {
 			$public_listing = App::settingsFactory()->forClinic( $clinic_id )->get( 'public.listing_opt_in', false );
 			$public_listing_enabled = \ClinicCore\Application\Clinic\PublicClinicDirectory::normalize_consent( $public_listing );
-		} catch ( \\Throwable $e ) {
+		} catch ( \Throwable $e ) {
 			$public_listing_enabled = false;
 		}
 
