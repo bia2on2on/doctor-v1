@@ -57,7 +57,7 @@ final class BackupService
         private readonly InstallationSettings $installationSettings,
         private readonly AuditLogger $audit,
         private readonly OpLogger $op,
-        private readonly string $files_base_path,
+        private readonly string $filesBasePath, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve existing named-argument compatibility.
         private readonly ?RestoreFileFence $restore_file_fence = null,
         private readonly ?string $restore_staging_directory = null,
         private readonly ?\Closure $restore_files_callback = null
@@ -364,20 +364,22 @@ final class BackupService
     /**
      * @return array<string, mixed>
      */
-    public function restoreApply(string $backup_id, bool $confirmed, bool $include_files = true): array
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Existing public service method is called by CLI, admin, and integration clients.
+    // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve existing named parameters and local identifiers.
+    public function restoreApply( string $backupId, bool $confirmed, bool $includeFiles = true ): array
     {
         if (!$confirmed) {
             throw BackupException::of('CLINIC_BACKUP_CONFIRM_REQUIRED', 'restore requires explicit confirmation');
         }
-        $pre = $this->restorePreflight($backup_id);
+        $pre = $this->restorePreflight( $backupId );
         if (!$pre['restore_safe']) {
             throw BackupException::of('CLINIC_BACKUP_PREFLIGHT_FAILED', 'restore preflight failed');
         }
 
-        $source = $this->resolveSourceStore($backup_id);
-        $source_label = $source->isReadonly() ? 'legacy' : 'active';
-        $dir = $source->dirOf($backup_id);
-        $raw = $this->readManifestIn($source, $backup_id);
+        $source       = $this->resolveSourceStore( $backupId );
+        $sourceLabel = $source->isReadonly() ? 'legacy' : 'active';
+        $dir          = $source->dirOf( $backupId );
+        $raw          = $this->readManifestIn( $source, $backupId );
         $sql = (string) @file_get_contents($dir . '/db.sql');
         if ($sql === '') {
             throw BackupException::of('CLINIC_BACKUP_IO', 'db.sql empty/missing');
@@ -395,19 +397,19 @@ final class BackupService
         return $this->with_restore_fence(
             $fence,
             $directory,
-            function () use ( $backup_id, $dir, $raw, $source_label, $include_files, $attempt_id, $fence, $directory ): array {
+            function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory ): array {
                 $this->require_restore_host();
-                $lifecycle = new RestoreBarrierLifecycle(
+                $lifecycle                   = new RestoreBarrierLifecycle(
                     new RestoreBarrierStore( $directory ),
                     new RestoreIdentityCleanup( $this->db ),
                     $fence,
                     $directory
                 );
-                $begun                       = false;
+                $begun        = false;
                 $journal_confirmation_failed = false;
                 try {
-                    $lifecycle->begin( $attempt_id, $backup_id );
-                    $begun = true;
+                    $lifecycle->begin( $attempt_id, $backupId );
+                    $begun        = true;
                     $orchestrator = new RestoreApplyOrchestrator(
                         $this->db,
                         $this,
@@ -427,15 +429,15 @@ final class BackupService
                             $this->restoreFiles( $storage, $files );
                         }
                     );
-                    $result        = $orchestrator->apply(
-                        $backup_id,
+                    $result       = $orchestrator->apply(
+                        $backupId,
                         $dir,
                         $raw,
-                        $source_label,
-                        $include_files,
+                        $sourceLabel,
+                        $includeFiles,
                         get_current_user_id()
                     );
-                    $verification = $this->restorePreflight( $backup_id );
+                    $verification = $this->restorePreflight( $backupId );
                     if ( ! $verification['restore_safe'] || ! $verification['integrity_ok'] ) {
                         throw BackupException::of( 'RESTORE_POST_APPLY_VERIFICATION_FAILED', 'Restore artifact verification failed after apply.' );
                     }
@@ -463,6 +465,8 @@ final class BackupService
             }
         );
     }
+
+    // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
 
     /** Revoke imported identity state before allowing the operator to clear a stranded barrier. */
     public function restore_teardown(): void {

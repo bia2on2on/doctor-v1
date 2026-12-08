@@ -251,7 +251,11 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
         $this->assertTrue($pre['schema_ok'], 'fresh baseline: preflight schema_ok, actual=' . var_export($pre['schema_ok'], true));
 
-        $applied = $this->service->restoreApply($backupId, true);
+        try {
+            $applied = $this->service->restoreApply($backupId, true);
+        } catch ( BackupException $error ) {
+            $this->fail( 'Supported-fence restore apply threw ' . $error->getErrorCode() . ': ' . $error->getMessage() );
+        }
         $this->assertSame( 'skipped_prepared_empty', $applied['safety_backup'], 'fresh baseline reaches the real fenced orchestrator' );
 
         global $wpdb;

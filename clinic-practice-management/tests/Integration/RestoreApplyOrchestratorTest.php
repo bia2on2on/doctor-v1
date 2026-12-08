@@ -139,7 +139,7 @@ final class RestoreApplyOrchestratorTest extends WP_UnitTestCase {
      */
     public function test_service_apply_restores_cli_snapshot_with_admin_skipped_under_barrier(): void {
         wp_set_current_user( 0 );
-        $snapshot_admins = array_filter( $this->manifest['wp_users']['users'], fn ( array $user ): bool => $this->old_admin === ( $user['ID'] ?? null ) && in_array( 'administrator', (array) ( $user['roles'] ?? [] ), true ) );
+        $snapshot_admins = array_filter( $this->manifest['wp_users']['snapshot']['users'] ?? [], fn ( array $user ): bool => $this->old_admin === (int) ( $user['ID'] ?? 0 ) && in_array( 'administrator', (array) ( $user['roles'] ?? [] ), true ) );
         self::assertNotEmpty( $snapshot_admins, 'the backup artifact contains the referenced administrator' );
         self::assertTrue( (bool) wp_delete_user( $this->old_admin ), 'the fresh target does not contain the snapshot administrator' );
         clean_user_cache( $this->old_admin );
