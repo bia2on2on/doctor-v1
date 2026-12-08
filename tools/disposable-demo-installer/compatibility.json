@@ -31,10 +31,10 @@
   },
   "compatibility": {
     "companion_plugin_version": "1.0.0",
-    "companion_schema_pin": "2026_10_31_0031",
+    "companion_schema_pin": "2026_11_20_0033",
     "core_plugin": "clinic-practice-management/clinic-practice-management.php",
     "migration_count": 33,
-    "production_schema_head": "2026_10_31_0031"
+    "production_schema_head": "2026_11_20_0033"
   },
   "contract_version": 1,
   "critical_options": {
@@ -216,6 +216,8 @@
         "clinic/v1/otp/verify",
         "clinic/v1/patient/enroll",
         "clinic/v1/patient/me",
+        "clinic/v1/patient/link-record",
+        "clinic/v1/patient/register",
         "clinic/v1/patient/my-records",
         "clinic/v1/payments/(?P<id>\\d+)/refund",
         "clinic/v1/payments/(?P<id>\\d+)/void",
@@ -498,6 +500,7 @@
       "cpms_otp_tokens": "clinic_id",
       "cpms_patient_identities": "organization_id",
       "cpms_patient_identity_links": "organization_id",
+      "cpms_patient_logins": "clinic_id",
       "cpms_patient_merges": "clinic_id",
       "cpms_patient_user_links": "clinic_id",
       "cpms_patients": "clinic_id",
@@ -2279,6 +2282,35 @@
         "id"
       ],
       "since": "2026_09_09_0019",
+      "surrogate_id": true,
+      "teardown_class": "deletable",
+      "teardown_mode": "surrogate_id"
+    },
+    "cpms_patient_logins": {
+      "deletion_key": [
+        "id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "patient_id": {
+          "set": "patient_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "since": "2026_11_20_0032",
       "surrogate_id": true,
       "teardown_class": "deletable",
       "teardown_mode": "surrogate_id"

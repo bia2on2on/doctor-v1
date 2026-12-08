@@ -9976,3 +9976,8 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
 - The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
 - DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.
+
+### [2026-12-08 UTC] — release prep part 2
+- Aligned production schema facts and companion pin set to 0033; migration count remains 33.
+- Added the two patient route claims and release URI/README facts. Classified `cpms_patient_logins` by tenant `clinic_id`, following `cpms_patient_user_links`; account-kind rows with NULL `clinic_id` remain shared across clinics and outside scoped selection (DOC-DEBT: decide later whether teardown should distinguish `kind`).
+- Reproduced the workflow-contract failure on main, PR head, merged scratch and after pin alignment; the compatibility-only assertion still sees baseline blockers.
