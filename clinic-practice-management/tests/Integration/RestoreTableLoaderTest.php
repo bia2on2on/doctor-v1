@@ -1324,7 +1324,8 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
 
     /**
      * Cell batch_with_refused_row — ۲۰۵ ردیف در یک batch: تکهٔ اول (۲۰۰ ردیف) درج
-     * می‌شود، ردیفِ ۲۰۵ به مدیرِ SKIPPED ارجاع می‌دهد و کل تراکنش برمی‌گردد.
+     * می‌شود، ردیفِ ۲۰۵ به کاربری ارجاع می‌دهد که نه نگاشت شده و نه SKIPPED است (E_UNMAPPED) و کل تراکنش برمی‌گردد.
+     * A notification of a skipped administrator is dropped (D-N1), so row 205 names an id that is neither mapped nor skipped.
      * Reached guard: remap_row() داخل insert_batch() (per chunk) + rollback تراکنش.
      * Fails without: بدون remap، ردیفِ ۲۰۵ با شناسهٔ ساخته‌نشده وارد می‌شد؛ بدون
      * rollback، ۲۰۰ ردیفِ تکهٔ اول باقی می‌ماند.
@@ -1335,7 +1336,7 @@ final class RestoreTableLoaderTest extends WP_UnitTestCase {
         $version = (string) $db->fetchValue('SELECT MAX(version) FROM %i', [$ledger]);
         $admin   = $this->makeAdministrator();
         $fresh   = $this->freshUserId();
-        $this->rebuildDumpWithNotificationBatch($admin);
+        $this->rebuildDumpWithNotificationBatch($fresh + 1000);
 
         $map = (new RestoreUserIdMap($db))->build(
             ['users' => [
