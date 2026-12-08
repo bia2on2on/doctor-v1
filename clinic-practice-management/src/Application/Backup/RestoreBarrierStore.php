@@ -87,7 +87,7 @@ final class RestoreBarrierStore {
         global $wpdb;
         $this->assert_fence( $fence );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $raw = $wpdb->get_var(
+        $raw     = $wpdb->get_var(
             $wpdb->prepare(
                 'SELECT option_value FROM %i WHERE option_name = %s',
                 $wpdb->options,
