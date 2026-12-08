@@ -866,6 +866,9 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					منطقهٔ زمانی: <?php echo esc_html( $cpms_mp_c['timezone'] ); ?> •
 					وضعیت: <?php echo esc_html( 'active' === $cpms_mp_c['status'] ? 'فعال' : 'غیرفعال' ); ?>
 				</p>
+				<?php if ( empty( $cpms_mp_clinic_view['public_listing_enabled'] ) ) : ?>
+					<p class="cpms-mgmt-meta">رزرو عمومی خاموش است؛ برای نمایش در صفحهٔ رزرو، از مدیر سایت بخواهید آن را در بخش کدهای کوتاه پیشخوان روشن کند</p>
+				<?php endif; ?>
 
 				<?php $cpms_mp_readiness = $cpms_mp_service->clinic_facility_readiness( $cpms_mp_actor, (int) $cpms_mp_c['id'] ); ?>
 				<?php if ( is_array( $cpms_mp_readiness ) && ! empty( $cpms_mp_readiness['requires_booking'] ) ) : ?>

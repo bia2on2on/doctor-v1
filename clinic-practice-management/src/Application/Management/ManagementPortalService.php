@@ -423,6 +423,14 @@ final class ManagementPortalService {
 			);
 		}
 
+		$public_listing_enabled = false;
+		try {
+			$public_listing = App::settingsFactory()->forClinic( $clinic_id )->get( 'public.listing_opt_in', false );
+			$public_listing_enabled = in_array( $public_listing, array( true, 1, '1', 'on', 'yes' ), true );
+		} catch ( \\Throwable $e ) {
+			$public_listing_enabled = false;
+		}
+
 		// Custom roles the actor may actually delegate inside this Clinic.
 		$custom_roles = array();
 		try {
@@ -444,6 +452,7 @@ final class ManagementPortalService {
 				'organization_id' => (int) ( $clinic['organization_id'] ?? 0 ),
 			),
 			'locations'        => $locations,
+			'public_listing_enabled' => $public_listing_enabled,
 			'staff'            => $staff,
 			'clinicians'       => $clinicians,
 			'assignable_roles' => self::ASSIGNABLE_BUILT_IN_ROLES,
