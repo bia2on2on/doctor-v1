@@ -75,6 +75,7 @@ class Teardown {
 		'cpms_schedule_exceptions',
 		'cpms_schedule',
 		'cpms_patient_user_links',
+		'cpms_patient_logins',
 		'cpms_patient_merges',
 		'cpms_patients',
 		'cpms_patient_identity_links',
