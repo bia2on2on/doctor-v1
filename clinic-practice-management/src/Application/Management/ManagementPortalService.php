@@ -441,7 +441,7 @@ final class ManagementPortalService {
 		}
 
 		return array(
-			'clinic'          => array(
+			'clinic'                 => array(
 				'id'              => $clinic_id,
 				'name'            => (string) ( $clinic['name'] ?? '' ),
 				'slug'            => (string) ( $clinic['slug'] ?? '' ),
@@ -451,23 +451,23 @@ final class ManagementPortalService {
 				'status'          => (string) ( $clinic['status'] ?? 'active' ),
 				'organization_id' => (int) ( $clinic['organization_id'] ?? 0 ),
 			),
-			'locations'        => $locations,
+			'locations'              => $locations,
 			'public_listing_enabled' => $public_listing_enabled,
-			'staff'            => $staff,
-			'clinicians'       => $clinicians,
-			'assignable_roles' => self::ASSIGNABLE_BUILT_IN_ROLES,
+			'staff'                  => $staff,
+			'clinicians'             => $clinicians,
+			'assignable_roles'       => self::ASSIGNABLE_BUILT_IN_ROLES,
 			// Delegation vocabulary: only capabilities this actor actually holds in
 			// this Clinic may be granted or denied here (no self-escalation).
-			'delegable_caps'   => $this->delegable_caps( $actor_wp_user_id, $clinic_id ),
-			'custom_roles'     => array_map(
+			'delegable_caps'         => $this->delegable_caps( $actor_wp_user_id, $clinic_id ),
+			'custom_roles'           => array_map(
 				static fn( array $role ): array => array(
 					'role_key'     => (string) ( $role['role_key'] ?? '' ),
 					'display_name' => (string) ( $role['display_name'] ?? '' ),
 				),
 				is_array( $custom_roles ) ? $custom_roles : array()
 			),
-			'can_view_reports' => $this->authorization->can( $actor_wp_user_id, $clinic_id, self::CLINIC_REPORT_CAPABILITY ),
-			'can_view_finance' => $this->authorization->can( $actor_wp_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ ),
+			'can_view_reports'       => $this->authorization->can( $actor_wp_user_id, $clinic_id, self::CLINIC_REPORT_CAPABILITY ),
+			'can_view_finance'       => $this->authorization->can( $actor_wp_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ ),
 		);
 	}
 
