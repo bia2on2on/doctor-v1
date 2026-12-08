@@ -91,7 +91,7 @@ final class RestoreBarrierLifecycle {
         if ( ! is_string( $raw ) ) {
             throw BackupException::of( 'RESTORE_RECOVERY_NOTHING_TO_DO', 'No unfinished restore marker is present.' );
         }
-        $payload = maybe_unserialize( $raw );
+        $payload    = maybe_unserialize( $raw );
         $attempt_id = is_array( $payload ) && is_string( $payload['attempt_id'] ?? null ) ? $payload['attempt_id'] : '';
         if ( 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $attempt_id ) ) {
             throw BackupException::of( 'RESTORE_BARRIER_JOURNAL_AMBIGUOUS', 'Restore marker journal is ambiguous.' );

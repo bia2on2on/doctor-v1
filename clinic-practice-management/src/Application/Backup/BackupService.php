@@ -57,7 +57,7 @@ final class BackupService
         private readonly InstallationSettings $installationSettings,
         private readonly AuditLogger $audit,
         private readonly OpLogger $op,
-        private readonly string $filesBasePath,
+        private readonly string $files_base_path,
         private readonly ?RestoreFileFence $restore_file_fence = null,
         private readonly ?string $restore_staging_directory = null,
         private readonly ?\Closure $restore_files_callback = null
@@ -364,20 +364,20 @@ final class BackupService
     /**
      * @return array<string, mixed>
      */
-    public function restoreApply(string $backupId, bool $confirmed, bool $includeFiles = true): array
+    public function restoreApply(string $backup_id, bool $confirmed, bool $include_files = true): array
     {
         if (!$confirmed) {
             throw BackupException::of('CLINIC_BACKUP_CONFIRM_REQUIRED', 'restore requires explicit confirmation');
         }
-        $pre = $this->restorePreflight($backupId);
+        $pre = $this->restorePreflight($backup_id);
         if (!$pre['restore_safe']) {
             throw BackupException::of('CLINIC_BACKUP_PREFLIGHT_FAILED', 'restore preflight failed');
         }
 
-        $source = $this->resolveSourceStore($backupId);
-        $sourceLabel = $source->isReadonly() ? 'legacy' : 'active';
-        $dir = $source->dirOf($backupId);
-        $raw = $this->readManifestIn($source, $backupId);
+        $source = $this->resolveSourceStore($backup_id);
+        $source_label = $source->isReadonly() ? 'legacy' : 'active';
+        $dir = $source->dirOf($backup_id);
+        $raw = $this->readManifestIn($source, $backup_id);
         $sql = (string) @file_get_contents($dir . '/db.sql');
         if ($sql === '') {
             throw BackupException::of('CLINIC_BACKUP_IO', 'db.sql empty/missing');
@@ -392,64 +392,94 @@ final class BackupService
         $directory  = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
         $fence      = $this->restore_file_fence ?? new RestoreFileFence();
 
-        return $this->with_restore_fence( $fence, $directory, function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory ): array {
-            $this->require_restore_host();
-            $lifecycle = new RestoreBarrierLifecycle( new RestoreBarrierStore( $directory ), new RestoreIdentityCleanup( $this->db ), $fence, $directory );
-            $begun     = false;
-            try {
-                $lifecycle->begin( $attempt_id, $backupId );
-                $begun = true;
-                $orchestrator = new RestoreApplyOrchestrator(
-                    $this->db,
-                    $this,
-                    $this->audit,
-                    $this->op,
-                    function (): void {
-                        $this->require_empty_restore_target();
-                    },
-                    function ( mixed $version ): void {
-                        $this->require_restore_schema( $version );
-                    },
-                    function ( string $storage, array $files ): void {
-                        if ( null !== $this->restore_files_callback ) {
-                            ( $this->restore_files_callback )( $storage, $files );
-                            return;
-                        }
-                        $this->restoreFiles( $storage, $files );
-                    }
+        return $this->with_restore_fence(
+            $fence,
+            $directory,
+            function () use ( $backup_id, $dir, $raw, $source_label, $include_files, $attempt_id, $fence, $directory ): array {
+                $this->require_restore_host();
+                $lifecycle = new RestoreBarrierLifecycle(
+                    new RestoreBarrierStore( $directory ),
+                    new RestoreIdentityCleanup( $this->db ),
+                    $fence,
+                    $directory
                 );
-                $result = $orchestrator->apply( $backupId, $dir, $raw, $sourceLabel, $includeFiles, get_current_user_id() );
-                $verification = $this->restorePreflight( $backupId );
-                if ( ! $verification['restore_safe'] || ! $verification['integrity_ok'] ) {
-                    throw BackupException::of( 'RESTORE_POST_APPLY_VERIFICATION_FAILED', 'Restore artifact verification failed after apply.' );
-                }
-                $lifecycle->complete_verified( $attempt_id, true );
-                return $result;
-            } catch ( \Throwable $error ) {
-                if ( $begun || ( new RestoreBarrierStore() )->is_set() ) {
-                    try {
-                        $lifecycle->record_failure( $attempt_id, 'RESTORE_APPLY_FAILED' );
-                    } catch ( \Throwable ) {
-                        // Keep the durable marker when journal confirmation fails.
-                    }
-                    throw BackupException::of(
-                        'RESTORE_FAILED_NEEDS_TEARDOWN',
-                        'Restore failed and the barrier remains set. Run `bin/cpms restore teardown` to revoke restored access and clear the marker.',
-                        [ 'cause' => $error instanceof BackupException ? $error->getErrorCode() : 'RESTORE_APPLY_FAILED' ]
+                $begun                       = false;
+                $journal_confirmation_failed = false;
+                try {
+                    $lifecycle->begin( $attempt_id, $backup_id );
+                    $begun = true;
+                    $orchestrator = new RestoreApplyOrchestrator(
+                        $this->db,
+                        $this,
+                        $this->audit,
+                        $this->op,
+                        function (): void {
+                            $this->require_empty_restore_target();
+                        },
+                        function ( mixed $version ): void {
+                            $this->require_restore_schema( $version );
+                        },
+                        function ( string $storage, array $files ): void {
+                            if ( null !== $this->restore_files_callback ) {
+                                ( $this->restore_files_callback )( $storage, $files );
+                                return;
+                            }
+                            $this->restoreFiles( $storage, $files );
+                        }
                     );
+                    $result        = $orchestrator->apply(
+                        $backup_id,
+                        $dir,
+                        $raw,
+                        $source_label,
+                        $include_files,
+                        get_current_user_id()
+                    );
+                    $verification = $this->restorePreflight( $backup_id );
+                    if ( ! $verification['restore_safe'] || ! $verification['integrity_ok'] ) {
+                        throw BackupException::of( 'RESTORE_POST_APPLY_VERIFICATION_FAILED', 'Restore artifact verification failed after apply.' );
+                    }
+                    $lifecycle->complete_verified( $attempt_id, true );
+                    return $result;
+                } catch ( \Throwable $error ) {
+                    if ( $begun || ( new RestoreBarrierStore() )->is_set() ) {
+                        try {
+                            $lifecycle->record_failure( $attempt_id, 'RESTORE_APPLY_FAILED' );
+                        } catch ( \Throwable ) {
+                            // Keep the durable marker when journal confirmation fails.
+                            $journal_confirmation_failed = true;
+                        }
+                        throw BackupException::of(
+                            'RESTORE_FAILED_NEEDS_TEARDOWN',
+                            'Restore failed and the barrier remains set. Run `bin/cpms restore teardown` to revoke restored access and clear the marker.',
+                            [
+                                'cause' => $error instanceof BackupException ? $error->getErrorCode() : 'RESTORE_APPLY_FAILED',
+                                'journal_confirmation_failed' => $journal_confirmation_failed,
+                            ]
+                        );
+                    }
+                    throw $error;
                 }
-                throw $error;
             }
-        } );
+        );
     }
 
     /** Revoke imported identity state before allowing the operator to clear a stranded barrier. */
     public function restore_teardown(): void {
         $directory = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
         $fence     = $this->restore_file_fence ?? new RestoreFileFence();
-        $this->with_restore_fence( $fence, $directory, function () use ( $directory, $fence ): void {
-            ( new RestoreBarrierLifecycle( new RestoreBarrierStore( $directory ), new RestoreIdentityCleanup( $this->db ), $fence, $directory ) )->recover_current();
-        } );
+        $this->with_restore_fence(
+            $fence,
+            $directory,
+            function () use ( $directory, $fence ): void {
+                ( new RestoreBarrierLifecycle(
+                    new RestoreBarrierStore( $directory ),
+                    new RestoreIdentityCleanup( $this->db ),
+                    $fence,
+                    $directory
+                ) )->recover_current();
+            }
+        );
     }
 
     /** Run a restore operation while the provisioned local lock is held. */
@@ -465,7 +495,7 @@ final class BackupService
         if ( ! is_dir( dirname( $directory ) ) ) {
             throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
         }
-        if ( ! is_dir( $directory ) && ! @mkdir( $directory, 0700 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An unavailable private staging directory refuses restore.
+        if ( ! is_dir( $directory ) && ! @mkdir( $directory, 0700 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- An unavailable private staging directory refuses restore.
             throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
         }
         if ( realpath( $directory ) !== $directory ) {
@@ -476,7 +506,7 @@ final class BackupService
             $handle = @fopen( $lock, 'x+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged -- Provision a permanent exclusive local lock, or refuse.
             if ( false !== $handle ) {
                 fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- Release the provisioning handle.
-                if ( ! chmod( $lock, 0600 ) ) {
+                if ( ! chmod( $lock, 0600 ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set restrictive permissions on the private restore lock.
                     throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
                 }
             }
