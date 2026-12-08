@@ -73,6 +73,8 @@ final class RestoreApplyOrchestrator {
                 'backup_id'         => $backup_id,
                 'safety_backup'     => $safety,
                 'source'            => $source,
+                'source_prefix'     => $plan['source_prefix'],
+                'target_prefix'     => $plan['target_prefix'],
                 'legacy_unverified' => (bool) $pre['legacy_unverified'],
                 'tables'            => $loaded['tables'],
                 'rows'              => $loaded['rows'],

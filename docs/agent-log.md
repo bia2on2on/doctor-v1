@@ -9988,3 +9988,7 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - OBSERVED: `RestoreBarrierGate::blocked()` reads `RestoreBarrierStore::is_set()`; worker checks cover WP-CLI and `bin/cpms` (RestoreBarrierGate.php:116-123), and admin mutations are denied while the marker exists (126-137). `restore_teardown()` still throws `RESTORE_LEGACY_LINK_GATE_REQUIRED` (BackupService.php:570-572); `require_restore_host()` remains closed (565-567).
 - DOC-DEBT: the opening PR designs controlled recovery entry through the gate and the CLI surface; both closes stay untouched.
 - No local PHP execution. CI evidence will be reported per check run.
+
+### [2026-12-08 UTC] — restore prefix mapping
+
+- Map parsed dump table identifiers to the prepared target prefix, with refusal checks and audit metadata. Restore remains closed.
