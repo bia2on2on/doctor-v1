@@ -589,7 +589,10 @@ final class ManagementPortalTest extends WP_UnitTestCase {
         $redirect_url = $this->portal_redirect_url( array( 'clinic_id' => (string) $this->clinicA ), 'staff_created' );
         self::assertStringNotContainsString( $secret, $redirect_url );
         self::assertStringNotContainsString( $email, $redirect_url );
-        self::assertStringNotContainsString( $secret, $this->render_clinic_portal( $this->clinicA ) );
+        $notice_html = $this->render_clinic_portal( $this->clinicA, 'staff_created' );
+        self::assertStringContainsString( 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن', $notice_html );
+        self::assertStringNotContainsString( $secret, $notice_html );
+        self::assertStringNotContainsString( $email, $notice_html );
     }
 
     public function test_new_account_password_lengths_refuse_before_user_or_membership_writes(): void {
@@ -1970,10 +1973,13 @@ final class ManagementPortalTest extends WP_UnitTestCase {
         return add_query_arg( $args, ManagementPortalShell::portal_url() );
     }
 
-    private function render_clinic_portal( int $clinic_id ): string {
+    private function render_clinic_portal( int $clinic_id, string $notice = '' ): string {
         $old_get = $_GET;
         $old_user = get_current_user_id();
         $_GET[ ManagementPortalShell::CLINIC_PARAM ] = (string) $clinic_id;
+        if ( '' !== $notice ) {
+            $_GET['notice'] = $notice;
+        }
         wp_set_current_user( $this->clinicManager );
         ob_start();
         try {
