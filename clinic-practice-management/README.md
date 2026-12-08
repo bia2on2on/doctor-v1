@@ -72,3 +72,9 @@ bin/cpms audit verify 10000 # صحت زنجیر هش Audit
 - بدون کد OTP/رمز/Token در Log.
 - هر تغییر وضعیت = State Machine + History + Audit.
 - بدون Endpoint جدید بدون API Contract (`docs/api/api-contract.md`).
+
+## Compatibility and license scope
+
+WordPress 6.9 to 7.1.5 (compatibility target)
+License covers a single site.
+Not for multisite.
