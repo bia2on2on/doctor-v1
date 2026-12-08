@@ -165,17 +165,20 @@ final class HospitalTwoManagerJourneyTest extends WP_UnitTestCase {
                 'timezone'  => self::TZ,
             ] ), 'the Clinic Manager creates a Location/room in their own Clinic' );
 
-            self::assertTrue( $this->act( $manager, 'clinic_clinician_register', [
-                'clinic_id'  => (string) $clinicId,
-                'full_name'  => $doctorName,
-                'specialty'  => 'عمومی',
-                'target_user_id' => '0',
-            ] ), 'the Clinic Manager registers a clinician in their own Clinic' );
-
-            $locationId  = (int) App::db()->fetchValue(
-                'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d ORDER BY id ASC LIMIT 1',
+            $locationId = (int) App::db()->fetchValue(
+                'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) .
+                    ' WHERE clinic_id = %d AND is_active = 1 ORDER BY id ASC LIMIT 1',
                 [ $clinicId ]
             );
+            self::assertGreaterThan( 0, $locationId );
+
+            self::assertTrue( $this->act( $manager, 'clinic_clinician_register', [
+                'clinic_id'              => (string) $clinicId,
+                'full_name'              => $doctorName,
+                'specialty'              => 'عمومی',
+                'target_user_id'         => '0',
+                'clinician_location_ids' => [ (string) $locationId ],
+            ] ), 'the Clinic Manager registers a clinician in their own Clinic' );
             $clinicianId = (int) App::db()->fetchValue(
                 'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE clinic_id = %d AND full_name = %s LIMIT 1',
                 [ $clinicId, $doctorName ]
@@ -396,16 +399,19 @@ final class HospitalTwoManagerJourneyTest extends WP_UnitTestCase {
             'slug'      => 'atomic-room-' . $clinicId,
             'timezone'  => self::TZ,
         ] ) );
-        self::assertTrue( $this->act( $manager, 'clinic_clinician_register', [
-            'clinic_id'      => (string) $clinicId,
-            'full_name'      => 'دکتر کامل',
-            'specialty'      => '',
-            'target_user_id' => '0',
-        ] ) );
-        $locationId  = (int) App::db()->fetchValue(
-            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d ORDER BY id ASC LIMIT 1',
+        $locationId = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) .
+                ' WHERE clinic_id = %d AND is_active = 1 ORDER BY id ASC LIMIT 1',
             [ $clinicId ]
         );
+        self::assertGreaterThan( 0, $locationId );
+        self::assertTrue( $this->act( $manager, 'clinic_clinician_register', [
+            'clinic_id'              => (string) $clinicId,
+            'full_name'              => 'دکتر کامل',
+            'specialty'              => '',
+            'target_user_id'         => '0',
+            'clinician_location_ids' => [ (string) $locationId ],
+        ] ) );
         $clinicianId = (int) App::db()->fetchValue(
             'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE clinic_id = %d ORDER BY id DESC LIMIT 1',
             [ $clinicId ]

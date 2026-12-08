@@ -430,9 +430,10 @@ final class CustomCityAndSpecialtyPortalTest extends WP_UnitTestCase {
 			$this->clinic_mgr_id,
 			'clinic_staff_enroll',
 			array(
-				'clinic_id'  => (string) $this->clinic_id,
-				'identifier' => 'day2-late-' . bin2hex( random_bytes( 3 ) ) . '@example.com',
-				'role_key'   => RolesAndCapabilities::ROLE_SECRETARY,
+				'clinic_id'     => (string) $this->clinic_id,
+				'identifier'    => 'day2-late-' . bin2hex( random_bytes( 3 ) ) . '@example.com',
+				'role_key'      => RolesAndCapabilities::ROLE_SECRETARY,
+				'temp_password' => 'PortalTempPass123!',
 			)
 		);
 		self::assertFalse( $refused['ok'], 'a previously active, now suspended Clinic refuses NEW staff enrollment' );
