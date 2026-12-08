@@ -49,6 +49,7 @@ $cpms_mp_clinic_id  = isset( $_GET[ ManagementPortalShell::CLINIC_PARAM ] ) ? ab
 
 $cpms_mp_notices = array(
 	'done'          => array( 'class' => 'is-success', 'text' => 'عملیات با موفقیت ثبت شد.' ),
+	'staff_created' => array( 'class' => 'is-success', 'text' => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.' ),
 	'denied'        => array( 'class' => 'is-error', 'text' => 'عملیات انجام نشد؛ شما مجوز انجام این عملیات را ندارید و هیچ تغییری ثبت نشد.' ),
 	'invalid'       => array( 'class' => 'is-error', 'text' => 'ورودی نامعتبر است؛ مقادیر فرم را بررسی و دوباره تلاش کنید.' ),
 	'prerequisite'  => array( 'class' => 'is-error', 'text' => 'پیش‌نیاز این عملیات هنوز برآورده نشده است؛ ابتدا گام‌های قبلی را تکمیل کنید.' ),
@@ -1034,8 +1035,10 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 				<h3>افزودن کارمند (حساب موجود یا حساب تازهٔ Subscriber)</h3>
 				<?php $cpms_mp_form_open( 'clinic_staff_enroll', array( 'clinic_id' => $cpms_mp_c['id'] ) ); ?>
 					<?php
-					$cpms_mp_field( 'identifier', 'ایمیل یا نام کاربری حساب موجود', '', true );
+					$cpms_mp_field( 'identifier', 'ایمیل (برای کاربر جدید) / نام کاربری (برای کاربر موجود)', '', true );
+					$cpms_mp_password_id = 'cpms-mgmt-' . $cpms_mp_current_suffix . '-temp_password';
 					?>
+					<p class="cpms-mgmt-field"><label for="<?php echo esc_attr( $cpms_mp_password_id ); ?>">رمز موقت</label><input id="<?php echo esc_attr( $cpms_mp_password_id ); ?>" name="temp_password" type="password" autocomplete="new-password"><span class="cpms-mgmt-meta">رمز موقت فقط برای کاربر جدید لازم است.</span></p>
 					<select name="role_key" aria-label="نقش عضویت درمانگاه">
 						<?php foreach ( $cpms_mp_clinic_view['assignable_roles'] as $cpms_mp_role_key ) : ?>
 							<?php $cpms_mp_role_selected = isset( $cpms_mp_stale['role_key'] ) ? (string) $cpms_mp_stale['role_key'] : ''; ?>

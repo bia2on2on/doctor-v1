@@ -941,7 +941,7 @@ final class ManagementPortalService {
 	 *
 	 * @return array{ok:bool, message:string, notice?:string}
 	 */
-	public function enroll_staff( int $actor_wp_user_id, int $clinic_id, string $identifier, string $role_key ): array {
+	public function enroll_staff( int $actor_wp_user_id, int $clinic_id, string $identifier, string $role_key, string $temp_password = '' ): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
@@ -968,6 +968,12 @@ final class ManagementPortalService {
 			&& ! $this->staff_target_is_eligible( $existing_target ) ) {
 			return self::failure();
 		}
+		if ( 0 === $existing_target && is_email( $identifier ) ) {
+			$password_length = mb_strlen( $temp_password );
+			if ( $password_length < 12 || $password_length > 128 ) {
+				return self::invalid( 'رمز موقت باید دست‌کم ۱۲ و حداکثر ۱۲۸ نویسه باشد.' );
+			}
+		}
 
 		$membership_id = 0;
 		$target        = 0;
@@ -981,8 +987,8 @@ final class ManagementPortalService {
 			// persistence failure throws and rolls everything back, including a
 			// freshly provisioned WordPress subscriber.
 			$refusal = $this->db()->transactional(
-				function () use ( $identifier, $actor_wp_user_id, $trusted, $role_key, &$membership_id, &$target, &$provisioned ) {
-					$target = $this->resolve_or_provision_subscriber( $identifier, $provisioned );
+				function () use ( $identifier, $temp_password, $actor_wp_user_id, $trusted, $role_key, &$membership_id, &$target, &$provisioned ) {
+					$target = $this->resolve_or_provision_subscriber( $identifier, $temp_password, $provisioned );
 					if ( $target <= 0 ) {
 						return self::invalid( 'کاربری با این نام کاربری/ایمیل یافت نشد و ساخت حساب فقط با ایمیل معتبر انجام می‌شود.' );
 					}
@@ -1043,6 +1049,14 @@ final class ManagementPortalService {
 		} catch ( \Throwable $e ) {
 			UserCacheRollback::invalidate( $provisioned !== null ? array( $provisioned ) : array() );
 			return self::operational_failure();
+		}
+
+		if ( $provisioned !== null ) {
+			return array(
+				'ok'      => true,
+				'message' => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.',
+				'notice'  => 'staff_created',
+			);
 		}
 
 		return array( 'ok' => true, 'message' => 'کاربر به درمانگاه افزوده شد.' );
@@ -1736,7 +1750,7 @@ final class ManagementPortalService {
 	 * Subscriber account for a new e-mail address. Nothing else can be created
 	 * here: no role other than `subscriber`, no password disclosure, no e-mail.
 	 */
-	private function resolve_or_provision_subscriber( string $identifier, ?array &$provisioned = null ): int {
+	private function resolve_or_provision_subscriber( string $identifier, string $temp_password, ?array &$provisioned = null ): int {
 		if ( ! is_email( $identifier ) ) {
 			$by_login = get_user_by( 'login', $identifier );
 			if ( $by_login instanceof WP_User ) {
@@ -1771,7 +1785,7 @@ final class ManagementPortalService {
 			array(
 				'user_login'   => $login,
 				'user_email'   => $identifier,
-				'user_pass'    => wp_generate_password( 32, true, true ),
+				'user_pass'    => $temp_password,
 				'display_name' => $local,
 				'role'         => 'subscriber', // the only WP role this path can assign
 			)
