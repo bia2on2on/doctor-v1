@@ -122,7 +122,21 @@ final class ManagementPortalController {
 		// Correct PRG: the redirect carries only an allowlisted notice KIND.
 		// Refill state is reserved for eligible forms; enrollment requests skip it.
 		$notice = is_string( $result['notice'] ?? null ) ? (string) $result['notice'] : ( $result['ok'] ? 'done' : 'denied' );
-		if ( ! in_array( $notice, [ 'done', 'denied', 'invalid', 'prerequisite', 'failed', 'auth_required', 'login_failed', 'staff_created', 'clinician_location_needed' ], true ) ) {
+		if ( ! in_array(
+			$notice,
+			[
+				'done',
+				'denied',
+				'invalid',
+				'prerequisite',
+				'failed',
+				'auth_required',
+				'login_failed',
+				'staff_created',
+				'clinician_location_needed',
+			],
+			true
+		) ) {
 			$notice = $result['ok'] ? 'done' : 'denied';
 		}
 		self::persist_form_state( $actor, $action, $input, $result, $notice );
@@ -562,7 +576,49 @@ final class ManagementPortalController {
 	 * @return array<string,mixed>
 	 */
 	private static function collect_input( string $action ): array {
-		$fields = array( 'organization_id', 'clinic_id', 'location_id', 'target_user_id', 'active', 'role_key', 'name', 'cpms_entity_name', 'slug', 'timezone', 'location_name', 'address', 'phone', 'membership_id', 'identifier', 'temp_password', 'capability', 'effect', 'location_ids', 'clinician_id', 'clinician_location_ids', 'full_name', 'specialty', 'day_of_week', 'start_time', 'end_time', 'facility_type', 'structure', 'display_name', 'site_key', 'clinic_key', 'label', 'room_key', 'duration', 'capacity', 'lead', 'future', 'cancel', 'address_province', 'address_city', 'address_city_custom' );
+		$fields = array(
+			'organization_id',
+			'clinic_id',
+			'location_id',
+			'target_user_id',
+			'active',
+			'role_key',
+			'name',
+			'cpms_entity_name',
+			'slug',
+			'timezone',
+			'location_name',
+			'address',
+			'phone',
+			'membership_id',
+			'identifier',
+			'temp_password',
+			'capability',
+			'effect',
+			'location_ids',
+			'clinician_id',
+			'clinician_location_ids',
+			'full_name',
+			'specialty',
+			'day_of_week',
+			'start_time',
+			'end_time',
+			'facility_type',
+			'structure',
+			'display_name',
+			'site_key',
+			'clinic_key',
+			'label',
+			'room_key',
+			'duration',
+			'capacity',
+			'lead',
+			'future',
+			'cancel',
+			'address_province',
+			'address_city',
+			'address_city_custom',
+		);
 		$input  = array( 'action' => $action );
 		foreach ( $fields as $field ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- caller verified the nonce before dispatch.

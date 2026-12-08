@@ -49,8 +49,16 @@ $cpms_mp_clinic_id  = isset( $_GET[ ManagementPortalShell::CLINIC_PARAM ] ) ? ab
 
 $cpms_mp_notices = array(
 	'done'          => array( 'class' => 'is-success', 'text' => 'عملیات با موفقیت ثبت شد.' ),
-	'staff_created' => array( 'class' => 'is-success', 'text' => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.' ),
-	'clinician_location_needed' => array( 'class' => 'is-success', 'text' => 'پزشک ثبت شد؛ برای پیوند او به شعبه، ابتدا یک موقعیت فعال بسازید.' ),
+	'staff_created' => array(
+		'class' => 'is-success',
+		'text'  => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد '
+			. 'بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.',
+	),
+	'clinician_location_needed' => array(
+		'class' => 'is-success',
+		'text'  => 'پزشک ثبت شد؛ برای پیوند او به شعبه، ابتدا یک '
+			. 'موقعیت فعال بسازید.',
+	),
 	'denied'        => array( 'class' => 'is-error', 'text' => 'عملیات انجام نشد؛ شما مجوز انجام این عملیات را ندارید و هیچ تغییری ثبت نشد.' ),
 	'invalid'       => array( 'class' => 'is-error', 'text' => 'ورودی نامعتبر است؛ مقادیر فرم را بررسی و دوباره تلاش کنید.' ),
 	'prerequisite'  => array( 'class' => 'is-error', 'text' => 'پیش‌نیاز این عملیات هنوز برآورده نشده است؛ ابتدا گام‌های قبلی را تکمیل کنید.' ),
@@ -868,7 +876,13 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					وضعیت: <?php echo esc_html( 'active' === $cpms_mp_c['status'] ? 'فعال' : 'غیرفعال' ); ?>
 				</p>
 				<?php if ( empty( $cpms_mp_clinic_view['public_listing_enabled'] ) ) : ?>
-					<p class="cpms-mgmt-meta">رزرو عمومی خاموش است؛ برای نمایش در صفحهٔ رزرو، از مدیر سایت بخواهید آن را در بخش کدهای کوتاه پیشخوان روشن کند</p>
+					<p class="cpms-mgmt-meta"><?php
+						echo esc_html(
+							'رزرو عمومی خاموش است؛ برای نمایش در صفحهٔ رزرو، '
+							. 'از مدیر سایت بخواهید آن را در بخش کدهای کوتاه '
+							. 'پیشخوان روشن کند'
+						);
+					?></p>
 				<?php endif; ?>
 
 				<?php $cpms_mp_readiness = $cpms_mp_service->clinic_facility_readiness( $cpms_mp_actor, (int) $cpms_mp_c['id'] ); ?>
@@ -1039,10 +1053,21 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 				<h3>افزودن کارمند (حساب موجود یا حساب تازهٔ Subscriber)</h3>
 				<?php $cpms_mp_form_open( 'clinic_staff_enroll', array( 'clinic_id' => $cpms_mp_c['id'] ) ); ?>
 					<?php
-					$cpms_mp_field( 'identifier', 'ایمیل (برای کاربر جدید) / نام کاربری (برای کاربر موجود)', '', true );
+					$cpms_mp_identifier_label = 'ایمیل (برای کاربر جدید) / '
+						. 'نام کاربری (برای کاربر موجود)';
+					$cpms_mp_field( 'identifier', $cpms_mp_identifier_label, '', true );
 					$cpms_mp_password_id = 'cpms-mgmt-' . $cpms_mp_current_suffix . '-temp_password';
 					?>
-					<p class="cpms-mgmt-field"><label for="<?php echo esc_attr( $cpms_mp_password_id ); ?>">رمز موقت</label><input id="<?php echo esc_attr( $cpms_mp_password_id ); ?>" name="temp_password" type="password" autocomplete="new-password"><span class="cpms-mgmt-meta">رمز موقت فقط برای کاربر جدید لازم است.</span></p>
+					<p class="cpms-mgmt-field">
+						<label for="<?php echo esc_attr( $cpms_mp_password_id ); ?>">رمز موقت</label>
+						<input
+							id="<?php echo esc_attr( $cpms_mp_password_id ); ?>"
+							name="temp_password"
+							type="password"
+							autocomplete="new-password"
+						>
+						<span class="cpms-mgmt-meta">رمز موقت فقط برای کاربر جدید لازم است.</span>
+					</p>
 					<select name="role_key" aria-label="نقش عضویت درمانگاه">
 						<?php foreach ( $cpms_mp_clinic_view['assignable_roles'] as $cpms_mp_role_key ) : ?>
 							<?php $cpms_mp_role_selected = isset( $cpms_mp_stale['role_key'] ) ? (string) $cpms_mp_stale['role_key'] : ''; ?>
@@ -1092,16 +1117,38 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 						'cpms-mgmt-' . $cpms_mp_current_suffix . '-spec'
 					);
 					$cpms_mp_field( 'target_user_id', 'شناسهٔ کاربر وابسته (اختیاری)', '', false, 'number' );
-					$cpms_mp_active_locations = array_values( array_filter( $cpms_mp_clinic_view['locations'], static fn( array $location ): bool => 1 === (int) ( $location['is_active'] ?? 0 ) ) );
+					$cpms_mp_active_locations = array_values(
+						array_filter(
+							$cpms_mp_clinic_view['locations'],
+							static fn( array $location ): bool => 1 === (int) ( $location['is_active'] ?? 0 )
+						)
+					);
+					$cpms_mp_location_select_id = 'cpms-mgmt-' . $cpms_mp_current_suffix . '-clinician-locations';
 					if ( array() !== $cpms_mp_active_locations ) :
 					?>
-					<p class="cpms-mgmt-field"><label for="cpms-mgmt-<?php echo esc_attr( $cpms_mp_current_suffix ); ?>-clinician-locations">موقعیت‌های فعال پزشک</label><select id="cpms-mgmt-<?php echo esc_attr( $cpms_mp_current_suffix ); ?>-clinician-locations" name="clinician_location_ids[]" multiple size="<?php echo esc_attr( (string) min( 5, count( $cpms_mp_active_locations ) ) ); ?>">
+					<p class="cpms-mgmt-field">
+						<label for="<?php echo esc_attr( $cpms_mp_location_select_id ); ?>">
+							موقعیت‌های فعال پزشک
+						</label>
+						<select
+							id="<?php echo esc_attr( $cpms_mp_location_select_id ); ?>"
+							name="clinician_location_ids[]"
+							multiple
+							size="<?php echo esc_attr( (string) min( 5, count( $cpms_mp_active_locations ) ) ); ?>"
+						>
 						<?php foreach ( $cpms_mp_active_locations as $cpms_mp_location ) : ?>
-							<option value="<?php echo esc_attr( (string) $cpms_mp_location['id'] ); ?>"><?php echo esc_html( (string) $cpms_mp_location['name'] ); ?></option>
+							<option value="<?php echo esc_attr( (string) $cpms_mp_location['id'] ); ?>">
+								<?php echo esc_html( (string) $cpms_mp_location['name'] ); ?>
+							</option>
 						<?php endforeach; ?>
 					</select></p>
 					<?php else : ?>
-					<p class="cpms-mgmt-meta">برای پیوند پزشک به شعبه، ابتدا یک موقعیت فعال بسازید.</p>
+					<p class="cpms-mgmt-meta"><?php
+						echo esc_html(
+							'برای پیوند پزشک به شعبه، ابتدا یک '
+							. 'موقعیت فعال بسازید.'
+						);
+					?></p>
 					<?php endif; ?>
 					<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">ثبت پزشک</button>
 				</form>
