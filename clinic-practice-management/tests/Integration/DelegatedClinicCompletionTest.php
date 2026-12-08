@@ -383,7 +383,7 @@ final class DelegatedClinicCompletionTest extends WP_UnitTestCase
     private function mgrRegistersClinicianWithSchedule(int $mgr, int $clinicId, int $locationId, string $name, int $day): int
     {
         $portal  = App::management_portal_service();
-        $created = $portal->register_clinician($mgr, $clinicId, $name, 'عمومی');
+        $created = $portal->register_clinician($mgr, $clinicId, $name, 'عمومی', 0, array( $locationId ) );
         self::assertTrue($created['ok'], (string) ($created['message'] ?? 'clinician create failed'));
         $clinicianId = (int) App::db()->fetchValue(
             'SELECT id FROM ' . App::db()->table('cpms_clinicians') . ' WHERE clinic_id = %d ORDER BY id DESC LIMIT 1',
