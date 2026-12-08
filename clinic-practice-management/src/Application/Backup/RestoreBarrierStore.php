@@ -53,7 +53,7 @@ final class RestoreBarrierStore {
     }
 
     /** Append an attempt state event without allowing a transition out of failure. */
-    public function append( RestoreFileFence $fence, string $attempt_id, string $state ): void {
+    public function append( RestoreFileFence $fence, string $attempt_id, string $state, ?string $reason = null ): void {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare the exact persisted value, not a cache or filter result.
         $raw     = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, self::OPTION ) );
@@ -61,11 +61,18 @@ final class RestoreBarrierStore {
         if ( ! is_array( $payload ) || 1 !== ( $payload['version'] ?? null ) || $attempt_id !== ( $payload['attempt_id'] ?? null ) || self::IN_PROGRESS !== ( $payload['state'] ?? null ) || ! isset( $payload['journal'] ) || ! is_array( $payload['journal'] ) || count( $payload['journal'] ) >= self::MAX_EVENTS || ! in_array( $state, [ self::IN_PROGRESS, self::FAILED ], true ) ) {
             throw BackupException::of( 'RESTORE_JOURNAL_REFUSED', 'Restore journal cannot accept this event.' );
         }
-        $payload['journal'][] = [
+        $event = [
             'attempt_id' => $attempt_id,
             'state'      => $state,
             'at'         => gmdate( 'Y-m-d\TH:i:s\Z' ),
         ];
+        if ( null !== $reason ) {
+            if ( '' === trim( $reason ) || strlen( $reason ) > 500 ) {
+                throw BackupException::of( 'RESTORE_JOURNAL_REFUSED', 'Restore journal reason is invalid.' );
+            }
+            $event['reason'] = $reason;
+        }
+        $payload['journal'][] = $event;
         $payload['state']     = $state;
         $this->assert_fence( $fence );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- CAS refuses a stale journal, including case-only changes.
@@ -74,6 +81,58 @@ final class RestoreBarrierStore {
             throw $this->ambiguous();
         }
         $this->confirm( $fence, $payload );
+    }
+
+    public function clear_if_owner( RestoreFileFence $fence, string $attempt_id, array $expected_payload ): void {
+        global $wpdb;
+        $this->assert_fence( $fence );
+        $select = $wpdb->prepare(
+            'SELECT option_value FROM %i WHERE option_name = %s',
+            $wpdb->options,
+            self::OPTION
+        );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $raw     = $wpdb->get_var( $select );
+        $payload = maybe_unserialize( $raw );
+        if (
+            '' !== $wpdb->last_error || ! is_array( $payload ) ||
+            $attempt_id !== ( $payload['attempt_id'] ?? null ) || $expected_payload !== $payload
+        ) {
+            throw BackupException::of(
+                'RESTORE_BARRIER_CLEAR_REFUSED',
+                'Restore marker owner could not be confirmed.'
+            );
+        }
+        $this->assert_fence( $fence );
+        $delete = $wpdb->prepare(
+            'DELETE FROM %i WHERE option_name = %s AND BINARY option_value = %s',
+            $wpdb->options,
+            self::OPTION,
+            $raw
+        );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $deleted = $wpdb->query( $delete );
+        if ( 1 !== $deleted ) {
+            throw BackupException::of(
+                'RESTORE_BARRIER_CLEAR_REFUSED',
+                'Restore marker was not cleared by its owner.'
+            );
+        }
+        $this->invalidate_option_cache();
+        $check = $wpdb->prepare(
+            'SELECT 1 FROM %i WHERE option_name = %s LIMIT 1',
+            $wpdb->options,
+            self::OPTION
+        );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $remaining = $wpdb->get_var( $check );
+        $this->assert_fence( $fence );
+        if ( '' !== $wpdb->last_error || null !== $remaining ) {
+            throw BackupException::of(
+                'RESTORE_BARRIER_CLEAR_REFUSED',
+                'Restore marker clearance could not be confirmed.'
+            );
+        }
     }
 
     private function confirm( RestoreFileFence $fence, array $expected ): void {
