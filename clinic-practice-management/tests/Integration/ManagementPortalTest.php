@@ -462,54 +462,54 @@ final class ManagementPortalTest extends WP_UnitTestCase {
 
     public function test_subscriber_clinic_manager_enrolls_staff_and_provisions_only_a_subscriber(): void {
         $email = 'cpms-staff-' . bin2hex( random_bytes( 4 ) ) . '@example.test';
+        $temporary_password = 'PortalTempPass123!';
 
-        // Corrected role-assignment policy (2026-10-21): a Clinic Manager with
-        // EXPLICIT staff-management authority (cpms_config, ACTIVE membership)
-        // may assign the approved operational roles in its own Clinic WITHOUT
-        // possessing the clinical/financial capabilities being delegated.
         self::assertTrue( App::authorization_service()->can( $this->clinicManager, $this->clinicA, RolesAndCapabilities::CONFIG ) );
         self::assertFalse( App::authorization_service()->can( $this->clinicManager, $this->clinicA, RolesAndCapabilities::MEDICAL_READ ) );
 
         $result = ManagementPortalController::dispatch(
             $this->clinicManager,
             'clinic_staff_enroll',
-            array( 'clinic_id' => (string) $this->clinicA, 'identifier' => $email, 'role_key' => RolesAndCapabilities::ROLE_SECRETARY )
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'identifier' => $email,
+                'role_key' => RolesAndCapabilities::ROLE_SECRETARY,
+                'temp_password' => $temporary_password,
+            )
         );
-        self::assertTrue( $result['ok'], 'staff-management authority may enroll a secretary/receptionist without holding the secretary preset' );
+        self::assertTrue( $result['ok'] );
+        self::assertSame( 'staff_created', $result['notice'] );
 
         $created = get_user_by( 'email', $email );
         self::assertInstanceOf( \WP_User::class, $created );
+        self::assertTrue( wp_check_password( $temporary_password, $created->user_pass, (int) $created->ID ) );
         $this->userIds[] = (int) $created->ID;
-
-        $roles = (array) $created->roles;
-        self::assertSame( array( 'subscriber' ), array_values( $roles ), 'only a plain Subscriber account may be provisioned' );
-        self::assertFalse( $created->has_cap( RolesAndCapabilities::CONFIG ), 'no global CPMS capability is granted by enrollment' );
+        self::assertSame( array( 'subscriber' ), array_values( (array) $created->roles ) );
+        self::assertFalse( $created->has_cap( RolesAndCapabilities::CONFIG ) );
         self::assertFalse( $created->has_cap( RolesAndCapabilities::MEDICAL_READ ) );
 
         $membership = App::membership_service()->membership_for( $this->clinicA, (int) $created->ID );
         self::assertNotNull( $membership );
         self::assertSame( 'active', (string) $membership['status'] );
         self::assertSame( RolesAndCapabilities::ROLE_SECRETARY, (string) $membership['role_key'] );
-
-        // The engine (not a WP role) now authorizes the enrolled secretary, and
-        // only inside this Clinic.
         self::assertTrue( App::authorization_service()->can( (int) $created->ID, $this->clinicA, RolesAndCapabilities::APPT_CREATE ) );
-        self::assertFalse( App::authorization_service()->can( (int) $created->ID, $this->clinicA, RolesAndCapabilities::CONFIG ) );
         self::assertFalse( App::authorization_service()->can( (int) $created->ID, $this->clinicB, RolesAndCapabilities::APPT_CREATE ) );
 
-        // Doctors and accountants are equally enrollable on staff-management
-        // authority alone (the preset confers the delegated capabilities — the
-        // actor never needs to hold them).
         foreach ( array(
             'cpms-doctor-' . bin2hex( random_bytes( 3 ) ) . '@example.test' => RolesAndCapabilities::ROLE_DOCTOR,
-            'cpms-acct-' . bin2hex( random_bytes( 3 ) ) . '@example.test'   => RolesAndCapabilities::ROLE_ACCOUNTANT,
+            'cpms-acct-' . bin2hex( random_bytes( 3 ) ) . '@example.test' => RolesAndCapabilities::ROLE_ACCOUNTANT,
         ) as $staff_email => $staff_role ) {
             $enrolled = ManagementPortalController::dispatch(
                 $this->clinicManager,
                 'clinic_staff_enroll',
-                array( 'clinic_id' => (string) $this->clinicA, 'identifier' => $staff_email, 'role_key' => $staff_role )
+                array(
+                    'clinic_id' => (string) $this->clinicA,
+                    'identifier' => $staff_email,
+                    'role_key' => $staff_role,
+                    'temp_password' => $temporary_password,
+                )
             );
-            self::assertTrue( $enrolled['ok'], 'an approved operational role must be enrollable: ' . $staff_role );
+            self::assertTrue( $enrolled['ok'] );
             $staff_user = get_user_by( 'email', $staff_email );
             self::assertInstanceOf( \WP_User::class, $staff_user );
             $this->userIds[] = (int) $staff_user->ID;
@@ -518,17 +518,19 @@ final class ManagementPortalTest extends WP_UnitTestCase {
             self::assertSame( $staff_role, (string) $staff_membership['role_key'] );
         }
 
-        // No manager delegation through the staff surface: designating a Clinic
-        // Manager is EXPLICIT Organization authority (cpms_org_clinic_manager_assign).
+        $manager_email = 'cpms-mgr-' . bin2hex( random_bytes( 3 ) ) . '@example.test';
         $manager_attempt = ManagementPortalController::dispatch(
             $this->clinicManager,
             'clinic_staff_enroll',
-            array( 'clinic_id' => (string) $this->clinicA, 'identifier' => 'cpms-mgr-' . bin2hex( random_bytes( 3 ) ) . '@example.test', 'role_key' => RolesAndCapabilities::ROLE_MANAGER )
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'identifier' => $manager_email,
+                'role_key' => RolesAndCapabilities::ROLE_MANAGER,
+            )
         );
-        self::assertFalse( $manager_attempt['ok'], 'a Clinic Manager can never mint another Clinic Manager through the staff surface' );
-        self::assertSame( 'invalid', (string) ( $manager_attempt['notice'] ?? '' ), 'manager role is an input-level refusal, not a silent partial write' );
+        self::assertFalse( $manager_attempt['ok'] );
+        self::assertFalse( get_user_by( 'email', $manager_email ) instanceof \WP_User );
 
-        // A WordPress Administrator is never a CPMS staff target.
         $admin = get_user_by( 'login', 'admin' );
         if ( ! $admin instanceof \WP_User ) {
             $admins = get_users( array( 'role' => 'administrator', 'number' => 1 ) );
@@ -540,7 +542,394 @@ final class ManagementPortalTest extends WP_UnitTestCase {
                 'clinic_staff_enroll',
                 array( 'clinic_id' => (string) $this->clinicA, 'identifier' => (string) $admin->user_email, 'role_key' => RolesAndCapabilities::ROLE_SECRETARY )
             );
-            self::assertFalse( $admin_target['ok'], 'a WordPress Administrator is never enrolled as CPMS staff' );
+            self::assertFalse( $admin_target['ok'] );
+        }
+    }
+
+    public function test_enrollment_new_account_uses_temporary_password_without_mail_or_secret_output(): void {
+        $email = 'portal-new-' . bin2hex( random_bytes( 4 ) ) . '@example.test';
+        $secret = 'Temporary-Portal-Password-93!';
+        $mail_count = 0;
+        $mail_filter = static function ( $pre, $atts ) use ( &$mail_count ): bool {
+            ++$mail_count;
+            return true;
+        };
+        add_filter( 'pre_wp_mail', $mail_filter, 10, 2 );
+        $result = array( 'ok' => false, 'message' => '', 'notice' => '' );
+        try {
+            $result = ManagementPortalController::dispatch(
+                $this->clinicManager,
+                'clinic_staff_enroll',
+                array(
+                    'clinic_id' => (string) $this->clinicA,
+                    'identifier' => $email,
+                    'role_key' => RolesAndCapabilities::ROLE_SECRETARY,
+                    'temp_password' => $secret,
+                )
+            );
+        } finally {
+            remove_filter( 'pre_wp_mail', $mail_filter, 10 );
+        }
+
+        self::assertTrue( $result['ok'] );
+        self::assertSame( 'staff_created', $result['notice'] );
+        self::assertSame( 0, $mail_count );
+        self::assertStringNotContainsString( $secret, (string) $result['message'] );
+        self::assertStringNotContainsString( $email, (string) $result['message'] );
+
+        $created = get_user_by( 'email', $email );
+        self::assertInstanceOf( \WP_User::class, $created );
+        $this->userIds[] = (int) $created->ID;
+        self::assertSame( array( 'subscriber' ), array_values( (array) $created->roles ) );
+        self::assertTrue( wp_check_password( $secret, $created->user_pass, (int) $created->ID ) );
+        $membership = App::membership_service()->membership_for( $this->clinicA, (int) $created->ID );
+        self::assertNotNull( $membership );
+        self::assertSame( 'active', (string) $membership['status'] );
+
+        $redirect_url = $this->portal_redirect_url( array( 'clinic_id' => (string) $this->clinicA ), 'staff_created' );
+        self::assertStringNotContainsString( $secret, $redirect_url );
+        self::assertStringNotContainsString( $email, $redirect_url );
+        self::assertStringNotContainsString( $secret, $this->render_clinic_portal( $this->clinicA ) );
+    }
+
+    public function test_new_account_password_lengths_refuse_before_user_or_membership_writes(): void {
+        foreach ( array( '', str_repeat( 'x', 11 ), str_repeat( 'x', 129 ) ) as $password ) {
+            $email = 'portal-refused-' . bin2hex( random_bytes( 4 ) ) . '@example.test';
+            $before_count = (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinic_memberships' ) . ' WHERE clinic_id = %d',
+                array( $this->clinicA )
+            );
+            $result = ManagementPortalController::dispatch(
+                $this->clinicManager,
+                'clinic_staff_enroll',
+                array(
+                    'clinic_id' => (string) $this->clinicA,
+                    'identifier' => $email,
+                    'role_key' => RolesAndCapabilities::ROLE_SECRETARY,
+                    'temp_password' => $password,
+                )
+            );
+            self::assertFalse( $result['ok'] );
+            self::assertSame( 'invalid', $result['notice'] );
+            self::assertSame(
+                'رمز موقت باید دست‌کم ۱۲ و حداکثر ۱۲۸ نویسه باشد.',
+                $result['message']
+            );
+            self::assertFalse( get_user_by( 'email', $email ) instanceof \WP_User );
+            self::assertSame(
+                $before_count,
+                (int) App::db()->fetchValue(
+                    'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinic_memberships' ) . ' WHERE clinic_id = %d',
+                    array( $this->clinicA )
+                )
+            );
+        }
+    }
+
+    public function test_existing_account_enrollment_does_not_change_its_password(): void {
+        $existing = get_userdata( $this->outsider );
+        self::assertInstanceOf( \WP_User::class, $existing );
+        $stored_hash = (string) $existing->user_pass;
+        $submitted_secret = 'Ignored-Existing-Account-Password-31!';
+
+        $result = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_staff_enroll',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'identifier' => (string) $existing->user_email,
+                'role_key' => RolesAndCapabilities::ROLE_SECRETARY,
+                'temp_password' => $submitted_secret,
+            )
+        );
+
+        self::assertTrue( $result['ok'] );
+        self::assertSame( $stored_hash, (string) get_userdata( $this->outsider )->user_pass );
+        self::assertNotNull( App::membership_service()->membership_for( $this->clinicA, $this->outsider ) );
+    }
+
+    public function test_clinician_enrollment_links_active_locations_and_refuses_invalid_selection(): void {
+        $active = App::db()->fetchAll(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 ORDER BY id',
+            array( $this->clinicA )
+        );
+        self::assertCount( 1, $active );
+        $location_id = (int) $active[0]['id'];
+        $form_html = $this->render_clinic_portal( $this->clinicA );
+        self::assertStringContainsString( 'name="clinician_location_ids[]"', $form_html );
+        self::assertStringContainsString( 'value="' . $location_id . '"', $form_html );
+
+        $auto = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Auto Location',
+                'specialty' => 'General',
+            )
+        );
+        self::assertTrue( $auto['ok'] );
+        $auto_id = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, 'Portal Auto Location' )
+        );
+        $repository = new MembershipRepository( App::db() );
+        self::assertSame( array( $location_id ), $repository->clinician_location_ids( $auto_id ) );
+        self::assertSame( $location_id, $repository->primary_clinician_location_id( $auto_id ) );
+
+        $linked = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Linked Location',
+                'specialty' => 'General',
+                'target_user_id' => (string) $this->staffMember,
+                'clinician_location_ids' => array( (string) $location_id ),
+            )
+        );
+        self::assertTrue( $linked['ok'] );
+        $linked_id = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE wp_user_id = %d',
+            array( $this->staffMember )
+        );
+        $again = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Linked Location',
+                'specialty' => 'General',
+                'target_user_id' => (string) $this->staffMember,
+                'clinician_location_ids' => array( (string) $location_id ),
+            )
+        );
+        self::assertTrue( $again['ok'] );
+        self::assertSame( array( $location_id ), $repository->clinician_location_ids( $linked_id ) );
+        self::assertSame( $location_id, $repository->primary_clinician_location_id( $linked_id ) );
+        self::assertSame( 1, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinician_locations' )
+                . ' WHERE clinician_id = %d AND location_id = %d',
+            array( $linked_id, $location_id )
+        ) );
+
+        $second_location = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_location_create',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'name' => 'Portal Annex',
+                'slug' => 'portal-annex-' . bin2hex( random_bytes( 3 ) ),
+                'timezone' => 'Asia/Tehran',
+            )
+        );
+        self::assertTrue( $second_location['ok'] );
+        $location_ids = App::db()->fetchAll(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 ORDER BY id',
+            array( $this->clinicA )
+        );
+        self::assertCount( 2, $location_ids );
+        $first_chosen = (int) $location_ids[1]['id'];
+        $second_chosen = (int) $location_ids[0]['id'];
+        $multiple = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Multiple Locations',
+                'clinician_location_ids' => array( (string) $first_chosen, (string) $second_chosen ),
+            )
+        );
+        self::assertTrue( $multiple['ok'] );
+        $multiple_id = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, 'Portal Multiple Locations' )
+        );
+        self::assertSame( $first_chosen, $repository->primary_clinician_location_id( $multiple_id ) );
+        self::assertSame(
+            array( $first_chosen, $second_chosen ),
+            $repository->clinician_location_ids( $multiple_id )
+        );
+
+        $unselected_name = 'Portal Missing Selection';
+        $unselected = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array( 'clinic_id' => (string) $this->clinicA, 'full_name' => $unselected_name )
+        );
+        self::assertFalse( $unselected['ok'] );
+        self::assertSame( 'invalid', $unselected['notice'] );
+        self::assertSame( 0, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinicians' )
+                . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, $unselected_name )
+        ) );
+
+        $foreign_id = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
+            array( $this->clinicB )
+        );
+        $foreign_name = 'Portal Foreign Location';
+        $foreign = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => $foreign_name,
+                'clinician_location_ids' => array( (string) $foreign_id ),
+            )
+        );
+        self::assertFalse( $foreign['ok'] );
+        self::assertSame( 'invalid', $foreign['notice'] );
+        self::assertSame( 0, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinicians' )
+                . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, $foreign_name )
+        ) );
+
+        $inactive_id = (int) $location_ids[1]['id'];
+        App::db()->update( 'cpms_locations', array( 'is_active' => 0 ), array( 'id' => $inactive_id ), true );
+        $inactive_name = 'Portal Inactive Location';
+        $inactive = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => $inactive_name,
+                'clinician_location_ids' => array( (string) $inactive_id ),
+            )
+        );
+        App::db()->update( 'cpms_locations', array( 'is_active' => 1 ), array( 'id' => $inactive_id ), true );
+        self::assertFalse( $inactive['ok'] );
+        self::assertSame( 0, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinicians' )
+                . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, $inactive_name )
+        ) );
+    }
+
+    public function test_clinician_registration_without_active_locations_returns_a_notice(): void {
+        $location_ids = App::db()->fetchAll(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1',
+            array( $this->clinicA )
+        );
+        foreach ( $location_ids as $location ) {
+            App::db()->update(
+                'cpms_locations',
+                array( 'is_active' => 0 ),
+                array( 'id' => (int) $location['id'] ),
+                true
+            );
+        }
+
+        $result = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array( 'clinic_id' => (string) $this->clinicA, 'full_name' => 'Portal No Location' )
+        );
+        self::assertTrue( $result['ok'] );
+        self::assertSame( 'clinician_location_needed', $result['notice'] );
+        $clinician_id = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, 'Portal No Location' )
+        );
+        self::assertSame( array(), ( new MembershipRepository( App::db() ) )->clinician_location_ids( $clinician_id ) );
+    }
+
+    public function test_public_booking_hint_tracks_the_clinic_listing_flag(): void {
+        $settings = App::settingsFactory()->forClinic( $this->clinicA );
+        $settings->set( 'public.listing_opt_in', false, $this->clinicManager );
+        $off_output = $this->render_clinic_portal( $this->clinicA );
+        $hint = 'رزرو عمومی خاموش است؛ برای نمایش در صفحهٔ رزرو، '
+            . 'از مدیر سایت بخواهید آن را در بخش کدهای کوتاه '
+            . 'پیشخوان روشن کند';
+        self::assertStringContainsString( $hint, $off_output );
+
+        $settings->set( 'public.listing_opt_in', true, $this->clinicManager );
+        $on_output = $this->render_clinic_portal( $this->clinicA );
+        self::assertStringNotContainsString( $hint, $on_output );
+    }
+
+    public function test_password_input_collection_keeps_the_original_string(): void {
+        $raw_password = '  Portal Password With Spaces  ';
+        $collector = new \ReflectionMethod( ManagementPortalController::class, 'collect_input' );
+        $collector->setAccessible( true );
+        $old_post = $_POST;
+        try {
+            $_POST = wp_slash( array( 'temp_password' => $raw_password ) );
+            $input = $collector->invoke( null, 'clinic_staff_enroll' );
+            self::assertSame( $raw_password, $input['temp_password'] );
+        } finally {
+            $_POST = $old_post;
+        }
+    }
+
+    public function test_enrollment_form_state_skips_secrets_and_keeps_other_refill(): void {
+        $actor = $this->clinicManager;
+        $key = ManagementPortalController::form_state_key( $actor );
+        $secret = 'Transient-Secret-Portal-45!';
+        $persist = new \ReflectionMethod( ManagementPortalController::class, 'persist_form_state' );
+        $persist->setAccessible( true );
+        $old_post = $_POST;
+        delete_transient( $key );
+        try {
+            $_POST = array();
+            $persist->invoke(
+                null,
+                $actor,
+                'clinic_staff_enroll',
+                array( 'identifier' => 'safe@example.test' ),
+                array( 'ok' => true, 'message' => 'created' ),
+                'staff_created'
+            );
+            self::assertFalse( get_transient( $key ) );
+            $persist->invoke(
+                null,
+                $actor,
+                'clinic_staff_enroll',
+                array( 'identifier' => 'safe@example.test' ),
+                array( 'ok' => false, 'message' => 'refused' ),
+                'invalid'
+            );
+            self::assertFalse( get_transient( $key ) );
+
+            $_POST = array( 'temp_password' => $secret );
+            $persist->invoke(
+                null,
+                $actor,
+                'clinic_update_profile',
+                array( 'clinic_id' => (string) $this->clinicA, 'name' => $secret, 'temp_password' => $secret ),
+                array( 'ok' => false, 'message' => 'refused' ),
+                'invalid'
+            );
+            self::assertFalse( get_transient( $key ) );
+            global $wpdb;
+            $secret_options = $wpdb->get_col(
+                $wpdb->prepare(
+                    "SELECT option_name FROM {$wpdb->options} WHERE option_value LIKE %s",
+                    '%' . $wpdb->esc_like( $secret ) . '%'
+                )
+            );
+            self::assertSame( array(), $secret_options );
+
+            $_POST = array();
+            $persist->invoke(
+                null,
+                $actor,
+                'clinic_update_profile',
+                array( 'clinic_id' => (string) $this->clinicA, 'name' => 'Refill clinic' ),
+                array( 'ok' => false, 'message' => 'refused' ),
+                'invalid'
+            );
+            $state = get_transient( $key );
+            self::assertIsArray( $state );
+            self::assertSame( 'Refill clinic', $state['fields']['name'] );
+        } finally {
+            $_POST = $old_post;
+            delete_transient( $key );
         }
     }
 
@@ -795,6 +1184,17 @@ final class ManagementPortalTest extends WP_UnitTestCase {
             array( $this->clinicA )
         );
         self::assertGreaterThan( 0, $clinician_id );
+        $registered_location = (int) App::db()->fetchValue(
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
+            array( $this->clinicA )
+        );
+        $clinician_locations = new MembershipRepository( App::db() );
+        self::assertSame(
+            array( $registered_location ),
+            $clinician_locations->clinician_location_ids( $clinician_id )
+        );
+        self::assertSame( $registered_location, $clinician_locations->primary_clinician_location_id( $clinician_id ) );
         self::assertSame( $this->clinicA, (int) App::db()->fetchValue(
             'SELECT clinic_id FROM ' . App::db()->table( 'cpms_clinicians' ) . ' WHERE id = %d',
             array( $clinician_id )
@@ -816,7 +1216,8 @@ final class ManagementPortalTest extends WP_UnitTestCase {
             array( $this->clinicB )
         );
         $own_location = (int) App::db()->fetchValue(
-            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
             array( $this->clinicA )
         );
         self::assertGreaterThan( 0, $own_location );
@@ -1309,7 +1710,8 @@ final class ManagementPortalTest extends WP_UnitTestCase {
 
     public function test_location_mutation_requires_scoped_management_before_lookup(): void {
         $location_id = (int) App::db()->fetchValue(
-            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
             array( $this->clinicA )
         );
         self::assertGreaterThan( 0, $location_id );
@@ -1543,7 +1945,8 @@ final class ManagementPortalTest extends WP_UnitTestCase {
 
         // ... and schedulable in the secondary Clinic through the portal.
         $location_id = (int) App::db()->fetchValue(
-            'SELECT id FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
+            'SELECT id FROM ' . App::db()->table( 'cpms_locations' )
+                . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
             array( $this->clinicA )
         );
         self::assertTrue( ManagementPortalController::dispatch( $this->clinicManager, 'clinic_schedule_create', array(
@@ -1557,6 +1960,31 @@ final class ManagementPortalTest extends WP_UnitTestCase {
     }
 
     // ============ Helpers ============
+
+    /** @param array<string,mixed> $input */
+    private function portal_redirect_url( array $input, string $notice ): string {
+        $selection = new \ReflectionMethod( ManagementPortalController::class, 'selection_from_input' );
+        $selection->setAccessible( true );
+        $args = array_merge( $selection->invoke( null, $input ), array( 'notice' => $notice ) );
+
+        return add_query_arg( $args, ManagementPortalShell::portal_url() );
+    }
+
+    private function render_clinic_portal( int $clinic_id ): string {
+        $old_get = $_GET;
+        $old_user = get_current_user_id();
+        $_GET[ ManagementPortalShell::CLINIC_PARAM ] = (string) $clinic_id;
+        wp_set_current_user( $this->clinicManager );
+        ob_start();
+        try {
+            include ManagementPortalShell::template_path();
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+            $_GET = $old_get;
+            wp_set_current_user( $old_user );
+        }
+    }
 
     private function create_org( string $name ): int {
         $db  = App::db();

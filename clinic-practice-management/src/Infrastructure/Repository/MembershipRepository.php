@@ -611,6 +611,7 @@ final class MembershipRepository {
      * Add portal-selected Location links without dropping existing assignments.
      *
      * @param list<int> $location_ids
+     * @return bool Whether the call changed a clinician-Location link.
      */
     public function add_clinician_locations( int $clinician_id, array $location_ids ): bool {
         if ( $clinician_id <= 0 || $location_ids === [] ) {

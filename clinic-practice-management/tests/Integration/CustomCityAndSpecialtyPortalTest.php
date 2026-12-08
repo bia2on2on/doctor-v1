@@ -541,6 +541,7 @@ final class CustomCityAndSpecialtyPortalTest extends WP_UnitTestCase {
 				'clinic_id'  => (string) $this->clinic_id,
 				'identifier' => 'day2-after-' . bin2hex( random_bytes( 3 ) ) . '@example.com',
 				'role_key'   => RolesAndCapabilities::ROLE_ACCOUNTANT,
+				'temp_password' => 'PortalTempPass123!',
 			)
 		);
 		self::assertTrue( $after['ok'], 'an active Clinic enrolls an Accountant again — ' . (string) ( $after['message'] ?? '' ) );

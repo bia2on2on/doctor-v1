@@ -1436,7 +1436,7 @@ final class ManagementPortalService {
 		foreach ( $location_ids as $location_id ) {
 			$location = $location_id > 0 ? $this->locations->findActiveForClinic( $trusted, $location_id ) : null;
 			if ( ! in_array( $location_id, $active_location_ids, true )
-				|| $location === null
+				|| null === $location
 				|| (int) ( $location['clinic_id'] ?? 0 ) !== $trusted
 				|| 1 !== (int) ( $location['is_active'] ?? 0 ) ) {
 				return self::invalid( 'موقعیت انتخاب‌شده معتبر نیست.' );
