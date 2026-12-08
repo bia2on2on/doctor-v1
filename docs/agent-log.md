@@ -9981,3 +9981,10 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - Aligned production schema facts and companion pin set to 0033; migration count remains 33.
 - Added the two patient route claims and release URI/README facts. Classified `cpms_patient_logins` by tenant `clinic_id`, following `cpms_patient_user_links`; account-kind rows with NULL `clinic_id` remain shared across clinics and outside scoped selection (DOC-DEBT: decide later whether teardown should distinguish `kind`).
 - Reproduced the workflow-contract failure on main, PR head, merged scratch and after pin alignment; the compatibility-only assertion still sees baseline blockers.
+### [2026-12-08 UTC] — restore step 7
+
+- OBSERVED: `RestoreBarrierStore` persists `cpms_restore_barrier` in wp_options. `set()` writes attempt_id, backup_id, started_at, state and an empty journal; `append()` records attempt_id, state, timestamp and an optional reason. User IDs are tagged in usermeta through `SOURCE_ID_META`, not in this option journal.
+- OBSERVED: the new lifecycle validates marker ownership and journal shape, appends failure details, clears only after verified completion, and runs identity cleanup before recovery clearance. `RestoreIdentityCleanup::revoke()` closes bindings, revokes sessions, and deletes tagged non-administrator users; errors are thrown on incomplete cleanup.
+- OBSERVED: `RestoreBarrierGate::blocked()` reads `RestoreBarrierStore::is_set()`; worker checks cover WP-CLI and `bin/cpms` (RestoreBarrierGate.php:116-123), and admin mutations are denied while the marker exists (126-137). `restore_teardown()` still throws `RESTORE_LEGACY_LINK_GATE_REQUIRED` (BackupService.php:570-572); `require_restore_host()` remains closed (565-567).
+- DOC-DEBT: the opening PR designs controlled recovery entry through the gate and the CLI surface; both closes stay untouched.
+- No local PHP execution. CI evidence will be reported per check run.
