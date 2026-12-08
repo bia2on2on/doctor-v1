@@ -190,6 +190,7 @@ final class RestoreApplyOrchestratorTest extends WP_UnitTestCase {
         $sql = (string) file_get_contents( $this->dir . '/db.sql' );
         $old = App::db()->table( '' );
         self::assertStringContainsString( '`' . $old, $sql );
+        $sql = str_replace( '-- ---- table: ' . $old, '-- ---- table: other_' . $old, $sql );
         $sql = str_replace( '`' . $old, '`other_' . $old, $sql );
         file_put_contents( $this->dir . '/db.sql', $sql );
         $this->manifest['db']['sha256'] = hash( 'sha256', $sql );

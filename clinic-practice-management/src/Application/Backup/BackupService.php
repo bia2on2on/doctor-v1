@@ -392,9 +392,15 @@ final class BackupService
             $this,
             $this->audit,
             $this->op,
-            function (): void { $this->require_empty_restore_target(); },
-            function ( mixed $version ): void { $this->require_restore_schema( $version ); },
-            function ( string $storage, array $files ): void { $this->restoreFiles( $storage, $files ); }
+            function (): void {
+                $this->require_empty_restore_target();
+            },
+            function ( mixed $version ): void {
+                $this->require_restore_schema( $version );
+            },
+            function ( string $storage, array $files ): void {
+                $this->restoreFiles( $storage, $files );
+            }
         );
 
         // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing public parameter names are retained.

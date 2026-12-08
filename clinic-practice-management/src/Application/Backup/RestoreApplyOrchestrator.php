@@ -61,20 +61,32 @@ final class RestoreApplyOrchestrator {
         }
 
         $safety = 'skipped_prepared_empty';
-        $this->audit->log( 'RESTORE_APPLIED', null, 'backup', null, null, null, null, [
-            'backup_id'         => $backup_id,
-            'safety_backup'     => $safety,
-            'source'            => $source,
-            'legacy_unverified' => (bool) $pre['legacy_unverified'],
-            'tables'            => $loaded['tables'],
-            'rows'              => $loaded['rows'],
-            'files'             => $include_files ? (int) ( $manifest['storage']['count'] ?? 0 ) : 0,
-        ] );
-        $this->op->info( 'RESTORE_APPLIED', [
-            'backup_id'     => $backup_id,
-            'safety_backup' => $safety,
-            'source'        => $source,
-        ] );
+        $this->audit->log(
+            'RESTORE_APPLIED',
+            null,
+            'backup',
+            null,
+            null,
+            null,
+            null,
+            [
+                'backup_id'         => $backup_id,
+                'safety_backup'     => $safety,
+                'source'            => $source,
+                'legacy_unverified' => (bool) $pre['legacy_unverified'],
+                'tables'            => $loaded['tables'],
+                'rows'              => $loaded['rows'],
+                'files'             => $include_files ? (int) ( $manifest['storage']['count'] ?? 0 ) : 0,
+            ]
+        );
+        $this->op->info(
+            'RESTORE_APPLIED',
+            [
+                'backup_id'     => $backup_id,
+                'safety_backup' => $safety,
+                'source'        => $source,
+            ]
+        );
         $pre['safety_backup'] = $safety;
 
         return $pre;
