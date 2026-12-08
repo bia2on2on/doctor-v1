@@ -48,23 +48,57 @@ $cpms_mp_clinic_id  = isset( $_GET[ ManagementPortalShell::CLINIC_PARAM ] ) ? ab
 // phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 $cpms_mp_notices = array(
-	'done'                      => array( 'class' => 'is-success', 'text' => 'عملیات با موفقیت ثبت شد.' ),
+	'done'                      => array(
+		'class' => 'is-success',
+		'text'  => 'عملیات با موفقیت ثبت شد.',
+	),
 	'staff_created'             => array(
 		'class' => 'is-success',
-		'text'  => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد '
-			. 'بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.',
+		'text'  => 'حساب کاربری ساخته شد؛ رمز موقت '
+			. 'را از راهی امن به فرد بدهید و '
+			. 'از او بخواهید پس از نخستین '
+			. 'ورود آن را تغییر دهد.',
 	),
 	'clinician_location_needed' => array(
 		'class' => 'is-success',
-		'text'  => 'پزشک ثبت شد؛ برای پیوند او به شعبه، ابتدا یک '
-			. 'موقعیت فعال بسازید.',
+		'text'  => 'پزشک ثبت شد؛ برای پیوند او به '
+			. 'شعبه، ابتدا یک موقعیت فعال '
+			. 'بسازید.',
 	),
-	'denied'                    => array( 'class' => 'is-error', 'text' => 'عملیات انجام نشد؛ شما مجوز انجام این عملیات را ندارید و هیچ تغییری ثبت نشد.' ),
-	'invalid'                   => array( 'class' => 'is-error', 'text' => 'ورودی نامعتبر است؛ مقادیر فرم را بررسی و دوباره تلاش کنید.' ),
-	'prerequisite'              => array( 'class' => 'is-error', 'text' => 'پیش‌نیاز این عملیات هنوز برآورده نشده است؛ ابتدا گام‌های قبلی را تکمیل کنید.' ),
-	'failed'                    => array( 'class' => 'is-error', 'text' => 'خطای داخلی رخ داد و هیچ تغییری ثبت نشد؛ لطفاً دوباره تلاش کنید.' ),
-	'auth_required'             => array( 'class' => 'is-error', 'text' => 'برای انجام این عملیات ابتدا وارد شوید.' ),
-	'login_failed'              => array( 'class' => 'is-error', 'text' => 'ورود ناموفق بود یا دسترسی مدیریتی CPMS برای این حساب وجود ندارد.' ),
+	'denied'                    => array(
+		'class' => 'is-error',
+		'text'  => 'عملیات انجام نشد؛ شما مجوز '
+			. 'انجام این عملیات را ندارید و '
+			. 'هیچ تغییری ثبت نشد.',
+	),
+	'invalid'                   => array(
+		'class' => 'is-error',
+		'text'  => 'ورودی نامعتبر است؛ مقادیر فرم '
+			. 'را بررسی و دوباره تلاش کنید.',
+	),
+	'prerequisite'              => array(
+		'class' => 'is-error',
+		'text'  => 'پیش‌نیاز این عملیات هنوز '
+			. 'برآورده نشده است؛ ابتدا '
+			. 'گام‌های قبلی را تکمیل کنید.',
+	),
+	'failed'                    => array(
+		'class' => 'is-error',
+		'text'  => 'خطای داخلی رخ داد و هیچ تغییری '
+			. 'ثبت نشد؛ لطفاً دوباره تلاش '
+			. 'کنید.',
+	),
+	'auth_required'             => array(
+		'class' => 'is-error',
+		'text'  => 'برای انجام این عملیات ابتدا '
+			. 'وارد شوید.',
+	),
+	'login_failed'              => array(
+		'class' => 'is-error',
+		'text'  => 'ورود ناموفق بود یا دسترسی '
+			. 'مدیریتی CPMS برای این حساب '
+			. 'وجود ندارد.',
+	),
 );
 // One-shot, user-scoped form outcome from the PRG redirect: the safe Persian
 // message and the values the user typed (so a validation failure never wipes
