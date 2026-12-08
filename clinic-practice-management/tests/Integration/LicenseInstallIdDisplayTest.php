@@ -122,7 +122,7 @@ final class LicenseInstallIdDisplayTest extends WP_UnitTestCase
     /**
      * سلول ۳ — شناسهٔ خالی: helper فیلد را چاپ نمی‌کند.
      *
-     * Reached guard: installIdFieldHtml() empty-string branch returns the empty string.
+     * Reached guard: render_install_id_field() empty-string branch returns without output.
      * Fails without: removing the empty check prints a labelled readonly input with an
      *   empty value instead of nothing.
      * Not reached: the browser render path with an empty id — the repository creates and
@@ -132,16 +132,29 @@ final class LicenseInstallIdDisplayTest extends WP_UnitTestCase
      */
     public function testEmptyInstallIdRendersNothingForTheField(): void
     {
-        $method = new \ReflectionMethod(SystemPage::class, 'installIdFieldHtml');
+        $method = new \ReflectionMethod(SystemPage::class, 'render_install_id_field');
         $method->setAccessible(true);
 
-        $empty = $method->invoke(null, '');
+        ob_start();
+        try {
+            $method->invoke(null, '');
+            $empty = (string) ob_get_clean();
+        } catch (\Throwable $e) {
+            ob_end_clean();
+            throw $e;
+        }
         self::assertSame('', $empty, 'an empty id renders nothing for the field');
 
-        $probe   = str_repeat('a', 32);
-        $present = $method->invoke(null, $probe);
+        ob_start();
+        try {
+            $method->invoke(null, str_repeat('a', 32));
+            $present = (string) ob_get_clean();
+        } catch (\Throwable $e) {
+            ob_end_clean();
+            throw $e;
+        }
         self::assertStringContainsString('readonly', $present);
-        self::assertStringContainsString('value="' . $probe . '"', $present);
+        self::assertStringContainsString('value="' . str_repeat('a', 32) . '"', $present);
     }
 
     // ------------------------------------------------------------------
