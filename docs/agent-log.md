@@ -9959,6 +9959,7 @@ Non-administrator users missing from the target are created through `wp_insert_u
 ### [2026-12-07 UTC] — RESTORE-STEP4-1: loader gaps, tests and loader-level proof
 
 Skipped administrators stay unmapped. A nullable reference clears to NULL only when its column is on the provenance allow-list (CLEARABLE_REFERENCES); a nullable delivery target such as cpms_notifications.recipient_wp_user_id still refuses. Non-audit JSON blobs follow the map: idempotency rows are dropped and counted; a job whose actor is not in the map is dropped and counted; an operational-log user field not in the map becomes JSON null and is counted. Audit before/after blobs and cpms_audit_logs.actor_wp_user_id are unchanged (OI-7): after a restore an old actor id may belong to a different person. Teardown deletes journaled non-administrator users; restoreApply() and both hard-close codes are unchanged. Usermeta writes of created users are read back, orphan credential rows under a free snapshot id are cleared, and the restore drop filter matches the physical wp_cpms_ names. The loader-level proof empties the CPMS tables first, so its dump holds only its own rows. Installer-reported defects (provenance allow-list, WPCS, PHPStan) were corrected in RESTORE-STEP4-2; PHP was not run in that mission.
+
 ### [2026-12-08 UTC] — release prep part 2
 - Aligned production schema facts and companion pin set to 0033; migration count remains 33.
 - Added the two patient route claims and release URI/README facts. Patient-login ownership is DOC-DEBT; manifest table addition is deferred.
