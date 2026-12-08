@@ -297,7 +297,7 @@ final class WpUserRestorePolicy {
      * @param array<int, int>      $assigned      old id => new id (written here).
      */
     private function create_user_through_wp_api( array $snapshot_user, array &$assigned ): void {
-        $old_id         = (int) $snapshot_user['ID'];
+        $old_id = (int) $snapshot_user['ID'];
         $this->clear_orphan_credentials( $old_id );
         $login          = substr( trim( (string) $snapshot_user['user_login'] ), 0, 60 );
         $email          = substr( trim( (string) $snapshot_user['user_email'] ), 0, 100 );
@@ -356,8 +356,8 @@ final class WpUserRestorePolicy {
             throw BackupException::of( 'RESTORE_USER_CREATE_FAILED', 'Inserted WP user could not be loaded.' );
         }
 
-        $cap_key = $this->db->dbPrefix() . 'capabilities';
-        $lvl_key = $this->db->dbPrefix() . 'user_level';
+        $cap_key    = $this->db->dbPrefix() . 'capabilities';
+        $lvl_key    = $this->db->dbPrefix() . 'user_level';
         $caps_value = array_fill_keys( $roles, true );
         update_user_meta( $id, $cap_key, $caps_value );
         $this->assert_user_meta_reads_back( $id, $cap_key, $caps_value );

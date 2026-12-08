@@ -393,19 +393,21 @@ final class BackupService
 
         $applied = 0;
         $dropped = 0;
-        $stem = $this->db->dbPrefix() . 'cpms_';
-        $this->db->transactional(function () use ($raw, $sql, $stem, &$applied, &$dropped): void {
-            $this->db->query('SET FOREIGN_KEY_CHECKS = 0');
-            foreach ($this->tables_to_drop((array) ($raw['db']['tables'] ?? []), $stem) as $name) {
-                $this->db->query('DROP TABLE IF EXISTS `' . $name . '`');
-                $dropped++;
+        $stem    = $this->db->dbPrefix() . 'cpms_';
+        $this->db->transactional(
+            function () use ( $raw, $sql, $stem, &$applied, &$dropped ): void {
+                $this->db->query( 'SET FOREIGN_KEY_CHECKS = 0' );
+                foreach ( $this->tables_to_drop( (array) ( $raw['db']['tables'] ?? array() ), $stem ) as $name ) {
+                    $this->db->query( 'DROP TABLE IF EXISTS `' . $name . '`' );
+                    ++$dropped;
+                }
+                foreach ( SqlStatementSplitter::split( $sql ) as $stmt ) {
+                    $this->db->query( $stmt );
+                    ++$applied;
+                }
+                $this->db->query( 'SET FOREIGN_KEY_CHECKS = 1' );
             }
-            foreach (SqlStatementSplitter::split($sql) as $stmt) {
-                $this->db->query($stmt);
-                $applied++;
-            }
-            $this->db->query('SET FOREIGN_KEY_CHECKS = 1');
-        });
+        );
 
         // Old => new id of each created user. Collected for the loader's assign_created(); restoreApply stays closed.
         $wp_user_assigned = [];
@@ -547,12 +549,11 @@ final class BackupService
      * @param array<int, mixed> $tables dump table entries, each with a `name`.
      * @return list<string>
      */
-    private function tables_to_drop(array $tables, string $stem): array
-    {
-        $names = [];
-        foreach ($tables as $t) {
-            $name = (string) $t['name'];
-            if (str_starts_with($name, $stem)) {
+    private function tables_to_drop( array $tables, string $stem ): array {
+        $names = array();
+        foreach ( array_values( $tables ) as $t ) {
+            $name = (string) ( is_array( $t ) ? ( $t['name'] ?? '' ) : '' );
+            if ( str_starts_with( $name, $stem ) ) {
                 $names[] = $name;
             }
         }

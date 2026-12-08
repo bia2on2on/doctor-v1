@@ -637,7 +637,7 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
      * under an id that another, existing user holds. That administrator is skipped, so its reference in the
      * nullable column cpms_clinics.status_updated_by_wp_user_id becomes NULL; the holder keeps its account.
      * The NOT NULL refusal is covered by test_skipped_administrator_reference_refuses_and_keeps_authorship.
-     * Reached guard: RestoreUserIdMap::remap_row() clears the reference when is_nullable() is true.
+     * Reached guard: RestoreUserIdMap::remap_row() clears the reference when is_nullable() is true and the column is in CLEARABLE_REFERENCES (cpms_clinics.status_updated_by_wp_user_id is listed).
      * Fails without: the load would refuse with RESTORE_USER_UNMAPPED_REFERENCE, or the reference would name the holder.
      */
     public function test_skipped_admin_id_held_by_another_user_clears_a_nullable_reference(): void {

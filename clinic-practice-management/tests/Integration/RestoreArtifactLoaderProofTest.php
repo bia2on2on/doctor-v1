@@ -50,18 +50,33 @@ final class RestoreArtifactLoaderProofTest extends WP_UnitTestCase {
         $this->files_base = $this->tmp_base . '/clinic-files';
         @mkdir( $this->files_base, 0750, true );
 
+        $this->create_clinic();
+
+        $this->backups = new BackupService(
+            $db,
+            ProtectedBackupStore::active( $this->tmp_base . '/backups' ),
+            new BackupSqlDumper( $db ),
+            App::installationSettings(),
+            App::audit(),
+            App::op(),
+            $this->files_base
+        );
+    }
+
+    /**
+     * Creates one organization and one clinic with fresh slugs, and sets the clinic's files path.
+     * Called from setUp() and again by the test after the CPMS tables are emptied, so the dump holds only this test's rows.
+     */
+    private function create_clinic(): void {
         $db  = App::db();
         $now = $db->nowUtcSql();
-        $org = (int) $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_organizations' ) . ' ORDER BY id ASC LIMIT 1' );
-        if ( $org <= 0 ) {
-            self::assertTrue(
-                $db->insert(
-                    'cpms_organizations',
-                    [ 'name' => 'W9 Org', 'slug' => 'w9-org-' . bin2hex( random_bytes( 3 ) ), 'status' => 'active', 'created_at' => $now, 'updated_at' => $now ]
-                )
-            );
-            $org = $db->wpdb_last_insert_id();
-        }
+        self::assertTrue(
+            $db->insert(
+                'cpms_organizations',
+                [ 'name' => 'W9 Org', 'slug' => 'w9-org-' . bin2hex( random_bytes( 3 ) ), 'status' => 'active', 'created_at' => $now, 'updated_at' => $now ]
+            )
+        );
+        $org = $db->wpdb_last_insert_id();
         self::assertTrue(
             $db->insert(
                 'cpms_clinics',
@@ -73,16 +88,6 @@ final class RestoreArtifactLoaderProofTest extends WP_UnitTestCase {
 
         App::settingsFactory()->forClinic( $this->clinic_id )->set( 'files.storage_path', $this->files_base );
         Settings::flushCache();
-
-        $this->backups = new BackupService(
-            $db,
-            ProtectedBackupStore::active( $this->tmp_base . '/backups' ),
-            new BackupSqlDumper( $db ),
-            App::installationSettings(),
-            App::audit(),
-            App::op(),
-            $this->files_base
-        );
     }
 
     protected function tearDown(): void {
@@ -106,7 +111,13 @@ final class RestoreArtifactLoaderProofTest extends WP_UnitTestCase {
      * unchanged, or the artifact would not load.
      */
     public function test_w9_loader_restores_a_real_backup_artifact_without_restore_apply(): void {
-        $db       = App::db();
+        $db = App::db();
+        // Rows committed by earlier test classes would enter the dump and name users this test does not create.
+        $this->empty_cpms_target();
+        $this->create_clinic();
+        self::assertSame( 1, (int) $db->fetchValue( 'SELECT COUNT(*) FROM %i', [ $db->table('cpms_clinics') ] ), 'precondition: only this test clinic' );
+        self::assertSame( 0, (int) $db->fetchValue( 'SELECT COUNT(*) FROM %i', [ $db->table('cpms_jobs') ] ), 'precondition: no leftover job' );
+        self::assertSame( 0, (int) $db->fetchValue( 'SELECT COUNT(*) FROM %i', [ $db->table('cpms_operational_logs') ] ), 'precondition: no leftover log' );
         $admin    = (int) self::factory()->user->create( [ 'user_login' => 'w9_admin_' . bin2hex( random_bytes( 3 ) ), 'user_email' => 'w9a_' . bin2hex( random_bytes( 3 ) ) . '@example.test', 'role' => 'administrator' ] );
         $patient  = (int) self::factory()->user->create( [ 'user_login' => 'w9_pat_' . bin2hex( random_bytes( 3 ) ), 'user_email' => 'w9p_' . bin2hex( random_bytes( 3 ) ) . '@example.test', 'role' => RolesAndCapabilities::ROLE_PATIENT ] );
         self::assertNotSame( 1, $admin, 'fixture: the administrator id is not the recovery admin id 1' );

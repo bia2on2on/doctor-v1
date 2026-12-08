@@ -54,7 +54,8 @@ final class RestoreIdentityCleanup {
             [ $this->db->wpdb()->usermeta, WpUserRestorePolicy::SOURCE_ID_META ]
         );
         if ( ! function_exists( 'wp_delete_user' ) ) {
-            require_once ABSPATH . 'wp-admin/includes/user.php';
+            // Runtime WP path: unresolvable statically (ABSPATH is a constant), as in WpUpdateBridge.
+            require_once ABSPATH . 'wp-admin/includes/user.php'; // @phpstan-ignore requireOnce.fileNotFound
         }
         foreach ( $rows as $row ) {
             $uid = (int) ( $row['uid'] ?? 0 );
