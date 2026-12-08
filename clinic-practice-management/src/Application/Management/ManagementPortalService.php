@@ -466,8 +466,16 @@ final class ManagementPortalService {
 				),
 				is_array( $custom_roles ) ? $custom_roles : array()
 			),
-			'can_view_reports'       => $this->authorization->can( $actor_wp_user_id, $clinic_id, self::CLINIC_REPORT_CAPABILITY ),
-			'can_view_finance'       => $this->authorization->can( $actor_wp_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ ),
+			'can_view_reports'       => $this->authorization->can(
+				$actor_wp_user_id,
+				$clinic_id,
+				self::CLINIC_REPORT_CAPABILITY
+			),
+			'can_view_finance'       => $this->authorization->can(
+				$actor_wp_user_id,
+				$clinic_id,
+				RolesAndCapabilities::FINANCE_READ
+			),
 		);
 	}
 
