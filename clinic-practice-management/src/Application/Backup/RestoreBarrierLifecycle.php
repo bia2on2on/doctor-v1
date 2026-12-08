@@ -8,7 +8,7 @@ use ClinicCore\Infrastructure\Backup\BackupException;
 
 final class RestoreBarrierLifecycle {
     private const IN_PROGRESS = 'RESTORE_IN_PROGRESS';
-    private const FAILED = 'RESTORE_FAILED_NEEDS_TEARDOWN';
+    private const FAILED      = 'RESTORE_FAILED_NEEDS_TEARDOWN';
 
     public function __construct(
         private readonly RestoreBarrierStore $store,
@@ -18,7 +18,7 @@ final class RestoreBarrierLifecycle {
     ) {
     }
 
-    public function begin(string $attempt_id, string $backup_id): void {
+    public function begin( string $attempt_id, string $backup_id ): void {
         $this->fence->assert_held( $this->directory );
         if ( $this->store->is_set() ) {
             throw BackupException::of(
@@ -29,7 +29,7 @@ final class RestoreBarrierLifecycle {
         $this->store->set( $this->fence, $attempt_id, $backup_id );
     }
 
-    public function complete_verified(string $attempt_id, bool $verification): void {
+    public function complete_verified( string $attempt_id, bool $verification ): void {
         if ( true !== $verification ) {
             throw BackupException::of(
                 'RESTORE_BARRIER_VERIFICATION_REQUIRED',
@@ -46,7 +46,7 @@ final class RestoreBarrierLifecycle {
         $this->store->clear_if_owner( $this->fence, $attempt_id, $marker );
     }
 
-    public function record_failure(string $attempt_id, string $reason): void {
+    public function record_failure( string $attempt_id, string $reason ): void {
         $marker = $this->read_marker( $attempt_id );
         if ( self::IN_PROGRESS !== $marker['state'] ) {
             throw BackupException::of(
@@ -57,7 +57,7 @@ final class RestoreBarrierLifecycle {
         $this->store->append( $this->fence, $attempt_id, self::FAILED, $reason );
     }
 
-    public function recover(string $attempt_id): void {
+    public function recover( string $attempt_id ): void {
         $marker = $this->read_marker( $attempt_id );
         $this->cleanup->revoke();
         $this->store->clear_if_owner( $this->fence, $attempt_id, $marker );
@@ -67,23 +67,24 @@ final class RestoreBarrierLifecycle {
      * @return array{version:int,attempt_id:string,backup_id:string,started_at:string,state:string,
      *     journal:list<array<string,mixed>>}
      */
-    private function read_marker(string $attempt_id): array {
+    private function read_marker( string $attempt_id ): array {
         $this->fence->assert_held( $this->directory );
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $query = $wpdb->prepare(
-            'SELECT option_value FROM %i WHERE option_name = %s',
-            $wpdb->options,
-            RestoreBarrierStore::OPTION
+        $raw = $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT option_value FROM %i WHERE option_name = %s',
+                $wpdb->options,
+                RestoreBarrierStore::OPTION
+            )
         );
-        $raw = $wpdb->get_var( $query );
         if ( '' !== $wpdb->last_error || ! is_string( $raw ) ) {
             throw BackupException::of(
                 'RESTORE_BARRIER_JOURNAL_UNREADABLE',
                 'Restore marker journal is unavailable.'
             );
         }
-        $marker = maybe_unserialize( $raw );
+        $marker            = maybe_unserialize( $raw );
         $valid_marker_keys = [ 'version', 'attempt_id', 'backup_id', 'started_at', 'state', 'journal' ];
         if (
             ! is_array( $marker ) || 6 !== count( $marker ) ||
@@ -110,16 +111,6 @@ final class RestoreBarrierLifecycle {
                 'Restore marker journal is ambiguous.'
             );
         }
-        /**
-         * @var array{
-         *     version:int,
-         *     attempt_id:string,
-         *     backup_id:string,
-         *     started_at:string,
-         *     state:string,
-         *     journal:list<array<string,mixed>>
-         * } $marker
-         */
         foreach ( $marker['journal'] as $index => $event ) {
             $event_keys = is_array( $event ) ? array_keys( $event ) : [];
             if (
@@ -153,6 +144,17 @@ final class RestoreBarrierLifecycle {
                 'Restore marker journal is ambiguous.'
             );
         }
-        return $marker;
+        /**
+         * @var array{
+         *     version:int,
+         *     attempt_id:string,
+         *     backup_id:string,
+         *     started_at:string,
+         *     state:string,
+         *     journal:list<array<string,mixed>>
+         * } $validated_marker
+         */
+        $validated_marker = $marker;
+        return $validated_marker;
     }
 }

@@ -86,13 +86,14 @@ final class RestoreBarrierStore {
     public function clear_if_owner( RestoreFileFence $fence, string $attempt_id, array $expected_payload ): void {
         global $wpdb;
         $this->assert_fence( $fence );
-        $select = $wpdb->prepare(
-            'SELECT option_value FROM %i WHERE option_name = %s',
-            $wpdb->options,
-            self::OPTION
-        );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $raw     = $wpdb->get_var( $select );
+        $raw = $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT option_value FROM %i WHERE option_name = %s',
+                $wpdb->options,
+                self::OPTION
+            )
+        );
         $payload = maybe_unserialize( $raw );
         if (
             '' !== $wpdb->last_error || ! is_array( $payload ) ||
@@ -104,14 +105,15 @@ final class RestoreBarrierStore {
             );
         }
         $this->assert_fence( $fence );
-        $delete = $wpdb->prepare(
-            'DELETE FROM %i WHERE option_name = %s AND BINARY option_value = %s',
-            $wpdb->options,
-            self::OPTION,
-            $raw
-        );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $deleted = $wpdb->query( $delete );
+        $deleted = $wpdb->query(
+            $wpdb->prepare(
+                'DELETE FROM %i WHERE option_name = %s AND BINARY option_value = %s',
+                $wpdb->options,
+                self::OPTION,
+                $raw
+            )
+        );
         if ( 1 !== $deleted ) {
             throw BackupException::of(
                 'RESTORE_BARRIER_CLEAR_REFUSED',
@@ -119,13 +121,14 @@ final class RestoreBarrierStore {
             );
         }
         $this->invalidate_option_cache();
-        $check = $wpdb->prepare(
-            'SELECT 1 FROM %i WHERE option_name = %s LIMIT 1',
-            $wpdb->options,
-            self::OPTION
-        );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-        $remaining = $wpdb->get_var( $check );
+        $remaining = $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT 1 FROM %i WHERE option_name = %s LIMIT 1',
+                $wpdb->options,
+                self::OPTION
+            )
+        );
         $this->assert_fence( $fence );
         if ( '' !== $wpdb->last_error || null !== $remaining ) {
             throw BackupException::of(
