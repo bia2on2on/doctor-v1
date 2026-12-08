@@ -183,10 +183,10 @@ final class RestoreApplyOrchestratorTest extends WP_UnitTestCase {
     }
 
     /**
-     * Reached guard: the loader rejects dump table names outside the target prefix.
-     * Fails without: mismatched names could be loaded into the target.
+     * Reached guard: parsed identifiers map to the prepared target.
+     * Fails without: the different-prefix artifact is refused before the file copy.
      */
-    public function test_prefix_mismatch_refuses(): void {
+    public function test_prefix_mapping_restores_artifact(): void {
         $sql = (string) file_get_contents( $this->dir . '/db.sql' );
         $old = App::db()->table( '' );
         self::assertStringContainsString( '`' . $old, $sql );
@@ -197,13 +197,11 @@ final class RestoreApplyOrchestratorTest extends WP_UnitTestCase {
         $json = (string) json_encode( $this->manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE );
         file_put_contents( $this->dir . '/manifest.json', $json );
         file_put_contents( $this->dir . '/manifest.json.sha256', hash( 'sha256', $json ) );
-        try {
-            $this->orchestrator()->apply( $this->id, $this->dir, $this->manifest, 'active', true, 0 );
-            self::fail( 'Expected prefix refusal.' );
-        } catch ( BackupException $error ) {
-            self::assertSame( 'RESTORE_TARGET_NOT_PREPARED', $error->getErrorCode() );
-        }
-        self::assertFileDoesNotExist( $this->file );
+        $result = $this->orchestrator()->apply( $this->id, $this->dir, $this->manifest, 'active', true, 0 );
+        self::assertSame( 'skipped_prepared_empty', $result['safety_backup'] );
+        self::assertFileExists( $this->file );
+        self::assertSame( 'source file', file_get_contents( $this->file ) );
+        self::assertSame( 1, (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM %i WHERE id = %d AND slug = %s', [ App::db()->table( 'cpms_clinics' ), 8, 'source-clinic' ] ) );
     }
 
     private function orchestrator( ?\Closure $files = null ): RestoreApplyOrchestrator {

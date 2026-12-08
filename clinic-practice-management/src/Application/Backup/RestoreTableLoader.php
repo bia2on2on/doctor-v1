@@ -70,11 +70,16 @@ final class RestoreTableLoader {
      * پاس فقط‌خواندنی؛ نسخهٔ schema از ledgerِ خودِ dump.
      *
      * @param RestoreUserIdMap|null $map با نقشه، هدفِ «آماده» (با seedهای نصب) هم پذیرفته می‌شود.
-     * @return array{source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>}
+     * @return array{source_prefix: string, target_prefix: string, table_map: array<string, string>, source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>}
      */
     public function preflight( RestoreDumpReader $reader, ?string $expected_version = null, ?RestoreUserIdMap $map = null ): array {
-        $digest      = $reader->digest();
-        $dump_tables = $reader->tables();
+        if ( null !== $map ) {
+            ( new RestorePreparedTarget( $this->db ) )->assert_prepared();
+        }
+        $digest        = $reader->digest();
+        $source_tables = $reader->tables();
+        $prefix_map    = ( new RestorePrefixMap( $this->db ) )->resolve( $source_tables );
+        $dump_tables   = array_values( $prefix_map['tables'] );
 
         // The tables() pass is complete now; a dump that changed under it is refused before any write.
         $this->assert_completed_pass_digest( $reader, $digest );
@@ -83,10 +88,10 @@ final class RestoreTableLoader {
         $rows    = [];
         $source  = '';
         foreach ( $reader->inserts() as $batch ) {
-            $table = $batch['table'];
-            if ( ! in_array( $table, $dump_tables, true ) ) {
+            if ( ! isset( $prefix_map['tables'][ $batch['table'] ] ) ) {
                 throw BackupException::of( 'RESTORE_DUMP_SYNTAX', 'The dump inserts into a table it never declares.' );
             }
+            $table = $prefix_map['tables'][ $batch['table'] ];
             if ( $this->short_name( $table ) === 'schema_migrations' ) {
                 $source = $this->max_version( $source, $batch );
                 continue;
@@ -104,6 +109,9 @@ final class RestoreTableLoader {
         $this->assert_completed_pass_digest( $reader, $digest );
 
         return [
+            'source_prefix'  => $prefix_map['source'],
+            'target_prefix'  => $prefix_map['target'],
+            'table_map'      => $prefix_map['tables'],
             'source_version' => $source,
             'tables'         => $dump_tables,
             'columns'        => $columns,
@@ -116,7 +124,7 @@ final class RestoreTableLoader {
     /**
      * بارگذاری در یک تراکنش (پیش‌شرط‌ها دوباره پیش از نخستین نوشتن بررسی می‌شوند).
      *
-     * @param array{source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>} $plan
+     * @param array{source_prefix: string, target_prefix: string, table_map: array<string, string>, source_version: string, tables: list<string>, columns: array<string, list<string>>, rows: array<string, int>, digest: string, order: list<string>} $plan
      * @param RestoreUserIdMap|null $map بدون نقشه: مسیر پیشین بدون تغییر. با نقشه:
      *                                           allowlist هدفِ آماده به‌جای «هیچ ردیفی»،
      *                                           ساخت کاربران مجاز، حذف seedها (برعکسِ ترتیب FK)،
@@ -146,6 +154,10 @@ final class RestoreTableLoader {
             if ( ( $plan['digest'] ?? '' ) === '' || $reader->digest() !== $plan['digest'] ) {
                 throw BackupException::of( 'RESTORE_DUMP_CHANGED', 'The dump is not the one this plan was built from.' );
             }
+            $prefix_map = ( new RestorePrefixMap( $this->db ) )->resolve( array_keys( $plan['table_map'] ) );
+            if ( $prefix_map['tables'] !== $plan['table_map'] || $prefix_map['source'] !== $plan['source_prefix'] || $prefix_map['target'] !== $plan['target_prefix'] ) {
+                throw BackupException::of( 'RESTORE_DUMP_CHANGED', 'The restore prefix plan changed after preflight.' );
+            }
             if ( $this->assert_target_ready( $plan['tables'], $plan['source_version'], $plan['columns'], null, $map ) !== $plan['order'] ) {
                 throw BackupException::of( 'RESTORE_FK_ORDER_CHANGED', 'The target foreign-key graph changed after preflight.' );
             }
@@ -172,7 +184,7 @@ final class RestoreTableLoader {
                             continue; // Declared but empty: no INSERT, no extra dump pass.
                         }
                         foreach ( $reader->inserts() as $batch ) {
-                            if ( $batch['table'] !== $table ) {
+                            if ( ( $plan['table_map'][ $batch['table'] ] ?? null ) !== $table ) {
                                 continue;
                             }
                             if ( ( $plan['columns'][ $table ] ?? null ) !== $batch['columns'] ) {

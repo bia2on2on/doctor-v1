@@ -9976,3 +9976,7 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
 - The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
 - DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.
+
+### [2026-12-08 UTC] — restore prefix mapping
+
+- Map parsed dump table identifiers to the prepared target prefix, with refusal checks and audit metadata. Restore remains closed.

@@ -32,8 +32,11 @@ final class RestoreDumpReader {
     public function tables(): array {
         $tables = [];
         foreach ( $this->statements() as $statement ) {
-            if ( ! str_starts_with( ltrim( $statement ), 'INSERT' ) && 1 === preg_match( self::MARKER_PATTERN, rtrim( $statement, "\r\n" ), $match ) ) {
+            $line = rtrim( $statement, "\r\n" );
+            if ( 1 === preg_match( self::MARKER_PATTERN, $line, $match ) ) {
                 $tables[ $match[1] ] = true;
+            } elseif ( str_starts_with( $line, '-- ---- table: ' ) ) {
+                throw BackupException::of( 'RESTORE_DUMP_SYNTAX', 'The dump contains a malformed table marker.' );
             }
         }
 
