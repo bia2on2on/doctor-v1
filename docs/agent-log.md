@@ -9963,3 +9963,9 @@ Skipped administrators stay unmapped. A nullable reference clears to NULL only w
 ### [2026-12-08 UTC] — restore step 5
 
 D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administrator is dropped and counted (RestoreUserIdMap::notifications_dropped()). An unmapped recipient that is not skipped still refuses. For skipped administrators this supersedes the RESTORE-STEP4-1 sentence about a nullable delivery target; that entry is not edited. CLEARABLE_REFERENCES is unchanged (11 entries). OBSERVED: no foreign key references cpms_notifications ids, and the id-keyed readers use MAX(id) or since_id cursors, so dropped ids leave gaps only. OBSERVED: restoreApply() still drops and recreates tables from db.sql and calls neither RestoreTableLoader nor the user map; OI-9 stays open (STOP-B). The three hard-closes are unchanged. PHP was not run; the new cells were traced by reading.
+
+### [2026-12-08] — restore step 6
+
+- Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
+- The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
+- DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.
