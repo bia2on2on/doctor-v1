@@ -254,7 +254,11 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         try {
             $applied = $this->service->restoreApply($backupId, true);
         } catch ( BackupException $error ) {
-            $this->fail( 'Supported-fence restore apply threw ' . $error->getErrorCode() . ': ' . $error->getMessage() );
+            $this->fail(
+                'Supported-fence restore apply threw '
+                . get_class( $error ) . ' ' . $error->getErrorCode() . ': ' . $error->getMessage()
+                . ' at ' . $error->getFile() . ':' . $error->getLine()
+            );
         }
         $this->assertSame( 'skipped_prepared_empty', $applied['safety_backup'], 'fresh baseline reaches the real fenced orchestrator' );
 

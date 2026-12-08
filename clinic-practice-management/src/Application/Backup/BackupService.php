@@ -364,10 +364,8 @@ final class BackupService
     /**
      * @return array<string, mixed>
      */
-    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Existing public service method is called by CLI, admin, and integration clients.
     // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve existing named parameters and local identifiers.
-    public function restoreApply( string $backupId, bool $confirmed, bool $includeFiles = true ): array
-    {
+    public function restoreApply( string $backupId, bool $confirmed, bool $includeFiles = true ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve existing public API name.
         if (!$confirmed) {
             throw BackupException::of('CLINIC_BACKUP_CONFIRM_REQUIRED', 'restore requires explicit confirmation');
         }
@@ -376,10 +374,10 @@ final class BackupService
             throw BackupException::of('CLINIC_BACKUP_PREFLIGHT_FAILED', 'restore preflight failed');
         }
 
-        $source       = $this->resolveSourceStore( $backupId );
+        $source      = $this->resolveSourceStore( $backupId );
         $sourceLabel = $source->isReadonly() ? 'legacy' : 'active';
-        $dir          = $source->dirOf( $backupId );
-        $raw          = $this->readManifestIn( $source, $backupId );
+        $dir         = $source->dirOf( $backupId );
+        $raw         = $this->readManifestIn( $source, $backupId );
         $sql = (string) @file_get_contents($dir . '/db.sql');
         if ($sql === '') {
             throw BackupException::of('CLINIC_BACKUP_IO', 'db.sql empty/missing');
@@ -405,7 +403,7 @@ final class BackupService
                     $fence,
                     $directory
                 );
-                $begun        = false;
+                $begun                       = false;
                 $journal_confirmation_failed = false;
                 try {
                     $lifecycle->begin( $attempt_id, $backupId );

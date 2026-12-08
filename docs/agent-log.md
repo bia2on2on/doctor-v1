@@ -9993,5 +9993,7 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 
 - Map parsed dump table identifiers to the prepared target prefix, with refusal checks and audit metadata. Restore remains closed.
 
-### [2026-12-06 UTC] — OPEN-RESTORE-1
+### [2026-12-06 UTC] — OPEN-RESTORE-1/2
 - Added fenced restore execution, constrained recovery, and integration coverage; PHP was not run.
+- OBSERVED: current `BackupService::restore_teardown()` enters `RestoreBarrierLifecycle::recover_current()` under the local file fence; older log notes describing the former hard close are historical. `RestoreIdentityCleanup::revoke()` closes binding-kind patient logins, destroys WordPress sessions, and removes journaled non-admin accounts; legacy link rows are not deleted.
+- OBSERVED: local commits `9b24f666` and `11710c6d` address the five reported WPCS lines and add exception diagnostics to the failing Integration assertion. Neither was tested with PHP or CI; the Integration root cause remains UNKNOWN, so neither commit is pushed.
