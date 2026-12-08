@@ -10002,3 +10002,4 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 
 - Added a valid temporary password to the suspended-clinic enrollment fixture.
 - Supplied an active same-clinic location to the two hospital clinician-registration fixtures.
+- Aligned clinician-location template indentation to its nested form structure.
