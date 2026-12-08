@@ -9960,7 +9960,24 @@ Non-administrator users missing from the target are created through `wp_insert_u
 
 Skipped administrators stay unmapped. A nullable reference clears to NULL only when its column is on the provenance allow-list (CLEARABLE_REFERENCES); a nullable delivery target such as cpms_notifications.recipient_wp_user_id still refuses. Non-audit JSON blobs follow the map: idempotency rows are dropped and counted; a job whose actor is not in the map is dropped and counted; an operational-log user field not in the map becomes JSON null and is counted. Audit before/after blobs and cpms_audit_logs.actor_wp_user_id are unchanged (OI-7): after a restore an old actor id may belong to a different person. Teardown deletes journaled non-administrator users; restoreApply() and both hard-close codes are unchanged. Usermeta writes of created users are read back, orphan credential rows under a free snapshot id are cleared, and the restore drop filter matches the physical wp_cpms_ names. The loader-level proof empties the CPMS tables first, so its dump holds only its own rows. Installer-reported defects (provenance allow-list, WPCS, PHPStan) were corrected in RESTORE-STEP4-2; PHP was not run in that mission.
 
+### [2026-12-08 UTC] — restore step 5
+
+D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administrator is dropped and counted (RestoreUserIdMap::notifications_dropped()). An unmapped recipient that is not skipped still refuses. For skipped administrators this supersedes the RESTORE-STEP4-1 sentence about a nullable delivery target; that entry is not edited. CLEARABLE_REFERENCES is unchanged (11 entries). OBSERVED: no foreign key references cpms_notifications ids, and the id-keyed readers use MAX(id) or since_id cursors, so dropped ids leave gaps only. OBSERVED: restoreApply() still drops and recreates tables from db.sql and calls neither RestoreTableLoader nor the user map; OI-9 stays open (STOP-B). The three hard-closes are unchanged. PHP was not run; the new cells were traced by reading.
+### [2026-12-08 UTC] — install id display
+
+- OBSERVED: `install_id_masked` is produced only in `LicenseService::statusMeta()` and consumed only by `SystemPage.php` (license panel row «نصب»); greps across `src` found no REST, export, audit or log consumer of the masked or the full id.
+- OBSERVED: `statusMeta()` already returns the full `install_id` beside `install_id_masked`; `LicenseService.php` stayed unchanged (read-only accessor already exists).
+- The System page license panel now renders the full id in a read-only text input (escaped through `esc_attr`, no script), only inside the pre-activation branch that shows the offline licence form. The masked line is unchanged. An empty id renders nothing through the `render_install_id_field` helper.
+- New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed locally.
+- DOC-DEBT: the empty-id branch is unreachable through the browser path, because the repository creates and returns a non-empty 32-hex id; the cell exercises the helper through reflection.
+
+### [2026-12-08] — restore step 6
+
+- Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
+- The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
+- DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.
+
 ### [2026-12-08 UTC] — release prep part 2
 - Aligned production schema facts and companion pin set to 0033; migration count remains 33.
-- Added the two patient route claims and release URI/README facts. Patient-login ownership is DOC-DEBT; manifest table addition is deferred.
+- Added the two patient route claims and release URI/README facts. Classified `cpms_patient_logins` by tenant `clinic_id`, following `cpms_patient_user_links`; account-kind rows with NULL `clinic_id` remain shared across clinics and outside scoped selection (DOC-DEBT: decide later whether teardown should distinguish `kind`).
 - Reproduced the workflow-contract failure on main, PR head, merged scratch and after pin alignment; the compatibility-only assertion still sees baseline blockers.

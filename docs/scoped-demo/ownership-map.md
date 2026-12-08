@@ -428,3 +428,8 @@ Two observations worth recording, because both were real defects found by the ne
   `SCOPED_OWNERSHIP_LEDGER_INVALID`, `SCOPED_FOREIGN_TENANT_CLINIC`, `MANIFEST_TAMPERED`)
   behave identically. Verify it by reading `tools/disposable-demo-installer/includes/`
   inside the ZIP: it is the same 28 files that the companion build ships.
+
+
+## Addendum — patient login ownership
+
+`cpms_patient_logins` follows the tenant rule on `clinic_id`, as in `cpms_patient_user_links`. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection. DOC-DEBT: a kind-discriminated teardown rule may be decided later. The updated inventory contains **62** known tables.

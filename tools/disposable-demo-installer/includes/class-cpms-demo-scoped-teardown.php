@@ -175,6 +175,7 @@ class ScopedTeardown {
 		'cpms_otp_tokens' => 'clinic_id',
 		'cpms_patient_merges' => 'clinic_id',
 		'cpms_patient_user_links' => 'clinic_id',
+		'cpms_patient_logins' => 'clinic_id',
 		'cpms_patients' => 'clinic_id',
 		'cpms_payments' => 'clinic_id',
 		'cpms_prescriptions' => 'clinic_id',

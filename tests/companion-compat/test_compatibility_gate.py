@@ -133,10 +133,10 @@ class CompanionDeclaredState(unittest.TestCase):
         self.assertEqual(sorted(self.manifest["tables"]), sorted(self.state.known_tables))
         # 61 tables since schema 2026_10_31_0031 added cpms_audit_seq. The manifest
         # is the reviewed inventory of record; the companion partition must match.
-        self.assertEqual(61, len(self.manifest["tables"]))
-        self.assertEqual(50, len(self.state.operational_tables))
+        self.assertEqual(62, len(self.manifest["tables"]))
+        self.assertEqual(51, len(self.state.operational_tables))
         self.assertEqual(11, len(self.state.system_tables))
-        self.assertEqual(61, len(self.state.known_tables))
+        self.assertEqual(62, len(self.state.known_tables))
 
     def test_membership_id_sets_are_namespaced(self) -> None:
         self.assertNotIn("membership_id", self.state.scoped_column_map)
