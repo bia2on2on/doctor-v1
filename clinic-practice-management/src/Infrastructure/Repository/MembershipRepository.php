@@ -618,11 +618,11 @@ final class MembershipRepository {
             return false;
         }
 
-        $location_ids = array_values( array_unique( array_map( 'intval', $location_ids ) ) );
-        $existing_ids = $this->clinician_location_ids( $clinician_id );
-        $primary_id   = $this->primary_clinician_location_id( $clinician_id );
+        $location_ids   = array_values( array_unique( array_map( 'intval', $location_ids ) ) );
+        $existing_ids   = $this->clinician_location_ids( $clinician_id );
+        $primary_id     = $this->primary_clinician_location_id( $clinician_id );
         $chosen_primary = null !== $primary_id ? $primary_id : (int) ( $location_ids[0] ?? 0 );
-        $changed = false;
+        $changed        = false;
 
         foreach ( $location_ids as $location_id ) {
             if ( $location_id <= 0 ) {

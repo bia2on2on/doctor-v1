@@ -1019,7 +1019,7 @@ final class ManagementPortalService {
 					&$membership_id,
 					&$target,
 					&$provisioned
-			) {
+				) {
 					$target = $this->resolve_or_provision_subscriber( $identifier, $temp_password, $provisioned );
 					if ( $target <= 0 ) {
 						return self::invalid( 'کاربری با این نام کاربری/ایمیل یافت نشد و ساخت حساب فقط با ایمیل معتبر انجام می‌شود.' );
@@ -1495,7 +1495,7 @@ final class ManagementPortalService {
 					$actor_wp_user_id,
 					$location_ids,
 					&$clinician_id
-			) {
+				) {
 					if ( $wp_user_id > 0 ) {
 						$membership = $this->memberships->find( $trusted, $wp_user_id );
 						if ( $membership === null || (string) ( $membership['status'] ?? '' ) !== 'active' ) {
