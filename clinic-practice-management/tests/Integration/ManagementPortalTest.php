@@ -739,6 +739,32 @@ final class ManagementPortalTest extends WP_UnitTestCase {
         self::assertCount( 2, $location_ids );
         $first_chosen = (int) $location_ids[1]['id'];
         $second_chosen = (int) $location_ids[0]['id'];
+        $extended = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Linked Location',
+                'target_user_id' => (string) $this->staffMember,
+                'clinician_location_ids' => array( (string) $first_chosen ),
+            )
+        );
+        self::assertTrue( $extended['ok'] );
+        self::assertSame( $location_id, $repository->primary_clinician_location_id( $linked_id ) );
+        self::assertSame( array( $location_id, $first_chosen ), $repository->clinician_location_ids( $linked_id ) );
+        $extended_again = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => 'Portal Linked Location',
+                'target_user_id' => (string) $this->staffMember,
+                'clinician_location_ids' => array( (string) $first_chosen ),
+            )
+        );
+        self::assertTrue( $extended_again['ok'] );
+        self::assertCount( 2, $repository->clinician_location_ids( $linked_id ) );
+
         $multiple = ManagementPortalController::dispatch(
             $this->clinicManager,
             'clinic_clinician_register',
@@ -778,6 +804,7 @@ final class ManagementPortalTest extends WP_UnitTestCase {
                 . ' WHERE clinic_id = %d AND is_active = 1 LIMIT 1',
             array( $this->clinicB )
         );
+        self::assertGreaterThan( 0, $foreign_id );
         $foreign_name = 'Portal Foreign Location';
         $foreign = ManagementPortalController::dispatch(
             $this->clinicManager,
@@ -814,6 +841,24 @@ final class ManagementPortalTest extends WP_UnitTestCase {
             'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinicians' )
                 . ' WHERE clinic_id = %d AND full_name = %s',
             array( $this->clinicA, $inactive_name )
+        ) );
+
+        $unknown_id = PHP_INT_MAX;
+        $unknown_name = 'Portal Unknown Location';
+        $unknown = ManagementPortalController::dispatch(
+            $this->clinicManager,
+            'clinic_clinician_register',
+            array(
+                'clinic_id' => (string) $this->clinicA,
+                'full_name' => $unknown_name,
+                'clinician_location_ids' => array( (string) $unknown_id ),
+            )
+        );
+        self::assertFalse( $unknown['ok'] );
+        self::assertSame( 0, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_clinicians' )
+                . ' WHERE clinic_id = %d AND full_name = %s',
+            array( $this->clinicA, $unknown_name )
         ) );
     }
 
