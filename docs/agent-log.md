@@ -9963,3 +9963,10 @@ Skipped administrators stay unmapped. A nullable reference clears to NULL only w
 ### [2026-12-08 UTC] — restore step 5
 
 D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administrator is dropped and counted (RestoreUserIdMap::notifications_dropped()). An unmapped recipient that is not skipped still refuses. For skipped administrators this supersedes the RESTORE-STEP4-1 sentence about a nullable delivery target; that entry is not edited. CLEARABLE_REFERENCES is unchanged (11 entries). OBSERVED: no foreign key references cpms_notifications ids, and the id-keyed readers use MAX(id) or since_id cursors, so dropped ids leave gaps only. OBSERVED: restoreApply() still drops and recreates tables from db.sql and calls neither RestoreTableLoader nor the user map; OI-9 stays open (STOP-B). The three hard-closes are unchanged. PHP was not run; the new cells were traced by reading.
+### [2026-12-08 UTC] — install id display
+
+- OBSERVED: `install_id_masked` is produced only in `LicenseService::statusMeta()` and consumed only by `SystemPage.php` (license panel row «نصب»); greps across `src` found no REST, export, audit or log consumer of the masked or the full id.
+- OBSERVED: `statusMeta()` already returns the full `install_id` beside `install_id_masked`; `LicenseService.php` stayed unchanged (read-only accessor already exists).
+- The System page license panel now renders the full id in a read-only text input (escaped through `esc_attr`, no script), only inside the pre-activation branch that shows the offline licence form. The masked line is unchanged. An empty id renders nothing through the `render_install_id_field` helper.
+- New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed locally.
+- DOC-DEBT: the empty-id branch is unreachable through the browser path, because the repository creates and returns a non-empty 32-hex id; the cell exercises the helper through reflection.
