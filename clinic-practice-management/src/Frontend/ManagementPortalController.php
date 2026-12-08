@@ -127,16 +127,18 @@ final class ManagementPortalController {
 		if ( ! in_array( $notice, [ 'done', 'denied', 'invalid', 'prerequisite', 'failed', 'auth_required', 'login_failed', 'staff_created' ], true ) ) {
 			$notice = $result['ok'] ? 'done' : 'denied';
 		}
-		set_transient(
-			self::form_state_key( $actor ),
-			[
-				'notice'  => $notice,
-				'message' => (string) ( $result['message'] ?? '' ),
-				'action'  => $action,
-				'fields'  => self::preserved_fields( $input ),
-			],
-			10 * MINUTE_IN_SECONDS
-		);
+		if ( 'clinic_staff_enroll' !== $action && ! array_key_exists( 'temp_password', $input ) ) {
+			set_transient(
+				self::form_state_key( $actor ),
+				[
+					'notice'  => $notice,
+					'message' => (string) ( $result['message'] ?? '' ),
+					'action'  => $action,
+					'fields'  => self::preserved_fields( $input ),
+				],
+				10 * MINUTE_IN_SECONDS
+			);
+		}
 
 		self::redirect( array_merge( self::selection_from_input( $input ), array( 'notice' => $notice ) ) );
 	}
