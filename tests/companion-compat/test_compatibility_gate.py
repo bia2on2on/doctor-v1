@@ -65,9 +65,9 @@ class DerivedProductionFacts(unittest.TestCase):
         cls.surface = pf.load(PLUGIN)
 
     def test_schema_head_matches_the_pinned_contract(self) -> None:
-        self.assertEqual("2026_10_31_0031", self.schema.head)
-        self.assertEqual(31, len(self.schema.versions))
-        self.assertEqual(61, len(self.schema.live_tables()))
+        self.assertEqual("2026_11_20_0033", self.schema.head)
+        self.assertEqual(33, len(self.schema.versions))
+        self.assertEqual(62, len(self.schema.live_tables()))
 
     def test_schema_0030_tables_are_discovered(self) -> None:
         live = self.schema.live_tables()
