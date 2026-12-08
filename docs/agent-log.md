@@ -9970,6 +9970,17 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - The System page license panel now renders the full id in a read-only text input (escaped through `esc_attr`, no script), only inside the pre-activation branch that shows the offline licence form. The masked line is unchanged. An empty id renders nothing through the `render_install_id_field` helper.
 - New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed locally.
 - DOC-DEBT: the empty-id branch is unreachable through the browser path, because the repository creates and returns a non-empty 32-hex id; the cell exercises the helper through reflection.
+
+### [2026-12-08] — restore step 6
+
+- Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
+- The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
+- DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.
+
+### [2026-12-08 UTC] — release prep part 2
+- Aligned production schema facts and companion pin set to 0033; migration count remains 33.
+- Added the two patient route claims and release URI/README facts. Classified `cpms_patient_logins` by tenant `clinic_id`, following `cpms_patient_user_links`; account-kind rows with NULL `clinic_id` remain shared across clinics and outside scoped selection (DOC-DEBT: decide later whether teardown should distinguish `kind`).
+- Reproduced the workflow-contract failure on main, PR head, merged scratch and after pin alignment; the compatibility-only assertion still sees baseline blockers.
 ### [2026-12-08 UTC] — restore step 7
 
 - OBSERVED: `RestoreBarrierStore` persists `cpms_restore_barrier` in wp_options. `set()` writes attempt_id, backup_id, started_at, state and an empty journal; `append()` records attempt_id, state, timestamp and an optional reason. User IDs are tagged in usermeta through `SOURCE_ID_META`, not in this option journal.

@@ -129,7 +129,7 @@ class OwnershipContractTests(unittest.TestCase):
         # audit serialization guard). Membership is still checked table by table
         # against the companion constants below, so a wrong count cannot be
         # "fixed" by editing this number alone.
-        self.assertEqual(61, len(tables))
+        self.assertEqual(62, len(tables))
         self.assertEqual(
             sorted(tables), sorted(self.known), "KNOWN_TABLES must equal the manifest inventory"
         )

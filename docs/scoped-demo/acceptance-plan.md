@@ -134,3 +134,8 @@ Screenshot pixels must actually be opened before any `INSPECTED` claim; artifact
 - baseline preservation verdict and any unexplained delta;
 - ZIP filename, bytes, SHA-256, entry list, and reproducibility verdict;
 - all remaining risks and any `NOT RUN` item.
+
+
+## Addendum — inventory update
+
+The plan covers each of the 62 tables in the companion inventory, including `cpms_patient_logins` under its `clinic_id` tenant rule. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection (DOC-DEBT: a kind-discriminated teardown rule may be decided later).
