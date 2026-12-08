@@ -252,6 +252,7 @@ final class SystemPage
                 </tr>
             </table>
             <?php if (in_array($lic['status'], [LicenseStatus::NOT_CONFIGURED, LicenseStatus::ACTIVATION_PENDING, LicenseStatus::ACTIVATION_GRACE, LicenseStatus::UNREACHABLE, LicenseStatus::INVALID, LicenseStatus::RESTRICTED], true)) : ?>
+                    <?php self::render_install_id_field( (string) ( $lic['install_id'] ?? '' ) ); ?>
                 <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
                     <?php wp_nonce_field('cpms_license_activate'); ?>
                     <input type="hidden" name="action" value="cpms_license_activate">
@@ -1024,6 +1025,21 @@ final class SystemPage
             'unknown', SystemHealthService::UNKNOWN => '❔ ' . SystemHealthService::USER_STATUS_CRITICAL,
             default => '⚠️ ' . SystemHealthService::USER_STATUS_NEEDS_SETUP,
         };
+    }
+
+    /**
+     * شناسهٔ کامل نصب برای سند آفلاین — فقط وقتی مقدار دارد چاپ می‌شود.
+     * فیلد متنیِ فقط‌خواندنی با مقدارِ escape‌شده تا کاربر بتواند آن را لمس
+     * و کپی کند. بدون اسکریپت.
+     */
+    private static function render_install_id_field( string $install_id ): void {
+        if ( '' === $install_id ) {
+            return;
+        }
+
+        echo '<p class="cpms-install-id"><label for="cpms-install-id-full">شناسهٔ کامل نصب (برای سند آفلاین):</label><br>'
+            . '<input type="text" id="cpms-install-id-full" readonly dir="ltr" autocomplete="off" size="34"'
+            . ' value="' . esc_attr( $install_id ) . '"></p>';
     }
 
     private static function licenseLabel(string $status): string
