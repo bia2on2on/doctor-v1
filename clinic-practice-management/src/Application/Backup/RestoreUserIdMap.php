@@ -35,7 +35,8 @@ final class RestoreUserIdMap {
      * Allow-list of nullable reference columns where a skipped administrator's reference is cleared to NULL
      * and is not re-attributed. The three that are not pure provenance (cpms_clinicians.wp_user_id,
      * cpms_payments.voided_by_wp_user_id, cpms_slot_holds.holder_wp_user_id) are recorded as an open item.
-     * A nullable column absent from this list (for example cpms_notifications.recipient_wp_user_id) still refuses.
+     * A nullable column absent from this list (for example cpms_notifications.recipient_wp_user_id) still refuses;
+     * a notification whose recipient is a skipped administrator is dropped instead (D-N1, see remap_row()).
      *
      * @var array<string, list<string>>
      */
@@ -79,6 +80,9 @@ final class RestoreUserIdMap {
     /** Operational-log user fields that named a skipped administrator and were set to JSON null. */
     private int $json_fields_nulled = 0;
 
+    /** Notification rows dropped because their recipient is a skipped administrator (D-N1). */
+    private int $notifications_dropped = 0;
+
     /** @var array<string, array<string, true>> physical table => nullable column set (information_schema) */
     private array $nullable = [];
 
@@ -104,13 +108,14 @@ final class RestoreUserIdMap {
      */
     public function build( array $snapshot, int $recovery_admin_id ): self {
         // A second build() on the same object starts clean: nothing of the earlier call survives.
-        $this->ids                = array();
-        $this->skipped            = array();
-        $this->pending            = array();
-        $this->plan               = array();
-        $this->nullable           = array();
-        $this->json_rows_dropped  = 0;
-        $this->json_fields_nulled = 0;
+        $this->ids                   = array();
+        $this->skipped               = array();
+        $this->pending               = array();
+        $this->plan                  = array();
+        $this->nullable              = array();
+        $this->json_rows_dropped     = 0;
+        $this->json_fields_nulled    = 0;
+        $this->notifications_dropped = 0;
 
         $users = $snapshot['users'] ?? null;
         if ( ! is_array( $users ) ) {
@@ -241,6 +246,11 @@ final class RestoreUserIdMap {
         return $this->json_fields_nulled;
     }
 
+    /** Notification rows dropped because the recipient is a skipped administrator since the last build() (D-N1). */
+    public function notifications_dropped(): int {
+        return $this->notifications_dropped;
+    }
+
     /** @return list<int> old ids of the skipped administrators */
     public function skipped_ids(): array {
         $ids = array_keys( $this->skipped );
@@ -264,7 +274,8 @@ final class RestoreUserIdMap {
      * Non-audit JSON columns: an idempotency row is dropped; a job whose actor_id is not in the map (a skipped
      * administrator, or an id the snapshot does not carry) is dropped and counted; a job's actor_id is remapped;
      * an operational-log wp_user_id, actor or by that is not in the map becomes JSON null and is counted.
-     * Audit before/after blobs are not touched.
+     * A notification whose recipient is a skipped administrator is dropped and counted (D-N1); an unmapped
+     * recipient that is not skipped still refuses. Audit before/after blobs are not touched.
      *
      * @param string                    $table `cpms_x` (X::REFERENCE_COLUMNS key) or `x` (loader short name).
      * @param array<string, string|null> $row
@@ -280,6 +291,12 @@ final class RestoreUserIdMap {
         }
         if ( $physical === $this->db->table( 'cpms_jobs' ) && ! $this->remap_job_payload( $row ) ) {
             ++$this->json_rows_dropped;
+
+            return null;
+        }
+        // D-N1: the administrator of a skipped notification recipient does not exist on the new install.
+        if ( $physical === $this->db->table( 'cpms_notifications' ) && $this->recipient_is_skipped( $row ) ) {
+            ++$this->notifications_dropped;
 
             return null;
         }
@@ -380,6 +397,18 @@ final class RestoreUserIdMap {
         }
 
         return $row;
+    }
+
+    /**
+     * Whether a notification recipient names a skipped administrator (D-N1). A recipient that is mapped or
+     * absent is not skipped and is handled by the column loop.
+     *
+     * @param array<string, string|null> $row
+     */
+    private function recipient_is_skipped( array $row ): bool {
+        $old_id = is_numeric( $row['recipient_wp_user_id'] ?? null ) ? (int) $row['recipient_wp_user_id'] : 0;
+
+        return $old_id > 0 && isset( $this->skipped[ $old_id ] );
     }
 
     /**

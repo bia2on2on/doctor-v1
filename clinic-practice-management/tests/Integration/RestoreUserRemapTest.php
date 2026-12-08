@@ -238,19 +238,20 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
     }
 
     /**
-     * Cell skipped_administrator_reference_refuses — a skipped administrator who authored a
-     * notification makes the load refuse; the authorship is not moved to another user.
-     * Reached guard: remap_row() refuses RESTORE_USER_UNMAPPED_REFERENCE for the skipped administrator id.
-     * Fails without: the row would be re-attributed to a created or existing user.
+     * Cell skipped_administrator_notification_is_dropped_and_counted — a notification whose recipient is a
+     * skipped administrator is dropped and counted (D-N1); a notification of a created user is kept with its new id.
+     * Reached guard: RestoreUserIdMap::remap_row() returns null for cpms_notifications when recipient_is_skipped().
+     * Fails without: the row would keep the administrator id, which names another person after the restore.
      */
-    public function test_skipped_administrator_reference_refuses_and_keeps_authorship(): void {
+    public function test_skipped_administrator_notification_is_dropped_and_counted(): void {
         $db    = App::db();
         $admin = $this->make_administrator();
         $fresh = $this->fresh_id();
         $this->dump_fixture(
-            function () use ($admin): void {
+            function () use ($admin, $fresh): void {
                 $this->insert_org_clinic();
                 $this->insert_notification(1, $admin);
+                $this->insert_notification(2, $fresh);
             }
         );
         $map = $this->build_map([
@@ -259,29 +260,61 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
         ]);
         self::assertSame([ $admin ], $map->skipped_ids(), 'fixture: the administrator is skipped');
 
+        $this->load_with($map);
+
+        $new = $map->ids()[ $fresh ] ?? 0;
+        self::assertGreaterThan(0, $new, 'fixture: the created user has a new id');
+        self::assertSame(1, $map->notifications_dropped(), 'the notification of the skipped administrator is dropped and counted');
+        $rows = $db->fetch_all_strict('SELECT id, recipient_wp_user_id FROM %i ORDER BY id', [ $db->table('cpms_notifications') ]);
+        self::assertCount(1, $rows, 'one notification remains');
+        self::assertSame('2', (string) $rows[0]['id']);
+        self::assertSame((string) $new, (string) $rows[0]['recipient_wp_user_id'], 'the kept notification names the created user');
+    }
+
+    /**
+     * Cell unmapped_notification_recipient_still_refuses — a notification whose recipient is neither mapped nor a
+     * skipped administrator still refuses the load; no created user and no notification row survive.
+     * Reached guard: refuse_reference() in remap_row() for cpms_notifications.recipient_wp_user_id (reason E_UNMAPPED).
+     * Fails without: the row would be written with an id that names a person outside the restore.
+     */
+    public function test_unmapped_notification_recipient_still_refuses(): void {
+        $db      = App::db();
+        $fresh   = $this->fresh_id();
+        $unknown = $fresh + 1000;
+        $this->dump_fixture(
+            function () use ($unknown): void {
+                $this->insert_org_clinic();
+                $this->insert_notification(1, $unknown);
+            }
+        );
+        $map = $this->build_map([ $this->user_entry($fresh, $this->login_of($fresh), RolesAndCapabilities::ROLE_PATIENT) ]);
+
         $code = $this->load_expecting_refusal($map);
 
-        self::assertSame('RESTORE_USER_UNMAPPED_REFERENCE', $code, 'the skipped administrator reference refuses the load');
+        self::assertSame('RESTORE_USER_UNMAPPED_REFERENCE', $code, 'an unmapped recipient refuses the load');
+        self::assertSame(0, $map->notifications_dropped(), 'nothing is dropped for an unmapped recipient');
         self::assertNull($this->user_id_by_login($this->login_of($fresh)), 'the refused load leaves no created user');
-        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_notifications') ]), 'no notification is written with another author');
+        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_notifications') ]), 'no notification row survives');
     }
 
     /**
      * Cell failure_after_user_creation_leaves_no_half_mapped_rows — the created user is inserted
      * first, then a later row refuses. The read-back shows neither the user nor its rows.
+     * The later row names an id that is neither mapped nor skipped (a skipped administrator would be dropped, D-N1).
      * Reached guard: the single loader transaction rolls back after apply_plan() has created the user.
      * Fails without: the user and the account row would stay as a half-mapped restore.
      */
     public function test_failure_after_user_creation_leaves_no_half_mapped_rows(): void {
         $db    = App::db();
         $admin = $this->make_administrator();
-        $fresh = $this->fresh_id();
-        $login = $this->login_of($fresh);
+        $fresh   = $this->fresh_id();
+        $login   = $this->login_of($fresh);
+        $unknown = $fresh + 1000;
         $this->dump_fixture(
-            function () use ($admin, $fresh): void {
+            function () use ($unknown, $fresh): void {
                 $this->insert_org_clinic();
                 $this->insert_account_row(1, $fresh, $fresh, '09121000006');
-                $this->insert_notification(2, $admin);
+                $this->insert_notification(2, $unknown);
             }
         );
         $map = $this->build_map([
@@ -636,7 +669,8 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
      * Cell nullable_reference_of_a_skipped_administrator_is_cleared — the backup lists an administrator
      * under an id that another, existing user holds. That administrator is skipped, so its reference in the
      * nullable column cpms_clinics.status_updated_by_wp_user_id becomes NULL; the holder keeps its account.
-     * The NOT NULL refusal is covered by test_skipped_administrator_reference_refuses_and_keeps_authorship.
+     * A skipped administrator in a notification recipient is dropped (test_skipped_administrator_notification_is_dropped_and_counted);
+     * an unmapped recipient still refuses (test_unmapped_notification_recipient_still_refuses).
      * Reached guard: RestoreUserIdMap::remap_row() clears the reference when is_nullable() is true and the column is in CLEARABLE_REFERENCES (cpms_clinics.status_updated_by_wp_user_id is listed).
      * Fails without: the load would refuse with RESTORE_USER_UNMAPPED_REFERENCE, or the reference would name the holder.
      */
@@ -789,6 +823,133 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
         self::assertSame($new, (int) $context['actor'], 'the created actor carries its new id');
         self::assertSame('keep me', $context['note'], 'free text is unchanged');
         self::assertSame(1, $map->json_fields_nulled(), 'the nulled field is counted');
+    }
+
+    /**
+     * Cell absent_json_user_ids_drop_the_job_and_null_the_log_field — a job and an operational log name JSON user ids
+     * that the snapshot does not carry. The load does not refuse; the job is dropped and counted; the log field is JSON null.
+     * Reached guard: RestoreUserIdMap::json_user_target() returns [true, null] for an id the map does not hold.
+     * Fails without: the load would refuse, or the job would keep an id that names nobody in the new install.
+     */
+    public function test_absent_json_user_ids_drop_the_job_and_null_the_log_field(): void {
+        $db     = App::db();
+        $absent = $this->fresh_id() + 5000;
+        $this->dump_fixture(
+            function () use ($db, $absent): void {
+                $this->insert_org_clinic();
+                $this->insert_job_row(1, [ 'actor_id' => $absent, 'type' => 'report.export' ]);
+                self::assertTrue(
+                    $db->insert(
+                        'cpms_operational_logs',
+                        [
+                            'id'           => 1,
+                            'level'        => 'info',
+                            'message'      => 'booking.rescheduled',
+                            'context_json' => json_encode( [ 'wp_user_id' => $absent, 'note' => 'keep me' ] ),
+                            'created_at'   => '2026-12-01 00:00:00.000',
+                        ]
+                    )
+                );
+            }
+        );
+        $map = $this->build_map( [] );
+
+        $this->load_with($map);
+
+        self::assertSame(1, $map->json_rows_dropped(), 'the job of an absent actor is dropped and counted');
+        self::assertSame(1, $map->json_fields_nulled(), 'the absent log field is counted');
+        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_jobs') ]), 'no job of the absent actor is restored');
+        $context = json_decode( (string) $db->fetchValue( 'SELECT context_json FROM %i WHERE id = 1', [ $db->table('cpms_operational_logs') ] ), true );
+        self::assertIsArray($context, 'positive state: the log row is restored');
+        self::assertArrayHasKey('wp_user_id', $context);
+        self::assertNull($context['wp_user_id'], 'the absent user field is JSON null');
+        self::assertSame('keep me', $context['note'], 'free text is unchanged');
+    }
+
+    /**
+     * Cell idempotency_row_of_a_mapped_user_is_dropped_and_counted — an idempotency row is a replay record even when
+     * its user is mapped: it is dropped and counted, while the mapped user is restored with its new id.
+     * Reached guard: RestoreUserIdMap::remap_row() returns null for cpms_idempotency_keys before the column loop.
+     * Fails without: the replay record would be restored with an id that the new install does not own.
+     */
+    public function test_idempotency_row_of_a_mapped_user_is_dropped_and_counted(): void {
+        $db    = App::db();
+        $fresh = $this->fresh_id();
+        $this->dump_fixture(
+            function () use ($db, $fresh): void {
+                $this->insert_org_clinic();
+                self::assertTrue(
+                    $db->insert(
+                        'cpms_idempotency_keys',
+                        [
+                            'key'           => 'rur-mapped-' . $this->token(),
+                            'clinic_id'     => 1,
+                            'wp_user_id'    => $fresh,
+                            'endpoint'      => 'rur.test',
+                            'status'        => 0,
+                            'response_json' => '{"ok":true}',
+                            'created_at'    => '2026-12-01 00:00:00.000',
+                        ]
+                    )
+                );
+            }
+        );
+        $map = $this->build_map([ $this->user_entry($fresh, $this->login_of($fresh), RolesAndCapabilities::ROLE_PATIENT) ]);
+
+        $this->load_with($map);
+
+        self::assertGreaterThan(0, $map->ids()[ $fresh ] ?? 0, 'fixture: the mapped user has a new id');
+        self::assertSame(1, $map->json_rows_dropped(), 'the idempotency row of the mapped user is dropped and counted');
+        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_idempotency_keys') ]), 'no idempotency row is restored');
+    }
+
+    /**
+     * Cell audit_blob_naming_a_skipped_administrator_stays_byte_identical — an audit row whose before and after blobs
+     * name a skipped administrator keeps both blobs byte for byte, and its actor column keeps the source id (OI-7, D-N3).
+     * Reached guard: RestoreUserIdMap::remap_row() neither rewrites cpms_audit_logs blobs nor its excluded actor column.
+     * Fails without: the audit trail would name a different person after the restore.
+     */
+    public function test_audit_blob_naming_a_skipped_administrator_stays_byte_identical(): void {
+        $db     = App::db();
+        $admin  = $this->make_administrator();
+        $before = '';
+        $after  = '';
+        $this->dump_fixture(
+            function () use ($db, $admin, &$before, &$after): void {
+                $this->insert_org_clinic();
+                self::assertTrue(
+                    $db->insert(
+                        'cpms_audit_logs',
+                        [
+                            'id'               => 1,
+                            'clinic_id'        => 1,
+                            'actor_wp_user_id' => $admin,
+                            'actor_role'       => 'administrator',
+                            'action'           => 'rur.test',
+                            'resource_type'    => 'rur',
+                            'before_json'      => json_encode( [ 'owner' => $admin, 'note' => 'before' ] ),
+                            'after_json'       => json_encode( [ 'owner' => $admin, 'note' => 'after' ] ),
+                            'prev_hash'        => str_repeat( '0', 64 ),
+                            'row_hash'         => str_repeat( 'a', 64 ),
+                            'created_at'       => '2026-12-01 00:00:00.000',
+                        ]
+                    )
+                );
+                $before = (string) $db->fetchValue( 'SELECT before_json FROM %i WHERE id = 1', [ $db->table('cpms_audit_logs') ] );
+                $after  = (string) $db->fetchValue( 'SELECT after_json FROM %i WHERE id = 1', [ $db->table('cpms_audit_logs') ] );
+            }
+        );
+        $map = $this->build_map([
+            [ 'ID' => $admin, 'user_login' => $this->login_of($admin), 'user_email' => $this->login_of($admin) . '@example.test', 'roles' => [ 'administrator' ] ],
+        ]);
+        self::assertSame([ $admin ], $map->skipped_ids(), 'fixture: the administrator is skipped');
+
+        $this->load_with($map);
+
+        $row = $db->fetchRow( 'SELECT actor_wp_user_id, before_json, after_json FROM %i WHERE id = 1', [ $db->table('cpms_audit_logs') ] );
+        self::assertSame((string) $admin, (string) $row['actor_wp_user_id'], 'the actor column keeps the source id');
+        self::assertSame($before, (string) $row['before_json'], 'the before blob is byte-identical');
+        self::assertSame($after, (string) $row['after_json'], 'the after blob is byte-identical');
     }
 
     /**
