@@ -28,6 +28,7 @@ use WP_UnitTestCase;
  * administrator's job is dropped and a patient's job is kept; an operational-log wp_user_id naming
  * the skipped administrator becomes JSON null while its free text stays; the administrator and the
  * patient keep their WP accounts; the artifact's rows load into an emptied CPMS target.
+ * The test empties the CPMS tables before it builds its backup, so the dump holds only its own rows.
  * NOT covered (OPEN ITEM): restoreApply() itself and its FILE/host gates; storage files and the
  * safety backup; the RestoreIdentityCleanup teardown; rate-limit rows; the created-user path (covered
  * by RestoreUserRemapTest); audit before/after blobs and cpms_audit_logs.actor_wp_user_id (OI-7);
@@ -51,6 +52,7 @@ final class RestoreArtifactLoaderProofTest extends WP_UnitTestCase {
         @mkdir( $this->files_base, 0750, true );
 
         $this->create_clinic();
+        $db = App::db();
 
         $this->backups = new BackupService(
             $db,
