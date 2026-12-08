@@ -42,7 +42,7 @@ use WP_User;
  * - T8b  | RestorePatientLoginKeyValidator        | Valid/null `account_key` recomputes `account_key = wp_user_id` and closes active bindings.
  * - T8c  | RestorePatientLoginKeyValidator        | Binding row with non-null `account_key` refuses (`RESTORE_ACCOUNT_KEY_MISMATCH`) with unchanged rows; null binding closes in positive control.
  * - T8d  | RestorePatientLoginKeyValidator        | `clear_all_wp_sessions()` removes persisted `session_tokens` usermeta across two seeded users of different roles.
- * - T9   | BackupService                          | `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); `require_restore_host()` via reflection yields `RESTORE_FILE_LOCK_UNSUPPORTED`, and direct `BackupService::restore_teardown()` yields `RESTORE_LEGACY_LINK_GATE_REQUIRED`.
+ * - T9   | BackupService                          | `BackupService::restoreApply()` refuses a populated target (`RESTORE_TARGET_NOT_EMPTY`), and `require_restore_host()` refuses outside its active fence.
  */
 final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
 
@@ -1097,7 +1097,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertTrue( $verify['ok'], 'old backup without wp_users must remain verifiable/readable' );
         self::assertTrue( $preflight['restore_safe'], 'old backup without wp_users must remain BackupService::restorePreflight()-readable' );
 
-        // Component-level reader refuses; BackupService::restoreApply() fails earlier at RESTORE_TARGET_NOT_EMPTY / RESTORE_FILE_LOCK_UNSUPPORTED.
+        // Component-level reader refuses; BackupService::restoreApply() fails earlier at RESTORE_TARGET_NOT_EMPTY.
         $missing_code = '';
         try {
             $exporter->read_and_verify_snapshot( $backup_dir, $fresh_manifest );
@@ -1493,51 +1493,26 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertSame( [], WP_Session_Tokens::get_instance( $uid2 )->get_all() );
     }
 
-    /** T9: `BackupService::restoreApply()` refuses populated target (`RESTORE_TARGET_NOT_EMPTY`); `require_restore_host()` via reflection yields `RESTORE_FILE_LOCK_UNSUPPORTED`, and direct `BackupService::restore_teardown()` yields `RESTORE_LEGACY_LINK_GATE_REQUIRED`. */
-    public function testT9ExistingRestoreGatesRemainClosed(): void {
+    /** T9: populated targets refuse before writes; the worker-only fence guard refuses when called outside the lock scope. */
+    public function testT9RestoreStillRefusesPopulatedTargetAndUnfencedWorker(): void {
         $meta      = $this->backups->createBackup( 'wb1-t9' );
         $backup_id = (string) $meta['backup_id'];
 
-        $apply_code = '';
         try {
             $this->backups->restoreApply( $backup_id, true );
-            self::fail( 'Expected restoreApply on populated target to refuse.' );
-        } catch ( BackupException $e ) {
-            $apply_code = $e->getErrorCode();
+            self::fail( 'Expected populated target refusal.' );
+        } catch ( BackupException $error ) {
+            self::assertSame( 'RESTORE_TARGET_NOT_EMPTY', $error->getErrorCode() );
         }
-        self::assertSame(
-            'RESTORE_TARGET_NOT_EMPTY',
-            $apply_code,
-            sprintf( 'Expected RESTORE_TARGET_NOT_EMPTY on populated target; got errorCode=%s', $apply_code )
-        );
 
         $host_guard = new \ReflectionMethod( BackupService::class, 'require_restore_host' );
         $host_guard->setAccessible( true );
-        $host_code = '';
         try {
             $host_guard->invoke( $this->backups );
-            self::fail( 'Expected RESTORE_FILE_LOCK_UNSUPPORTED from require_restore_host.' );
-        } catch ( BackupException $e ) {
-            $host_code = $e->getErrorCode();
+            self::fail( 'Expected unfenced worker refusal.' );
+        } catch ( BackupException $error ) {
+            self::assertSame( 'RESTORE_FILE_LOCK_UNSUPPORTED', $error->getErrorCode() );
         }
-        self::assertSame(
-            'RESTORE_FILE_LOCK_UNSUPPORTED',
-            $host_code,
-            sprintf( 'Expected RESTORE_FILE_LOCK_UNSUPPORTED; got errorCode=%s', $host_code )
-        );
-
-        $teardown_code = '';
-        try {
-            $this->backups->restore_teardown();
-            self::fail( 'Expected RESTORE_LEGACY_LINK_GATE_REQUIRED from restore_teardown.' );
-        } catch ( BackupException $e ) {
-            $teardown_code = $e->getErrorCode();
-        }
-        self::assertSame(
-            'RESTORE_LEGACY_LINK_GATE_REQUIRED',
-            $teardown_code,
-            sprintf( 'Expected RESTORE_LEGACY_LINK_GATE_REQUIRED; got errorCode=%s', $teardown_code )
-        );
     }
 
     /**

@@ -14,8 +14,8 @@ use WP_UnitTestCase;
  * RESTORE-STEP4-1 W8: the restore drop filter selects physical names with the WordPress prefix.
  *
  * Dump names come from SHOW TABLES (BackupSqlDumper::tables), so a CPMS table is `<prefix>cpms_*`.
- * The restore closure in BackupService::restoreApply() calls BackupService::tables_to_drop(); the
- * apply path itself stays hard-closed, so this test reaches the filter through reflection only.
+ * The restore closure in BackupService::restoreApply() calls BackupService::tables_to_drop(); this
+ * focused test reaches the filter through reflection, while RestoreApplyOrchestratorTest covers apply.
  * Names that reach the drop line: physical names that start with `<prefix>cpms_`.
  * Names that do not reach it: other WordPress tables (`<prefix>options`) and bare `cpms_*` names.
  */

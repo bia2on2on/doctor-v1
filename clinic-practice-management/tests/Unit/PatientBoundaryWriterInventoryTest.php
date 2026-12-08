@@ -60,8 +60,8 @@ final class PatientBoundaryWriterInventoryTest extends TestCase
      * @var array<string, string>
      */
     private const ALLOWLIST = array(
-        'src/Infrastructure/Backup/WpUserRestorePolicy.php' => 'NOT NEEDED - restore-only writer. Its callers are BackupService::restoreApply(), which throws RESTORE_FILE_LOCK_UNSUPPORTED (require_restore_host) before this writer runs, and RestoreTableLoader, which no request path calls. Re-classify when restore opens (step 4).',
-        'src/Application/Backup/RestoreBarrierLifecycle.php'  => 'NOT NEEDED - restore-only lifecycle. Its recover() call delegates identity cleanup; no production caller invokes it while the restore close stays active. Re-classify when controlled recovery entry is added.',
+        'src/Infrastructure/Backup/WpUserRestorePolicy.php' => 'GUARDED: restore-only writer reached through BackupService::restoreApply() after local file fencing and durable barrier begin; RestoreBarrierGate blocks ordinary access until verified completion.',
+        'src/Application/Backup/RestoreBarrierLifecycle.php'  => 'GUARDED: begin, verified completion and constrained teardown recovery are called only inside BackupService restore file-fence scope; recovery revokes imported identity state before clearing the barrier.',
         'src/Admin/ClinicianAdminPage.php'                                  => 'GUARDED: G7 guard on create/update/activation clinician links.',
         'src/Admin/CustomRoleDefinitionsPage.php'                            => 'GUARDED: delegates to CustomRoleManagementService, which requires clinic-manager authority.',
         'src/Admin/FinanceDelegationPage.php'                               => 'GUARDED: delegates to FinanceDelegationService (G5 guard + revocation rules).',

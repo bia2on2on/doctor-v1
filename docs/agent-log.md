@@ -9992,3 +9992,6 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 ### [2026-12-08 UTC] — restore prefix mapping
 
 - Map parsed dump table identifiers to the prepared target prefix, with refusal checks and audit metadata. Restore remains closed.
+
+### [2026-12-06 UTC] — OPEN-RESTORE-1
+- Added fenced restore execution, constrained recovery, and integration coverage; PHP was not run.

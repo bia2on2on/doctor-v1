@@ -57,7 +57,10 @@ final class BackupService
         private readonly InstallationSettings $installationSettings,
         private readonly AuditLogger $audit,
         private readonly OpLogger $op,
-        private readonly string $filesBasePath
+        private readonly string $filesBasePath,
+        private readonly ?RestoreFileFence $restore_file_fence = null,
+        private readonly ?string $restore_staging_directory = null,
+        private readonly ?\Closure $restore_files_callback = null
     ) {
     }
 
@@ -379,32 +382,105 @@ final class BackupService
         if ($sql === '') {
             throw BackupException::of('CLINIC_BACKUP_IO', 'db.sql empty/missing');
         }
-
-        $this->require_empty_restore_target();
-        $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
-        $this->require_restore_host();
-
         if ( ! is_array( $raw ) ) {
             throw BackupException::of( 'CLINIC_BACKUP_MANIFEST', 'backup manifest missing' );
         }
-        $orchestrator = new RestoreApplyOrchestrator(
-            $this->db,
-            $this,
-            $this->audit,
-            $this->op,
-            function (): void {
-                $this->require_empty_restore_target();
-            },
-            function ( mixed $version ): void {
-                $this->require_restore_schema( $version );
-            },
-            function ( string $storage, array $files ): void {
-                $this->restoreFiles( $storage, $files );
-            }
-        );
 
-        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing public parameter names are retained.
-        return $orchestrator->apply( $backupId, $dir, $raw, $sourceLabel, $includeFiles, get_current_user_id() );
+        $this->require_empty_restore_target();
+        $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
+        $attempt_id = bin2hex( random_bytes( 16 ) );
+        $directory  = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
+        $fence      = $this->restore_file_fence ?? new RestoreFileFence();
+
+        return $this->with_restore_fence( $fence, $directory, function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory ): array {
+            $this->require_restore_host();
+            $lifecycle = new RestoreBarrierLifecycle( new RestoreBarrierStore( $directory ), new RestoreIdentityCleanup( $this->db ), $fence, $directory );
+            $begun     = false;
+            try {
+                $lifecycle->begin( $attempt_id, $backupId );
+                $begun = true;
+                $orchestrator = new RestoreApplyOrchestrator(
+                    $this->db,
+                    $this,
+                    $this->audit,
+                    $this->op,
+                    function (): void {
+                        $this->require_empty_restore_target();
+                    },
+                    function ( mixed $version ): void {
+                        $this->require_restore_schema( $version );
+                    },
+                    function ( string $storage, array $files ): void {
+                        if ( null !== $this->restore_files_callback ) {
+                            ( $this->restore_files_callback )( $storage, $files );
+                            return;
+                        }
+                        $this->restoreFiles( $storage, $files );
+                    }
+                );
+                $result = $orchestrator->apply( $backupId, $dir, $raw, $sourceLabel, $includeFiles, get_current_user_id() );
+                $verification = $this->restorePreflight( $backupId );
+                if ( ! $verification['restore_safe'] || ! $verification['integrity_ok'] ) {
+                    throw BackupException::of( 'RESTORE_POST_APPLY_VERIFICATION_FAILED', 'Restore artifact verification failed after apply.' );
+                }
+                $lifecycle->complete_verified( $attempt_id, true );
+                return $result;
+            } catch ( \Throwable $error ) {
+                if ( $begun || ( new RestoreBarrierStore() )->is_set() ) {
+                    try {
+                        $lifecycle->record_failure( $attempt_id, 'RESTORE_APPLY_FAILED' );
+                    } catch ( \Throwable ) {
+                        // Keep the durable marker when journal confirmation fails.
+                    }
+                    throw BackupException::of(
+                        'RESTORE_FAILED_NEEDS_TEARDOWN',
+                        'Restore failed and the barrier remains set. Run `bin/cpms restore teardown` to revoke restored access and clear the marker.',
+                        [ 'cause' => $error instanceof BackupException ? $error->getErrorCode() : 'RESTORE_APPLY_FAILED' ]
+                    );
+                }
+                throw $error;
+            }
+        } );
+    }
+
+    /** Revoke imported identity state before allowing the operator to clear a stranded barrier. */
+    public function restore_teardown(): void {
+        $directory = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
+        $fence     = $this->restore_file_fence ?? new RestoreFileFence();
+        $this->with_restore_fence( $fence, $directory, function () use ( $directory, $fence ): void {
+            ( new RestoreBarrierLifecycle( new RestoreBarrierStore( $directory ), new RestoreIdentityCleanup( $this->db ), $fence, $directory ) )->recover_current();
+        } );
+    }
+
+    /** Run a restore operation while the provisioned local lock is held. */
+    private function with_restore_fence( RestoreFileFence $fence, string $directory, callable $worker ): mixed {
+        if ( null === $this->restore_staging_directory ) {
+            $this->prepare_restore_staging( $directory );
+        }
+        return $fence->run( $directory, $worker );
+    }
+
+    /** Create only the private restore staging lock; unsafe existing paths are left untouched. */
+    private function prepare_restore_staging( string $directory ): void {
+        if ( ! is_dir( dirname( $directory ) ) ) {
+            throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
+        }
+        if ( ! is_dir( $directory ) && ! @mkdir( $directory, 0700 ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- An unavailable private staging directory refuses restore.
+            throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
+        }
+        if ( realpath( $directory ) !== $directory ) {
+            throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
+        }
+        $lock = $directory . '/.cpms-restore-staging.lock';
+        if ( ! file_exists( $lock ) ) {
+            $handle = @fopen( $lock, 'x+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions, WordPress.PHP.NoSilencedErrors.Discouraged -- Provision a permanent exclusive local lock, or refuse.
+            if ( false !== $handle ) {
+                fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- Release the provisioning handle.
+                if ( ! chmod( $lock, 0600 ) ) {
+                    throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable local restore locking was not proven.' );
+                }
+            }
+        }
     }
 
     /**
@@ -525,14 +601,10 @@ final class BackupService
         return $names;
     }
 
-    /** Refuse until the restore worker can prove the designed lock fence. */
+    /** Require the active worker's independently verified local lock. */
     private function require_restore_host(): void {
-        throw BackupException::of( 'RESTORE_FILE_LOCK_UNSUPPORTED', 'Reliable restore lock fencing is not available.' );
-    }
-
-    /** Refuse to clear an attempt while restored legacy links cannot be gated. */
-    public function restore_teardown(): void {
-        throw BackupException::of( 'RESTORE_LEGACY_LINK_GATE_REQUIRED', 'Restore teardown cannot clear the barrier.' );
+        $directory = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
+        ( $this->restore_file_fence ?? new RestoreFileFence() )->assert_held( $directory );
     }
 
     // ================= OD-9: source/destination resolution =================

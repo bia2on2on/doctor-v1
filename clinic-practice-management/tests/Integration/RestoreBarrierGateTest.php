@@ -65,6 +65,10 @@ final class RestoreBarrierGateTest extends WP_UnitTestCase {
             self::assertTrue($this->denied($frontend));
             $_SERVER['SCRIPT_FILENAME'] = dirname(__DIR__, 2) . '/bin/cpms';
             self::assertTrue($this->denied($worker));
+            $teardown_cli = new \ReflectionMethod( RestoreBarrierGate::class, 'is_restore_teardown_cli' );
+            $arguments = [ $_SERVER['SCRIPT_FILENAME'], 'restore', 'teardown' ];
+            self::assertTrue( $teardown_cli->invoke( null, realpath( $_SERVER['SCRIPT_FILENAME'] ), $arguments ) );
+            self::assertFalse( $teardown_cli->invoke( null, realpath( $_SERVER['SCRIPT_FILENAME'] ), [ ...$arguments, '--extra' ] ) );
             unset($_SERVER['SCRIPT_FILENAME']);
             $cron = static fn (): bool => true;
             add_filter('wp_doing_cron', $cron);

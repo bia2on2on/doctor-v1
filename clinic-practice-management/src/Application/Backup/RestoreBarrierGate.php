@@ -117,10 +117,23 @@ final class RestoreBarrierGate {
         if ( ! self::blocked() ) {
             return;
         }
-        $script = isset( $_SERVER['SCRIPT_FILENAME'] ) ? realpath( sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_FILENAME'] ) ) ) : false;
+        $script    = isset( $_SERVER['SCRIPT_FILENAME'] ) ? realpath( sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_FILENAME'] ) ) ) : false;
+        $arguments = isset( $GLOBALS['argv'] ) && is_array( $GLOBALS['argv'] ) ? $GLOBALS['argv'] : [];
+        if ( self::is_restore_teardown_cli( $script, $arguments ) ) {
+            return;
+        }
         if ( wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) || dirname( __DIR__, 3 ) . '/bin/cpms' === $script ) {
             self::deny();
         }
+    }
+
+    /** Permit only the existing CLI teardown command to reach the fenced recovery path. */
+    private static function is_restore_teardown_cli( string|false $script, array $arguments ): bool {
+        return PHP_SAPI === 'cli'
+            && dirname( __DIR__, 3 ) . '/bin/cpms' === $script
+            && 3 === count( $arguments )
+            && 'restore' === ( $arguments[1] ?? null )
+            && 'teardown' === ( $arguments[2] ?? null );
     }
 
     public static function guard_admin(): void {

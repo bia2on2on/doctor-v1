@@ -20,9 +20,9 @@ use WP_UnitTestCase;
 /**
  * RESTORE-STEP3 — restore of WordPress users with old => new id mapping.
  *
- * Each restore cell runs the real map-mode loader path (RestoreUserIdMap::build(),
- * RestoreTableLoader::preflight() and load() inside its single transaction), the same entry the
- * existing restore tests use. restoreApply() itself stays hard-closed (see the R6 cell).
+ * Most focused cells run the real map-mode loader path (RestoreUserIdMap::build(),
+ * RestoreTableLoader::preflight() and load() inside its single transaction); the supported-host
+ * end-to-end path is covered by RestoreApplyOrchestratorTest.
  *
  * Absence checks read the database directly, so a stale object cache does not hide or fake a row.
  * Each cell asserts the positive state first. DDL is not executed here, so withRealTables() is not used.
@@ -590,14 +590,11 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
     }
 
     /**
-     * Cell hard_closes_stay_closed — restore_teardown() still refuses with
-     * RESTORE_LEGACY_LINK_GATE_REQUIRED, and the file-lock gate still refuses with
-     * RESTORE_FILE_LOCK_UNSUPPORTED (the gate restoreApply() calls before a user write).
-     * Reached guard: BackupService::restore_teardown() and BackupService::require_restore_host().
-     * Fails without: opening either gate would let the restore run past the closed step.
-     * Not covered here: a full restoreApply() on a real artifact; it stays an OPEN ITEM for step 4.
+     * Cell unfenced_worker_refused — host assertion refuses outside RestoreFileFence::run().
+     * Reached guard: BackupService::require_restore_host() delegates to RestoreFileFence::assert_held().
+     * Fails without: a caller could invoke the orchestrator outside the held local file lock.
      */
-    public function test_hard_closes_stay_closed(): void {
+    public function test_worker_refuses_outside_file_fence(): void {
         $service = new BackupService(
             App::db(),
             ProtectedBackupStore::active($this->tmp_base . '/backups'),
@@ -608,24 +605,13 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
             $this->tmp_base . '/files'
         );
 
-        $teardown = '';
-        try {
-            $service->restore_teardown();
-            self::fail('restore_teardown must stay closed.');
-        } catch (BackupException $error) {
-            $teardown = $error->getErrorCode();
-        }
-        self::assertSame('RESTORE_LEGACY_LINK_GATE_REQUIRED', $teardown, 'teardown refuses with the legacy link gate code');
-
         $gate = new \ReflectionMethod(BackupService::class, 'require_restore_host');
-        $lock = '';
         try {
             $gate->invoke($service);
-            self::fail('require_restore_host must stay closed.');
+            self::fail('Unfenced worker must refuse.');
         } catch (BackupException $error) {
-            $lock = $error->getErrorCode();
+            self::assertSame('RESTORE_FILE_LOCK_UNSUPPORTED', $error->getErrorCode());
         }
-        self::assertSame('RESTORE_FILE_LOCK_UNSUPPORTED', $lock, 'the file-lock gate refuses with its code');
     }
 
     /**

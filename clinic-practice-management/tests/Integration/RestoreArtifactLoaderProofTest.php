@@ -22,17 +22,17 @@ use WP_UnitTestCase;
  *
  * The backup is created by BackupService::createBackup(). The restore is the loader path only:
  * RestoreUserIdMap::build() on the verified WP user snapshot, RestoreTableLoader::preflight() and
- * load() on the artifact's db.sql. BackupService::restoreApply() is NOT called (it is hard-closed).
+ * load() on the artifact's db.sql. The supported-host BackupService path is covered by RestoreApplyOrchestratorTest.
  *
  * Covered: a skipped administrator's nullable reference becomes NULL (cpms_clinics); a skipped
  * administrator's job is dropped and a patient's job is kept; an operational-log wp_user_id naming
  * the skipped administrator becomes JSON null while its free text stays; the administrator and the
  * patient keep their WP accounts; the artifact's rows load into an emptied CPMS target.
  * The test empties the CPMS tables before it builds its backup, so the dump holds only its own rows.
- * NOT covered (OPEN ITEM): restoreApply() itself and its FILE/host gates; storage files and the
- * safety backup; the RestoreIdentityCleanup teardown; rate-limit rows; the created-user path (covered
- * by RestoreUserRemapTest); audit before/after blobs and cpms_audit_logs.actor_wp_user_id (OI-7);
- * patient logins and session state; invoices and payments (no fixture in this proof).
+ * Separate coverage: BackupService apply/fence/barrier success and partial failure are exercised by
+ * RestoreApplyOrchestratorTest; constrained identity cleanup is exercised by RestoreIdentityCleanupTest.
+ * Remaining gaps: rate-limit rows; audit before/after blobs and cpms_audit_logs.actor_wp_user_id (OI-7);
+ * patient login/session edge cases; invoices and payments in this loader proof.
  */
 final class RestoreArtifactLoaderProofTest extends WP_UnitTestCase {
 

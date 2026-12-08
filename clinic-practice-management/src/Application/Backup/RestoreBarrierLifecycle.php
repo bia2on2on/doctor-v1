@@ -23,7 +23,7 @@ final class RestoreBarrierLifecycle {
         if ( $this->store->is_set() ) {
             throw BackupException::of(
                 'RESTORE_BARRIER_BEGIN_REFUSED',
-                'An active restore marker already exists.'
+                'An active restore marker already exists; use `bin/cpms restore teardown` to recover an unfinished attempt.'
             );
         }
         $this->store->set( $this->fence, $attempt_id, $backup_id );
@@ -59,8 +59,44 @@ final class RestoreBarrierLifecycle {
 
     public function recover( string $attempt_id ): void {
         $marker = $this->read_marker( $attempt_id );
+        $this->require_recoverable_state( $marker );
         $this->cleanup->revoke();
         $this->store->clear_if_owner( $this->fence, $attempt_id, $marker );
+    }
+
+    /** Recover the single current unfinished attempt after validating its full journal. */
+    public function recover_current(): void {
+        $marker = $this->read_current_marker();
+        $this->require_recoverable_state( $marker );
+        $this->cleanup->revoke();
+        $this->store->clear_if_owner( $this->fence, $marker['attempt_id'], $marker );
+    }
+
+    /** @param array{state:string} $marker */
+    private function require_recoverable_state( array $marker ): void {
+        if ( ! in_array( $marker['state'], [ self::IN_PROGRESS, self::FAILED ], true ) ) {
+            throw BackupException::of( 'RESTORE_RECOVERY_STATE_REFUSED', 'Only an unfinished or failed restore can be recovered.' );
+        }
+    }
+
+    /** @return array{version:int,attempt_id:string,backup_id:string,started_at:string,state:string,journal:list<array<string,mixed>>} */
+    private function read_current_marker(): array {
+        $this->fence->assert_held( $this->directory );
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $raw = $wpdb->get_var( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, RestoreBarrierStore::OPTION ) );
+        if ( '' !== $wpdb->last_error ) {
+            throw BackupException::of( 'RESTORE_BARRIER_JOURNAL_UNREADABLE', 'Restore marker journal is unavailable.' );
+        }
+        if ( ! is_string( $raw ) ) {
+            throw BackupException::of( 'RESTORE_RECOVERY_NOTHING_TO_DO', 'No unfinished restore marker is present.' );
+        }
+        $payload = maybe_unserialize( $raw );
+        $attempt_id = is_array( $payload ) && is_string( $payload['attempt_id'] ?? null ) ? $payload['attempt_id'] : '';
+        if ( 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $attempt_id ) ) {
+            throw BackupException::of( 'RESTORE_BARRIER_JOURNAL_AMBIGUOUS', 'Restore marker journal is ambiguous.' );
+        }
+        return $this->read_marker( $attempt_id );
     }
 
     /**

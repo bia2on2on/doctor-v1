@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Backup\BackupService;
+use ClinicCore\Application\Backup\RestoreFileFence;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Backup\BackupException;
 use ClinicCore\Infrastructure\Backup\BackupSqlDumper;
@@ -23,14 +24,14 @@ use WP_UnitTestCase;
  * allowlist are refused with RESTORE_TARGET_NOT_EMPTY, and preflight reports
  * the same verdicts that restoreApply enforces.
  *
- * Restore stays closed in this slice: RESTORE_FILE_LOCK_UNSUPPORTED and
- * RESTORE_LEGACY_LINK_GATE_REQUIRED are untouched and still refuse.
+ * Restore opens only under the verified local file fence and durable barrier.
  * DDL is not used here (DML only; the WP test transaction rolls back).
  */
 final class RestorePreparedEmptyTest extends WP_UnitTestCase
 {
     private string $tmpBase;
     private string $filesBase;
+    private string $staging;
     private BackupService $service;
 
     protected function setUp(): void
@@ -43,6 +44,10 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $this->filesBase = $this->tmpBase . '/clinic-files';
         @mkdir($this->tmpBase, 0750, true);
         @mkdir($this->filesBase, 0750, true);
+        $this->staging = $this->tmpBase . '/staging';
+        mkdir( $this->staging, 0700 );
+        touch( $this->staging . '/.cpms-restore-staging.lock' );
+        chmod( $this->staging . '/.cpms-restore-staging.lock', 0600 );
 
         $this->service = new BackupService(
             App::db(),
@@ -51,7 +56,9 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
             App::installationSettings(),
             App::audit(),
             App::op(),
-            $this->filesBase
+            $this->filesBase,
+            new RestoreFileFence( static fn (): array => [ '1 0 0:0 / / rw - ext4 /dev/test rw' ] ),
+            $this->staging
         );
 
         $this->prepareFreshTarget();
@@ -227,13 +234,10 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
      * Cell 7 — production lines: restorePreflight target_prepared/schema_ok
      * (same functions as restoreApply) + restoreApply's require_empty_restore_target,
      * require_restore_schema and require_restore_host ordering.
-     * Positive: fresh baseline -> preflight true/true and apply reaches the
-     * still-closed file-lock refusal. Negative: an extra row -> preflight false
-     * and apply refuses with RESTORE_TARGET_NOT_EMPTY (same verdict).
-     * Counterfactual: without the shared calls in preflight, the verdicts
-     * diverge and this cell fails.
-     * Reached guard: fresh apply stops at RESTORE_FILE_LOCK_UNSUPPORTED; dirty apply returns RESTORE_TARGET_NOT_EMPTY.
-     * Fails without: the shared preflight/apply prepared-target calls.
+     * Positive: fresh baseline -> preflight true/true and the fenced orchestrator applies.
+     * Negative: a populated target -> preflight false and apply refuses with RESTORE_TARGET_NOT_EMPTY.
+     * Reached guard: fresh apply crosses the barrier; repeat apply reaches the prepared-target refusal.
+     * Fails without: the shared preflight/apply prepared-target calls or the fence/barrier lifecycle.
      */
     public function test_preflight_and_apply_share_prepared_target_verdict(): void
     {
@@ -247,18 +251,8 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         );
         $this->assertTrue($pre['schema_ok'], 'fresh baseline: preflight schema_ok, actual=' . var_export($pre['schema_ok'], true));
 
-        $freshCode = '';
-        try {
-            $this->service->restoreApply($backupId, true);
-            $this->fail('apply on fresh baseline must reach the file-lock refusal, no further gate fired');
-        } catch (BackupException $e) {
-            $freshCode = $e->getErrorCode();
-        }
-        $this->assertSame(
-            'RESTORE_FILE_LOCK_UNSUPPORTED',
-            $freshCode,
-            'fresh baseline passes empty+schema steps and stops at the closed file-lock gate, actual=' . $freshCode
-        );
+        $applied = $this->service->restoreApply($backupId, true);
+        $this->assertSame( 'skipped_prepared_empty', $applied['safety_backup'], 'fresh baseline reaches the real fenced orchestrator' );
 
         global $wpdb;
         $db = App::db();
