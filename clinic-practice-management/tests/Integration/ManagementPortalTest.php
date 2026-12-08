@@ -590,7 +590,10 @@ final class ManagementPortalTest extends WP_UnitTestCase {
         self::assertStringNotContainsString( $secret, $redirect_url );
         self::assertStringNotContainsString( $email, $redirect_url );
         $notice_html = $this->render_clinic_portal( $this->clinicA, 'staff_created' );
-        self::assertStringContainsString( 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن', $notice_html );
+        self::assertStringContainsString(
+            'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن',
+            $notice_html
+        );
         self::assertStringNotContainsString( $secret, $notice_html );
         self::assertStringNotContainsString( $email, $notice_html );
     }
