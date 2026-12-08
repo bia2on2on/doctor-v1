@@ -631,6 +631,198 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
         self::assertSame([], $map->ids(), 'no mapping is written by the refused assignment');
     }
 
+
+    /**
+     * Cell nullable_reference_of_a_skipped_administrator_is_cleared — the backup lists an administrator
+     * under an id that another, existing user holds. That administrator is skipped, so its reference in the
+     * nullable column cpms_clinics.status_updated_by_wp_user_id becomes NULL; the holder keeps its account.
+     * The NOT NULL refusal is covered by test_skipped_administrator_reference_refuses_and_keeps_authorship.
+     * Reached guard: RestoreUserIdMap::remap_row() clears the reference when is_nullable() is true and the column is in CLEARABLE_REFERENCES (cpms_clinics.status_updated_by_wp_user_id is listed).
+     * Fails without: the load would refuse with RESTORE_USER_UNMAPPED_REFERENCE, or the reference would name the holder.
+     */
+    public function test_skipped_admin_id_held_by_another_user_clears_a_nullable_reference(): void {
+        $db   = App::db();
+        $held = (int) self::factory()->user->create(
+            [
+                'user_login' => 'rur_held_' . $this->token(),
+                'user_email' => 'rur_held_' . $this->token() . '@example.test',
+                'role'       => RolesAndCapabilities::ROLE_PATIENT,
+            ]
+        );
+        self::assertNotSame(1, $held, 'fixture: the held id is not the recovery admin id 1');
+        $before = $this->user_row($held);
+        self::assertNotNull($before, 'positive state: the holder exists before the restore');
+
+        $this->dump_fixture(
+            function () use ($db, $held): void {
+                $this->insert_org_clinic();
+                $db->execute( 'UPDATE %i SET status_updated_by_wp_user_id = %d WHERE id = 1', [ $db->table('cpms_clinics'), $held ] );
+            }
+        );
+        $backup_login = 'rur_backup_admin_' . $this->token();
+        $map          = $this->build_map(
+            [ [ 'ID' => $held, 'user_login' => $backup_login, 'user_email' => $backup_login . '@example.test', 'roles' => [ 'administrator' ] ] ]
+        );
+        self::assertSame([ $held ], $map->skipped_ids(), 'fixture: the backup administrator is skipped');
+
+        $this->load_with($map);
+
+        $row = $db->fetchRow( 'SELECT status_updated_by_wp_user_id AS ref FROM %i WHERE id = 1', [ $db->table('cpms_clinics') ] );
+        self::assertIsArray($row, 'positive state: the clinic row is loaded');
+        self::assertNull($row['ref'], 'the reference of the skipped administrator is NULL, not the holder id');
+        self::assertSame($before, $this->user_row($held), 'the holder keeps its login, email and password hash');
+    }
+
+    /**
+     * Cell idempotency_rows_are_dropped_and_counted — an idempotency row is a replay record, so the restore
+     * drops it and counts it. The row names a skipped administrator, so keeping it would attribute a request to a stranger.
+     * Reached guard: RestoreUserIdMap::remap_row() returns null for cpms_idempotency_keys and insert_batch() skips it.
+     * Fails without: the row would be inserted with a wp_user_id that names another person after the restore.
+     */
+    public function test_idempotency_rows_are_dropped_and_counted(): void {
+        $db    = App::db();
+        $admin = $this->make_administrator();
+        $this->dump_fixture(
+            function () use ($db, $admin): void {
+                $this->insert_org_clinic();
+                self::assertTrue(
+                    $db->insert(
+                        'cpms_idempotency_keys',
+                        [
+                            'key'           => 'rur-idem-' . $this->token(),
+                            'clinic_id'     => 1,
+                            'wp_user_id'    => $admin,
+                            'endpoint'      => 'rur.test',
+                            'status'        => 0,
+                            'response_json' => '{"ok":true}',
+                            'created_at'    => '2026-12-01 00:00:00.000',
+                        ]
+                    )
+                );
+            }
+        );
+        $map = $this->build_map([ [ 'ID' => $admin, 'user_login' => $this->login_of($admin), 'user_email' => $this->login_of($admin) . '@example.test', 'roles' => [ 'administrator' ] ] ]);
+
+        $this->load_with($map);
+
+        self::assertSame(1, $map->json_rows_dropped(), 'the dropped idempotency row is counted');
+        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_idempotency_keys') ]), 'no idempotency row is restored');
+    }
+
+    /**
+     * Cell job_of_a_skipped_administrator_is_dropped_and_a_created_actor_is_remapped — a job whose payload
+     * actor_id names a skipped administrator is dropped and counted; a job of a created user gets the new id.
+     * Reached guard: RestoreUserIdMap::remap_job_payload() for cpms_jobs.
+     * Fails without: the job would keep the old actor id, which after restore names another person.
+     */
+    public function test_job_of_a_skipped_admin_is_dropped_and_a_created_actor_is_remapped(): void {
+        $db    = App::db();
+        $admin = $this->make_administrator();
+        $fresh = $this->fresh_id();
+        $this->dump_fixture(
+            function () use ($db, $admin, $fresh): void {
+                $this->insert_org_clinic();
+                $this->insert_job_row(1, [ 'actor_id' => $admin, 'type' => 'report.export' ]);
+                $this->insert_job_row(2, [ 'actor_id' => $fresh, 'type' => 'report.export' ]);
+            }
+        );
+        $map = $this->build_map(
+            [
+                [ 'ID' => $admin, 'user_login' => $this->login_of($admin), 'user_email' => $this->login_of($admin) . '@example.test', 'roles' => [ 'administrator' ] ],
+                $this->user_entry($fresh, $this->login_of($fresh), RolesAndCapabilities::ROLE_PATIENT),
+            ]
+        );
+
+        $this->load_with($map);
+
+        $new = $map->ids()[ $fresh ] ?? 0;
+        self::assertGreaterThan(0, $new, 'fixture: the created user has a new id');
+        self::assertSame(1, $map->json_rows_dropped(), 'only the skipped administrator job is dropped and counted');
+        $rows = $db->fetch_all_strict('SELECT id, payload_json FROM %i ORDER BY id', [ $db->table('cpms_jobs') ]);
+        self::assertCount(1, $rows, 'one job remains');
+        self::assertSame('2', (string) $rows[0]['id']);
+        self::assertSame($new, (int) json_decode( (string) $rows[0]['payload_json'], true )['actor_id'], 'the created actor carries its new id');
+    }
+
+    /**
+     * Cell operational_context_naming_a_skipped_administrator_becomes_null — wp_user_id of an operational
+     * log context that names a skipped administrator becomes JSON null and is counted; a created actor
+     * takes its new id; free text is left unchanged.
+     * Reached guard: RestoreUserIdMap::remap_operational_context() for cpms_operational_logs.
+     * Fails without: the context would keep the administrator id, which names another person after restore.
+     */
+    public function test_operational_context_naming_a_skipped_administrator_becomes_null(): void {
+        $db    = App::db();
+        $admin = $this->make_administrator();
+        $fresh = $this->fresh_id();
+        $this->dump_fixture(
+            function () use ($db, $admin, $fresh): void {
+                $this->insert_org_clinic();
+                self::assertTrue(
+                    $db->insert(
+                        'cpms_operational_logs',
+                        [
+                            'id'           => 1,
+                            'level'        => 'info',
+                            'message'      => 'booking.rescheduled',
+                            'context_json' => json_encode( [ 'wp_user_id' => $admin, 'actor' => $fresh, 'note' => 'keep me' ] ),
+                            'created_at'   => '2026-12-01 00:00:00.000',
+                        ]
+                    )
+                );
+            }
+        );
+        $map = $this->build_map(
+            [
+                [ 'ID' => $admin, 'user_login' => $this->login_of($admin), 'user_email' => $this->login_of($admin) . '@example.test', 'roles' => [ 'administrator' ] ],
+                $this->user_entry($fresh, $this->login_of($fresh), RolesAndCapabilities::ROLE_PATIENT),
+            ]
+        );
+
+        $this->load_with($map);
+
+        $new     = $map->ids()[ $fresh ] ?? 0;
+        $context = json_decode( (string) $db->fetchValue( 'SELECT context_json FROM %i WHERE id = 1', [ $db->table('cpms_operational_logs') ] ), true );
+        self::assertIsArray($context, 'positive state: the context is restored');
+        self::assertArrayHasKey('wp_user_id', $context);
+        self::assertNull($context['wp_user_id'], 'the skipped administrator field is JSON null');
+        self::assertSame($new, (int) $context['actor'], 'the created actor carries its new id');
+        self::assertSame('keep me', $context['note'], 'free text is unchanged');
+        self::assertSame(1, $map->json_fields_nulled(), 'the nulled field is counted');
+    }
+
+    /**
+     * Cell usermeta_write_that_does_not_read_back_refuses_and_rolls_back — a filter that short-circuits the
+     * journal write (update_user_metadata for SOURCE_ID_META) makes the read-back fail; the load refuses and
+     * the transaction removes the created user. Delete read-back is not covered here (see the report OPEN ITEM).
+     * Reached guard: create_user_through_wp_api() calls assert_user_meta_reads_back() after the journal write.
+     * Fails without: the restore would go on with a user whose journal is missing.
+     */
+    public function test_usermeta_write_that_does_not_read_back_refuses_and_rolls_back(): void {
+        $db    = App::db();
+        $fresh = $this->fresh_id();
+        $login = $this->login_of($fresh);
+        $this->dump_fixture(
+            function (): void {
+                $this->insert_org_clinic();
+            }
+        );
+        $map   = $this->build_map([ $this->user_entry($fresh, $login, RolesAndCapabilities::ROLE_PATIENT) ]);
+        $short = static fn ($check, $object_id, $meta_key) => WpUserRestorePolicy::SOURCE_ID_META === $meta_key ? false : $check;
+
+        add_filter('update_user_metadata', $short, 10, 5);
+        try {
+            $code = $this->load_expecting_refusal($map);
+        } finally {
+            remove_filter('update_user_metadata', $short, 10);
+        }
+
+        self::assertSame('RESTORE_USER_CREATE_FAILED', $code, 'the unread journal write refuses the load');
+        self::assertNull($this->user_id_by_login($login), 'the transaction rolls back the created user');
+        self::assertSame(0, (int) $db->fetchValue('SELECT COUNT(*) FROM %i', [ $db->table('cpms_clinics') ]), 'no restored row remains');
+    }
+
+
     /** @return array{0: int, 1: RestoreTableLoader} result is loaded through the real map-mode path */
     private function load_with(RestoreUserIdMap $map): array {
         $db      = App::db();
@@ -725,6 +917,23 @@ final class RestoreUserRemapTest extends WP_UnitTestCase {
                     'account_key' => $account_key,
                     'created_at'  => $now,
                     'updated_at'  => $now,
+                ]
+            )
+        );
+    }
+
+    /** Inserts one cpms_jobs row with a JSON payload (non-audit blob used by the W1 cells). */
+    private function insert_job_row(int $id, array $payload): void {
+        self::assertTrue(
+            App::db()->insert(
+                'cpms_jobs',
+                [
+                    'id'           => $id,
+                    'type'         => (string) $payload['type'],
+                    'payload_json' => json_encode($payload),
+                    'status'       => 'queued',
+                    'run_after'    => '2026-12-01 00:00:00.000',
+                    'created_at'   => '2026-12-01 00:00:00.000',
                 ]
             )
         );

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Backup\BackupService;
 use ClinicCore\Application\Backup\RestoreIdentityCleanup;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Backup\BackupException;
+use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
+use ReflectionClass;
 use WP_Session_Tokens;
 use WP_UnitTestCase;
 
@@ -78,5 +81,49 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
         self::assertTrue($sessions->verify($token));
         (new RestoreIdentityCleanup($db))->revoke();
         self::assertFalse($sessions->verify($token));
+    }
+
+    /**
+     * W4 teardown unit: a non-administrator user journaled by the restore is deleted; an administrator
+     * carrying the journal and a user without the journal are kept. The recovery administrator is an
+     * administrator, so it is kept by the same branch; the test does not create a separate recovery account.
+     * Reached guard: RestoreIdentityCleanup::delete_journaled_users() after the session revocation.
+     * Fails without: the journaled restore user would stay in the target after teardown.
+     */
+    public function test_journaled_non_admin_is_deleted_and_administrator_and_unjournaled_user_stay(): void {
+        $journaled = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        update_user_meta( $journaled, WpUserRestorePolicy::SOURCE_ID_META, '4242' );
+        $admin = (int) self::factory()->user->create( [ 'role' => 'administrator' ] );
+        update_user_meta( $admin, WpUserRestorePolicy::SOURCE_ID_META, '4243' );
+        $plain = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        self::assertNotFalse( get_userdata( $journaled ), 'fixture: journaled user exists before teardown' );
+
+        ( new RestoreIdentityCleanup( App::db() ) )->revoke();
+
+        self::assertFalse( get_userdata( $journaled ), 'the journaled non-administrator is deleted' );
+        self::assertNotFalse( get_userdata( $admin ), 'the journaled administrator is kept' );
+        self::assertNotFalse( get_userdata( $plain ), 'the unjournaled user is kept' );
+    }
+
+    /**
+     * W4 entry: the teardown entry point still refuses and deletes nothing.
+     * Reached guard: BackupService::restore_teardown() throws RESTORE_LEGACY_LINK_GATE_REQUIRED.
+     * Fails without: the entry would run the cleanup while the restore barrier is still open.
+     */
+    public function test_teardown_entry_still_refuses_and_deletes_nothing(): void {
+        $journaled = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        update_user_meta( $journaled, WpUserRestorePolicy::SOURCE_ID_META, '4244' );
+        $service = ( new ReflectionClass( BackupService::class ) )->newInstanceWithoutConstructor();
+
+        $code = '';
+        try {
+            $service->restore_teardown();
+            self::fail( 'restore_teardown() must refuse while the legacy-link gate is closed.' );
+        } catch ( BackupException $error ) {
+            $code = $error->getErrorCode();
+        }
+
+        self::assertSame( 'RESTORE_LEGACY_LINK_GATE_REQUIRED', $code );
+        self::assertNotFalse( get_userdata( $journaled ), 'the refused entry leaves the journaled user in place' );
     }
 }

@@ -22,12 +22,36 @@ use WP_User;
  * remap_row() ارجاع‌های کاربر در ستون‌های WpUserSnapshotExporter::REFERENCE_COLUMNS
  * را از نقشه می‌گذراند؛ ارجاع به مدیرِ SKIPPED با RESTORE_USER_UNMAPPED_REFERENCE
  * و برچسب E_UNMAPPED رد می‌شود — ارجاع‌ها به کاربر دیگری منتقل نمی‌شوند.
+ * ارجاع به مدیرِ SKIPPED در ستونِ nullable (مثلاً cpms_payments.voided_by_wp_user_id)
+ * به NULL تبدیل می‌شود؛ هرگز به شناسهٔ کاربر دیگری متصل نمی‌شود.
  * ستون‌های patient_logins.account_key و audit_logs.actor_wp_user_id عمداً
  * دست‌نخورده می‌مانند (شناسهٔ مبدأ).
  */
 final class RestoreUserIdMap {
 
     public const REASON_UNMAPPED = 'E_UNMAPPED';
+
+    /**
+     * Allow-list of nullable reference columns where a skipped administrator's reference is cleared to NULL
+     * and is not re-attributed. The three that are not pure provenance (cpms_clinicians.wp_user_id,
+     * cpms_payments.voided_by_wp_user_id, cpms_slot_holds.holder_wp_user_id) are recorded as an open item.
+     * A nullable column absent from this list (for example cpms_notifications.recipient_wp_user_id) still refuses.
+     *
+     * @var array<string, list<string>>
+     */
+    private const CLEARABLE_REFERENCES = array(
+        'cpms_appointments'         => array( 'cancelled_by_wp_user_id' ),
+        'cpms_clinics'              => array( 'status_updated_by_wp_user_id' ),
+        'cpms_clinical_notes'       => array( 'updated_by_wp_user_id' ),
+        'cpms_clinic_memberships'   => array( 'invited_by_wp_user_id' ),
+        'cpms_clinicians'           => array( 'wp_user_id' ),
+        'cpms_ocr_jobs'             => array( 'reviewed_by_wp_user_id' ),
+        'cpms_payments'             => array( 'voided_by_wp_user_id' ),
+        'cpms_settings'             => array( 'updated_by_wp_user_id' ),
+        'cpms_slot_holds'           => array( 'holder_wp_user_id' ),
+        'cpms_visit_status_history' => array( 'actor_wp_user_id' ),
+        'cpms_visits'               => array( 'cancelled_by_wp_user_id' ),
+    );
 
     /** @var array<int, int> old id => target id */
     private array $ids = [];
@@ -49,6 +73,18 @@ final class RestoreUserIdMap {
 
     private string $invoices_table = '';
 
+    /** Rows dropped by the non-audit JSON rules (idempotency rows, jobs of a skipped administrator). */
+    private int $json_rows_dropped = 0;
+
+    /** Operational-log user fields that named a skipped administrator and were set to JSON null. */
+    private int $json_fields_nulled = 0;
+
+    /** @var array<string, array<string, true>> physical table => nullable column set (information_schema) */
+    private array $nullable = [];
+
+    /** @var array<string, array<string, true>> physical table => nullable columns that may be cleared */
+    private array $clears = [];
+
     public function __construct( private readonly CpmsDb $db ) {
         // `cpms_invoices` (X's keys) and `invoices` (loader's short names) name the same physical table.
         foreach ( WpUserSnapshotExporter::REFERENCE_COLUMNS as $short => $columns ) {
@@ -57,6 +93,9 @@ final class RestoreUserIdMap {
         $this->excluded[ $db->table( 'cpms_patient_logins' ) ] = [ 'account_key' ];
         $this->excluded[ $db->table( 'cpms_audit_logs' ) ]     = [ 'actor_wp_user_id' ];
         $this->invoices_table                                  = $db->table( 'cpms_invoices' );
+        foreach ( self::CLEARABLE_REFERENCES as $short => $columns ) {
+            $this->clears[ $db->table( $short ) ] = array_fill_keys( $columns, true );
+        }
     }
 
     /**
@@ -65,10 +104,13 @@ final class RestoreUserIdMap {
      */
     public function build( array $snapshot, int $recovery_admin_id ): self {
         // A second build() on the same object starts clean: nothing of the earlier call survives.
-        $this->ids     = [];
-        $this->skipped = [];
-        $this->pending = [];
-        $this->plan    = [];
+        $this->ids                = array();
+        $this->skipped            = array();
+        $this->pending            = array();
+        $this->plan               = array();
+        $this->nullable           = array();
+        $this->json_rows_dropped  = 0;
+        $this->json_fields_nulled = 0;
 
         $users = $snapshot['users'] ?? null;
         if ( ! is_array( $users ) ) {
@@ -189,6 +231,16 @@ final class RestoreUserIdMap {
         }
     }
 
+    /** Rows dropped by the non-audit JSON rules since the last build(). */
+    public function json_rows_dropped(): int {
+        return $this->json_rows_dropped;
+    }
+
+    /** Operational-log user fields set to null (skipped administrator or absent id) since the last build(). */
+    public function json_fields_nulled(): int {
+        return $this->json_fields_nulled;
+    }
+
     /** @return list<int> old ids of the skipped administrators */
     public function skipped_ids(): array {
         $ids = array_keys( $this->skipped );
@@ -209,13 +261,31 @@ final class RestoreUserIdMap {
     /**
      * Remap the WP user id columns of one dump row; NULL and 0 stay unchanged.
      *
+     * Non-audit JSON columns: an idempotency row is dropped; a job whose actor_id is not in the map (a skipped
+     * administrator, or an id the snapshot does not carry) is dropped and counted; a job's actor_id is remapped;
+     * an operational-log wp_user_id, actor or by that is not in the map becomes JSON null and is counted.
+     * Audit before/after blobs are not touched.
+     *
      * @param string                    $table `cpms_x` (X::REFERENCE_COLUMNS key) or `x` (loader short name).
      * @param array<string, string|null> $row
-     * @return array<string, string|null>
+     * @return array<string, string|null>|null null when the row is dropped
      * @throws BackupException RESTORE_USER_UNMAPPED_REFERENCE (reason E_UNMAPPED).
      */
-    public function remap_row( string $table, array $row ): array {
-        $physical   = $this->db->table( $table );
+    public function remap_row( string $table, array $row ): ?array {
+        $physical = $this->db->table( $table );
+        if ( $physical === $this->db->table( 'cpms_idempotency_keys' ) ) {
+            ++$this->json_rows_dropped;
+
+            return null;
+        }
+        if ( $physical === $this->db->table( 'cpms_jobs' ) && ! $this->remap_job_payload( $row ) ) {
+            ++$this->json_rows_dropped;
+
+            return null;
+        }
+        if ( $physical === $this->db->table( 'cpms_operational_logs' ) ) {
+            $row = $this->remap_operational_context( $row );
+        }
         $excluded   = $this->excluded[ $physical ] ?? [];
         $source_key = $this->source_account_key( $physical, $row );
         foreach ( $this->columns[ $physical ] ?? [] as $column ) {
@@ -236,6 +306,18 @@ final class RestoreUserIdMap {
                 continue;
             }
 
+            // A skipped administrator's reference in a provenance column is cleared, and is not re-attributed.
+            // A delivery target (a notification recipient) is not provenance: NULLing it would keep the row
+            // and silently lose who it was for, so that column still refuses.
+            if (
+                $old_id > 0 && isset( $this->skipped[ $old_id ] )
+                && $this->is_nullable( $physical, $column )
+                && isset( $this->clears[ $physical ][ $column ] )
+            ) {
+                $row[ $column ] = null;
+                continue;
+            }
+
             $this->refuse_reference( $physical, $column, $old_id );
         }
 
@@ -245,6 +327,98 @@ final class RestoreUserIdMap {
         }
 
         return $row;
+    }
+
+    /**
+     * Rewrites the payload actor_id of a job. Returns false when the actor is not in the map (the job is dropped).
+     *
+     * @param array<string, string|null> $row passed by reference; payload_json is rewritten in place.
+     */
+    private function remap_job_payload( array &$row ): bool {
+        $payload = $this->decode_object( $row['payload_json'] ?? null );
+        $actor   = null === $payload ? 0 : $this->json_id( $payload['actor_id'] ?? null );
+        if ( $actor <= 0 ) {
+            return true;
+        }
+        [ $skipped, $target ] = $this->json_user_target( $actor );
+        if ( $skipped ) {
+            return false;
+        }
+        $payload['actor_id'] = $target;
+        $row['payload_json'] = $this->encode_object( $payload );
+
+        return true;
+    }
+
+    /**
+     * Operational-log user fields (wp_user_id, actor, by) follow the map; a field that is not in the map becomes null.
+     * Other text in the context is left unchanged.
+     *
+     * @param array<string, string|null> $row
+     * @return array<string, string|null>
+     */
+    private function remap_operational_context( array $row ): array {
+        $context = $this->decode_object( $row['context_json'] ?? null );
+        if ( null === $context ) {
+            return $row;
+        }
+        $changed = false;
+        foreach ( [ 'wp_user_id', 'actor', 'by' ] as $key ) {
+            $old = $this->json_id( $context[ $key ] ?? null );
+            if ( $old <= 0 ) {
+                continue;
+            }
+            [ $skipped, $target ] = $this->json_user_target( $old );
+            if ( $skipped ) {
+                ++$this->json_fields_nulled;
+            }
+            $context[ $key ] = $skipped ? null : $target;
+            $changed         = true;
+        }
+        if ( $changed ) {
+            $row['context_json'] = $this->encode_object( $context );
+        }
+
+        return $row;
+    }
+
+    /**
+     * Target id of a user named inside a JSON field: [false, target] for a kept or created user;
+     * [true, null] for a skipped administrator or an id that the snapshot does not carry. The caller drops
+     * the job or nulls the log field and counts it, so a JSON id does not refuse the whole restore (OI-10).
+     *
+     * @return array{0: bool, 1: ?int}
+     */
+    private function json_user_target( int $old_id ): array {
+        if ( isset( $this->ids[ $old_id ] ) ) {
+            return [ false, $this->ids[ $old_id ] ];
+        }
+
+        return [ true, null ];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function decode_object( mixed $json ): ?array {
+        if ( ! is_string( $json ) || '' === $json ) {
+            return null;
+        }
+        $decoded = json_decode( $json, true );
+
+        return is_array( $decoded ) && ! array_is_list( $decoded ) ? $decoded : null;
+    }
+
+    /** @param array<string, mixed> $value */
+    private function encode_object( array $value ): string {
+        return (string) json_encode( $value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- plain PHP keeps this class loadable without WordPress; JSON_THROW_ON_ERROR is kept.
+    }
+
+    /** Positive integer id from a JSON value (int or digit string); 0 when the value is not an id. */
+    private function json_id( mixed $value ): int {
+        if ( is_int( $value ) ) {
+            return $value;
+        }
+
+        return is_string( $value ) && ctype_digit( $value ) ? (int) $value : 0;
     }
 
     /**
@@ -293,6 +467,27 @@ final class RestoreUserIdMap {
         return array_values( array_unique( $roles ) );
     }
 
+    /**
+     * Whether a column accepts NULL, read once per table from information_schema during build().
+     */
+    private function is_nullable( string $table, string $column ): bool {
+        if ( ! isset( $this->nullable[ $table ] ) ) {
+            $rows = $this->db->fetch_all_strict(
+                'SELECT COLUMN_NAME AS column_name, IS_NULLABLE AS is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = %s',
+                [ $table ]
+            );
+            $set  = [];
+            foreach ( $rows as $row ) {
+                if ( 'YES' === strtoupper( (string) $row['is_nullable'] ) ) {
+                    $set[ (string) $row['column_name'] ] = true;
+                }
+            }
+            $this->nullable[ $table ] = $set;
+        }
+
+        return isset( $this->nullable[ $table ][ $column ] );
+    }
+
     private function target_user_is_administrator( int $id ): bool {
         $user = new WP_User( $id );
 
@@ -304,6 +499,15 @@ final class RestoreUserIdMap {
      * @throws BackupException RESTORE_USER_UNMAPPED_REFERENCE
      */
     private function refuse_reference( string $table, string $column, int $old_id ): void {
+        throw $this->unmapped_reference( $table, $column, $old_id );
+    }
+
+    /**
+     * Builds the RESTORE_USER_UNMAPPED_REFERENCE refusal for one reference.
+     *
+     * @param string $table physical table name
+     */
+    private function unmapped_reference( string $table, string $column, int $old_id ): BackupException {
         $skipped_admin = $old_id > 0 && isset( $this->skipped[ $old_id ] );
         if ( $skipped_admin && $this->invoices_table === $table ) {
             $message = 'فاکتور صادرشده توسط مدیری که ساخته نمی‌شود.';
@@ -313,7 +517,7 @@ final class RestoreUserIdMap {
             $message = 'ارجاع به کاربری که در این بازیابی ساخته نمی‌شود.';
         }
 
-        throw BackupException::of(
+        return BackupException::of(
             'RESTORE_USER_UNMAPPED_REFERENCE',
             $message,
             [

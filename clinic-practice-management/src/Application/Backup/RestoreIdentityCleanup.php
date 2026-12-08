@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace ClinicCore\Application\Backup;
 
 use ClinicCore\Infrastructure\Backup\BackupException;
+use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use WP_Session_Tokens;
+use WP_User;
 use WP_User_Meta_Session_Tokens;
 
 /** Post-import identity revocation for use under a closed restore barrier. */
@@ -35,6 +37,42 @@ final class RestoreIdentityCleanup {
             [ $this->db->wpdb()->usermeta, 'session_tokens' ]
         ) ) {
             throw BackupException::of( 'RESTORE_SESSION_REVOCATION_FAILED', 'WordPress sessions remain after revocation.' );
+        }
+
+        $this->delete_journaled_users();
+    }
+
+    /**
+     * Deletes the non-administrator users that a restore created (journaled with SOURCE_ID_META).
+     * Administrators and users without the journal are left as they are.
+     *
+     * @throws BackupException RESTORE_IDENTITY_DELETE_FAILED
+     */
+    private function delete_journaled_users(): void {
+        $rows = $this->db->fetch_all_strict(
+            'SELECT DISTINCT user_id AS uid FROM %i WHERE meta_key = %s',
+            [ $this->db->wpdb()->usermeta, WpUserRestorePolicy::SOURCE_ID_META ]
+        );
+        if ( ! function_exists( 'wp_delete_user' ) ) {
+            // Runtime WP path: unresolvable statically (ABSPATH is a constant), as in WpUpdateBridge.
+            require_once ABSPATH . 'wp-admin/includes/user.php'; // @phpstan-ignore requireOnce.fileNotFound
+        }
+        foreach ( $rows as $row ) {
+            $uid = (int) ( $row['uid'] ?? 0 );
+            if ( $uid <= 0 ) {
+                continue;
+            }
+            $user = new WP_User( $uid );
+            if ( ! $user->exists() || in_array( 'administrator', (array) $user->roles, true ) ) {
+                continue;
+            }
+            if ( ! wp_delete_user( $uid ) ) {
+                throw BackupException::of(
+                    'RESTORE_IDENTITY_DELETE_FAILED',
+                    'Restored WP user could not be deleted.',
+                    [ 'wp_user_id' => $uid ]
+                );
+            }
         }
     }
 }
