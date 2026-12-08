@@ -9997,3 +9997,8 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - Added manager-set temporary credentials with validation and secret-free form-state behavior.
 - Linked clinicians to validated active clinic locations; added public-booking visibility guidance.
 - Added Integration coverage for the portal paths.
+
+### [2026-12-08 UTC] — portal fixture alignment
+
+- Added a valid temporary password to the suspended-clinic enrollment fixture.
+- Supplied an active same-clinic location to the two hospital clinician-registration fixtures.
