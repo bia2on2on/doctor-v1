@@ -426,7 +426,7 @@ final class ManagementPortalService {
 		$public_listing_enabled = false;
 		try {
 			$public_listing = App::settingsFactory()->forClinic( $clinic_id )->get( 'public.listing_opt_in', false );
-			$public_listing_enabled = in_array( $public_listing, array( true, 1, '1', 'on', 'yes' ), true );
+			$public_listing_enabled = \ClinicCore\Application\Clinic\PublicClinicDirectory::normalize_consent( $public_listing );
 		} catch ( \\Throwable $e ) {
 			$public_listing_enabled = false;
 		}
@@ -1397,7 +1397,7 @@ final class ManagementPortalService {
 	 *
 	 * @return array{ok:bool, message:string, notice?:string}
 	 */
-	public function register_clinician( int $actor_wp_user_id, int $clinic_id, string $full_name, string $specialty, int $wp_user_id = 0 ): array {
+	public function register_clinician( int $actor_wp_user_id, int $clinic_id, string $full_name, string $specialty, int $wp_user_id = 0, array $location_ids = array() ): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
@@ -1425,13 +1425,38 @@ final class ManagementPortalService {
 			return self::invalid( $e->getMessage() );
 		}
 
+		$active_location_ids = array();
+		foreach ( $this->locations->listForClinic( $trusted ) as $location ) {
+			if ( (int) ( $location['clinic_id'] ?? 0 ) === $trusted && 1 === (int) ( $location['is_active'] ?? 0 ) ) {
+				$active_location_ids[] = (int) ( $location['id'] ?? 0 );
+			}
+		}
+		$active_location_ids = array_values( array_filter( $active_location_ids, static fn( int $id ): bool => $id > 0 ) );
+		$location_ids = array_values( array_unique( array_map( 'intval', $location_ids ) ) );
+		foreach ( $location_ids as $location_id ) {
+			$location = $location_id > 0 ? $this->locations->findActiveForClinic( $trusted, $location_id ) : null;
+			if ( ! in_array( $location_id, $active_location_ids, true )
+				|| $location === null
+				|| (int) ( $location['clinic_id'] ?? 0 ) !== $trusted
+				|| 1 !== (int) ( $location['is_active'] ?? 0 ) ) {
+				return self::invalid( 'موقعیت انتخاب‌شده معتبر نیست.' );
+			}
+		}
+		if ( array() === $location_ids ) {
+			if ( 1 === count( $active_location_ids ) ) {
+				$location_ids = $active_location_ids;
+			} elseif ( count( $active_location_ids ) > 1 ) {
+				return self::invalid( 'یک یا چند موقعیت فعال را برای پزشک انتخاب کنید.' );
+			}
+		}
+
 		$clinician_id = 0;
 		try {
 			// D6 audit atomicity: clinician creation and its mandatory audit
 			// event share one boundary. Read-only membership/profile checks and
 			// their refusals stay inside the callback but perform no writes.
 			$refusal = $this->db()->transactional(
-				function () use ( $wp_user_id, $trusted, $full_name, $specialty, $actor_wp_user_id, &$clinician_id ) {
+				function () use ( $wp_user_id, $trusted, $full_name, $specialty, $actor_wp_user_id, $location_ids, &$clinician_id ) {
 					if ( $wp_user_id > 0 ) {
 						$membership = $this->memberships->find( $trusted, $wp_user_id );
 						if ( $membership === null || (string) ( $membership['status'] ?? '' ) !== 'active' ) {
@@ -1453,7 +1478,19 @@ final class ManagementPortalService {
 								|| (int) ( $home['organization_id'] ?? 0 ) !== (int) ( $target['organization_id'] ?? 0 ) ) {
 								return self::failure(); // cross-Organization sharing is unsupported
 							}
-							return array( 'ok' => true, 'message' => 'پروفایل حرفه‌ای موجود به این درمانگاه متصل است.' );
+							$clinician_id = (int) ( $existing['id'] ?? 0 );
+							if ( $clinician_id > 0 && $this->memberships->add_clinician_locations( $clinician_id, $location_ids ) ) {
+								$this->audit_change(
+									'CLINICIAN_LOCATIONS_ASSIGNED',
+									$actor_wp_user_id,
+									'clinician',
+									$clinician_id,
+									null,
+									array( 'clinic_id' => $trusted, 'location_ids' => $location_ids ),
+									$trusted
+								);
+							}
+							return null;
 						}
 						$clinician_id = $this->clinicians->create(
 							$trusted,
@@ -1476,6 +1513,7 @@ final class ManagementPortalService {
 						);
 					}
 
+					$this->memberships->add_clinician_locations( $clinician_id, $location_ids );
 					$this->audit_change(
 						'CLINICIAN_CREATED',
 						$actor_wp_user_id,
@@ -1486,7 +1524,8 @@ final class ManagementPortalService {
 							'clinic_id'  => $trusted,
 							'full_name'  => $full_name,
 							'specialty'  => $specialty,
-							'wp_user_id' => $wp_user_id,
+							'wp_user_id'  => $wp_user_id,
+							'location_ids' => $location_ids,
 						),
 						$trusted
 					);
@@ -1499,6 +1538,14 @@ final class ManagementPortalService {
 			}
 		} catch ( \Throwable $e ) {
 			return self::failure();
+		}
+
+		if ( array() === $active_location_ids ) {
+			return array(
+				'ok'      => true,
+				'message' => 'پزشک ثبت شد؛ برای پیوند پزشک به شعبه، ابتدا یک موقعیت فعال بسازید.',
+				'notice'  => 'clinician_location_needed',
+			);
 		}
 
 		return array( 'ok' => true, 'message' => 'پزشک ثبت شد.' );

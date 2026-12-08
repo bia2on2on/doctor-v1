@@ -50,6 +50,7 @@ $cpms_mp_clinic_id  = isset( $_GET[ ManagementPortalShell::CLINIC_PARAM ] ) ? ab
 $cpms_mp_notices = array(
 	'done'          => array( 'class' => 'is-success', 'text' => 'عملیات با موفقیت ثبت شد.' ),
 	'staff_created' => array( 'class' => 'is-success', 'text' => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.' ),
+	'clinician_location_needed' => array( 'class' => 'is-success', 'text' => 'پزشک ثبت شد؛ برای پیوند او به شعبه، ابتدا یک موقعیت فعال بسازید.' ),
 	'denied'        => array( 'class' => 'is-error', 'text' => 'عملیات انجام نشد؛ شما مجوز انجام این عملیات را ندارید و هیچ تغییری ثبت نشد.' ),
 	'invalid'       => array( 'class' => 'is-error', 'text' => 'ورودی نامعتبر است؛ مقادیر فرم را بررسی و دوباره تلاش کنید.' ),
 	'prerequisite'  => array( 'class' => 'is-error', 'text' => 'پیش‌نیاز این عملیات هنوز برآورده نشده است؛ ابتدا گام‌های قبلی را تکمیل کنید.' ),
@@ -1091,7 +1092,17 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 						'cpms-mgmt-' . $cpms_mp_current_suffix . '-spec'
 					);
 					$cpms_mp_field( 'target_user_id', 'شناسهٔ کاربر وابسته (اختیاری)', '', false, 'number' );
+					$cpms_mp_active_locations = array_values( array_filter( $cpms_mp_clinic_view['locations'], static fn( array $location ): bool => 1 === (int) ( $location['is_active'] ?? 0 ) ) );
+					if ( array() !== $cpms_mp_active_locations ) :
 					?>
+					<p class="cpms-mgmt-field"><label for="cpms-mgmt-<?php echo esc_attr( $cpms_mp_current_suffix ); ?>-clinician-locations">موقعیت‌های فعال پزشک</label><select id="cpms-mgmt-<?php echo esc_attr( $cpms_mp_current_suffix ); ?>-clinician-locations" name="clinician_location_ids[]" multiple size="<?php echo esc_attr( (string) min( 5, count( $cpms_mp_active_locations ) ) ); ?>">
+						<?php foreach ( $cpms_mp_active_locations as $cpms_mp_location ) : ?>
+							<option value="<?php echo esc_attr( (string) $cpms_mp_location['id'] ); ?>"><?php echo esc_html( (string) $cpms_mp_location['name'] ); ?></option>
+						<?php endforeach; ?>
+					</select></p>
+					<?php else : ?>
+					<p class="cpms-mgmt-meta">برای پیوند پزشک به شعبه، ابتدا یک موقعیت فعال بسازید.</p>
+					<?php endif; ?>
 					<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">ثبت پزشک</button>
 				</form>
 				<p class="cpms-mgmt-meta">اتصال حساب کاربری فقط برای عضویت فعال همین درمانگاه ممکن است و هر حساب تنها به یک رکورد پزشک متصل می‌شود؛ مشارکت چند‌کلینیکی با یک رکورد پزشک در هر درمانگاه بیان می‌شود.</p>
