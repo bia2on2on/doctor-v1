@@ -126,8 +126,8 @@ class CompanionDeclaredState(unittest.TestCase):
         cls.manifest = load_manifest()
 
     def test_schema_pin_is_current(self) -> None:
-        self.assertEqual("2026_10_31_0031", self.state.schema_version)
-        self.assertEqual("2026_10_31_0031", self.manifest["compatibility"]["companion_schema_pin"])
+        self.assertEqual("2026_11_20_0033", self.state.schema_version)
+        self.assertEqual("2026_11_20_0033", self.manifest["compatibility"]["companion_schema_pin"])
 
     def test_inventory_is_the_manifest_inventory(self) -> None:
         self.assertEqual(sorted(self.manifest["tables"]), sorted(self.state.known_tables))
