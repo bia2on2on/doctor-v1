@@ -9970,3 +9970,9 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - The System page license panel now renders the full id in a read-only text input (escaped through `esc_attr`, no script), only inside the pre-activation branch that shows the offline licence form. The masked line is unchanged. An empty id renders nothing through the `render_install_id_field` helper.
 - New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed locally.
 - DOC-DEBT: the empty-id branch is unreachable through the browser path, because the repository creates and returns a non-empty 32-hex id; the cell exercises the helper through reflection.
+
+### [2026-12-08] — restore step 6
+
+- Added the prepared-target loader sequence behind the existing restore host close; teardown close remains unchanged.
+- The sequence verifies the artifact and user snapshot, loads mapped rows transactionally, then restores files and records the outcome. Safety backup is skipped for the prepared target.
+- DOC-DEBT: prefix mapping awaits a later change; restored storage settings can name the source root; notification payload JSON remains uninspected. The success-stage closure workflow still expects a safety backup and needs an owner update before opening.

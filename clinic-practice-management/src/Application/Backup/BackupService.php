@@ -384,63 +384,27 @@ final class BackupService
         $this->require_restore_schema( $raw['db']['migration_version'] ?? null );
         $this->require_restore_host();
 
-        $wp_user_exporter = new WpUserSnapshotExporter( $this->db );
-        $wp_user_snapshot = $wp_user_exporter->read_and_verify_snapshot( $dir, is_array( $raw ) ? $raw : [] );
-        $wp_user_policy   = new WpUserRestorePolicy( $this->db );
-        $wp_user_plan     = $wp_user_policy->plan( $wp_user_snapshot );
-
-        [ $safety_destination, $safety ] = $this->create_restore_safety_backup( $pre['backup_id'] );
-
-        $applied = 0;
-        $dropped = 0;
-        $stem    = $this->db->dbPrefix() . 'cpms_';
-        $this->db->transactional(
-            function () use ( $raw, $sql, $stem, &$applied, &$dropped ): void {
-                $this->db->query( 'SET FOREIGN_KEY_CHECKS = 0' );
-                foreach ( $this->tables_to_drop( (array) ( $raw['db']['tables'] ?? array() ), $stem ) as $name ) {
-                    $this->db->query( 'DROP TABLE IF EXISTS `' . $name . '`' );
-                    ++$dropped;
-                }
-                foreach ( SqlStatementSplitter::split( $sql ) as $stmt ) {
-                    $this->db->query( $stmt );
-                    ++$applied;
-                }
-                $this->db->query( 'SET FOREIGN_KEY_CHECKS = 1' );
+        if ( ! is_array( $raw ) ) {
+            throw BackupException::of( 'CLINIC_BACKUP_MANIFEST', 'backup manifest missing' );
+        }
+        $orchestrator = new RestoreApplyOrchestrator(
+            $this->db,
+            $this,
+            $this->audit,
+            $this->op,
+            function (): void {
+                $this->require_empty_restore_target();
+            },
+            function ( mixed $version ): void {
+                $this->require_restore_schema( $version );
+            },
+            function ( string $storage, array $files ): void {
+                $this->restoreFiles( $storage, $files );
             }
         );
 
-        // Old => new id of each created user. Collected for the loader's assign_created(); restoreApply stays closed.
-        $wp_user_assigned = [];
-        $wp_user_policy->apply_plan( $wp_user_plan, $wp_user_assigned );
-        $login_validator = new RestorePatientLoginKeyValidator( $this->db );
-        $login_validator->validate_and_recompute();
-        $login_validator->clear_all_wp_sessions();
-
-        if ($includeFiles && is_dir($dir . '/storage')) {
-            $this->restoreFiles($dir . '/storage', (array) ($raw['storage']['files'] ?? []));
-        }
-
-        $this->audit->log('RESTORE_APPLIED', null, 'backup', null, null, null, null, [
-            'backup_id' => $backupId,
-            'safety_backup' => (string) ($safety['backup_id'] ?? ''),
-            'safety_destination' => $safety_destination->basePath(),
-            'source' => $sourceLabel,
-            'legacy_unverified' => (bool) $pre['legacy_unverified'],
-            'statements' => $applied,
-            'dropped_tables' => $dropped,
-            'files' => $includeFiles ? (int) ($raw['storage']['count'] ?? 0) : 0,
-        ]);
-        $this->op->info('RESTORE_APPLIED', [
-            'backup_id' => $backupId,
-            'safety_backup' => (string) ($safety['backup_id'] ?? ''),
-            'safety_destination' => $safety_destination->basePath(),
-            'source' => $sourceLabel,
-        ]);
-
-        $pre['safety_backup'] = (string) ($safety['backup_id'] ?? '');
-        $pre['safety_backup_destination'] = $safety_destination->basePath();
-
-        return $pre;
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing public parameter names are retained.
+        return $orchestrator->apply( $backupId, $dir, $raw, $sourceLabel, $includeFiles, get_current_user_id() );
     }
 
     /**
