@@ -1161,7 +1161,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					);
 					$cpms_mp_location_select_id = 'cpms-mgmt-' . $cpms_mp_current_suffix . '-clinician-locations';
 						if ( array() !== $cpms_mp_active_locations ) :
-							?>
+						?>
 						<p class="cpms-mgmt-field">
 						<label for="<?php echo esc_attr( $cpms_mp_location_select_id ); ?>">
 							موقعیت‌های فعال پزشک
