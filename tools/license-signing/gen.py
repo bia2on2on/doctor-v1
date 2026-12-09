@@ -10,7 +10,10 @@ import sys
 
 from nacl.signing import SigningKey
 
-target = sys.argv[1] if len(sys.argv) > 1 else "license.key"
+# The key lands next to this script (tools/license-signing/), not in the
+# directory the shell happens to be in, so the folder .gitignore covers it.
+script_dir = os.path.dirname(os.path.abspath(__file__))
+target = sys.argv[1] if len(sys.argv) > 1 else os.path.join(script_dir, "license.key")
 sk = SigningKey.generate()
 blob = base64.b64encode(bytes(sk) + bytes(sk.verify_key)).decode()
 try:

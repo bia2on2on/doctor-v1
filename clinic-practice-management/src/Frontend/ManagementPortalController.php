@@ -119,24 +119,27 @@ final class ManagementPortalController {
 		$input  = self::collect_input( $action );
 		$result = self::dispatch( $actor, $action, $input );
 
-		// Correct PRG: the redirect carries only an allowlisted notice KIND; the
-		// safe user-facing message and the entered values travel in a
-		// short-lived, user-scoped transient (never in the URL), so a validation
-		// failure re-renders the form with the values the user typed.
+		// Correct PRG: the redirect carries only an allowlisted notice KIND.
+		// Refill state is reserved for eligible forms; enrollment requests skip it.
 		$notice = is_string( $result['notice'] ?? null ) ? (string) $result['notice'] : ( $result['ok'] ? 'done' : 'denied' );
-		if ( ! in_array( $notice, [ 'done', 'denied', 'invalid', 'prerequisite', 'failed', 'auth_required', 'login_failed' ], true ) ) {
+		if ( ! in_array(
+			$notice,
+			[
+				'done',
+				'denied',
+				'invalid',
+				'prerequisite',
+				'failed',
+				'auth_required',
+				'login_failed',
+				'staff_created',
+				'clinician_location_needed',
+			],
+			true
+		) ) {
 			$notice = $result['ok'] ? 'done' : 'denied';
 		}
-		set_transient(
-			self::form_state_key( $actor ),
-			[
-				'notice'  => $notice,
-				'message' => (string) ( $result['message'] ?? '' ),
-				'action'  => $action,
-				'fields'  => self::preserved_fields( $input ),
-			],
-			10 * MINUTE_IN_SECONDS
-		);
+		self::persist_form_state( $actor, $action, $input, $result, $notice );
 
 		self::redirect( array_merge( self::selection_from_input( $input ), array( 'notice' => $notice ) ) );
 	}
@@ -147,6 +150,40 @@ final class ManagementPortalController {
 	 */
 	public static function form_state_key( int $actor_wp_user_id ): string {
 		return 'cpms_mp_form_state_' . $actor_wp_user_id;
+	}
+
+	/**
+	 * Save form values only for requests that do not carry enrollment credentials.
+	 *
+	 * @param array<string,mixed> $input
+	 * @param array{ok:bool, message:string, notice?:string} $result
+	 */
+	private static function persist_form_state(
+		int $actor_wp_user_id,
+		string $action,
+		array $input,
+		array $result,
+		string $notice
+	): void {
+		$key = self::form_state_key( $actor_wp_user_id );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- the caller verified the nonce before this helper runs.
+		$request_has_password = array_key_exists( 'temp_password', $_POST );
+		$input_has_password   = array_key_exists( 'temp_password', $input );
+		if ( 'clinic_staff_enroll' !== $action && ! $input_has_password && ! $request_has_password ) {
+			set_transient(
+				$key,
+				[
+					'notice'  => $notice,
+					'message' => (string) ( $result['message'] ?? '' ),
+					'action'  => $action,
+					'fields'  => self::preserved_fields( $input ),
+				],
+				10 * MINUTE_IN_SECONDS
+			);
+			return;
+		}
+
+		delete_transient( $key );
 	}
 
 	/**
@@ -289,7 +326,8 @@ final class ManagementPortalController {
 					$actor_wp_user_id,
 					self::int_value( $input, 'clinic_id' ),
 					self::string_value( $input, 'identifier' ),
-					self::string_value( $input, 'role_key' )
+					self::string_value( $input, 'role_key' ),
+					isset( $input['temp_password'] ) && is_string( $input['temp_password'] ) ? $input['temp_password'] : ''
 				);
 
 			case 'clinic_staff_status':
@@ -334,7 +372,8 @@ final class ManagementPortalController {
 					self::int_value( $input, 'clinic_id' ),
 					self::string_value( $input, 'full_name' ),
 					$__resolved_specialty,
-					self::int_value( $input, 'target_user_id' )
+					self::int_value( $input, 'target_user_id' ),
+					self::clinician_location_ids( $input )
 				);
 
 			case 'org_facility_start':
@@ -537,7 +576,49 @@ final class ManagementPortalController {
 	 * @return array<string,mixed>
 	 */
 	private static function collect_input( string $action ): array {
-		$fields = array( 'organization_id', 'clinic_id', 'location_id', 'target_user_id', 'active', 'role_key', 'name', 'cpms_entity_name', 'slug', 'timezone', 'location_name', 'address', 'phone', 'membership_id', 'identifier', 'capability', 'effect', 'location_ids', 'clinician_id', 'full_name', 'specialty', 'day_of_week', 'start_time', 'end_time', 'facility_type', 'structure', 'display_name', 'site_key', 'clinic_key', 'label', 'room_key', 'duration', 'capacity', 'lead', 'future', 'cancel', 'address_province', 'address_city', 'address_city_custom' );
+		$fields = array(
+			'organization_id',
+			'clinic_id',
+			'location_id',
+			'target_user_id',
+			'active',
+			'role_key',
+			'name',
+			'cpms_entity_name',
+			'slug',
+			'timezone',
+			'location_name',
+			'address',
+			'phone',
+			'membership_id',
+			'identifier',
+			'temp_password',
+			'capability',
+			'effect',
+			'location_ids',
+			'clinician_id',
+			'clinician_location_ids',
+			'full_name',
+			'specialty',
+			'day_of_week',
+			'start_time',
+			'end_time',
+			'facility_type',
+			'structure',
+			'display_name',
+			'site_key',
+			'clinic_key',
+			'label',
+			'room_key',
+			'duration',
+			'capacity',
+			'lead',
+			'future',
+			'cancel',
+			'address_province',
+			'address_city',
+			'address_city_custom',
+		);
 		$input  = array( 'action' => $action );
 		foreach ( $fields as $field ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- caller verified the nonce before dispatch.
@@ -546,9 +627,15 @@ final class ManagementPortalController {
 			}
 			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- caller verified the nonce before dispatch.
 			$raw = wp_unslash( $_POST[ $field ] );
+			if ( 'temp_password' === $field ) {
+				if ( is_string( $raw ) ) {
+					$input[ $field ] = $raw;
+				}
+				continue;
+			}
 			if ( is_array( $raw ) ) {
-				// Only multi-value room selection is expected as an array; every value
-				// is sanitized again by the consuming helper.
+				// Multi-value room and clinician-location selections are arrays; their
+				// consuming helpers validate each normalized item again.
 				$input[ $field ] = array_map(
 					static fn( $value ): string => is_scalar( $value ) ? sanitize_text_field( (string) $value ) : '',
 					$raw
@@ -661,6 +748,34 @@ final class ManagementPortalController {
 			if ( $id > 0 ) {
 				$ids[] = $id;
 			}
+		}
+
+		return array_values( array_unique( $ids ) );
+	}
+
+	/**
+	 * @param array<string,mixed> $input
+	 * @return list<int>
+	 */
+	private static function clinician_location_ids( array $input ): array {
+		if ( ! array_key_exists( 'clinician_location_ids', $input ) ) {
+			return array();
+		}
+		$values = $input['clinician_location_ids'];
+		if ( ! is_array( $values ) ) {
+			return array( 0 );
+		}
+
+		$ids = array();
+		foreach ( $values as $value ) {
+			if ( ! is_scalar( $value ) || 1 !== preg_match( '/^[1-9][0-9]*$/D', (string) $value ) ) {
+				return array( 0 );
+			}
+			$id = absint( $value );
+			if ( $id <= 0 ) {
+				return array( 0 );
+			}
+			$ids[] = $id;
 		}
 
 		return array_values( array_unique( $ids ) );

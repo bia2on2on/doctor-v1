@@ -10002,6 +10002,25 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - OPENING-ITEMS: the same file still reads other POST text without `wp_unslash()` (`license_key` :415, `signature_b64` :433, `backup_id` :467/:477/:509/:532, `confirm_text` :510, `channel` :640, `interval_hours` :649). Not touched here. The handwritten-notes feature flag is stored in the document but no gate enforces it (open owner decision). The v2 sample does not verify while `TRUSTED_PUBLIC_KEYS_B64` is empty.
 - DOC-DEBT: no live site was touched; PHP was not run on this machine. CI evidence comes from the check runs of the PR.
 
+### [2026-12-08 UTC] — Management portal staff enrollment and clinician-location links
+
+- Added manager-set temporary credentials with validation and secret-free form-state behavior.
+- Linked clinicians to validated active clinic locations; added public-booking visibility guidance.
+- Added Integration coverage for the portal paths.
+- Updated portal fixtures with a valid temporary password and active same-clinic locations; aligned clinician-location template indentation.
+Restored two test assertions that an earlier push of this PR had removed (per-clinic CONFIG denial of the new user; invalid notice in the manager-role refusal, now reached through the role guard with a valid temporary password).
+
+### [2026-12-08 UTC] — handwriting license flag enforced (HANDWRITING-ENFORCE-1)
+
+- OBSERVED: the signed document carries `entitlements.features`, and the only production reader before this PR was `UpdateService.php:93` (`hasFeature('updates')`, a display claim, no gate). `HandwritingService::assert_licensed_new_use()` (`src/Application/Handwriting/HandwritingService.php:62`) checked license STATE only.
+- The choke point now also calls `assert_handwriting_feature_licensed()`. It refuses with code `HANDWRITING_FEATURE_NOT_LICENSED` and «قابلیت دست‌خط در مجوز فعلی فعال نیست.» (HTTP 403) when a stored document exists and its `handwriting` feature is not the JSON boolean `true`. A site with no stored document keeps the pre-change outcome: the gate's activation-window states decide, and `HandwritingFlowTest::testOpenedVisitHandwritingPersistsInNoLicensePlaceholderAndAdverseStates` records that NOT_CONFIGURED and ACTIVATION_PENDING still create notes.
+- Strictness: `EntitlementRegistry` keeps the raw feature value and the new `feature_is_enabled()` compares with `true ===`, so `"true"`, `1` and a missing key count as off. `hasFeature()` is untouched.
+- Reads stay open: `getPage()`, `listDocuments()` and the document/page reads in the same class do not call the choke point, so stored strokes remain readable, printable, exportable and restorable. No row is hidden or deleted.
+- New Integration file `tests/Integration/HandwritingFeatureEnforcementTest.php` (six cells, no providers): boolean true allows; boolean false refuses with no row written; a missing key refuses; `"true"` and `1` refuse; a document and page created while allowed stay readable after the flag turns off; the no-document site keeps its old outcome. Signing uses a keypair made in the test through the legacy `cpms_license_public_key` filter, removed in tearDown.
+- `tools/license-signing`: `gen.php`/`gen.py` now write `license.key` next to the script (`__DIR__`, `os.path.dirname(os.path.abspath(__file__))`); README gained the `cd tools/license-signing` line, `pip install pynacl` and `pkg install python` for Android Termux, the php-sodium requirement, the constant name `PRODUCTION_PUBLIC_B64`, the `entitlements` paragraph, the empty-second-box browser bubble, the combined-blob refusal, the extra leak routes, and exit code 3; `sign.py` now exits 3 on a `/` value like `sign.php`. Measured here with Python 3.11 + PyNaCl in a throwaway venv: the key lands in the script folder while the shell sits in `/tmp`, a second run refuses, and `sign.py doc-slash.json` exits 3.
+- OPENING-ITEMS: the no-document site still allows new handwriting (unchanged, owner may revisit). Seven other flags stay unenforced: `api`, `backup_remote`, `multi_doctor`, `ocr`, `reports_advanced`, `staff`, `updates` — the only reader is `UpdateService.php:93`. A document that omits `handwriting` now locks new notes, so the sample `doc.json` in the signing folder carries `"handwriting": true`.
+- DOC-DEBT: no live site was touched; PHP was not run on this machine. CI evidence comes from the check runs of the PR.
+
 ### [2026-12-06 UTC] — OPEN-RESTORE-1/2
 - Added fenced restore execution, constrained recovery, and integration coverage; PHP was not run.
 - OBSERVED: current `BackupService::restore_teardown()` enters `RestoreBarrierLifecycle::recover_current()` under the local file fence; older log notes describing the former hard close are historical. `RestoreIdentityCleanup::revoke()` closes binding-kind patient logins, destroys WordPress sessions, and removes journaled non-admin accounts; legacy link rows are not deleted.

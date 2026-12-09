@@ -136,6 +136,16 @@ final class LicenseService implements LicenseStateProvider
         return $declared;
     }
 
+    /**
+     * آیا یک سند مجوزِ امضاشده در همین نصب ذخیره شده است؟
+     *
+     * فقط وجود ردیف وضعیت را می‌خواند (بدونِ ساخت install id، بدونِ I/O) تا
+     * گیت‌های Feature بتوانند «بدونِ سند» را از «سندِ بدونِ کلید» جدا کنند.
+     */
+    public function has_signed_document(): bool {
+        return null !== $this->stateRowSafe();
+    }
+
     public function entitlements(): EntitlementRegistry
     {
         $row = $this->stateRowSafe();

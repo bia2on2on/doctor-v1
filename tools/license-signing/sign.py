@@ -26,7 +26,8 @@ sk = SigningKey(raw[:32])
 # Same canonicalization as CPMS: recursively sorted keys, UTF-8 kept as-is.
 message = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 if "/" in message:
-    sys.exit('REFUSED: the document contains "/" — CPMS would sign it as \\/ and no other tool can reproduce the message')
+    sys.stderr.write('REFUSED: the document contains "/" — CPMS would sign it as \\/ and no other tool can reproduce the message\n')
+    sys.exit(3)  # same exit code as sign.php (README documents 3)
 print(message)
 print("---")
 print(base64.b64encode(sk.sign(message.encode("utf-8")).signature).decode())

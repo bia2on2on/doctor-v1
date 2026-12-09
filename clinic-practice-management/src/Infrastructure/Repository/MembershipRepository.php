@@ -607,6 +607,58 @@ final class MembershipRepository {
         return $value === null ? null : (int) $value;
     }
 
+    /**
+     * Add portal-selected Location links without dropping existing assignments.
+     *
+     * @param list<int> $location_ids
+     * @return bool Whether the call changed a clinician-Location link.
+     */
+    public function add_clinician_locations( int $clinician_id, array $location_ids ): bool {
+        if ( $clinician_id <= 0 || $location_ids === [] ) {
+            return false;
+        }
+
+        $location_ids   = array_values( array_unique( array_map( 'intval', $location_ids ) ) );
+        $existing_ids   = $this->clinician_location_ids( $clinician_id );
+        $primary_id     = $this->primary_clinician_location_id( $clinician_id );
+        $chosen_primary = null !== $primary_id ? $primary_id : (int) ( $location_ids[0] ?? 0 );
+        $changed        = false;
+
+        foreach ( $location_ids as $location_id ) {
+            if ( $location_id <= 0 ) {
+                continue;
+            }
+            if ( in_array( $location_id, $existing_ids, true ) ) {
+                continue;
+            }
+            $inserted = $this->db->insert(
+                'cpms_clinician_locations',
+                [
+                    'clinician_id' => $clinician_id,
+                    'location_id'  => $location_id,
+                    'is_primary'   => $location_id === $chosen_primary ? 1 : 0,
+                    'created_at'   => $this->db->nowUtcSql(),
+                ]
+            );
+            if ( ! $inserted ) {
+                throw new \RuntimeException( 'clinician location insert failed' );
+            }
+            $changed = true;
+        }
+
+        if ( null === $primary_id && $chosen_primary > 0 && in_array( $chosen_primary, $existing_ids, true ) ) {
+            $updated = $this->db->update(
+                'cpms_clinician_locations',
+                [ 'is_primary' => 1 ],
+                [ 'clinician_id' => $clinician_id, 'location_id' => $chosen_primary ],
+                true
+            );
+            $changed = $changed || $updated > 0;
+        }
+
+        return $changed;
+    }
+
     public function replace_clinician_locations( int $clinician_id, array $location_ids, ?int $primary_location_id ): void {
         $this->db->delete( 'cpms_clinician_locations', [ 'clinician_id' => $clinician_id ] );
         $primary = $primary_location_id !== null ? (int) $primary_location_id : (int) ( $location_ids[0] ?? 0 );

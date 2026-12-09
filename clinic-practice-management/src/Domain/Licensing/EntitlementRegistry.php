@@ -20,6 +20,9 @@ final class EntitlementRegistry
     /** @var array<string, bool> */
     private array $features;
 
+    /** @var array<string, mixed> */
+    private array $raw_features;
+
     /** @var array<string, int> */
     private array $limits;
 
@@ -29,11 +32,13 @@ final class EntitlementRegistry
     public function __construct(?array $raw = null)
     {
         $features = [];
+        $raw_features = [];
         $limits = [];
         if (is_array($raw)) {
             foreach ((array) ($raw['features'] ?? []) as $k => $v) {
                 if (is_string($k)) {
                     $features[$k] = (bool) $v;
+                    $raw_features[ $k ] = $v;
                 }
             }
             foreach ((array) ($raw['limits'] ?? []) as $k => $v) {
@@ -43,6 +48,7 @@ final class EntitlementRegistry
             }
         }
         $this->features = $features;
+        $this->raw_features = $raw_features;
         $this->limits = $limits;
     }
 
@@ -50,6 +56,15 @@ final class EntitlementRegistry
     {
         // fail-closed: ناشناخته/غایب = غیرفعال
         return $this->features[$feature] ?? false;
+    }
+
+    /**
+     * فعلِ دقیقِ یک Feature در سند: فقط مقدارِ JSON boolean `true` پذیرفته
+     * می‌شود. رشتهٔ "true" یا عدد 1 در سند، boolean نیست و غیرفعال حساب
+     * می‌شود. کلیدِ ناشناخته/غایب = false (fail-closed).
+     */
+    public function feature_is_enabled( string $feature ): bool {
+        return true === ( $this->raw_features[ $feature ] ?? null );
     }
 
     /**
