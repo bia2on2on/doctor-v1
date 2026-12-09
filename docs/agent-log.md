@@ -9993,6 +9993,15 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 
 - Map parsed dump table identifiers to the prepared target prefix, with refusal checks and audit metadata. Restore remains closed.
 
+### [2026-12-08 UTC] — license paste form: slashed POST (LICENSE-FIX-1)
+
+- OBSERVED: `SystemPage::licenseOffline()` (`clinic-practice-management/src/Admin/SystemPage.php:427-437`) passed `$_POST['payload_json']` straight into `LicenseService::activateWithDocument()`. WordPress slashes request values (`wp_magic_quotes()`), so a pasted document reached `json_decode()` with `\"` sequences and answered `CLINIC_LICENSE_MALFORMED` for both signed and unsigned documents.
+- The read is now `wp_unslash( $_POST['payload_json'] ?? '' )` (line 432). No sanitizer, no trim; the bytes the Ed25519 check verifies stay the bytes the operator pasted. The signature field needs no change. Guard unchanged: capability `cpms_config` plus the `cpms_license_offline` nonce, both in `guard()` (line 832).
+- New Integration file `clinic-practice-management/tests/Integration/LicensePasteFormSlashedPostTest.php` (two cells, no providers): a slashed signed legacy document activates (state `active`), and a slashed document with one changed character is refused with `CLINIC_LICENSE_INVALID` and stores no row. Signing uses a keypair made in the test and the legacy `cpms_license_public_key` path.
+- New folder `tools/license-signing/` (gen.php, sign.php, gen.py, sign.py, README.md, .gitignore) for the owner's offline machine. It is outside the release ZIP: `clinic-practice-management/bin/build-release.sh:15-16` runs from the plugin directory and the whitelist copy at `:185-198` takes only plugin paths, so a repository-root folder is not staged; the `zip` step at `:253` packs that stage.
+- OPENING-ITEMS: the same file still reads other POST text without `wp_unslash()` (`license_key` :415, `signature_b64` :433, `backup_id` :467/:477/:509/:532, `confirm_text` :510, `channel` :640, `interval_hours` :649). Not touched here. The handwritten-notes feature flag is stored in the document but no gate enforces it (open owner decision). The v2 sample does not verify while `TRUSTED_PUBLIC_KEYS_B64` is empty.
+- DOC-DEBT: no live site was touched; PHP was not run on this machine. CI evidence comes from the check runs of the PR.
+
 ### [2026-12-06 UTC] — OPEN-RESTORE-1/2
 - Added fenced restore execution, constrained recovery, and integration coverage; PHP was not run.
 - OBSERVED: current `BackupService::restore_teardown()` enters `RestoreBarrierLifecycle::recover_current()` under the local file fence; older log notes describing the former hard close are historical. `RestoreIdentityCleanup::revoke()` closes binding-kind patient logins, destroys WordPress sessions, and removes journaled non-admin accounts; legacy link rows are not deleted.
