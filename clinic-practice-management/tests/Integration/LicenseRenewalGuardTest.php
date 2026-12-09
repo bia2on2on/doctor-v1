@@ -27,7 +27,9 @@ use WP_UnitTestCase;
  *      stored one carries a positive issue date, and a legacy stored document
  *      without one is not used as a comparison basis;
  *   6) applying the same document twice keeps one row with identical bytes;
- *   7) an equal issue date with a different document is accepted.
+ *   7) an equal issue date with a different document is accepted;
+ *   8) an expired stored document is replaced and the status and the entitlement
+ *      snapshot follow the new document in the same request.
  *
  * Signing uses `LicenseRenewalFixture` (keypair per test, legacy verifier
  * filter, removed in tearDown).
@@ -303,10 +305,16 @@ final class LicenseRenewalGuardTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: saveVerified() clears the refresh error metadata and the status
-     * is recomputed from the new payload inside the same request.
-     * Fails without: a cached status or entitlement snapshot would keep RESTRICTED
-     * after the replacement.
+     * Reached guard: saveVerified() writes the replacement and both readers rebuild
+     * from the stored payload inside the same request — the status comes from the
+     * dates (LicenseStateMachine::compute()) and the entitlements from
+     * `entitlements.features` (EntitlementRegistry::feature_is_enabled()).
+     * Fails without: a cached status keeps RESTRICTED after the replacement, or a
+     * cached entitlement snapshot keeps the flag of the previous document.
+     *
+     * The expired document carries `handwriting` true and the replacement switches it
+     * off, so the flag flip is part of the stored payload rather than a side effect
+     * of the status.
      */
     public function testExpiredStoredDocumentIsReplacedAndTheStatusIsRecomputedAtOnce(): void
     {
@@ -315,9 +323,13 @@ final class LicenseRenewalGuardTest extends WP_UnitTestCase
             'license_id' => 'lic-renewal-expired',
             'issued_at' => $expiredAt - 365 * 86400,
             'expires_at' => $expiredAt,
+            'entitlements' => ['features' => ['handwriting' => true, 'updates' => true]],
         ]));
         self::assertSame(LicenseStatus::RESTRICTED, App::licenseService()->currentState()['status']);
-        self::assertFalse(App::licenseService()->entitlements()->feature_is_enabled('handwriting'));
+        self::assertTrue(
+            App::licenseService()->entitlements()->feature_is_enabled('handwriting'),
+            'the expired document still declares the flag in its payload'
+        );
 
         $meta = $this->paste_document($this->renewal_payload([
             'license_id' => 'lic-renewal-restored',
@@ -333,5 +345,6 @@ final class LicenseRenewalGuardTest extends WP_UnitTestCase
             'the entitlement snapshot follows the new document in the same request'
         );
         self::assertTrue(App::licenseService()->entitlements()->hasFeature('updates'));
+        self::assertSame(1, $this->renewal_state_row_count(), 'one row after the replacement');
     }
 }

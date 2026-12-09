@@ -135,6 +135,40 @@ trait LicenseRenewalFixture
     }
 
     /**
+     * Write a stored licence row straight through the database layer.
+     *
+     * Production never writes such a row without a verified document, so a cell
+     * that needs an unverifiable or malformed stored row cannot go through
+     * paste_document(); the same technique is used by the restore fixtures
+     * (tests/Integration/RestorePreparedEmptyTest.php:608-613). The columns are
+     * the ones created by migration 2026_09_07_0008; no schema is touched here.
+     *
+     * @param string               $payload_json  Raw payload text as it would sit in the row.
+     * @param array<string, mixed> $overrides     Extra column values.
+     */
+    private function renewal_insert_state_row(string $payload_json, array $overrides = []): int
+    {
+        global $wpdb;
+
+        $now = App::db()->nowUtcSql();
+        $row = array_merge(
+            [
+                'license_id'    => 'lic-renewal-fixture',
+                'install_id'    => App::licenseService()->installId(),
+                'payload_json'  => $payload_json,
+                'signature_b64' => '',
+                'verified_at'   => $now,
+                'updated_at'    => $now,
+            ],
+            $overrides
+        );
+
+        $wpdb->insert(App::db()->table('cpms_license_state'), $row); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- test-only fixture row.
+
+        return (int) $wpdb->insert_id;
+    }
+
+    /**
      * Stored licence row (single row by design).
      *
      * @return array<string, mixed>|null

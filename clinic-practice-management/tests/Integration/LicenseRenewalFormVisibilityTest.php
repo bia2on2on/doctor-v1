@@ -22,8 +22,8 @@ use WP_UnitTestCase;
  *   1) a site without a document renders the form and no renewal sentence;
  *   2) an ACTIVE document renders the form, the renewal sentence and the
  *      valid-document sentence;
- *   3) EXPIRING and GRACE render the form plus the renewal sentence and no
- *      valid-document sentence;
+ *   3) EXPIRING and GRACE render the form plus the renewal sentence, and the
+ *      valid-document sentence in EXPIRING only;
  *   4) an INVALID stored row renders the form plus the renewal sentence;
  *   5) a role without `cpms_config` gets the existing denial and no form;
  *   6) when the licence state read fails, the error block is drawn and no form
@@ -115,12 +115,16 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
 
     /**
      * Reached guard: the same form block for EXPIRING and GRACE (statuses the old
-     * list carried), plus the renewal sentence in each.
+     * list carried), plus the renewal sentence in each, and the valid-document
+     * sentence in EXPIRING only — the two sentences are decided by the two
+     * conditions in src/Admin/SystemPage.php:266-273.
      * Fails without: a status condition left in the render decision, or a
      * renewal sentence that is not tied to the stored document.
      */
     public function testFormAndRenewalSentenceAreRenderedInExpiringAndGrace(): void
     {
+        $valid_sentence_statuses = [LicenseStatus::EXPIRING];
+
         foreach ([LicenseStatus::EXPIRING, LicenseStatus::GRACE] as $expected) {
             $this->renewal_clear_state();
             $this->paste_document($this->document_for_status($expected));
@@ -130,21 +134,38 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
             self::assertSame($expected, $rendered['status'], 'actual: ' . $rendered['status']);
             $this->assert_form_markup($rendered['html']);
             self::assertStringContainsString(self::RENEWAL_HINT, $rendered['html'], 'renewal sentence for ' . $expected);
+            if (in_array($expected, $valid_sentence_statuses, true)) {
+                self::assertStringContainsString(self::VALID_SENTENCE, $rendered['html'], 'valid-document sentence stays for ' . $expected);
+                continue;
+            }
             self::assertStringNotContainsString(self::VALID_SENTENCE, $rendered['html'], 'no valid-document sentence for ' . $expected);
         }
     }
 
     /**
-     * Reached guard: the same form block for a stored row the state machine reads as
-     * INVALID (verified document without a usable expiry), and the renewal sentence
-     * driven by the stored row rather than by the status.
+     * Reached guard: the same form block for a stored row the state machine reads
+     * as INVALID (`missing_expiry`, LicenseStateMachine::compute()), and the renewal
+     * sentence driven by the stored row rather than by the status.
      * Fails without: an INVALID status dropped from the render decision loses the
      * only way an operator can replace a broken document.
+     *
+     * The row is written through the row store because the paste path refuses a
+     * document without a positive expiry (assert_document_acceptable()), which is
+     * the production behaviour that keeps such a document out of the store.
      */
     public function testFormAndRenewalSentenceAreRenderedForAnInvalidDocument(): void
     {
         $this->renewal_clear_state();
-        $this->paste_document($this->document_without_expiry());
+        $this->renewal_insert_state_row(
+            (string) json_encode([
+                'product' => 'cpms',
+                'license_id' => 'lic-renewal-form-invalid',
+                'install_id' => App::licenseService()->installId(),
+                'issued_at' => 0,
+                'expires_at' => 0,
+            ]),
+            ['license_id' => 'lic-renewal-form-invalid', 'signature_b64' => base64_encode(random_bytes(64))]
+        );
 
         $rendered = $this->render_page();
         self::assertFalse($rendered['died']);
@@ -173,72 +194,45 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
 
     /**
      * Reached guard: the `$licError !== null || $lic === null` branch of the licence
-     * section, which answers the error and skips the form block.
+     * section (src/Admin/SystemPage.php:215), which answers the error and skips the
+     * form block.
      * Fails without: rendering the form outside that guard would offer the paste
      * box on a page whose licence state is unreadable.
      *
-     * The unreadable state is produced without DDL: the strict database flag plus
-     * a `query` filter that breaks the install-id read make `statusMeta()` throw,
-     * which is the production shape of that branch. The filter and the flag are
-     * removed in the finally block.
+     * The unreadable state is produced without DDL and without touching the ledger:
+     * a `query` filter throws while the install-id read is prepared, exactly the
+     * injection used by tests/Integration/DemoModeCapsTest.php:437-449, so
+     * statusMeta() throws out of installId() and the page catches it at :113-116.
+     * The filter is removed in the finally block and the exception is raised before
+     * any statement reaches the server, so the harness transaction stays intact.
      */
     public function testUnreadableStateStillShowsTheErrorAndNoForm(): void
     {
-        global $wpdb;
-        $installTable = App::db()->table('cpms_license_install');
-        $db = App::db();
-        $previousSuppression = (bool) $wpdb->suppress_errors(true);
-        $fault = static function ($query) use ($installTable): string {
-            $sql = (string) $query;
-            if (str_contains($sql, $installTable)) {
-                return 'SELECT cpms_fault_injection_no_such_column FROM ' . $installTable . ' LIMIT 1';
+        $install_table = App::db()->table('cpms_license_install');
+        $fault = static function ($query) use ($install_table): string {
+            if (str_contains((string) $query, $install_table)) {
+                throw new \RuntimeException('Injected licence state read failure');
             }
 
-            return $sql;
+            return (string) $query;
         };
         add_filter('query', $fault, 5);
-        $db->setStrict(true);
 
         try {
             $rendered = $this->render_page();
             self::assertFalse($rendered['died'], 'the page still renders');
             self::assertStringContainsString('وضعیت مجوز قابل خواندن نیست', $rendered['html'], 'the error block is drawn');
+            self::assertStringContainsString('Injected licence state read failure', $rendered['html'], 'the read error reaches the block');
             self::assertStringNotContainsString('name="payload_json"', $rendered['html'], 'no form without a readable state');
+            self::assertStringNotContainsString(self::RENEWAL_HINT, $rendered['html'], 'no renewal sentence without a readable state');
         } finally {
-            $db->setStrict(false);
             remove_filter('query', $fault, 5);
-            $wpdb->suppress_errors($previousSuppression);
         }
     }
 
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
-
-    private function assert_form_markup(string $html): void
-    {
-        self::assertStringContainsString('<h2>مجوز</h2>', $html, 'the licence section is drawn');
-        self::assertStringContainsString('name="payload_json"', $html, 'the document field is rendered');
-        self::assertStringContainsString('name="signature_b64"', $html, 'the signature field is rendered');
-        self::assertStringContainsString('value="cpms_license_offline"', $html, 'the form posts to the offline action');
-        self::assertStringContainsString('id="cpms-install-id-full"', $html, 'the full install id stays available for the document');
-        self::assertStringContainsString('cpms_license_offline', $html, 'the nonce action of the paste form is unchanged');
-    }
-
-    /**
-     * A verifiable document whose stored row has no usable expiry: the service
-     * accepts it (issued_at is 0, so the date-order rule is skipped) and the state
-     * machine reads it as INVALID/missing_expiry.
-     *
-     * @return array<string, mixed>
-     */
-    private function document_without_expiry(): array
-    {
-        return array_merge(
-            $this->renewal_payload(['license_id' => 'lic-renewal-form-invalid', 'issued_at' => 0]),
-            ['expires_at' => 0]
-        );
-    }
 
     /**
      * A verifiable document that lands in the requested status band.

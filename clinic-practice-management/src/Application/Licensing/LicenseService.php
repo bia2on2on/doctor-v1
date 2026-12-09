@@ -423,8 +423,7 @@ final class LicenseService implements LicenseStateProvider
      * غیرمثبت) = null؛ یعنی «مبنای مقایسه وجود ندارد» و نگهبان مقایسه را رد
      * می‌کند — مقایسه هرگز بر اطلاعاتِ تأییدنشده انجام نمی‌شود (D3).
      */
-    private function verified_stored_issued_at(): ?int
-    {
+    private function verified_stored_issued_at(): ?int {
         $row = $this->stateRowSafe();
         if ( null === $row ) {
             return null;
@@ -452,8 +451,7 @@ final class LicenseService implements LicenseStateProvider
      *
      * @return array<string, mixed>
      */
-    private function decodeDocument( string $payload_json ): array
-    {
+    private function decodeDocument( string $payload_json ): array {
         $payload = json_decode( $payload_json, true );
         if ( ! is_array( $payload ) ) {
             throw new LicenseGatewayException( 'Malformed license document', false, 'CLINIC_LICENSE_MALFORMED' );
