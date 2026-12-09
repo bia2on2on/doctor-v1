@@ -204,7 +204,7 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
      * injection used by tests/Integration/DemoModeCapsTest.php:437-449, so
      * statusMeta() throws out of installId() and the page catches it at :113-116.
      * The filter is removed in the finally block and the exception is raised before
-     * any statement reaches the server, so the harness transaction stays intact.
+     * a statement reaches the server, so the harness transaction stays intact.
      */
     public function testUnreadableStateStillShowsTheErrorAndNoForm(): void
     {

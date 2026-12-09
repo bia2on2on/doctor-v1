@@ -137,8 +137,8 @@ trait LicenseRenewalFixture
     /**
      * Write a stored licence row straight through the database layer.
      *
-     * Production never writes such a row without a verified document, so a cell
-     * that needs an unverifiable or malformed stored row cannot go through
+     * Production writes such a row only after a verified document, so a cell that
+     * needs an unverifiable or malformed stored row does not go through
      * paste_document(); the same technique is used by the restore fixtures
      * (tests/Integration/RestorePreparedEmptyTest.php:608-613). The columns are
      * the ones created by migration 2026_09_07_0008; no schema is touched here.
