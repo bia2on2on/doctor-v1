@@ -422,6 +422,11 @@ jobs:
           $u = get_user_by('login', 'cl_admin');
           if ($u === false) { throw new RuntimeException('admin missing'); }
           $uid = (int) $u->ID;
+          $puser = get_user_by('login', 'syn_patient');
+          $puid = $puser === false ? (int) wp_insert_user(['user_login' => 'syn_patient', 'user_pass' => wp_generate_password(32, true, true), 'user_email' => 'syn_patient@closure.test', 'role' => 'subscriber']) : (int) $puser->ID;
+          if ($puid <= 0) { throw new RuntimeException('patient user missing'); }
+          if (!get_role('cpms_patient')) { wp_roles()->add_role('cpms_patient', 'CPMS Patient', ['read' => true]); }
+          (get_user_by('id', $puid))->set_role('cpms_patient');
           $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_clinicians') . ' (clinic_id, full_name, wp_user_id, is_active, created_at, updated_at) VALUES (1, %s, %d, 1, %s, %s)', 'دکتر Restore (Synthetic)', $uid, $now, $now));
           $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_patients') . ' (clinic_id, mrn, first_name, last_name, mobile, status, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s, %s, %s)', 'SYN-CLOSURE-R1', 'بیمار', 'Original-LastName', '09120007777', 'active', $now, $now));
           $pid = (int) $wpdb->insert_id;
