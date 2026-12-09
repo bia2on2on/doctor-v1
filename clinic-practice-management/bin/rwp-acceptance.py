@@ -1880,7 +1880,7 @@ with sync_playwright() as p:
         if classic_fx:
             unv_pat_ctx = new_persona_context(browser)
             unv_pat_page = unv_pat_ctx.new_page()
-            if login(unv_pat_page, classic_fx["unverified_patient_login"], classic_fx["pass"], "classic-patient-unverified"):
+            if login_expect_patient_proof_denial(unv_pat_page, classic_fx["unverified_patient_login"], classic_fx["pass"], "classic-patient-unverified"):
                 run_unverified_patient_enrollment(
                     unv_pat_page, check, wp_eval_php, BASE, OUT, classic_fx, console_errors=console_errors
                 )
