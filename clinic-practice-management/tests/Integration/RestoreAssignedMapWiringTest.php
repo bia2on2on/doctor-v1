@@ -13,10 +13,9 @@ use WP_UnitTestCase;
 /**
  * RESTORE-STEP4-1 W6: the assigned-id map of created users reaches the caller of apply_plan().
  *
- * The loader passes its map to apply_plan() and then to RestoreUserIdMap::assign_created(). The
- * BackupService::restoreApply() call (which now collects the map in $wp_user_assigned) does not run
- * in a test: restoreApply() is hard-closed (RESTORE_FILE_LOCK_UNSUPPORTED) before that line, so the
- * BackupService line itself is UNREACHABLE here. This class covers the policy contract that line relies on.
+ * The loader passes its map to apply_plan() and then to RestoreUserIdMap::assign_created().
+ * RestoreApplyOrchestratorTest exercises BackupService::restoreApply() on a supported local fence;
+ * this class isolates the policy contract for returning each created user's assigned id.
  */
 final class RestoreAssignedMapWiringTest extends WP_UnitTestCase {
 

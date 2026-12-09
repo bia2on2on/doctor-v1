@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Backup\BackupService;
+use ClinicCore\Application\Backup\RestoreFileFence;
 use ClinicCore\Application\System\SystemHealthService;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Backup\BackupVerificationErrorCodes;
@@ -637,11 +638,34 @@ final class BackupStorageBoundaryTest extends WP_UnitTestCase
         self::assertSame([], $this->privateRootBackupDirs(), 'وقتی مخزن فعال امن است، مقصد خصوصی جدا لازم نیست.');
     }
 
-    public function testRestoreTeardownRefusesBarrierClearance(): void
+    /**
+     * Reached guard: restore teardown reads the current marker under the local lock.
+     * Fails without: an absent marker could be treated as a recoverable restore and cleared.
+     */
+    public function testRestoreTeardownRefusesWhenNoBarrierExists(): void
     {
-        $service = $this->service(ProtectedBackupStore::active($this->tmp . '/teardown'));
-        $this->expectException(BackupException::class);
-        $this->expectExceptionMessage('Restore teardown cannot clear the barrier.');
-        $service->restore_teardown();
+        $staging = $this->tmp . '/restore-staging';
+        mkdir( $staging, 0700 );
+        touch( $staging . '/.cpms-restore-staging.lock' );
+        chmod( $staging . '/.cpms-restore-staging.lock', 0600 );
+        $db = App::db();
+        $service = new BackupService(
+            $db,
+            ProtectedBackupStore::active( $this->tmp . '/teardown' ),
+            new BackupSqlDumper( $db ),
+            App::installationSettings(),
+            App::audit(),
+            App::op(),
+            $this->filesBase,
+            new RestoreFileFence( static fn (): array => [ '1 0 0:0 / / rw - ext4 /dev/test rw' ] ),
+            $staging
+        );
+
+        try {
+            $service->restore_teardown();
+            self::fail( 'An absent restore marker must not be treated as recovery.' );
+        } catch ( BackupException $error ) {
+            self::assertSame( 'RESTORE_RECOVERY_NOTHING_TO_DO', $error->getErrorCode() );
+        }
     }
 }

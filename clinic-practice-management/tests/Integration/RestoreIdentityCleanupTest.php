@@ -4,16 +4,15 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
-use ClinicCore\Application\Backup\BackupService;
 use ClinicCore\Application\Backup\RestoreIdentityCleanup;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Backup\BackupException;
 use ClinicCore\Infrastructure\Backup\WpUserRestorePolicy;
-use ReflectionClass;
 use WP_Session_Tokens;
 use WP_UnitTestCase;
 
 final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
+    use RestoreBarrierLifecycleFixture;
     /** RB-01: global revocation, hash preservation and repeat execution. */
     public function testGlobalRevocationIsIdempotent(): void {
         $db = App::db();
@@ -106,24 +105,18 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
     }
 
     /**
-     * W4 entry: the teardown entry point still refuses and deletes nothing.
-     * Reached guard: BackupService::restore_teardown() throws RESTORE_LEGACY_LINK_GATE_REQUIRED.
-     * Fails without: the entry would run the cleanup while the restore barrier is still open.
+     * W4 entry: fenced teardown revokes restored identities before clearing an unfinished marker.
+     * Reached guard: RestoreBarrierLifecycle::recover_current() runs cleanup under the held fence.
+     * Fails without: a journaled imported user remains active after recovery clears the access barrier.
      */
-    public function test_teardown_entry_still_refuses_and_deletes_nothing(): void {
+    public function test_fenced_teardown_recovers_the_current_attempt(): void {
         $journaled = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
         update_user_meta( $journaled, WpUserRestorePolicy::SOURCE_ID_META, '4244' );
-        $service = ( new ReflectionClass( BackupService::class ) )->newInstanceWithoutConstructor();
-
-        $code = '';
-        try {
-            $service->restore_teardown();
-            self::fail( 'restore_teardown() must refuse while the legacy-link gate is closed.' );
-        } catch ( BackupException $error ) {
-            $code = $error->getErrorCode();
-        }
-
-        self::assertSame( 'RESTORE_LEGACY_LINK_GATE_REQUIRED', $code );
-        self::assertNotFalse( get_userdata( $journaled ), 'the refused entry leaves the journaled user in place' );
+        $this->run_fenced( function (): void {
+            $this->lifecycle->begin( self::ATTEMPT, self::BACKUP );
+            $this->lifecycle->recover_current();
+        } );
+        self::assertFalse( get_userdata( $journaled ), 'recovery removes the imported non-administrator' );
+        self::assertFalse( $this->store->is_set(), 'recovery clears the matching barrier' );
     }
 }

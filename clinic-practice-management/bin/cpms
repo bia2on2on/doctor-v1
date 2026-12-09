@@ -16,7 +16,9 @@
  *   bin/cpms backup list                   # فهرست بکاپ‌ها
  *   bin/cpms backup verify <id>            # تأیید تمامیت یک بکاپ
  *   bin/cpms backup prune                  # اعمال Retention
- *   bin/cpms backup restore <id> --yes     # بازیابی (Safety Backup خودکار؛ مخرب)
+ *   bin/cpms restore apply <id> --yes      # بازیابی روی نصب خالی (بدون Safety Backup)
+ *   bin/cpms restore teardown             # پاک‌سازی امنِ تلاش بازیابی ناموفق
+ *   bin/cpms backup restore <id> --yes     # نام قدیمیِ فرمان بازیابی
  *   bin/cpms update check [--channel=X]   # بررسی به‌روزرسانی امضاشده (ADR-0029)
  *   bin/cpms health                        # Health (شامل Queue Stale detection)
  *   bin/cpms status                        # وضعیت کلی (شامل وضعیت مجوز)
@@ -36,6 +38,7 @@ if (!is_file(ABSPATH . 'wp-load.php')) {
 
 require_once ABSPATH . 'wp-load.php';
 
+use ClinicCore\Application\Backup\RestoreBarrierGate;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Cli\CliErrorReporter;
 use ClinicCore\Domain\Backup\BackupVerificationErrorCodes;
@@ -227,6 +230,31 @@ switch ($cmd) {
         echo '  failed:    ' . $q['failed'] . "\n";
         exit($q['stale'] ? 3 : 0);
 
+    case 'restore':
+        try {
+            if ( 'teardown' === $sub ) {
+                App::backupService()->restore_teardown();
+                echo "Restore barrier cleared after identity revocation.\n";
+                break;
+            }
+            if ( 'apply' !== $sub || '' === $arg3 || ! in_array( '--yes', $argv, true ) ) {
+                fwrite( STDERR, "Usage: bin/cpms restore apply <backup_id> --yes | bin/cpms restore teardown\n" );
+                exit( 1 );
+            }
+            $pre = App::backupService()->restoreApply( $arg3, true );
+            echo "Restore applied (backup {$arg3}); no safety backup is created for a prepared empty target. preflight:\n";
+            echo '  integrity_ok=' . ( $pre['integrity_ok'] ? 'yes' : 'no' ) . ' tables=' . (int) $pre['tables'] . " rows=" . (int) $pre['rows'] . "\n";
+        } catch ( BackupException | StorageConfigurationException $error ) {
+            if ( in_array( $error->errorCode, [ 'RESTORE_FAILED_NEEDS_TEARDOWN', 'RESTORE_BARRIER_BEGIN_REFUSED' ], true ) || ( 'RESTORE_TARGET_NOT_EMPTY' === $error->errorCode && RestoreBarrierGate::blocked() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Stable exception API exposes `errorCode`.
+                fwrite( STDERR, "Restore is blocked by a retained marker; run `bin/cpms restore teardown`.\n" );
+                exit( 1 );
+            }
+            exit( CliErrorReporter::report_backup_failure( $error ) );
+        } catch ( \Throwable ) {
+            exit( CliErrorReporter::report_unexpected_backup_failure() );
+        }
+        break;
+
     case 'backup':
         try {
             $backups = App::backupService();
@@ -278,11 +306,11 @@ switch ($cmd) {
                     // bin/cpms backup restore <backup_id> --yes  (تأیید صریح)
                     $yes = in_array('--yes', $argv, true);
                     if ($arg3 === '' || !$yes) {
-                        fwrite(STDERR, "Usage: bin/cpms backup restore <backup_id> --yes  (همراه با تأیید صریح؛ Safety Backup خودکار)\n");
+                        fwrite(STDERR, "Usage: bin/cpms backup restore <backup_id> --yes  (همراه با تأیید صریح؛ بدون Safety Backup روی نصب خالی)\n");
                         exit(1);
                     }
                     $pre = $backups->restoreApply($arg3, true);
-                    echo "Restore applied (backup {$arg3}). Safety backup created first. preflight:\n";
+                    echo "Restore applied (backup {$arg3}); no safety backup is created for a prepared empty target. preflight:\n";
                     echo '  integrity_ok=' . ($pre['integrity_ok'] ? 'yes' : 'no') . ' tables=' . (int) $pre['tables'] . " rows=" . (int) $pre['rows'] . "\n";
                     break;
                 default:
@@ -290,6 +318,10 @@ switch ($cmd) {
                     exit(1);
             }
         } catch ( BackupException | StorageConfigurationException $error ) {
+            if ( in_array( $error->errorCode, [ 'RESTORE_FAILED_NEEDS_TEARDOWN', 'RESTORE_BARRIER_BEGIN_REFUSED' ], true ) || ( 'RESTORE_TARGET_NOT_EMPTY' === $error->errorCode && RestoreBarrierGate::blocked() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Stable exception API exposes `errorCode`.
+                fwrite( STDERR, "Restore is blocked by a retained marker; run `bin/cpms restore teardown`.\n" );
+                exit( 1 );
+            }
             exit( CliErrorReporter::report_backup_failure( $error ) );
         } catch ( \Throwable ) {
             exit( CliErrorReporter::report_unexpected_backup_failure() );

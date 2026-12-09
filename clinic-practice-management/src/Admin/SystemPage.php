@@ -516,9 +516,11 @@ final class SystemPage
         }
         try {
             $pre = App::backupService()->restoreApply($id, true);
-            self::notify('Restore انجام شد (backup ' . $id . ') — Safety Backup ساخته شد', true);
+            self::notify( 'Restore انجام شد (backup ' . $id . ') — روی نصب خالی Safety Backup ساخته نمی‌شود', true );
         } catch (\Throwable $e) {
-            self::notify('Restore ناموفق (هیچ تغییری اعمال نشد مگر Safety Backup): ' . $e->getMessage());
+            self::notify(
+                'Restore ناموفق. اگر Barrier بازیابی فعال مانده است، فرمان `bin/cpms restore teardown` را اجرا کنید و پیش از تلاش دوباره وضعیت پایگاه‌داده را بررسی کنید: ' . $e->getMessage()
+            );
         }
     }
 
