@@ -429,7 +429,7 @@ final class SystemPage
         self::guard('cpms_license_offline');
         try {
             $meta = App::licenseService()->activateWithDocument(
-                (string) ($_POST['payload_json'] ?? ''),
+                (string) wp_unslash( $_POST['payload_json'] ?? '' ), // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- guard() verified the nonce; the document is verified by its Ed25519 signature.
                 trim((string) ($_POST['signature_b64'] ?? ''))
             );
             self::notify('فعال‌سازی با سند موفق — وضعیت: ' . (string) $meta['status'], true);

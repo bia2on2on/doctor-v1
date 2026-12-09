@@ -1,0 +1,3 @@
+license.key
+*.key
+# doc.json is deliberately NOT ignored: the sample stays reviewable.
