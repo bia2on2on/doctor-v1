@@ -1202,6 +1202,15 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         ));
         $clinicId = (int) $wpdb->insert_id;
         App::settingsFactory()->forClinic($clinicId)->set('files.storage_path', $this->filesBase);
+        // The install-time seed clinic 1 has no files.storage_path row, so the
+        // backup enumerates the shared default root (PrivateStorageLocation
+        // path 'clinic-files' under ABSPATH) for it. Other integration tests
+        // leave files of clinics that do not exist in this database there, and
+        // restore refuses those ids. Point clinic 1 at a per-test empty root
+        // while the artifact is created, then drop that row again.
+        $seedFilesBase = $this->tmpBase . '/clinic-files-seed';
+        @mkdir($seedFilesBase, 0750, true);
+        App::settingsFactory()->forClinic(1)->set('files.storage_path', $seedFilesBase);
         \ClinicCore\Settings\Settings::flushCache();
         $fileDir = $this->filesBase . '/' . $clinicId . '/a3';
         @mkdir($fileDir, 0750, true);
@@ -1214,6 +1223,7 @@ final class RestorePreparedEmptyTest extends WP_UnitTestCase
         $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_audit_logs') . ' WHERE id > %d', [$maxAudit]));
         $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_operational_logs') . ' WHERE id > %d', [$maxOp]));
         $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_settings') . ' WHERE clinic_id = %d', [$clinicId]));
+        $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_settings') . ' WHERE clinic_id = %d AND `key` = %s', [1, 'files.storage_path']));
         $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]));
         $wpdb->query($wpdb->prepare('DELETE FROM ' . $db->table('cpms_organizations') . ' WHERE id = %d', [$orgId]));
         \ClinicCore\Settings\Settings::flushCache();
