@@ -363,7 +363,7 @@ jobs:
       STORAGE_OUT: /home/runner/closure-storage
       BACKUP_OUT: /home/runner/closure-backups
       DB_MAIN: cpms_restore_test
-      CPMS_RESTORE_SUCCESS_STAGE: 'false'
+      CPMS_RESTORE_SUCCESS_STAGE: 'true'
     steps:
       - uses: actions/checkout@v4
 
