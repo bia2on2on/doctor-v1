@@ -493,6 +493,7 @@ final class ManagementPortalTest extends WP_UnitTestCase {
         self::assertSame( 'active', (string) $membership['status'] );
         self::assertSame( RolesAndCapabilities::ROLE_SECRETARY, (string) $membership['role_key'] );
         self::assertTrue( App::authorization_service()->can( (int) $created->ID, $this->clinicA, RolesAndCapabilities::APPT_CREATE ) );
+        self::assertFalse( App::authorization_service()->can( (int) $created->ID, $this->clinicA, RolesAndCapabilities::CONFIG ) );
         self::assertFalse( App::authorization_service()->can( (int) $created->ID, $this->clinicB, RolesAndCapabilities::APPT_CREATE ) );
 
         foreach ( array(
@@ -526,9 +527,11 @@ final class ManagementPortalTest extends WP_UnitTestCase {
                 'clinic_id' => (string) $this->clinicA,
                 'identifier' => $manager_email,
                 'role_key' => RolesAndCapabilities::ROLE_MANAGER,
+                'temp_password' => $temporary_password,
             )
         );
         self::assertFalse( $manager_attempt['ok'] );
+        self::assertSame( 'invalid', (string) ( $manager_attempt['notice'] ?? '' ), 'manager role is an input-level refusal, not a silent partial write' );
         self::assertFalse( get_user_by( 'email', $manager_email ) instanceof \WP_User );
 
         $admin = get_user_by( 'login', 'admin' );
