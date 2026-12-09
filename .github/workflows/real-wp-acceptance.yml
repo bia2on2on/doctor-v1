@@ -682,6 +682,7 @@ jobs:
           // 'default' حل شده) — هیچ literal id و هیچ «اولین Clinic» در کار نیست.
           $accClinicId = (int) trim((string) file_get_contents('/tmp/acc/manager_clinic_id.txt'));
           if ($accClinicId <= 0) { fwrite(STDERR, "FAIL: explicit Clinic fixture id is invalid\n"); exit(1); }
+          \ClinicCore\Bootstrap\App::settingsFactory()->forClinic($accClinicId)->set('public.listing_opt_in', true);
           // The WP Administrator used by this isolated browser job also gets one explicit
           // Clinic-local manager membership so the manage_options shortcode helper can prove
           // its authorized selector; no capability or production-role grant is added here.

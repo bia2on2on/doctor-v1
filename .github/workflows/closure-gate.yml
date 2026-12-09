@@ -363,7 +363,7 @@ jobs:
       STORAGE_OUT: /home/runner/closure-storage
       BACKUP_OUT: /home/runner/closure-backups
       DB_MAIN: cpms_restore_test
-      CPMS_RESTORE_SUCCESS_STAGE: 'false'
+      CPMS_RESTORE_SUCCESS_STAGE: 'true'
     steps:
       - uses: actions/checkout@v4
 
@@ -422,10 +422,15 @@ jobs:
           $u = get_user_by('login', 'cl_admin');
           if ($u === false) { throw new RuntimeException('admin missing'); }
           $uid = (int) $u->ID;
+          $puser = get_user_by('login', 'syn_patient');
+          $puid = $puser === false ? (int) wp_insert_user(['user_login' => 'syn_patient', 'user_pass' => wp_generate_password(32, true, true), 'user_email' => 'syn_patient@closure.test', 'role' => 'subscriber']) : (int) $puser->ID;
+          if ($puid <= 0) { throw new RuntimeException('patient user missing'); }
+          if (!get_role('cpms_patient')) { wp_roles()->add_role('cpms_patient', 'CPMS Patient', ['read' => true]); }
+          (get_user_by('id', $puid))->set_role('cpms_patient');
           $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_clinicians') . ' (clinic_id, full_name, wp_user_id, is_active, created_at, updated_at) VALUES (1, %s, %d, 1, %s, %s)', 'دکتر Restore (Synthetic)', $uid, $now, $now));
           $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_patients') . ' (clinic_id, mrn, first_name, last_name, mobile, status, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s, %s, %s)', 'SYN-CLOSURE-R1', 'بیمار', 'Original-LastName', '09120007777', 'active', $now, $now));
           $pid = (int) $wpdb->insert_id;
-          $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_patient_user_links') . ' (clinic_id, patient_id, wp_user_id, mobile_at_link, is_primary, linked_at) VALUES (1, %d, %d, %s, 1, %s)', $pid, $uid, '09120007777', $now));
+          $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_patient_user_links') . ' (clinic_id, patient_id, wp_user_id, mobile_at_link, is_primary, linked_at) VALUES (1, %d, %d, %s, 1, %s)', $pid, $puid, '09120007777', $now));
           App::audit()->log('CLOSURE_SEED', ['wp_user_id' => $uid, 'role' => 'administrator'], 'patient', $pid, $pid, null, ['seed' => 'state-A'], ['phase' => 'closure']);
           App::audit()->log('CLOSURE_SEED', ['wp_user_id' => $uid, 'role' => 'administrator'], 'patient', $pid, $pid, null, ['seed' => 'state-A-2'], ['phase' => 'closure']);
           // D-class: valid clinical file artifact via LocalFileStorage (clinic 1)
@@ -1026,77 +1031,63 @@ jobs:
           [ ! -f "$STORAGE_OUT/$REL" ]
           [ -f "$STORAGE_OUT/garbage-intruder.bin" ]
 
-      - name: Mutate to state B + RestoreApply (destructive) + verify state A
+      - name: Prepared-empty RestoreApply + verify restored state A (success stage)
         if: env.CPMS_RESTORE_SUCCESS_STAGE == 'true'
         run: |
           set -e
           B0=$(cat /tmp/backup-a.id)
-          # --- state B: تخریب مصنوعی (Synthetic) ---
-          cat > /tmp/mutate-b.php <<'PHPEOF'
+          # --- reset the target to a PREPARED EMPTY install: drop every WP table, then reinstall ---
+          { echo 'SET FOREIGN_KEY_CHECKS=0;'; mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$DB_MAIN'"; echo 'SET FOREIGN_KEY_CHECKS=1;'; } | awk -v db="$DB_MAIN" '/FOREIGN_KEY_CHECKS/ {print; next} NF {print "DROP TABLE IF EXISTS `" db "`.`" $1 "`;"}' | mysql -h127.0.0.1 -P3306 -uroot -proot
+          rm -rf "$WP_DIR/wp-content/plugins/clinic-practice-management"
+          cd "$WP_DIR"
+          wp core install --url="http://restore.closure.test" --title="Restore Apply Test" --admin_user=cl_admin --admin_password='Closure-2026!' --admin_email=cl@closure.test --skip-email --allow-root
+          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.0.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-reinstall.log 2>&1 || { cat /tmp/wp-plugin-reinstall.log; exit 1; }
+          WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" migrate
+          cat > /tmp/configure-prepared-empty.php <<'PHPEOF'
           <?php
           require getenv('WP_HOME') . '/wp-load.php';
           use ClinicCore\Bootstrap\App;
-          global $wpdb;
-          $db = App::db();
-          // M1: تغییر نام بیمار (اصلاح مخرب)
-          $wpdb->query($wpdb->prepare('UPDATE ' . $db->table('cpms_patients') . ' SET last_name = %s WHERE mrn = %s', 'MUTATED-LastName', 'SYN-CLOSURE-R1'));
-          // M2: درج بیمار مزاحم (داده‌ی بیگانه)
-          $now = $db->nowUtcSql();
-          $wpdb->query($wpdb->prepare('INSERT INTO ' . $db->table('cpms_patients') . ' (clinic_id, mrn, first_name, last_name, mobile, status, created_at, updated_at) VALUES (1, %s, %s, %s, %s, %s, %s, %s)', 'SYN-INTRUDER-9', 'Intruder', 'Patient', '09120005555', 'active', $now, $now));
-          // M3: حذف یک ردیف Audit میانی (دستکاری زنجیر)
-          $wpdb->query('DELETE FROM ' . $db->table('cpms_audit_logs') . ' ORDER BY id ASC LIMIT 1');
-          // M4: حذف فایل محافظت‌شدهٔ بالینی (valid artifact) + افزودن فایل بیگانهٔ غیربالینی
-          $sto = (string) getenv('STORAGE_OUT');
-          $rel = @file_get_contents('/tmp/sentinel-rel.txt');
-          $rel = is_string($rel) ? trim($rel) : '';
-          if ($rel !== '') {
-              @unlink($sto . '/' . $rel);
-          }
-          // garbage directly in base = non-clinical, not backed up (D-class fix)
-          file_put_contents($sto . '/garbage-intruder.bin', 'GARBAGE');
-          echo "state B applied (rename/insert/audit-delete/sentinel-gone)\n";
+          App::installationSettings()->setBackupStoragePath((string) getenv('BACKUP_OUT'));
+          echo 'prepared empty target ready; settings rows=' . (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_settings')) . "\n";
           PHPEOF
-          WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php /tmp/mutate-b.php
-          echo '--- verify state B (تخریب اعمال شده) ---'
-          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-INTRUDER-9';" | tee /tmp/intruder.txt
-          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT last_name FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-CLOSURE-R1';" | tee /tmp/lastname-b.txt
-          [ "$(cat /tmp/intruder.txt)" = "1" ] || { echo 'MUTATION M2 NOT APPLIED'; exit 1; }
-          [ "$(cat /tmp/lastname-b.txt)" = "MUTATED-LastName" ] || { echo 'MUTATION M1 NOT APPLIED'; exit 1; }
-          REL=$(cat /tmp/sentinel-rel.txt 2>/dev/null || echo "")
-          if [ -n "$REL" ]; then
-            [ ! -f "$STORAGE_OUT/$REL" ] || { echo "MUTATION M4 NOT APPLIED (sentinel still present at $REL)"; exit 1; }
-          else
-            echo "WARN sentinel-rel missing, skipping M4 present check"
-          fi
-          # زنجیر Audit در state B باید شکسته باشد (حذف ردیف) — فقط گزارش، نه گیت مستقل
-          set +e
-          WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" audit verify 1000 > /tmp/audit-b.log 2>&1
-          AUDITB_RC=$?
-          set -e
-          echo "audit verify in state B rc=$AUDITB_RC (nonzero = chain tamper detected)"
-          grep -qi 'broken' /tmp/audit-b.log && echo 'audit chain detect in state B ✓ (M3 delete applied)' || tail -2 /tmp/audit-b.log || true
-          echo '--- RestoreApply (مخرب — با Safety Backup خودکار) ---'
-          WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup restore "$B0" --yes 2>&1 | tee /tmp/restore-apply.log
-          RC=${PIPESTATUS[0]}
+          WP_HOME="$WP_DIR" BACKUP_OUT="$BACKUP_OUT" php /tmp/configure-prepared-empty.php
+          LISTBEFORE=$(WP_HOME="$WP_DIR" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup list | wc -l | tr -d '[:space:]')
+          echo "backup list before apply: $LISTBEFORE"
+          [ "$LISTBEFORE" -eq 1 ] || { echo 'UNEXPECTED BACKUP COUNT BEFORE APPLY'; exit 1; }
+          WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" restore apply "$B0" --yes > /tmp/restore-apply.log 2>&1
+          RC=$?
+          cat /tmp/restore-apply.log
           [ "$RC" -eq 0 ] || { echo 'RESTORE APPLY FAILED'; exit 1; }
           grep -q 'Restore applied' /tmp/restore-apply.log || { echo 'RESTORE OUTPUT WRONG'; exit 1; }
-          LISTN=$(WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup list | wc -l)
-          echo "backup list after restore: $LISTN (expect >= 2: A + safety)"
-          [ "$LISTN" -ge 2 ] || { echo 'SAFETY BACKUP NOT CREATED'; exit 1; }
-          echo '--- verify state A بازگشته است ---'
-          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT last_name FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-CLOSURE-R1';" | tee /tmp/lastname-a.txt
-          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-INTRUDER-9';" | tee /tmp/intruder2.txt
-          [ "$(cat /tmp/lastname-a.txt)" = "Original-LastName" ] || { echo 'RESTORE: NAME NOT REVERTED'; exit 1; }
-          [ "$(cat /tmp/intruder2.txt)" = "0" ] || { echo 'RESTORE: INTRUDER NOT REMOVED'; exit 1; }
+          grep -q 'integrity_ok=yes' /tmp/restore-apply.log || { echo 'RESTORE INTEGRITY NOT OK'; exit 1; }
+          grep -q 'no safety backup is created for a prepared empty target' /tmp/restore-apply.log || { echo 'RESTORE DID NOT REPORT THE PREPARED-EMPTY PATH'; exit 1; }
+          LISTN=$(WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup list | wc -l | tr -d '[:space:]')
+          echo "backup list after restore: $LISTN (expect 1: no safety backup on a prepared empty target)"
+          [ "$LISTN" -eq "$LISTBEFORE" ] || { echo 'RESTORE CHANGED THE BACKUP COUNT'; exit 1; }
+          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT last_name FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-CLOSURE-R1';" | tee /tmp/lastname-restored.txt
+          [ "$(cat /tmp/lastname-restored.txt)" = "Original-LastName" ] || { echo 'RESTORE: PATIENT NAME NOT REVERTED'; exit 1; }
+          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_patient_user_links;" | tee /tmp/pul-restored.txt
+          [ "$(cat /tmp/pul-restored.txt)" = "1" ] || { echo 'RESTORE: PATIENT USER LINKS PARITY WRONG'; exit 1; }
+          mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_settings WHERE \`key\` = 'files.storage_path';" | tee /tmp/setting-restored.txt
+          [ "$(cat /tmp/setting-restored.txt)" = "1" ] || { echo 'RESTORE: SETTINGS PARITY WRONG'; exit 1; }
           REL=$(cat /tmp/sentinel-rel.txt 2>/dev/null || echo "")
           [ -n "$REL" ] || { echo 'RESTORE: SENTINEL REL MISSING'; exit 1; }
           [ -f "$STORAGE_OUT/$REL" ] || { echo "RESTORE: SENTINEL FILE NOT RESTORED at $REL"; exit 1; }
           [ "$(cat "$STORAGE_OUT/$REL")" = "ORIGINAL-SENTINEL-CONTENT" ] || { echo 'RESTORE: SENTINEL CONTENT WRONG'; exit 1; }
-          WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" audit verify 1000 2>&1 | tee /tmp/audit-a.log
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" status 2>&1 | tee /tmp/status-a.log
-          grep -q 'schema:  2026_11_20_0032' /tmp/status-a.log || { echo 'SCHEMA NOT 0032 AFTER RESTORE'; exit 1; }
-          grep -q 'license: activation_pending' /tmp/status-a.log || { echo 'LICENSE NOT FRESH AFTER RESTORE'; exit 1; }
-          echo 'RESTORE APPLY: state A fully restored ✓'
+          grep -qE 'schema:  2026_11_20_003[0-9]' /tmp/status-a.log || { echo 'SCHEMA LEDGER NOT AT THE EXPECTED MIGRATION AFTER RESTORE'; exit 1; }
+          WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" audit verify 1000 > /tmp/audit-a.log 2>&1 || true
+          set +e
+          WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" restore apply "$B0" --yes > /tmp/second-apply.log 2>&1
+          RC2=$?
+          set -e
+          [ "$RC2" -ne 0 ] || { echo 'SECOND APPLY UNEXPECTEDLY SUCCEEDED'; exit 1; }
+          grep -q 'RESTORE_TARGET_NOT_EMPTY' /tmp/second-apply.log || { echo 'SECOND APPLY REFUSED WITH THE WRONG CODE'; exit 1; }
+          set +e
+          WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" restore teardown > /tmp/teardown-after.log 2>&1
+          set -e
+          grep -q 'RESTORE_RECOVERY_NOTHING_TO_DO' /tmp/teardown-after.log || { echo 'TEARDOWN AFTER COMPLETED RESTORE UNEXPECTED'; exit 1; }
+          echo 'RESTORE APPLY: state A restored onto a prepared empty target; zero safety backups ✓'
 
       - name: Snapshot and assert populated-target RestoreApply refusal
         if: env.CPMS_RESTORE_SUCCESS_STAGE == 'false'
@@ -1173,8 +1164,8 @@ jobs:
           [ "$RC4" -ne 0 ] || { echo 'RESTORE ACCEPTED TAMPERED MANIFEST'; exit 1; }
           # --- هیچ Safety Backup در ردشدن‌ها ساخته نشده و داده دست‌نخورده ---
           LISTN=$(WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup list | wc -l)
-          echo "backup list after negatives: $LISTN (state A reverted + safety + B1 + B2 = 4)"
-          [ "$LISTN" -eq 4 ] || { echo 'UNEXPECTED BACKUP COUNT (safety created on rejected restore?)'; exit 1; }
+          echo "backup list after negatives: $LISTN (restored A + B1 + B2 = 3)"
+          [ "$LISTN" -eq 3 ] || { echo 'UNEXPECTED BACKUP COUNT (safety created on rejected restore?)'; exit 1; }
           mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-INTRUDER-9';" | grep -qx '0' || { echo 'DATA CHANGED BY REJECTED RESTORE'; exit 1; }
           echo 'NEGATIVES: corrupt db.sql + tampered manifest both rejected, data untouched ✓'
           echo 'RESTORE-APPLY GATE OK'

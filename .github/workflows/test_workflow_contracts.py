@@ -545,7 +545,7 @@ class WorkflowContractTests(unittest.TestCase):
         })
         job = document["jobs"]["restore-apply"]
         self.assertEqual(job["name"], "Closure — destructive restoreApply (isolated)")
-        self.assertEqual(job["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "false")
+        self.assertEqual(job["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "true")
         steps = {step.get("name"): step for step in job["steps"]}
         snapshot_step = steps["Snapshot comparator self-test"]
         snapshot_run = snapshot_step["run"]
@@ -565,14 +565,15 @@ class WorkflowContractTests(unittest.TestCase):
             "assert-identical", "RESTORE CREATED A SAFETY BACKUP",
         ):
             self.assertIn(contract, refusal["run"])
-        legacy = steps["Mutate to state B + RestoreApply (destructive) + verify state A"]
+        legacy = steps["Prepared-empty RestoreApply + verify restored state A (success stage)"]
         self.assertEqual(legacy["if"], "env.CPMS_RESTORE_SUCCESS_STAGE == 'true'")
         self.assertIn("grep -q 'Restore applied' /tmp/restore-apply.log", legacy["run"])
+        self.assertIn("no safety backup is created for a prepared empty target", legacy["run"])
         self.assertIn("[ \"$RC\" -eq 0 ]", legacy["run"])
-        self.assertIn("[ \"$LISTN\" -ge 2 ]", legacy["run"])
+        self.assertIn("[ \"$LISTN\" -eq \"$LISTBEFORE\" ]", legacy["run"])
         old_negative = steps["Negative — corrupt db.sql / tampered manifest rejection"]
         self.assertEqual(old_negative["if"], "env.CPMS_RESTORE_SUCCESS_STAGE == 'true'")
-        self.assertIn("[ \"$LISTN\" -eq 4 ]", old_negative["run"])
+        self.assertIn("[ \"$LISTN\" -eq 3 ]", old_negative["run"])
 
     def test_restore_snapshot_comparator_pins_modes_schema_probes_and_scope(self):
         snapshot_run = {
@@ -599,7 +600,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_restore_snapshot_comparator_pins_cleanup_probes_and_table_options(self):
         document = _ci_document(workflow("closure-gate.yml"))
         job = document["jobs"]["restore-apply"]
-        self.assertEqual(job["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "false")
+        self.assertEqual(job["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "true")
         snapshot_run = {
             step.get("name"): step for step in job["steps"]
         }["Snapshot comparator self-test"]["run"]

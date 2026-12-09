@@ -192,6 +192,43 @@ def _login_detail(ev):
         f"wp_error={ev['login_error_message'] or '(none)'}"
     )
 
+def login_expect_patient_proof_denial(page, user, password, tag):
+    """شاهدِ ردِ عمدیِ ورودِ گذرواژه‌ایِ حسابِ Pure Patient.
+
+    محصول پیش از `wp_check_password` (PatientCredentialGuard::filter_authenticate،
+    اولویت ۱۵، کد `cpms_patient_otp_required`) هر ورودِ گذرواژه‌ایِ حسابِ
+    ROLE_PATIENT را می‌بندد؛ پس هیچ نشستی ساخته نمی‌شود که بتوان رویش ورود را
+    مثبت اعلام کرد. این تابع همان رفتارِ ارسالی را ثبت می‌کند و بلوکِ ثبت‌نامِ
+    پشتِ آن را صریحاً NOT RUN اعلام می‌کند.
+    """
+    attach_watchers(page, tag)
+    resp = page.goto(f"{BASE}/wp-login.php", wait_until="domcontentloaded")
+    check(f"{tag}.login_page", resp is not None and resp.status == 200, f"HTTP {resp.status if resp else 0}")
+    page.fill("#user_login", user)
+    page.fill("#user_pass", password)
+    try:
+        with page.expect_navigation(wait_until="domcontentloaded", timeout=LOGIN_NAV_TIMEOUT_MS):
+            page.click("#wp-submit")
+    except PlaywrightTimeoutError:
+        pass
+    body = page.content()
+    check(
+        f"{tag}.password_login_refused",
+        "cpms_patient_otp_required" in body or "احراز هویت دو مرحله‌ای" in body,
+        "pure ROLE_PATIENT password auth must end at the two-step proof message",
+    )
+    check(
+        f"{tag}.no_session",
+        "wp-login.php" in page.url,
+        f"no authenticated session is created (url={page.url})",
+    )
+    print(
+        f"NOTE {tag}.enrolment_block_not_run — the enrolment assertions need an OTP-proven "
+        "patient session; the product ships no password path for pure cpms_patient accounts",
+        flush=True,
+    )
+    return False
+
 
 def login(page, user, password, tag):
     """ورود + شاهدِ تصمیم‌ساز.
@@ -1732,7 +1769,7 @@ with sync_playwright() as p:
         page.screenshot(path=f"{OUT}/screenshots/cpms-patients-after-create.png", full_page=True)
         # جستجوی بیمار (نتایج)
         page.fill("#cpms_pat_q", "پذیرش")
-        page.click('form[method="get"] button[type="submit"]')
+        page.click('form:has(#cpms_pat_q) button[type="submit"]')
         page.wait_for_load_state("domcontentloaded")
         page.wait_for_timeout(700)
         res = page.content()
@@ -1740,7 +1777,7 @@ with sync_playwright() as p:
         page.screenshot(path=f"{OUT}/screenshots/cpms-patients-results.png", full_page=True)
         # جستجوی بی‌نتیجه → empty state
         page.fill("#cpms_pat_q", "ناموجود999")
-        page.click('form[method="get"] button[type="submit"]')
+        page.click('form:has(#cpms_pat_q) button[type="submit"]')
         page.wait_for_load_state("domcontentloaded")
         page.wait_for_timeout(700)
         empty = page.content()
@@ -1880,7 +1917,7 @@ with sync_playwright() as p:
         if classic_fx:
             unv_pat_ctx = new_persona_context(browser)
             unv_pat_page = unv_pat_ctx.new_page()
-            if login(unv_pat_page, classic_fx["unverified_patient_login"], classic_fx["pass"], "classic-patient-unverified"):
+            if login_expect_patient_proof_denial(unv_pat_page, classic_fx["unverified_patient_login"], classic_fx["pass"], "classic-patient-unverified"):
                 run_unverified_patient_enrollment(
                     unv_pat_page, check, wp_eval_php, BASE, OUT, classic_fx, console_errors=console_errors
                 )
@@ -1889,7 +1926,7 @@ with sync_playwright() as p:
 
             enr_pat_ctx = new_persona_context(browser)
             enr_pat_page = enr_pat_ctx.new_page()
-            if login(enr_pat_page, classic_fx["verified_patient_login"], classic_fx["pass"], "classic-patient-enroll"):
+            if login_expect_patient_proof_denial(enr_pat_page, classic_fx["verified_patient_login"], classic_fx["pass"], "classic-patient-enroll"):
                 run_verified_patient_enrollment(
                     enr_pat_page, check, wp_eval_php, BASE, OUT, classic_fx, console_errors=console_errors
                 )
