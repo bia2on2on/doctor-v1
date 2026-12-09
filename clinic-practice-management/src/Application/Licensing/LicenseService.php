@@ -311,6 +311,56 @@ final class LicenseService implements LicenseStateProvider
     }
 
     /**
+     * درجِ سند چسبانده‌شده در صفحهٔ «CPMS (سیستم)» با نگهبانِ ضدِ عقب‌گرد.
+     *
+     * ترتیبِ قطعی (تصمیم‌های مالک LICENSE-RENEW-1 — D2/D3):
+     *   ۱) سندِ ورودی با همان اعتبارسنجیِ موجود و همان بررسیِ امضای Ed25519
+     *      پذیرفته می‌شود؛
+     *   ۲) تنها پس از آن سندِ ذخیره‌شده خوانده و با همان بررسی (محصول،
+     *      install_id، امضا در برابر حلقهٔ کلیدِ مورداعتماد) دوباره تأیید می‌شود؛
+     *   ۳) اگر سندِ ذخیره‌شده معتبر باشد و هر دو تاریخِ صدور مثبت باشند و
+     *      تاریخِ صدورِ سندِ تازه کمتر باشد → با کدِ اختصاصی رد می‌شود و هیچ
+     *      نوشتنی انجام نمی‌شود؛
+     *   ۴) اگر سندِ ذخیره‌شده موجود نباشد، یا دوباره تأیید نشود، یا
+     *      issued_at آن مثبت نباشد → مقایسه انجام نمی‌شود و سندِ تازه ذخیره
+     *      می‌شود (مقایسه هرگز بر دادهٔ تأییدنشده انجام نمی‌شود)؛
+     *   ۵) اگر سندِ ذخیره‌شده تأییدشده با issued_at مثبت باشد و issued_at سندِ
+     *      تازه غایب/غیرمثبت باشد → همان کدِ رد؛
+     *   ۶) issued_at برابر پذیرفته می‌شود (اعمال مجددِ همان سند بی‌خطر است و
+     *      همان ردیفِ تک را در جای خود به‌روز می‌کند — D4).
+     *
+     * فقط مسیرِ چسباندنِ دستی از این متد می‌گذرد؛ مسیرهای فعال‌سازیِ سرور و
+     * refresh رفتارِ پیشینِ خود را نگه می‌دارند.
+     */
+    public function activateWithPastedDocument(string $payloadJson, string $signatureB64): array
+    {
+        $payload = $this->decodeDocument($payloadJson);
+
+        // ۱) سندِ ورودی: اعتبارسنجی + امضا (پیش از هر خواندنِ سندِ جاری).
+        $this->assert_document_acceptable($payload, $signatureB64);
+
+        // ۲) سندِ جاری: فقط اگر خودش با همان بررسی تأیید شود مبنای مقایسه است.
+        $currentIssuedAt = $this->verified_stored_issued_at();
+        if ($currentIssuedAt !== null) {
+            $incomingIssuedAt = isset($payload['issued_at']) ? (int) $payload['issued_at'] : 0;
+            // ۵) سندِ تازه بدونِ تاریخِ صدورِ مثبت در برابر سندِ تأییدشدهٔ مورّخ.
+            if ($incomingIssuedAt <= 0 || $incomingIssuedAt < $currentIssuedAt) {
+                throw new LicenseGatewayException(
+                    'Pasted license document is older than the stored one',
+                    false,
+                    'CLINIC_LICENSE_DOCUMENT_OLDER_THAN_CURRENT',
+                    ['stored_issued_at' => $currentIssuedAt]
+                );
+            }
+        }
+
+        // ۳/۴/۶) تنها نقطهٔ نوشتن؛ رد شدن‌ها هرگز به این‌جا نمی‌رسند.
+        $this->repo->saveVerified($payload, $signatureB64, (string) ($payload['license_id'] ?? ''));
+
+        return $this->statusMeta();
+    }
+
+    /**
      * Refresh (فقط Job — Backoff بیرونی).
      */
     public function refresh(): array
