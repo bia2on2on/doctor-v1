@@ -38,7 +38,7 @@ final class EntitlementRegistry
             foreach ((array) ($raw['features'] ?? []) as $k => $v) {
                 if (is_string($k)) {
                     $features[$k] = (bool) $v;
-                    $raw_features[$k] = $v;
+                    $raw_features[ $k ] = $v;
                 }
             }
             foreach ((array) ($raw['limits'] ?? []) as $k => $v) {
@@ -63,9 +63,8 @@ final class EntitlementRegistry
      * می‌شود. رشتهٔ "true" یا عدد 1 در سند، boolean نیست و غیرفعال حساب
      * می‌شود. کلیدِ ناشناخته/غایب = false (fail-closed).
      */
-    public function feature_is_enabled(string $feature): bool
-    {
-        return true === ($this->raw_features[$feature] ?? null);
+    public function feature_is_enabled( string $feature ): bool {
+        return true === ( $this->raw_features[ $feature ] ?? null );
     }
 
     /**

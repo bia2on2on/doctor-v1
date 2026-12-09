@@ -142,8 +142,7 @@ final class LicenseService implements LicenseStateProvider
      * فقط وجود ردیف وضعیت را می‌خواند (بدونِ ساخت install id، بدونِ I/O) تا
      * گیت‌های Feature بتوانند «بدونِ سند» را از «سندِ بدونِ کلید» جدا کنند.
      */
-    public function has_signed_document(): bool
-    {
+    public function has_signed_document(): bool {
         return null !== $this->stateRowSafe();
     }
 
