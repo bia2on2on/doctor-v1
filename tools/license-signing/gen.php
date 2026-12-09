@@ -4,7 +4,9 @@ declare(strict_types=1); // phpcs:ignoreFile -- standalone CLI script for the ow
 // Usage: php gen.php [license.key]
 // Writes base64(64-byte secret key) to the file, mode 0600, refuses an existing file.
 // Prints ONLY the public key (base64, 44 chars): put that in LicenseKeys.php.
-$target = $argv[1] ?? 'license.key';
+// The key lands next to this script (tools/license-signing/), not in the
+// directory the shell happens to be in, so the folder .gitignore covers it.
+$target = $argv[1] ?? __DIR__ . DIRECTORY_SEPARATOR . 'license.key';
 if ( file_exists( $target ) ) {
 	fwrite( STDERR, "REFUSED: $target already exists — delete it yourself if you mean to replace the key\n" );
 	exit( 1 );

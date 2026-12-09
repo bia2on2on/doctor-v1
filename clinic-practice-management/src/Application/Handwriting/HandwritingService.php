@@ -65,9 +65,45 @@ final class HandwritingService
         if ( ! $gate->assert( \ClinicCore\Domain\Licensing\LicenseGate::OP_HANDWRITING_NEW, $context )->allowed ) {
             throw HandwritingException::of( 'CLINIC_LICENSE_BLOCKED', 'استفاده جدید از دست‌خط نیازمند تمدید مجوز است', 503 );
         }
+        $this->assert_handwriting_feature_licensed();
         if ( null !== $visit && ! $this->is_visit_opened( $visit ) ) {
             throw HandwritingException::of( 'CLINIC_INVALID_TRANSITION', 'ویزیت فعال نیست و امکان ثبت دست‌خط ندارد', 409 );
         }
+    }
+
+    /**
+     * Refuse new handwriting use when the stored signed document switches the
+     * `handwriting` entitlement off.
+     *
+     * Scope (HANDWRITING-ENFORCE-1): only a document that is present and whose
+     * `entitlements.features.handwriting` is not the JSON boolean `true`
+     * refuses. A site with no stored document keeps the behaviour it had
+     * before this rule: the activation-window states of the gate decide, and
+     * no feature refusal is added there. Reads, list, print and export do not
+     * pass through this method, so stored handwriting stays available.
+     */
+    private function assert_handwriting_feature_licensed(): void {
+        $licenses = null;
+        try {
+            $licenses = \ClinicCore\Bootstrap\App::licenseService();
+        } catch ( Throwable ) {
+            $licenses = null;
+        }
+        if ( null === $licenses ) {
+            return; // بدونِ سرویسِ مجوز، رفتارِ پیشینِ همین متد دست‌نخورده می‌ماند.
+        }
+        if ( ! $licenses->has_signed_document() ) {
+            return;
+        }
+        if ( $licenses->entitlements()->feature_is_enabled( 'handwriting' ) ) {
+            return;
+        }
+
+        throw HandwritingException::of(
+            'HANDWRITING_FEATURE_NOT_LICENSED',
+            'قابلیت دست‌خط در مجوز فعلی فعال نیست.',
+            403
+        );
     }
 
     /**
