@@ -250,11 +250,58 @@ final class LicenseService implements LicenseStateProvider
      */
     public function activateWithDocument(string $payloadJson, string $signatureB64): array
     {
-        $payload = json_decode($payloadJson, true);
-        if (!is_array($payload)) {
-            throw new LicenseGatewayException('Malformed license document', false, 'CLINIC_LICENSE_MALFORMED');
-        }
+        $payload = $this->decodeDocument($payloadJson);
         $this->verifyAndStore($payload, $signatureB64);
+
+        return $this->statusMeta();
+    }
+
+    /**
+     * درجِ سند چسبانده‌شده در صفحهٔ «CPMS (سیستم)» با نگهبانِ ضدِ عقب‌گرد.
+     *
+     * ترتیبِ قطعی (تصمیم‌های مالک LICENSE-RENEW-1 — D2/D3):
+     *   ۱) سندِ ورودی با همان اعتبارسنجیِ موجود و همان بررسیِ امضای Ed25519
+     *      پذیرفته می‌شود؛
+     *   ۲) تنها پس از آن سندِ ذخیره‌شده خوانده و با همان بررسی (محصول،
+     *      install_id، امضا در برابر حلقهٔ کلیدِ مورداعتماد) دوباره تأیید می‌شود؛
+     *   ۳) اگر سندِ ذخیره‌شده معتبر باشد و هر دو تاریخِ صدور مثبت باشند و
+     *      تاریخِ صدورِ سندِ تازه کمتر باشد → با کدِ اختصاصی رد می‌شود و هیچ
+     *      نوشتنی انجام نمی‌شود؛
+     *   ۴) اگر سندِ ذخیره‌شده موجود نباشد، یا دوباره تأیید نشود، یا
+     *      issued_at آن مثبت نباشد → مقایسه انجام نمی‌شود و سندِ تازه ذخیره
+     *      می‌شود (مقایسه هرگز بر دادهٔ تأییدنشده انجام نمی‌شود)؛
+     *   ۵) اگر سندِ ذخیره‌شده تأییدشده با issued_at مثبت باشد و issued_at سندِ
+     *      تازه غایب/غیرمثبت باشد → همان کدِ رد؛
+     *   ۶) issued_at برابر پذیرفته می‌شود (اعمال مجددِ همان سند بی‌خطر است و
+     *      همان ردیفِ تک را در جای خود به‌روز می‌کند — D4).
+     *
+     * فقط مسیرِ چسباندنِ دستی از این متد می‌گذرد؛ مسیرهای فعال‌سازیِ سرور و
+     * refresh رفتارِ پیشینِ خود را نگه می‌دارند.
+     */
+    public function activateWithPastedDocument(string $payloadJson, string $signatureB64): array
+    {
+        $payload = $this->decodeDocument($payloadJson);
+
+        // ۱) سندِ ورودی: اعتبارسنجی + امضا (پیش از هر خواندنِ سندِ جاری).
+        $this->assert_document_acceptable($payload, $signatureB64);
+
+        // ۲) سندِ جاری: فقط اگر خودش با همان بررسی تأیید شود مبنای مقایسه است.
+        $currentIssuedAt = $this->verified_stored_issued_at();
+        if ($currentIssuedAt !== null) {
+            $incomingIssuedAt = isset($payload['issued_at']) ? (int) $payload['issued_at'] : 0;
+            // ۵) سندِ تازه بدونِ تاریخِ صدورِ مثبت در برابر سندِ تأییدشدهٔ مورّخ.
+            if ($incomingIssuedAt <= 0 || $incomingIssuedAt < $currentIssuedAt) {
+                throw new LicenseGatewayException(
+                    'Pasted license document is older than the stored one',
+                    false,
+                    'CLINIC_LICENSE_DOCUMENT_OLDER_THAN_CURRENT',
+                    ['stored_issued_at' => $currentIssuedAt]
+                );
+            }
+        }
+
+        // ۳/۴/۶) تنها نقطهٔ نوشتن؛ رد شدن‌ها هرگز به این‌جا نمی‌رسند.
+        $this->repo->saveVerified($payload, $signatureB64, (string) ($payload['license_id'] ?? ''));
 
         return $this->statusMeta();
     }
@@ -327,6 +374,22 @@ final class LicenseService implements LicenseStateProvider
      */
     private function verifyAndStore(array $payload, string $signatureB64): void
     {
+        $this->assert_document_acceptable($payload, $signatureB64);
+
+        $this->repo->saveVerified($payload, $signatureB64, (string) ($payload['license_id'] ?? ''));
+    }
+
+    /**
+     * اعتبارسنجیِ همان مسیرِ موجود: محصول، install_id دقیق، شناسهٔ غیرخالی،
+     * انقضای مثبت، ترتیبِ تاریخ‌ها (وقتی issued_at مثبت است) و امضای Ed25519.
+     *
+     * خالص از نظرِ ذخیره‌سازی: هیچ نوشتنی انجام نمی‌دهد، تا نگهبانِ
+     * ضدِ عقب‌گرد بتواند ترتیبِ D3 را دقیق نگه دارد.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function assert_document_acceptable(array $payload, string $signatureB64): void
+    {
         if (($payload['product'] ?? '') !== self::PRODUCT) {
             throw new LicenseGatewayException('License document is not for CPMS', false, 'CLINIC_LICENSE_INVALID');
         }
@@ -344,8 +407,53 @@ final class LicenseService implements LicenseStateProvider
         if ( ! LicenseSignature::verify_license_document( $payload, $signatureB64 ) ) {
             throw new LicenseGatewayException('License signature verification failed', false, 'CLINIC_LICENSE_INVALID');
         }
+    }
 
-        $this->repo->saveVerified($payload, $signatureB64, $licenseId);
+    /**
+     * تاریخِ صدورِ سندِ ذخیره‌شده — فقط وقتی خودِ سند با همان بررسی دوباره
+     * تأیید شود (محصول، install_id دقیق، امضا در برابر حلقهٔ کلیدِ مورداعتماد).
+     *
+     * هر حالتِ دیگر (بدونِ ردیف، payload خوانا نبودن، شکستِ تأیید، issued_at
+     * غیرمثبت) = null؛ یعنی «مبنای مقایسه وجود ندارد» و نگهبان مقایسه را رد
+     * می‌کند — مقایسه هرگز بر اطلاعاتِ تأییدنشده انجام نمی‌شود (D3).
+     */
+    private function verified_stored_issued_at(): ?int
+    {
+        $row = $this->stateRowSafe();
+        if ($row === null) {
+            return null;
+        }
+        $storedPayload = $this->decodePayload((string) ($row['payload_json'] ?? ''));
+        if ($storedPayload === null) {
+            return null;
+        }
+        $storedSignature = (string) ($row['signature_b64'] ?? '');
+        if ($storedSignature === '') {
+            return null;
+        }
+        try {
+            $this->assert_document_acceptable($storedPayload, $storedSignature);
+        } catch (LicenseGatewayException) {
+            return null;
+        }
+        $storedIssuedAt = isset($storedPayload['issued_at']) ? (int) $storedPayload['issued_at'] : 0;
+
+        return $storedIssuedAt > 0 ? $storedIssuedAt : null;
+    }
+
+    /**
+     * رمزگشاییِ متنِ سندِ چسبانده‌شده — همان قراردادِ موجود (JSON object).
+     *
+     * @return array<string, mixed>
+     */
+    private function decodeDocument(string $payloadJson): array
+    {
+        $payload = json_decode($payloadJson, true);
+        if (!is_array($payload)) {
+            throw new LicenseGatewayException('Malformed license document', false, 'CLINIC_LICENSE_MALFORMED');
+        }
+
+        return $payload;
     }
 
     /**

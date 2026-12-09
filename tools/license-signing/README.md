@@ -48,8 +48,11 @@ Release 1 uses the LEGACY shape: no `schema_version`, no `key_id`, no
    all, so every feature reads as off. Handwriting needs
    `features.handwriting` set to the JSON boolean `true`; a missing key,
    `false`, `"true"` or `1` locks new handwriting notes on the site.
-8. Run `php sign.php doc.json` (or `python3 sign.py doc.json`): it prints one
-   long line, a line with `---`, and an 88-character signature.
+8. Run `php sign.php /path/to/doc.json /path/to/license.key` (or
+   `python3 sign.py /path/to/doc.json /path/to/license.key`): it prints one
+   long line, a line with `---`, and an 88-character signature. The key argument
+   is optional: without it the tools read `license.key` next to the script, the
+   file `gen.php`/`gen.py` writes.
 9. On the site paste the long line in the first box and the signature in the
    second box, then activate. If the second box is left empty the browser shows
    its own «Please fill out this field» bubble and no request is sent. A
@@ -66,10 +69,45 @@ Release 1 uses the LEGACY shape: no `schema_version`, no `key_id`, no
 
 ## Sample doc.json (legacy shape)
 
+`doc.sample.json` in this folder is the reviewable placeholder:
+
 ```json
-{"product":"cpms","install_id":"<32 hex from the System page>","license_id":"CPMS-OWNER-0001","issued_at":1796083200,"expires_at":1798761600,"entitlements":{"features":{"api":true,"backup_remote":true,"handwriting":true,"multi_doctor":true,"ocr":true,"reports_advanced":true,"staff":true,"updates":true},"limits":{"branches":2,"doctors":5,"staff":10}}}
+{"product":"cpms","install_id":"00000000000000000000000000000000","license_id":"CPMS-OWNER-0001","issued_at":1796083200,"expires_at":1798761600,"entitlements":{"features":{"api":true,"backup_remote":true,"handwriting":true,"multi_doctor":true,"ocr":true,"reports_advanced":true,"staff":true,"updates":true},"limits":{"branches":2,"doctors":5,"staff":10}}}
 ```
 
+The 32-zero `install_id` in that sample is a placeholder and is NOT valid input
+for a real site: replace it with the 32 hex characters the System page shows,
+otherwise the site refuses the document as belonging to another installation
+(`CLINIC_LICENSE_INVALID`). No value may contain the `/` character.
+
+Keep your real `doc.json` outside this folder (a scratch directory on the
+offline machine); only `doc.sample.json` belongs in the repository.
+
 Features in `entitlements.features` are stored with the verified document.
-`handwriting` is enforced from now on: it has to be the JSON boolean `true`.
-The other seven flags are stored and not enforced yet.
+`updates` IS enforced: `UpdateService` asks for it before it contacts the update
+channel, and the System page Health list reports it (an install whose document
+does not grant it sees the update check refused, not silently allowed).
+`handwriting` is enforced for NEW use: creating a document, adding a page and
+saving a page have to see the JSON boolean `true`; already stored strokes stay
+readable, printable and exportable. The remaining flags (`api`,
+`backup_remote`, `multi_doctor`, `ocr`, `reports_advanced`, `staff`) are stored
+with the verified document and are not enforced in release 1.
+
+## Renewal
+
+Paste a newer signed document on the System page (`CPMS (سیستم)` → «مجوز», the
+«فعال‌سازی آفلاین/دستی» box). The form stays available after activation, so the
+same page renews or replaces a licence.
+
+- A document whose `issued_at` is older than the stored document's `issued_at`
+  is refused with «سند چسبانده‌شده از سند فعلی قدیمی‌تر است (تاریخ صدور کمتر).
+  سند تازه‌تر را بچسبانید.» — nothing is stored and the current licence keeps
+  working.
+- The comparison happens only after the pasted document verified its signature
+  and the stored document verified again, so an unreadable or unverifiable
+  stored row is never used as a comparison basis.
+- Pasting the same document again is harmless: the single stored row keeps the
+  same document and the same status.
+- `issued_at` may be equal to the stored value (a same-day reissue with a new
+  `license_id` is accepted); omit it and the site cannot prove the document is
+  not older, so a dated stored document refuses it.

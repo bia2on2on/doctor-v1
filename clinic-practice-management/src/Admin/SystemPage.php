@@ -251,8 +251,19 @@ final class SystemPage
                     <td><?php echo esc_html( $refresh_label ); ?></td>
                 </tr>
             </table>
-            <?php if (in_array($lic['status'], [LicenseStatus::NOT_CONFIGURED, LicenseStatus::ACTIVATION_PENDING, LicenseStatus::ACTIVATION_GRACE, LicenseStatus::UNREACHABLE, LicenseStatus::INVALID, LicenseStatus::RESTRICTED], true)) : ?>
-                    <?php self::render_install_id_field( (string) ( $lic['install_id'] ?? '' ) ); ?>
+            <?php self::render_install_id_field( (string) ( $lic['install_id'] ?? '' ) ); ?>
+            <?php if ( ! empty( $lic['configured'] ) ) : ?>
+                <?php if ( in_array( $lic['status'], [ LicenseStatus::ACTIVE, LicenseStatus::EXPIRING ], true ) ) : ?>
+                    <p class="description">
+                        سند مجوز معتبر است.
+                        بازبینی دوره‌ای خودکار است؛
+                        عدم دسترسی شبکه به‌معنای نامعتبر بودن نیست.
+                    </p>
+                <?php endif; ?>
+                <p class="description">
+                    <?php echo esc_html( 'تمدید یا جایگزینی سند: سند تازه‌تر را در کادرهای زیر بچسبانید؛ سند با تاریخ صدور قدیمی‌تر پذیرفته نمی‌شود.' ); ?>
+                </p>
+            <?php endif; ?>
                 <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
                     <?php wp_nonce_field('cpms_license_activate'); ?>
                     <input type="hidden" name="action" value="cpms_license_activate">
@@ -272,13 +283,6 @@ final class SystemPage
                         <button class="button">فعال‌سازی با سند</button>
                     </form>
                 </details>
-            <?php else : ?>
-                <p class="description">
-                    سند مجوز معتبر است.
-                    بازبینی دوره‌ای خودکار است؛
-                    عدم دسترسی شبکه به‌معنای نامعتبر بودن نیست.
-                </p>
-            <?php endif; ?>
             <?php endif; ?>
 
             <h2>بکاپ (فایل + دیتابیس cpms_*)</h2>
@@ -428,13 +432,22 @@ final class SystemPage
     {
         self::guard('cpms_license_offline');
         try {
-            $meta = App::licenseService()->activateWithDocument(
+            // نگهبانِ ضدِ عقب‌گرد فقط برای همین مسیرِ چسباندن: سندِ ورودی اول
+            // تأیید می‌شود، سپس سندِ جاریِ تأییدشده مقایسه می‌شود. مسیرهای
+            // فعال‌سازیِ سرور و refresh دست‌نخورده‌اند.
+            $meta = App::licenseService()->activateWithPastedDocument(
                 (string) wp_unslash( $_POST['payload_json'] ?? '' ), // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- guard() verified the nonce; the document is verified by its Ed25519 signature.
                 trim((string) ($_POST['signature_b64'] ?? ''))
             );
             self::notify('فعال‌سازی با سند موفق — وضعیت: ' . (string) $meta['status'], true);
         } catch (LicenseGatewayException $e) {
-            self::notify('سند نامعتبر: ' . $e->apiCode() . ' — ' . $e->getMessage());
+            if ('CLINIC_LICENSE_DOCUMENT_OLDER_THAN_CURRENT' === $e->apiCode()) {
+                self::notify(
+                    'سند چسبانده‌شده از سند فعلی قدیمی‌تر است (تاریخ صدور کمتر). سند تازه‌تر را بچسبانید.'
+                );
+            } else {
+                self::notify('سند نامعتبر: ' . $e->apiCode() . ' — ' . $e->getMessage());
+            }
         }
     }
 

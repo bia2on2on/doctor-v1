@@ -1,16 +1,26 @@
 #!/usr/bin/env python3
 """sign.py — sign a license document exactly like CPMS canonicalizes it.
 Usage: python3 sign.py doc.json [license.key]
+Without a second argument the key is read from license.key next to this script
+(where gen.py writes it), so the command works from any working directory.
 Prints: the canonical message, a line with ---, then base64(detached Ed25519 signature).
 """
 import base64
 import json
+import os
 import sys
 
 from nacl.signing import SigningKey
 
 doc_file = sys.argv[1] if len(sys.argv) > 1 else "doc.json"
-key_file = sys.argv[2] if len(sys.argv) > 2 else "license.key"
+key_file = sys.argv[2] if len(sys.argv) > 2 else os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "license.key"
+)
+
+if not os.path.isfile(doc_file):
+    sys.exit("missing " + doc_file)
+if not os.path.isfile(key_file):
+    sys.exit("missing license.key")
 
 with open(doc_file, encoding="utf-8") as fh:
     doc = json.load(fh)

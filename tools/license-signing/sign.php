@@ -2,9 +2,11 @@
 declare(strict_types=1); // phpcs:ignoreFile -- standalone CLI script for the owner's offline machine: no WordPress APIs are loaded there and the file is outside the release ZIP.
 // sign.php — sign a license document exactly like CPMS canonicalizes it.
 // Usage: php sign.php doc.json [license.key]
+// Without a second argument the key is read from license.key next to this script
+// (where gen.php writes it), so the command works from any working directory.
 // Prints: the canonical message, a line with ---, then base64(detached Ed25519 signature).
 $docFile = $argv[1] ?? 'doc.json';
-$keyFile = $argv[2] ?? 'license.key';
+$keyFile = $argv[2] ?? __DIR__ . DIRECTORY_SEPARATOR . 'license.key';
 if ( ! is_file( $docFile ) ) { fwrite( STDERR, "missing $docFile\n" ); exit( 1 ); }
 if ( ! is_file( $keyFile ) ) { fwrite( STDERR, "missing $keyFile\n" ); exit( 1 ); }
 $doc = json_decode( (string) file_get_contents( $docFile ), true );

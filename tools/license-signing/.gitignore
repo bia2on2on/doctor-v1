@@ -1,3 +1,5 @@
 license.key
 *.key
-# doc.json is deliberately NOT ignored: the sample stays reviewable.
+# A real edited document stays out of the repository; only the reviewable
+# placeholder sample (doc.sample.json) is committed.
+doc.json
