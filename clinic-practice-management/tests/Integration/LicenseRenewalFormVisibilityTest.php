@@ -235,6 +235,20 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
     // ------------------------------------------------------------------
 
     /**
+     * The form markup that must survive in each readable state: section heading,
+     * both fields, the offline action, the install-id field and the nonce.
+     */
+    private function assert_form_markup(string $html): void
+    {
+        self::assertStringContainsString('<h2>مجوز</h2>', $html, 'the licence section is drawn');
+        self::assertStringContainsString('name="payload_json"', $html, 'the document field is rendered');
+        self::assertStringContainsString('name="signature_b64"', $html, 'the signature field is rendered');
+        self::assertStringContainsString('value="cpms_license_offline"', $html, 'the form posts to the offline action');
+        self::assertStringContainsString('id="cpms-install-id-full"', $html, 'the full install id stays available for the document');
+        self::assertStringContainsString('cpms_license_offline', $html, 'the nonce action of the paste form is unchanged');
+    }
+
+    /**
      * A verifiable document that lands in the requested status band.
      *
      * @return array<string, mixed>
