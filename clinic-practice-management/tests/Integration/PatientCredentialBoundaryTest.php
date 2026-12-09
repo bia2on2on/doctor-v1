@@ -700,6 +700,7 @@ final class PatientCredentialBoundaryTest extends WP_UnitTestCase
                 'clinic_id'  => (string) $this->clinicId,
                 'identifier' => $controlEmail,
                 'role_key'   => RolesAndCapabilities::ROLE_SECRETARY,
+                'temp_password' => 'PortalTempPass123!',
             ]
         );
         self::assertTrue( $control['ok'], 'staff enrollment of a non-patient target is unchanged' );
@@ -1042,6 +1043,7 @@ final class PatientCredentialBoundaryTest extends WP_UnitTestCase
                 'clinic_id'  => (string) $this->clinicId,
                 'identifier' => $email,
                 'role_key'   => RolesAndCapabilities::ROLE_SECRETARY,
+                'temp_password' => 'PortalTempPass123!',
             ]
         );
 

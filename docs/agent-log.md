@@ -10002,6 +10002,14 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - OPENING-ITEMS: the same file still reads other POST text without `wp_unslash()` (`license_key` :415, `signature_b64` :433, `backup_id` :467/:477/:509/:532, `confirm_text` :510, `channel` :640, `interval_hours` :649). Not touched here. The handwritten-notes feature flag is stored in the document but no gate enforces it (open owner decision). The v2 sample does not verify while `TRUSTED_PUBLIC_KEYS_B64` is empty.
 - DOC-DEBT: no live site was touched; PHP was not run on this machine. CI evidence comes from the check runs of the PR.
 
+### [2026-12-08 UTC] — Management portal staff enrollment and clinician-location links
+
+- Added manager-set temporary credentials with validation and secret-free form-state behavior.
+- Linked clinicians to validated active clinic locations; added public-booking visibility guidance.
+- Added Integration coverage for the portal paths.
+- Updated portal fixtures with a valid temporary password and active same-clinic locations; aligned clinician-location template indentation.
+Restored two test assertions that an earlier push of this PR had removed (per-clinic CONFIG denial of the new user; invalid notice in the manager-role refusal, now reached through the role guard with a valid temporary password).
+
 ### [2026-12-08 UTC] — handwriting license flag enforced (HANDWRITING-ENFORCE-1)
 
 - OBSERVED: the signed document carries `entitlements.features`, and the only production reader before this PR was `UpdateService.php:93` (`hasFeature('updates')`, a display claim, no gate). `HandwritingService::assert_licensed_new_use()` (`src/Application/Handwriting/HandwritingService.php:62`) checked license STATE only.
