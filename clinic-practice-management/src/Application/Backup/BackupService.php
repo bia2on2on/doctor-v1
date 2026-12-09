@@ -396,7 +396,7 @@ final class BackupService
             $fence,
             $directory,
             function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory ): array {
-                $this->require_restore_host();
+                $this->require_restore_host( $fence, $directory );
                 $lifecycle                   = new RestoreBarrierLifecycle(
                     new RestoreBarrierStore( $directory ),
                     new RestoreIdentityCleanup( $this->db ),
@@ -634,9 +634,9 @@ final class BackupService
     }
 
     /** Require the active worker's independently verified local lock. */
-    private function require_restore_host(): void {
-        $directory = $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
-        ( $this->restore_file_fence ?? new RestoreFileFence() )->assert_held( $directory );
+    private function require_restore_host( ?RestoreFileFence $fence = null, ?string $directory = null ): void {
+        $directory = $directory ?? $this->restore_staging_directory ?? PrivateStorageLocation::path( 'cpms-restore-staging' );
+        ( $fence ?? $this->restore_file_fence ?? new RestoreFileFence() )->assert_held( $directory );
     }
 
     // ================= OD-9: source/destination resolution =================

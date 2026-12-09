@@ -10026,3 +10026,5 @@ Restored two test assertions that an earlier push of this PR had removed (per-cl
 - OBSERVED: current `BackupService::restore_teardown()` enters `RestoreBarrierLifecycle::recover_current()` under the local file fence; older log notes describing the former hard close are historical. `RestoreIdentityCleanup::revoke()` closes binding-kind patient logins, destroys WordPress sessions, and removes journaled non-admin accounts; legacy link rows are not deleted.
 - OBSERVED: local commits `9b24f666` and `11710c6d` address the five reported WPCS lines and add exception diagnostics to the failing Integration assertion. Neither was tested with PHP or CI; the Integration root cause remains UNKNOWN, so neither commit is pushed.
 - Fix for the full-run failure: the helper points the seed clinic at a per-test empty files root while the artifact is created, so files left by earlier tests in the shared default root no longer enter the backup.
+
+The restore worker now passes its held file lock to the host check, and RestoreProductionFenceWiringTest builds the service the way production does.
