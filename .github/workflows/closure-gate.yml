@@ -1159,7 +1159,7 @@ jobs:
           [ "$RC4" -ne 0 ] || { echo 'RESTORE ACCEPTED TAMPERED MANIFEST'; exit 1; }
           # --- هیچ Safety Backup در ردشدن‌ها ساخته نشده و داده دست‌نخورده ---
           LISTN=$(WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" backup list | wc -l)
-          echo "backup list after negatives: $LISTN (state A reverted + safety + B1 + B2 = 4)"
+          echo "backup list after negatives: $LISTN (restored A + B1 + B2 = 3)"
           [ "$LISTN" -eq 4 ] || { echo 'UNEXPECTED BACKUP COUNT (safety created on rejected restore?)'; exit 1; }
           mysql -h127.0.0.1 -P3306 -uroot -proot -N -e "SELECT COUNT(*) FROM \`$DB_MAIN\`.cpmswp_cpms_patients WHERE mrn='SYN-INTRUDER-9';" | grep -qx '0' || { echo 'DATA CHANGED BY REJECTED RESTORE'; exit 1; }
           echo 'NEGATIVES: corrupt db.sql + tampered manifest both rejected, data untouched ✓'
