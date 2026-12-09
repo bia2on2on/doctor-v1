@@ -572,7 +572,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("[ \"$LISTN\" -ge 2 ]", legacy["run"])
         old_negative = steps["Negative — corrupt db.sql / tampered manifest rejection"]
         self.assertEqual(old_negative["if"], "env.CPMS_RESTORE_SUCCESS_STAGE == 'true'")
-        self.assertIn("[ \"$LISTN\" -eq 4 ]", old_negative["run"])
+        self.assertIn("[ \"$LISTN\" -eq 3 ]", old_negative["run"])
 
     def test_restore_snapshot_comparator_pins_modes_schema_probes_and_scope(self):
         snapshot_run = {
