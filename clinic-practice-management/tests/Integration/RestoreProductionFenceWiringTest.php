@@ -35,6 +35,13 @@ final class RestoreProductionFenceWiringTest extends WP_UnitTestCase
     private string $filesBase;
     private BackupService $service;
 
+    /**
+     * State of the shared private staging directory before this test touched it.
+     *
+     * @var array{staging:string, staging_existed:bool, staging_mode:int|null, lock_existed:bool, lock_mode:int|null}|null
+     */
+    private ?array $stagingSnapshot = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -73,6 +80,7 @@ final class RestoreProductionFenceWiringTest extends WP_UnitTestCase
             delete_option(\ClinicCore\Settings\InstallationSettings::OPTION_BACKUP_LAST_RUN_AT);
             delete_option('cpms_restore_barrier');
         }
+        $this->restoreSharedStagingDirectory();
         $this->rm($this->tmpBase);
         parent::tearDown();
     }
@@ -201,15 +209,26 @@ final class RestoreProductionFenceWiringTest extends WP_UnitTestCase
      * refuses a staging path that does not stat as 0700 with a 0600 lock file.
      * Production reaches this state through prepare_restore_staging(); the
      * private root is the only part this test has to point at a temp tree.
+     *
+     * The directory lives in the shared private root, so what existed and its
+     * mode are recorded first; tearDown undoes only what this test created or
+     * changed.
      */
     private function prepareRestoreHost(): void
     {
         $staging = PrivateStorageLocation::path('cpms-restore-staging');
+        $lock = $staging . '/.cpms-restore-staging.lock';
+        $this->stagingSnapshot = [
+            'staging' => $staging,
+            'staging_existed' => is_dir($staging),
+            'staging_mode' => is_dir($staging) ? (fileperms($staging) & 0777) : null,
+            'lock_existed' => file_exists($lock),
+            'lock_mode' => file_exists($lock) ? (fileperms($lock) & 0777) : null,
+        ];
         if (!is_dir($staging)) {
             @mkdir($staging, 0700, true);
         }
         @chmod($staging, 0700);
-        $lock = $staging . '/.cpms-restore-staging.lock';
         if (!file_exists($lock)) {
             $handle = @fopen($lock, 'x+b');
             if (false !== $handle) {
@@ -217,6 +236,31 @@ final class RestoreProductionFenceWiringTest extends WP_UnitTestCase
             }
         }
         @chmod($lock, 0600);
+    }
+
+    /**
+     * Undo only what prepareRestoreHost() created or changed: a directory and a
+     * lock file that did not exist are removed, and a mode that was changed is
+     * put back. Anything that belonged to the shared root beforehand stays.
+     */
+    private function restoreSharedStagingDirectory(): void
+    {
+        $snapshot = $this->stagingSnapshot;
+        $this->stagingSnapshot = null;
+        if ($snapshot === null) {
+            return;
+        }
+        $lock = $snapshot['staging'] . '/.cpms-restore-staging.lock';
+        if (!$snapshot['lock_existed'] && file_exists($lock)) {
+            @unlink($lock);
+        } elseif ($snapshot['lock_existed'] && $snapshot['lock_mode'] !== null && file_exists($lock)) {
+            @chmod($lock, $snapshot['lock_mode']);
+        }
+        if (!$snapshot['staging_existed'] && is_dir($snapshot['staging'])) {
+            @rmdir($snapshot['staging']);
+        } elseif ($snapshot['staging_existed'] && $snapshot['staging_mode'] !== null && is_dir($snapshot['staging'])) {
+            @chmod($snapshot['staging'], $snapshot['staging_mode']);
+        }
     }
 
     /**
