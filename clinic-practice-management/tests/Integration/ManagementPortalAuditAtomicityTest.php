@@ -205,14 +205,22 @@ final class ManagementPortalAuditAtomicityTest extends WP_UnitTestCase
     public function testAuditFailureDuringEnrollmentRollsBackMembershipAndProvisionedUser(): void
     {
         $email = 'mpaa-new-' . bin2hex(random_bytes(4)) . '@example.test';
+        $temporaryPassword = 'PortalTempPass123!';
         $depthBefore = $this->savepointDepth();
 
         $this->failAuditInserts();
-        $response = $this->portal()->enroll_staff($this->managerUserId, $this->clinicId, $email, RolesAndCapabilities::ROLE_ACCOUNTANT);
+        $response = $this->portal()->enroll_staff(
+            $this->managerUserId,
+            $this->clinicId,
+            $email,
+            RolesAndCapabilities::ROLE_ACCOUNTANT,
+            $temporaryPassword
+        );
         $this->restoreAuditInserts();
+
         // D7: production cache rollback for the provisioned subscriber —
         // narrow WP-owned key eviction, never a global wp_cache_flush().
-        self::assertSame(0, $this->cache->flushCount(), 'rollback must never global-flush the object cache');
+        self::assertSame(0, $this->cache->flushCount(), 'rollback must not global-flush the object cache');
         self::assertContains($email, $this->cache->deletedKeysForGroup('useremail'), 'provisioned email cache key evicted after rollback');
         self::assertNotEmpty($this->cache->deletedKeysForGroup('userlogins'), 'provisioned login cache key evicted after rollback');
         self::assertNotEmpty($this->cache->deletedKeysForGroup('users'), 'users group entry evicted after rollback');
@@ -232,10 +240,17 @@ final class ManagementPortalAuditAtomicityTest extends WP_UnitTestCase
         self::assertSame($depthBefore, $this->savepointDepth());
 
         // The same enrollment succeeds once the fault is removed.
-        $retry = $this->portal()->enroll_staff($this->managerUserId, $this->clinicId, $email, RolesAndCapabilities::ROLE_ACCOUNTANT);
+        $retry = $this->portal()->enroll_staff(
+            $this->managerUserId,
+            $this->clinicId,
+            $email,
+            RolesAndCapabilities::ROLE_ACCOUNTANT,
+            $temporaryPassword
+        );
         self::assertTrue($retry['ok']);
         $user = get_user_by('email', $email);
         self::assertNotFalse($user);
+        self::assertTrue(wp_check_password($temporaryPassword, $user->user_pass, (int) $user->ID));
         self::assertSame(1, $this->auditCountFor('STAFF_MEMBERSHIP_CREATED'));
     }
 

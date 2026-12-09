@@ -10001,3 +10001,11 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - New folder `tools/license-signing/` (gen.php, sign.php, gen.py, sign.py, README.md, .gitignore) for the owner's offline machine. It is outside the release ZIP: `clinic-practice-management/bin/build-release.sh:15-16` runs from the plugin directory and the whitelist copy at `:185-198` takes only plugin paths, so a repository-root folder is not staged; the `zip` step at `:253` packs that stage.
 - OPENING-ITEMS: the same file still reads other POST text without `wp_unslash()` (`license_key` :415, `signature_b64` :433, `backup_id` :467/:477/:509/:532, `confirm_text` :510, `channel` :640, `interval_hours` :649). Not touched here. The handwritten-notes feature flag is stored in the document but no gate enforces it (open owner decision). The v2 sample does not verify while `TRUSTED_PUBLIC_KEYS_B64` is empty.
 - DOC-DEBT: no live site was touched; PHP was not run on this machine. CI evidence comes from the check runs of the PR.
+
+### [2026-12-08 UTC] — Management portal staff enrollment and clinician-location links
+
+- Added manager-set temporary credentials with validation and secret-free form-state behavior.
+- Linked clinicians to validated active clinic locations; added public-booking visibility guidance.
+- Added Integration coverage for the portal paths.
+- Updated portal fixtures with a valid temporary password and active same-clinic locations; aligned clinician-location template indentation.
+Restored two test assertions that an earlier push of this PR had removed (per-clinic CONFIG denial of the new user; invalid notice in the manager-role refusal, now reached through the role guard with a valid temporary password).

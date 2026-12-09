@@ -423,6 +423,14 @@ final class ManagementPortalService {
 			);
 		}
 
+		$public_listing_enabled = false;
+		try {
+			$public_listing = App::settingsFactory()->forClinic( $clinic_id )->get( 'public.listing_opt_in', false );
+			$public_listing_enabled = \ClinicCore\Application\Clinic\PublicClinicDirectory::normalize_consent( $public_listing );
+		} catch ( \Throwable $e ) {
+			$public_listing_enabled = false;
+		}
+
 		// Custom roles the actor may actually delegate inside this Clinic.
 		$custom_roles = array();
 		try {
@@ -433,7 +441,7 @@ final class ManagementPortalService {
 		}
 
 		return array(
-			'clinic'          => array(
+			'clinic'                 => array(
 				'id'              => $clinic_id,
 				'name'            => (string) ( $clinic['name'] ?? '' ),
 				'slug'            => (string) ( $clinic['slug'] ?? '' ),
@@ -443,22 +451,31 @@ final class ManagementPortalService {
 				'status'          => (string) ( $clinic['status'] ?? 'active' ),
 				'organization_id' => (int) ( $clinic['organization_id'] ?? 0 ),
 			),
-			'locations'        => $locations,
-			'staff'            => $staff,
-			'clinicians'       => $clinicians,
-			'assignable_roles' => self::ASSIGNABLE_BUILT_IN_ROLES,
+			'locations'              => $locations,
+			'public_listing_enabled' => $public_listing_enabled,
+			'staff'                  => $staff,
+			'clinicians'             => $clinicians,
+			'assignable_roles'       => self::ASSIGNABLE_BUILT_IN_ROLES,
 			// Delegation vocabulary: only capabilities this actor actually holds in
 			// this Clinic may be granted or denied here (no self-escalation).
-			'delegable_caps'   => $this->delegable_caps( $actor_wp_user_id, $clinic_id ),
-			'custom_roles'     => array_map(
+			'delegable_caps'         => $this->delegable_caps( $actor_wp_user_id, $clinic_id ),
+			'custom_roles'           => array_map(
 				static fn( array $role ): array => array(
 					'role_key'     => (string) ( $role['role_key'] ?? '' ),
 					'display_name' => (string) ( $role['display_name'] ?? '' ),
 				),
 				is_array( $custom_roles ) ? $custom_roles : array()
 			),
-			'can_view_reports' => $this->authorization->can( $actor_wp_user_id, $clinic_id, self::CLINIC_REPORT_CAPABILITY ),
-			'can_view_finance' => $this->authorization->can( $actor_wp_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ ),
+			'can_view_reports'       => $this->authorization->can(
+				$actor_wp_user_id,
+				$clinic_id,
+				self::CLINIC_REPORT_CAPABILITY
+			),
+			'can_view_finance'       => $this->authorization->can(
+				$actor_wp_user_id,
+				$clinic_id,
+				RolesAndCapabilities::FINANCE_READ
+			),
 		);
 	}
 
@@ -941,7 +958,13 @@ final class ManagementPortalService {
 	 *
 	 * @return array{ok:bool, message:string, notice?:string}
 	 */
-	public function enroll_staff( int $actor_wp_user_id, int $clinic_id, string $identifier, string $role_key ): array {
+	public function enroll_staff(
+		int $actor_wp_user_id,
+		int $clinic_id,
+		string $identifier,
+		string $role_key,
+		string $temp_password = ''
+	): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
@@ -968,6 +991,12 @@ final class ManagementPortalService {
 			&& ! $this->staff_target_is_eligible( $existing_target ) ) {
 			return self::failure();
 		}
+		if ( 0 === $existing_target && is_email( $identifier ) ) {
+			$password_length = mb_strlen( $temp_password );
+			if ( $password_length < 12 || $password_length > 128 ) {
+				return self::invalid( 'رمز موقت باید دست‌کم ۱۲ و حداکثر ۱۲۸ نویسه باشد.' );
+			}
+		}
 
 		$membership_id = 0;
 		$target        = 0;
@@ -981,8 +1010,17 @@ final class ManagementPortalService {
 			// persistence failure throws and rolls everything back, including a
 			// freshly provisioned WordPress subscriber.
 			$refusal = $this->db()->transactional(
-				function () use ( $identifier, $actor_wp_user_id, $trusted, $role_key, &$membership_id, &$target, &$provisioned ) {
-					$target = $this->resolve_or_provision_subscriber( $identifier, $provisioned );
+				function () use (
+					$identifier,
+					$temp_password,
+					$actor_wp_user_id,
+					$trusted,
+					$role_key,
+					&$membership_id,
+					&$target,
+					&$provisioned
+				) {
+					$target = $this->resolve_or_provision_subscriber( $identifier, $temp_password, $provisioned );
 					if ( $target <= 0 ) {
 						return self::invalid( 'کاربری با این نام کاربری/ایمیل یافت نشد و ساخت حساب فقط با ایمیل معتبر انجام می‌شود.' );
 					}
@@ -1043,6 +1081,15 @@ final class ManagementPortalService {
 		} catch ( \Throwable $e ) {
 			UserCacheRollback::invalidate( $provisioned !== null ? array( $provisioned ) : array() );
 			return self::operational_failure();
+		}
+
+		if ( $provisioned !== null ) {
+			return array(
+				'ok'      => true,
+				'message' => 'حساب کاربری ساخته شد؛ رمز موقت را از راهی امن به فرد '
+					. 'بدهید و از او بخواهید پس از نخستین ورود آن را تغییر دهد.',
+				'notice'  => 'staff_created',
+			);
 		}
 
 		return array( 'ok' => true, 'message' => 'کاربر به درمانگاه افزوده شد.' );
@@ -1374,7 +1421,14 @@ final class ManagementPortalService {
 	 *
 	 * @return array{ok:bool, message:string, notice?:string}
 	 */
-	public function register_clinician( int $actor_wp_user_id, int $clinic_id, string $full_name, string $specialty, int $wp_user_id = 0 ): array {
+	public function register_clinician(
+		int $actor_wp_user_id,
+		int $clinic_id,
+		string $full_name,
+		string $specialty,
+		int $wp_user_id = 0,
+		array $location_ids = array()
+	): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
@@ -1402,13 +1456,46 @@ final class ManagementPortalService {
 			return self::invalid( $e->getMessage() );
 		}
 
+		$active_location_ids = array();
+		foreach ( $this->locations->listForClinic( $trusted ) as $location ) {
+			if ( (int) ( $location['clinic_id'] ?? 0 ) === $trusted && 1 === (int) ( $location['is_active'] ?? 0 ) ) {
+				$active_location_ids[] = (int) ( $location['id'] ?? 0 );
+			}
+		}
+		$active_location_ids = array_values( array_filter( $active_location_ids, static fn( int $id ): bool => $id > 0 ) );
+		$location_ids = array_values( array_unique( array_map( 'intval', $location_ids ) ) );
+		foreach ( $location_ids as $location_id ) {
+			$location = $location_id > 0 ? $this->locations->findActiveForClinic( $trusted, $location_id ) : null;
+			if ( ! in_array( $location_id, $active_location_ids, true )
+				|| null === $location
+				|| (int) ( $location['clinic_id'] ?? 0 ) !== $trusted
+				|| 1 !== (int) ( $location['is_active'] ?? 0 ) ) {
+				return self::invalid( 'موقعیت انتخاب‌شده معتبر نیست.' );
+			}
+		}
+		if ( array() === $location_ids ) {
+			if ( 1 === count( $active_location_ids ) ) {
+				$location_ids = $active_location_ids;
+			} elseif ( count( $active_location_ids ) > 1 ) {
+				return self::invalid( 'یک یا چند موقعیت فعال را برای پزشک انتخاب کنید.' );
+			}
+		}
+
 		$clinician_id = 0;
 		try {
 			// D6 audit atomicity: clinician creation and its mandatory audit
 			// event share one boundary. Read-only membership/profile checks and
 			// their refusals stay inside the callback but perform no writes.
 			$refusal = $this->db()->transactional(
-				function () use ( $wp_user_id, $trusted, $full_name, $specialty, $actor_wp_user_id, &$clinician_id ) {
+				function () use (
+					$wp_user_id,
+					$trusted,
+					$full_name,
+					$specialty,
+					$actor_wp_user_id,
+					$location_ids,
+					&$clinician_id
+				) {
 					if ( $wp_user_id > 0 ) {
 						$membership = $this->memberships->find( $trusted, $wp_user_id );
 						if ( $membership === null || (string) ( $membership['status'] ?? '' ) !== 'active' ) {
@@ -1430,7 +1517,19 @@ final class ManagementPortalService {
 								|| (int) ( $home['organization_id'] ?? 0 ) !== (int) ( $target['organization_id'] ?? 0 ) ) {
 								return self::failure(); // cross-Organization sharing is unsupported
 							}
-							return array( 'ok' => true, 'message' => 'پروفایل حرفه‌ای موجود به این درمانگاه متصل است.' );
+							$clinician_id = (int) ( $existing['id'] ?? 0 );
+							if ( $clinician_id > 0 && $this->memberships->add_clinician_locations( $clinician_id, $location_ids ) ) {
+								$this->audit_change(
+									'CLINICIAN_LOCATIONS_ASSIGNED',
+									$actor_wp_user_id,
+									'clinician',
+									$clinician_id,
+									null,
+									array( 'clinic_id' => $trusted, 'location_ids' => $location_ids ),
+									$trusted
+								);
+							}
+							return null;
 						}
 						$clinician_id = $this->clinicians->create(
 							$trusted,
@@ -1453,6 +1552,7 @@ final class ManagementPortalService {
 						);
 					}
 
+					$this->memberships->add_clinician_locations( $clinician_id, $location_ids );
 					$this->audit_change(
 						'CLINICIAN_CREATED',
 						$actor_wp_user_id,
@@ -1463,7 +1563,8 @@ final class ManagementPortalService {
 							'clinic_id'  => $trusted,
 							'full_name'  => $full_name,
 							'specialty'  => $specialty,
-							'wp_user_id' => $wp_user_id,
+							'wp_user_id'  => $wp_user_id,
+							'location_ids' => $location_ids,
 						),
 						$trusted
 					);
@@ -1476,6 +1577,15 @@ final class ManagementPortalService {
 			}
 		} catch ( \Throwable $e ) {
 			return self::failure();
+		}
+
+		if ( array() === $active_location_ids ) {
+			return array(
+				'ok'      => true,
+				'message' => 'پزشک ثبت شد؛ برای پیوند پزشک به شعبه، ابتدا یک '
+				. 'موقعیت فعال بسازید.',
+				'notice'  => 'clinician_location_needed',
+			);
 		}
 
 		return array( 'ok' => true, 'message' => 'پزشک ثبت شد.' );
@@ -1736,7 +1846,11 @@ final class ManagementPortalService {
 	 * Subscriber account for a new e-mail address. Nothing else can be created
 	 * here: no role other than `subscriber`, no password disclosure, no e-mail.
 	 */
-	private function resolve_or_provision_subscriber( string $identifier, ?array &$provisioned = null ): int {
+	private function resolve_or_provision_subscriber(
+		string $identifier,
+		string $temp_password,
+		?array &$provisioned = null
+	): int {
 		if ( ! is_email( $identifier ) ) {
 			$by_login = get_user_by( 'login', $identifier );
 			if ( $by_login instanceof WP_User ) {
@@ -1771,7 +1885,7 @@ final class ManagementPortalService {
 			array(
 				'user_login'   => $login,
 				'user_email'   => $identifier,
-				'user_pass'    => wp_generate_password( 32, true, true ),
+				'user_pass'    => $temp_password,
 				'display_name' => $local,
 				'role'         => 'subscriber', // the only WP role this path can assign
 			)
