@@ -74,7 +74,23 @@ final class DatabaseCompatibilityGate {
             return self::ENGINE_MYSQL;
         }
 
+        if ( self::is_ubuntu_distro_mysql( $version, $comment ) && 1 === preg_match( self::MYSQL_VERIFIED_PATTERN, $version ) ) {
+            return self::ENGINE_MYSQL;
+        }
+
         return null;
+    }
+
+    /**
+     * Ubuntu distro MySQL 8 evidence: numeric x.y.z, dash, distro tag with
+     * "ubuntu", and no MariaDB marker in version or comment.
+     */
+    private static function is_ubuntu_distro_mysql( string $version, string $comment ): bool {
+        if ( false !== stripos( $version, 'MariaDB' ) || false !== stripos( $comment, 'MariaDB' ) ) {
+            return false;
+        }
+
+        return 1 === preg_match( '/\A\d+\.\d+\.\d+-[^\s]*ubuntu[^\s]*\z/i', $version );
     }
 
     /**

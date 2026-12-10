@@ -10060,6 +10060,19 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Render the prescription print time as Jalali while leaving its UTC/Gregorian service value intact.
 - Add Integration checks for health output, queue diagnosis, and print rendering.
 
+### [2026-12-10 UTC] — Backup schedule presets (BACKUP-SCHEDULE-1)
+
+- **مبنای شروع:** شاخهٔ فعال از `origin/main` با HEAD `4971d4aa210de7bcf412aac0e552e2e049c39631`؛ فهرست PRهای باز خالی بود.
+- **دامنه و تغییرات:** گزینه‌های روزانه، هفتگی و ماهانه با فاصله‌های ۲۴، ۱۶۸ و ۷۲۰ ساعت در صفحهٔ سیستم؛ انتخاب فعال/غیرفعال موجود حفظ شد. فاصلهٔ سفارشی ذخیره‌شده به‌صورت گزینهٔ منتخب نمایش می‌یابد.
+- **اعتبارسنجی:** فایل PHP در این محیط اجرا نشد؛ آزمون‌های محلی اجرا نشدند. بررسی بایت‌به‌بایتِ پیشوند لاگ و اسکن واژگان ممنوع پس از تکمیل diff انجام می‌شود.
+- **تحویل و موارد باز:** تغییر کد و آزمون یکپارچه‌سازی آمادهٔ بررسی است؛ وضعیت CI در گزارش نهایی ثبت می‌شود.
+
+### [2026-12-10 UTC] — DB gate: recognise Ubuntu MySQL 8
+
+- OBSERVED: installer on MySQL 8.0.46-0ubuntu0.24.04.6 with comment "(Ubuntu)" was refused with engine unknown; the gate required "MySQL" in the comment.
+- CHANGE: `DatabaseCompatibilityGate::engine()` now also accepts a version shaped x.y.z-dash-ubuntu (no MariaDB marker in version or comment) when the MySQL 8 pattern matches; 5.7 on Ubuntu stays refused, MariaDB paths stay intact.
+- Tests: new methods in `DatabaseCompatibilityGateActivationCheckTest` cover Ubuntu 8.0.46/8.0.45 accepted, official 8.0.43 accepted, Ubuntu 5.7 refused, Ubuntu MariaDB 10.11.6 on MariaDB path, TiDB refused, MariaDB 11.4/11.8 accepted. PHP not run here; check runs of the branch head are the evidence.
+
 ### [2026-12-10 UTC] — Patient CSV import (preview, per-row report)
 
 - افزودن پیش‌نمایش CSV بیماران، ثبت نهایی ردیفی و گزارش نتیجه؛ ثبت رکوردها از مسیر سرویس موجود و نگهداری موقت در فضای خصوصی.
