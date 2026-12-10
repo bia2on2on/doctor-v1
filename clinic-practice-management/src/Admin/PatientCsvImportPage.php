@@ -21,13 +21,13 @@ final class PatientCsvImportPage {
     public const CANCEL_NONCE_ACTION  = 'cpms_patient_csv_cancel';
     public const SAMPLE_NONCE_ACTION  = 'cpms_patient_csv_sample';
 
-    private const PREVIEW_ACTION       = 'cpms_patient_csv_preview';
-    private const COMMIT_ACTION        = 'cpms_patient_csv_commit';
-    private const CANCEL_ACTION        = 'cpms_patient_csv_cancel';
-    private const SAMPLE_ACTION        = 'cpms_patient_csv_sample';
-    private const FILE_FIELD           = 'patient_csv_file';
-    private const NOTICE_PREFIX        = 'cpms_patient_csv_notice_';
-    private const REPORT_PREFIX        = 'cpms_patient_csv_report_';
+    private const PREVIEW_ACTION        = 'cpms_patient_csv_preview';
+    private const COMMIT_ACTION         = 'cpms_patient_csv_commit';
+    private const CANCEL_ACTION         = 'cpms_patient_csv_cancel';
+    private const SAMPLE_ACTION         = 'cpms_patient_csv_sample';
+    private const FILE_FIELD            = 'patient_csv_file';
+    private const NOTICE_PREFIX         = 'cpms_patient_csv_notice_';
+    private const REPORT_PREFIX         = 'cpms_patient_csv_report_';
     private const SCOPE_REQUIRED_NOTICE =
         'برای درون‌ریزی، مدیر سامانه باید یک مطب را انتخاب کند؛ تا آن زمان امکان اجرا نیست.';
 
