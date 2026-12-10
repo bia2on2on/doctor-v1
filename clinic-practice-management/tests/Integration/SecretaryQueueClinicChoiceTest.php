@@ -29,6 +29,7 @@ final class SecretaryQueueClinicChoiceTest extends WP_UnitTestCase
     {
         parent::setUp();
         App::migrations()->migrate();
+        $this->isolateClinics();
         App::resetScope();
         wp_set_current_user(0);
     }
@@ -164,6 +165,23 @@ final class SecretaryQueueClinicChoiceTest extends WP_UnitTestCase
         }
 
         return $userId;
+    }
+
+    /**
+     * Start each cell with an empty clinic table, because SystemClinicResolver counts every
+     * clinic row. The deletion is DML inside this test's transaction; it is assumed to be
+     * rolled back in tearDown(). Foreign key checks are switched off for this session only,
+     * the same way BackupZeroClinicAndEnumerationFailureTest clears clinics.
+     */
+    private function isolateClinics(): void
+    {
+        global $wpdb;
+
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 0');
+        $wpdb->query('DELETE FROM ' . App::db()->table('cpms_clinics')); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 1');
+
+        self::assertSame(0, $this->clinicCount(), 'precondition: no clinic rows left by other tests');
     }
 
     private function clinicCount(): int
