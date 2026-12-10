@@ -9,6 +9,7 @@ use ClinicCore\Application\Licensing\LicenseService;
 use ClinicCore\Application\Update\UpdateService;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Licensing\LicenseStatus;
+use ClinicCore\Domain\Time\Jalali;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate;
 use ClinicCore\Infrastructure\Logging\OpLogger;
@@ -260,7 +261,10 @@ final class SystemHealthService
         };
         $license_detail = $state['reason'] !== '' ? $state['reason'] : '';
         if ($state['expires_at'] !== null && $state['status'] !== LicenseStatus::NOT_CONFIGURED) {
-            $license_detail = ( $license_detail !== '' ? $license_detail . ' | ' : '' ) . 'مهلت/انقضا ' . gmdate( 'Y-m-d', (int) $state['expires_at'] );
+            $license_detail = ( $license_detail !== '' ? $license_detail . ' | ' : '' )
+                . 'مهلت/انقضا ' . Jalali::format_display_ymd(
+                    gmdate( 'Y-m-d', (int) $state['expires_at'] )
+                );
         }
         $add( 'license.state', 'مجوز', $license_status, $license_detail );
         $license_server_url = (string) $this->clinic_setting( 'license.server_url', '' );
