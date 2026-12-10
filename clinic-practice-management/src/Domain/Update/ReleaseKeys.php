@@ -13,7 +13,7 @@ namespace ClinicCore\Domain\Update;
  */
 final class ReleaseKeys
 {
-    public const PRODUCTION_PUBLIC_B64 = 'REPLACE_AT_RELEASE_WITH_RELEASE_ED25519_PUBLIC_B64';
+    public const PRODUCTION_PUBLIC_B64 = 'VPs4W+xU2nbYBmSH5wAHPaTHD1ThLGjWcwccUocwe2A=';
 
     public static function publicKey(): string
     {
