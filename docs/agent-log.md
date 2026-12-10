@@ -10028,3 +10028,10 @@ Restored two test assertions that an earlier push of this PR had removed (per-cl
 - Fix for the full-run failure: the helper points the seed clinic at a per-test empty files root while the artifact is created, so files left by earlier tests in the shared default root no longer enter the backup.
 
 The restore worker now passes its held file lock to the host check, and RestoreProductionFenceWiringTest builds the service the way production does.
+
+### [2026-12-10 UTC] — secretary queue shows a clinic-choice message (QUEUE-CLINIC-CHOOSE-3)
+
+- **مبنای شروع:** شاخهٔ `arena/0216ed1a-doctor-v1` از commit `02634afd407ec767cb3448802c0288dfb1f76783` (main).
+- **دامنه و تغییرات:** در `SecretaryQueuePage::render()` خطای `ScopeRequiredException` فقط روی فراخوانی `activeClinicians()` گرفته می‌شود و یک پیام انتخاب مطب نمایش داده می‌شود؛ بررسی دسترسی قبل از آن اجرا می‌شود. تست جدید `SecretaryQueueClinicChoiceTest` سه حالت را پوشش می‌دهد. خارج از دامنه: `App::scope()`، resolver، `AdminClinicSelector`، `SystemPage`، مهاجرت‌ها و workflowها.
+- **اعتبارسنجی:** PHP اجرا نشده است؛ تست‌ها هنوز اجرا نشده‌اند (NOT RUN). تأیید فقط با CI انجام می‌شود.
+- **تحویل و موارد باز:** Draft PR پس از push؛ ارجاع به چند فراخوانی دیگر `App::scope()` در `CpmsSetupWizard.php` در توضیحات PR ثبت شده است.
