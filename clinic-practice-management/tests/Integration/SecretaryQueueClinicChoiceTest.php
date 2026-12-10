@@ -86,7 +86,7 @@ final class SecretaryQueueClinicChoiceTest extends WP_UnitTestCase
     /**
      * C2 — two clinics, manager membership on clinic A, WITHOUT the queue-read capability.
      *
-     * Reached guard: the capability check at the top of render(), which runs before any
+     * Reached guard: the capability check at the top of render(), which runs before the
      * App::scope() call; the existing behaviour is wp_die('دسترسی ندارید', 403).
      * Fails without: the capability check still being first (a notice would then appear
      * instead of the refusal), or a page that swallows the refusal.
