@@ -59,6 +59,7 @@ final class PrescriptionPrintPage
 
         $rx = $data['prescription'];
         $status = (string) $rx['status'];
+        $printed_at_fa = CpmsUi::jalali_date_time( (string) $data['printed_at_utc'], 'UTC' );
         ?>
 <html dir="rtl" lang="fa">
 <head>
@@ -182,7 +183,8 @@ final class PrescriptionPrintPage
 </div>
 
 <div class="footer">
-    چاپ‌شده در <?php echo esc_html((string) $data['printed_at_utc']); ?> UTC — سیستم مدیریت مطب (CPMS) — این سند در Audit ثبت شده است.
+    چاپ‌شده در <?php echo esc_html( $printed_at_fa ); ?> UTC — سیستم مدیریت مطب (CPMS) —
+    این سند در Audit ثبت شده است.
 </div>
 </body>
 </html>

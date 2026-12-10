@@ -10054,6 +10054,19 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - New `clinic-practice-management/tests/Integration/SystemPageUnslashTest.php`: the FIX cell posts a slashed key with a quote and a backslash through `SystemPage::licenseActivate()` and asserts the captured outbound JSON body carries the typed key; the control cell posts a signed document the way the browser posts it and pins the paste path as unchanged.
 - PHP not executed on this machine; the check runs of the branch head are the evidence.
 
+### [2026-12-10 UTC] — Jalali dates for system diagnostics and print footer (JALALI-REMAINING-1)
+
+- Use the existing Jalali formatter for license expiry and queue scheduler/heartbeat details.
+- Render the prescription print time as Jalali while leaving its UTC/Gregorian service value intact.
+- Add Integration checks for health output, queue diagnosis, and print rendering.
+
+### [2026-12-10 UTC] — Backup schedule presets (BACKUP-SCHEDULE-1)
+
+- **مبنای شروع:** شاخهٔ فعال از `origin/main` با HEAD `4971d4aa210de7bcf412aac0e552e2e049c39631`؛ فهرست PRهای باز خالی بود.
+- **دامنه و تغییرات:** گزینه‌های روزانه، هفتگی و ماهانه با فاصله‌های ۲۴، ۱۶۸ و ۷۲۰ ساعت در صفحهٔ سیستم؛ انتخاب فعال/غیرفعال موجود حفظ شد. فاصلهٔ سفارشی ذخیره‌شده به‌صورت گزینهٔ منتخب نمایش می‌یابد.
+- **اعتبارسنجی:** فایل PHP در این محیط اجرا نشد؛ آزمون‌های محلی اجرا نشدند. بررسی بایت‌به‌بایتِ پیشوند لاگ و اسکن واژگان ممنوع پس از تکمیل diff انجام می‌شود.
+- **تحویل و موارد باز:** تغییر کد و آزمون یکپارچه‌سازی آمادهٔ بررسی است؛ وضعیت CI در گزارش نهایی ثبت می‌شود.
+
 ### [2026-12-10 UTC] — DB gate: recognise Ubuntu MySQL 8
 
 - OBSERVED: installer on MySQL 8.0.46-0ubuntu0.24.04.6 with comment "(Ubuntu)" was refused with engine unknown; the gate required "MySQL" in the comment.
