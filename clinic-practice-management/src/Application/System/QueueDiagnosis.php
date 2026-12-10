@@ -4,6 +4,9 @@ declare( strict_types=1 );
 
 namespace ClinicCore\Application\System;
 
+use ClinicCore\Domain\Time\Jalali;
+use ClinicCore\Domain\Time\PersianDigits;
+
 /**
  * CPMS Classic Admin UX (E) — تشخیصِ صادقانهٔ وضعیتِ Queue/WP-Cron.
  *
@@ -198,7 +201,9 @@ final class QueueDiagnosis {
             return 'زمان‌بند: System Cron (DISABLE_WP_CRON فعال است)';
         }
 
-        $next = is_int( $next_run ) && $next_run > 0 ? gmdate( 'Y-m-d H:i', $next_run ) . ' UTC' : 'نامشخص';
+        $next = is_int( $next_run ) && $next_run > 0
+            ? self::utc_datetime_text( $next_run ) . ' UTC'
+            : 'نامشخص';
         if ( false === $scheduled ) {
             return 'زمان‌بند: WP-Cron (رویداد ثبت نشده)';
         }
@@ -217,9 +222,14 @@ final class QueueDiagnosis {
             default         => 'منبع نامشخص',
         };
 
-        return gmdate( 'Y-m-d H:i', $last_tick_at ) . ' UTC'
+        return self::utc_datetime_text( $last_tick_at ) . ' UTC'
             . ( null !== $age ? ' (' . self::duration_text( $age ) . ' پیش)' : '' )
             . ' — منبع: ' . $origin;
+    }
+
+    private static function utc_datetime_text( int $timestamp ): string {
+        return Jalali::format_display_ymd( gmdate( 'Y-m-d', $timestamp ) )
+            . ' ' . PersianDigits::digits( gmdate( 'H:i', $timestamp ) );
     }
 
     private static function duration_text( int $seconds ): string {
