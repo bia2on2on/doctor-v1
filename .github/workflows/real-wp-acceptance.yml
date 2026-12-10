@@ -958,15 +958,15 @@ jobs:
           sudo cp -R clinic-practice-management/tests/Fixtures/standalone-shell/themes/cpms-proof-theme-alpha \
                      clinic-practice-management/tests/Fixtures/standalone-shell/themes/cpms-proof-theme-beta \
                      "$WP_DIR/wp-content/themes/"
-          wp user create "$SHELLPROOF_USER" 'shellproof@acc.local' --user_pass="$SHELLPROOF_PASS" --role=cpms_patient --path="$WP_DIR" --allow-root
+          wp user create "$SHELLPROOF_USER" 'shellproof@acc.local' --user_pass="$SHELLPROOF_PASS" --role=cpms_patient --path="$WP_DIR" --allow-root && wp user add-role "$SHELLPROOF_USER" subscriber --path="$WP_DIR" --allow-root
           wp theme list --status=active --path="$WP_DIR" --allow-root | tee /tmp/acc/shell-proof-themes.txt
           # بدون pipe-masking: وضعیت خروجی واقعی اسکریپت تعیین‌کننده است؛ خودِ
           # اسکریپت بین سناریوها `wp rewrite structure` / `wp theme activate` می‌زند
           # و در پایان وضعیت اولیه (تم + permalink structure) را restore می‌کند.
           BASE="$WP_URL" WP_DIR="$WP_DIR" OUT=/tmp/acc \
           SHELLPROOF_USER="$SHELLPROOF_USER" SHELLPROOF_PASS="$SHELLPROOF_PASS" \
-            python3 clinic-practice-management/bin/rwp-shell-proof.py > /tmp/acc/shell-proof.log 2>&1
-          RC=$?
+            python3 clinic-practice-management/bin/rwp-shell-proof.py > /tmp/acc/shell-proof.log 2>&1 || RC=$?
+          RC=${RC:-0}
           cat /tmp/acc/shell-proof.log
           if [ "$RC" -ne 0 ]; then echo "SHELL PROOF FAILED (rc=$RC)"; exit "$RC"; fi
 
