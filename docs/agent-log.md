@@ -10053,3 +10053,9 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - The other rows keep their current handling: int casts (`interval_hours`, `keep_count`), presence tests (`enabled`, `ack`), the `RESTORE` literal compare, the fixed-list `channel` check, `backup_id` values limited to the generator alphabet `[a-z0-9-]` (BackupService.php:100), `signature_b64` base64 text, `payload_json` already unslashed at the read (SystemPage.php:450), `clinic_id` unslashed inside `AdminClinicSelector::requested_clinic_id()` (AdminClinicSelector.php:81), and the nonce read.
 - New `clinic-practice-management/tests/Integration/SystemPageUnslashTest.php`: the FIX cell posts a slashed key with a quote and a backslash through `SystemPage::licenseActivate()` and asserts the captured outbound JSON body carries the typed key; the control cell posts a signed document the way the browser posts it and pins the paste path as unchanged.
 - PHP not executed on this machine; the check runs of the branch head are the evidence.
+
+### [2026-12-10 UTC] — Jalali dates for system diagnostics and print footer (JALALI-REMAINING-1)
+
+- Use the existing Jalali formatter for license expiry and queue scheduler/heartbeat details.
+- Render the prescription print time as Jalali while leaving its UTC/Gregorian service value intact.
+- Add Integration checks for health output, queue diagnosis, and print rendering.
