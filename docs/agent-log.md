@@ -10046,3 +10046,10 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - **دامنه و تغییرات:** در `SecretaryQueuePage::render()` خطای `ScopeRequiredException` فقط روی فراخوانی `activeClinicians()` گرفته می‌شود و یک پیام انتخاب مطب نمایش داده می‌شود؛ بررسی دسترسی قبل از آن اجرا می‌شود. تست جدید `SecretaryQueueClinicChoiceTest` سه حالت را پوشش می‌دهد. خارج از دامنه: `App::scope()`، resolver، `AdminClinicSelector`، `SystemPage`، مهاجرت‌ها و workflowها.
 - **اعتبارسنجی:** PHP اجرا نشده است؛ تست‌ها هنوز اجرا نشده‌اند (NOT RUN). تأیید فقط با CI انجام می‌شود.
 - **تحویل و موارد باز:** Draft PR پس از push؛ ارجاع به چند فراخوانی دیگر `App::scope()` در `CpmsSetupWizard.php` در توضیحات PR ثبت شده است.
+
+### [2026-12-10 UTC] — SystemPage license_key read gets wp_unslash (SYSTEMPAGE-UNSLASH-1)
+
+- Reads table: each `$_POST`/`$_GET`/`$_REQUEST` read in `clinic-practice-management/src/Admin/SystemPage.php` was checked against current main (PR 91 + PR 92 included) — 17 rows, with the call chain followed by reading only. One gap: `license_key` in `licenseActivate()` reached `LicenseService::activateWithKey()` still slashed; the read now wraps in `wp_unslash()` before `trim()` (SystemPage.php:430).
+- The other rows keep their current handling: int casts (`interval_hours`, `keep_count`), presence tests (`enabled`, `ack`), the `RESTORE` literal compare, the fixed-list `channel` check, `backup_id` values limited to the generator alphabet `[a-z0-9-]` (BackupService.php:100), `signature_b64` base64 text, `payload_json` already unslashed at the read (SystemPage.php:450), `clinic_id` unslashed inside `AdminClinicSelector::requested_clinic_id()` (AdminClinicSelector.php:81), and the nonce read.
+- New `clinic-practice-management/tests/Integration/SystemPageUnslashTest.php`: the FIX cell posts a slashed key with a quote and a backslash through `SystemPage::licenseActivate()` and asserts the captured outbound JSON body carries the typed key; the control cell posts a signed document the way the browser posts it and pins the paste path as unchanged.
+- PHP not executed on this machine; the check runs of the branch head are the evidence.
