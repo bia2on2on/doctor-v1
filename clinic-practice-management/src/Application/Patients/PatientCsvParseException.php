@@ -6,10 +6,9 @@ namespace ClinicCore\Application\Patients;
 
 use RuntimeException;
 
-final class PatientCsvParseException extends RuntimeException
-{
-    public function __construct(public readonly string $error_code, string $message)
-    {
-        parent::__construct($message);
+final class PatientCsvParseException extends RuntimeException {
+
+    public function __construct( public readonly string $error_code, string $message ) {
+        parent::__construct( $message );
     }
 }

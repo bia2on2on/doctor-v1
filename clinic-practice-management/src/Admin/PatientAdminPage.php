@@ -168,7 +168,7 @@ final class PatientAdminPage
                     <a
                         class="button"
                         style="min-height:44px;padding:8px 16px"
-                        href="<?php echo esc_url(admin_url('admin.php?page=' . PatientCsvImportPage::PAGE_SLUG)); ?>"
+                        href="<?php echo esc_url( admin_url( 'admin.php?page=' . PatientCsvImportPage::PAGE_SLUG ) ); ?>"
                     >درون‌ریزی بیماران از CSV</a>
                 </p>
                 <hr>

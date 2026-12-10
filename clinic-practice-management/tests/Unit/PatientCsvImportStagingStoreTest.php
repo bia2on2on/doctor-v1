@@ -36,6 +36,14 @@ final class PatientCsvImportStagingStoreTest extends TestCase
         $token = str_repeat('a', 64);
         $this->store->save(41, 7, $token, ['ready_rows' => [['row_number' => 2]]]);
 
+        $directory_mode = fileperms($this->root);
+        self::assertIsInt($directory_mode);
+        self::assertSame(0700, $directory_mode & 0777);
+        $staged_file = $this->root . '/' . hash('sha256', '41:7') . '.json';
+        $file_mode = fileperms($staged_file);
+        self::assertIsInt($file_mode);
+        self::assertSame(0600, $file_mode & 0777);
+
         self::assertNull($this->store->pending(42, 7));
         $pending = $this->store->pending(41, 7);
         self::assertNotNull($pending);
