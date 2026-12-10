@@ -168,7 +168,7 @@ final class SecretaryQueueClinicChoiceTest extends WP_UnitTestCase
     }
 
     /**
-     * Start each cell with an empty clinic table, because SystemClinicResolver counts every
+     * Start each cell with an empty clinic table, because SystemClinicResolver counts each
      * clinic row. The deletion is DML inside this test's transaction; it is assumed to be
      * rolled back in tearDown(). Foreign key checks are switched off for this session only,
      * the same way BackupZeroClinicAndEnumerationFailureTest clears clinics.
