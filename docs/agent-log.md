@@ -10059,3 +10059,7 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Use the existing Jalali formatter for license expiry and queue scheduler/heartbeat details.
 - Render the prescription print time as Jalali while leaving its UTC/Gregorian service value intact.
 - Add Integration checks for health output, queue diagnosis, and print rendering.
+
+### [2026-12-10 UTC] — Patient CSV import (preview, per-row report)
+
+- افزودن پیش‌نمایش CSV بیماران، ثبت نهایی ردیفی و گزارش نتیجه؛ ثبت رکوردها از مسیر سرویس موجود و نگهداری موقت در فضای خصوصی.

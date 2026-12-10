@@ -45,6 +45,7 @@ final class PatientAdminPage
     {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_cpms_patient_create', [self::class, 'handleCreate']);
+        PatientCsvImportPage::register();
     }
 
     public static function menu(): void
@@ -163,6 +164,13 @@ final class PatientAdminPage
             <?php endif; ?>
 
             <?php if ($canCreate) : ?>
+                <p class="description">
+                    <a
+                        class="button"
+                        style="min-height:44px;padding:8px 16px"
+                        href="<?php echo esc_url(admin_url('admin.php?page=' . PatientCsvImportPage::PAGE_SLUG)); ?>"
+                    >درون‌ریزی بیماران از CSV</a>
+                </p>
                 <hr>
                 <h2 id="cpms-add-patient">افزودن بیمار</h2>
                 <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="cpms-autofocus">

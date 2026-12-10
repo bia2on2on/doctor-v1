@@ -166,6 +166,7 @@ final class AdminNavigationAccessibilityTest extends WP_UnitTestCase
             'cpms-finance-delegation',
             'cpms-facility-setup',
             'cpms-shortcodes',
+            'cpms-patient-csv-import',
             // صفحاتی که از قبل در allowlist بودند و نباید حذف شوند.
             'cpms-dashboard',
             'cpms-system',

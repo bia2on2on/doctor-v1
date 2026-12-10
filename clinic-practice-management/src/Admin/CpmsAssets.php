@@ -38,6 +38,7 @@ final class CpmsAssets
         'cpms-prescription-print',
         'cpms-patient',
         'cpms-patients',
+        'cpms-patient-csv-import',
         // CPMS Classic Admin UX (A) — صفحاتِ ثبت‌شده‌ای که پیش از این هیچ
         // asset اسکوپ‌شده‌ای نمی‌گرفتند (فرم‌ها/جدول‌ها/انتخاب‌گرها و
         // confirm/validation سمتِ کلاینت بدون CSS/JS می‌ماندند).
