@@ -9,6 +9,7 @@ use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
+use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
@@ -363,9 +364,11 @@ final class PatientCsvImportService {
             return '';
         }
 
-        return 'نسخهٔ نمایشی ظرفیت کافی برای'
-            . ' همهٔ ردیف‌های آماده ندارد؛'
-            . ' ردیف‌های پایانی ممکن است ثبت نشوند.';
+        return 'نسخهٔ نمایشی: سقف کل بیماران '
+            . PersianDigits::format_int( DemoLimits::PATIENT_CAP )
+            . ' نفر است و ظرفیت باقی‌مانده '
+            . PersianDigits::format_int( $remaining )
+            . ' نفر است؛ ردیف‌های پایانی ممکن است ثبت نشوند.';
     }
 
     /**

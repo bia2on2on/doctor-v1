@@ -28,6 +28,8 @@ final class PatientCsvImportPage {
     private const FILE_FIELD     = 'patient_csv_file';
     private const NOTICE_PREFIX  = 'cpms_patient_csv_notice_';
     private const REPORT_PREFIX  = 'cpms_patient_csv_report_';
+    private const SCOPE_REQUIRED_NOTICE =
+        'برای درون‌ریزی، مدیر سامانه باید یک مطب را انتخاب کند؛ تا آن زمان امکان اجرا نیست.';
 
     public static function register(): void {
         add_action( 'admin_menu', [self::class, 'menu'] );
@@ -115,10 +117,7 @@ final class PatientCsvImportPage {
                 <div class="notice notice-warning">
                     <p>
                         <?php
-                        echo esc_html(
-                            'در این نصب بیش از یک مطب وجود دارد. '
-                                . 'برای درون‌ریزی، ابتدا باید مطب مشخص شود.'
-                        );
+                        echo esc_html( self::SCOPE_REQUIRED_NOTICE );
                         ?>
                     </p>
                 </div>
@@ -186,8 +185,7 @@ final class PatientCsvImportPage {
         } catch ( ScopeRequiredException ) {
             self::set_notice(
                 $user_id,
-                'در این نصب بیش از یک مطب وجود دارد. '
-                    . 'ابتدا باید مطب مشخص شود.'
+                self::SCOPE_REQUIRED_NOTICE
             );
             self::redirect_to_page();
         } catch ( Throwable ) {
@@ -214,8 +212,7 @@ final class PatientCsvImportPage {
             $report    = PatientCsvImportService::from_app()->commit( $token, $user_id );
         } catch ( ScopeRequiredException ) {
             self::render_standalone_notice(
-                'در این نصب بیش از یک مطب وجود دارد. '
-                    . 'ابتدا باید مطب مشخص شود.'
+                self::SCOPE_REQUIRED_NOTICE
             );
             return;
         } catch ( Throwable ) {
@@ -258,8 +255,7 @@ final class PatientCsvImportPage {
         } catch ( ScopeRequiredException ) {
             self::set_notice(
                 $user_id,
-                'در این نصب بیش از یک مطب وجود دارد. '
-                    . 'ابتدا باید مطب مشخص شود.'
+                self::SCOPE_REQUIRED_NOTICE
             );
         } catch ( Throwable ) {
             self::set_notice( $user_id, 'لغو پیش‌نمایش انجام نشد.' );

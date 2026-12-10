@@ -9,9 +9,11 @@ use ClinicCore\Admin\PatientCsvImportPage;
 use ClinicCore\Application\Licensing\DemoLimits;
 use ClinicCore\Application\Patients\PatientCsvImportService;
 use ClinicCore\Application\Patients\PatientCsvImportStagingStore;
+use ClinicCore\Application\Patients\PatientCsvParseException;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
 use ClinicCore\Settings\Settings;
@@ -219,6 +221,24 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         self::assertStringContainsString('شماره تماس الزامی است', $report['rows'][2]['reason']);
     }
 
+    public function testMissingMobileHeaderIsRefusedWithMobileGuidance(): void
+    {
+        $before = $this->patientCount();
+
+        try {
+            $this->importer->preview(
+                "first_name,last_name,national_id\r\nآوا,نمونه,0000000140\r\n",
+                $this->secretaryId
+            );
+            self::fail('A CSV without a mobile header must be refused.');
+        } catch (PatientCsvParseException $exception) {
+            self::assertSame('header_required', $exception->error_code);
+            self::assertStringContainsString('شماره تماس', $exception->getMessage());
+        }
+
+        self::assertSame($before, $this->patientCount());
+    }
+
     public function testOneServiceFailureDoesNotPreventTheNextRow(): void
     {
         $firstMobile = $this->uniqueMobile();
@@ -241,6 +261,34 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         self::assertSame(1, $report['duplicate_count']);
         self::assertStringContainsString('شماره تماس', $report['rows'][0]['reason']);
         self::assertSame('created', $report['rows'][1]['status']);
+    }
+
+    public function testMiddleServiceRefusalDoesNotPreventFirstAndThirdRows(): void
+    {
+        $rows = [
+            $this->validRow('آوا', $this->uniqueNationalId(), $this->uniqueMobile()),
+            $this->validRow('رها', $this->uniqueNationalId(), $this->uniqueMobile()),
+            $this->validRow('مانی', $this->uniqueNationalId(), $this->uniqueMobile()),
+        ];
+        $preview = $this->importer->preview($this->csvFor($rows), $this->secretaryId);
+        App::patientService()->create([
+            'first_name' => 'تداخل',
+            'last_name' => 'هم‌زمان',
+            'mobile' => $rows[1]['mobile'],
+        ], $this->secretaryId);
+        $beforeCommit = $this->patientCount();
+
+        $report = $this->importer->commit($preview['token'], $this->secretaryId);
+
+        self::assertNotNull($report);
+        self::assertSame(2, $report['created_count']);
+        self::assertSame(1, $report['rejected_count']);
+        self::assertSame(1, $report['duplicate_count']);
+        self::assertSame(['created', 'rejected', 'created'], array_column($report['rows'], 'status'));
+        self::assertSame($beforeCommit + 2, $this->patientCount());
+        self::assertNotNull($this->repository->findByMobile(1, $rows[0]['mobile']));
+        self::assertNotNull($this->repository->findByMobile(1, $rows[2]['mobile']));
+        self::assertStringContainsString('شماره تماس', $report['rows'][1]['reason']);
     }
 
     public function testTokenIsBoundToUserAndSingleUse(): void
@@ -410,7 +458,8 @@ final class PatientCsvImportTest extends WP_UnitTestCase
             App::resetScope();
         }
 
-        self::assertStringContainsString('ابتدا باید مطب مشخص شود', $html);
+        self::assertStringContainsString('مدیر سامانه باید یک مطب را انتخاب کند', $html);
+        self::assertStringContainsString('تا آن زمان امکان اجرا نیست', $html);
         self::assertSame($before, $this->patientCount());
     }
 
@@ -440,6 +489,18 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         ];
         $preview = $this->importer->preview($this->csvFor($rows), $this->secretaryId);
         self::assertNotSame('', $preview['demo_warning']);
+        $cap_text = PersianDigits::format_int(DemoLimits::PATIENT_CAP);
+        $remaining_capacity = max(0, DemoLimits::PATIENT_CAP - $this->patientCount());
+        self::assertStringContainsString($cap_text, $preview['demo_warning']);
+        self::assertStringContainsString(
+            PersianDigits::format_int($remaining_capacity),
+            $preview['demo_warning']
+        );
+        ob_start();
+        PatientCsvImportPage::render_preview_result($preview);
+        $previewHtml = (string) ob_get_clean();
+        self::assertStringContainsString($cap_text, $previewHtml);
+        self::assertStringContainsString(PersianDigits::format_int($remaining_capacity), $previewHtml);
 
         $report = $this->importer->commit($preview['token'], $this->secretaryId);
         self::assertNotNull($report);

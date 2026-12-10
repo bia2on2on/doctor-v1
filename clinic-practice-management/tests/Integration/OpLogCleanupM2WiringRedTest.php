@@ -7,10 +7,12 @@ namespace ClinicCore\Tests\Integration;
 use ClinicCore\Application\Jobs\JobScopeClass;
 use ClinicCore\Application\Jobs\JobScopeRegistry;
 use ClinicCore\Application\Jobs\OpLogCleanupHandler;
+use ClinicCore\Application\Patients\PatientCsvImportStagingStore;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Application\Scope\SystemClinicResolver;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
 use ClinicCore\Settings\InstallationSettings;
 use WP_UnitTestCase;
 
@@ -54,6 +56,7 @@ final class OpLogCleanupM2WiringRedTest extends WP_UnitTestCase
     private int $orgId = 0;
     private int $clinicA = 0;
     private int $clinicB = 0;
+    private string $patientCsvStagePath = '';
 
     /** @var list<string> پیام‌های دقیقِ ردیف‌های ساخته‌شدهٔ این تست */
     private array $oplogMessages = [];
@@ -106,6 +109,10 @@ final class OpLogCleanupM2WiringRedTest extends WP_UnitTestCase
     {
         $this->purgeJobs();
         $this->purgeOperationalLogs();
+        if ( $this->patientCsvStagePath !== '' && is_file( $this->patientCsvStagePath ) ) {
+            unlink( $this->patientCsvStagePath ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- test cleanup
+        }
+        $this->patientCsvStagePath = '';
         $this->purgeFixture();
         delete_option(InstallationSettings::OPTION_OPLOG_RETENTION_DAYS);
         $this->resetAppCaches();
@@ -401,6 +408,20 @@ final class OpLogCleanupM2WiringRedTest extends WP_UnitTestCase
         // ---------------------------------------------------------------
         // ۸) Enqueue واقعی + اجرا از مسیر App::runTick()
         // ---------------------------------------------------------------
+        $stage_user_id = $this->clinicA;
+        $stage_store = new PatientCsvImportStagingStore();
+        $stage_token = bin2hex(random_bytes(32));
+        $stage_store->save(
+            $stage_user_id,
+            $this->clinicA,
+            $stage_token,
+            ['preview_rows' => []],
+            time() - 10
+        );
+        $this->patientCsvStagePath = PrivateStorageLocation::path('patient-csv-imports') . '/'
+            . hash('sha256', $stage_user_id . ':' . $this->clinicA) . '.json';
+        self::assertFileExists($this->patientCsvStagePath);
+
         $jobId = $this->enqueueCleanupJob();
         self::assertGreaterThan(0, $jobId, 'enqueue of cleanup.oplog must succeed');
         self::assertSame('queued', (string) $this->jobRow($jobId)['status'], 'job must start queued');
@@ -425,6 +446,7 @@ final class OpLogCleanupM2WiringRedTest extends WP_UnitTestCase
         );
         self::assertSame(0, $oldRemaining, 'out-of-retention row must be deleted by the installation-scoped worker');
         self::assertSame(1, $this->countOpLog($recentMessage), 'in-retention row must be kept');
+        self::assertFileDoesNotExist($this->patientCsvStagePath, 'cleanup.oplog hook removes an expired patient CSV stage');
 
         // ---------------------------------------------------------------
         // ۹) کرانِ حذف: بیش از سقف ردیفِ واجدِ شرایط → اجرای بعدی ادامه می‌دهد

@@ -48,6 +48,7 @@ use ClinicCore\Application\Messaging\StaffMessagingService;
 use ClinicCore\Application\Handwriting\HandwritingService;
 use ClinicCore\Application\Location\LocationService;
 use ClinicCore\Application\Membership\MembershipService;
+use ClinicCore\Application\Patients\PatientCsvImportStagingStore;
 use ClinicCore\Application\Patients\PatientEnrollmentOptions;
 use ClinicCore\Application\Patients\PatientIdentityActivator;
 use ClinicCore\Application\Patients\PatientIdentityService;
@@ -3030,6 +3031,11 @@ final class App
                     // روزهای retention از InstallationSettings (wp_options) می‌آید؛
                     // هیچ App::scope()/Settingsِ Clinic/کاربر/ScopeContext‌ای لمس نمی‌شود.
                     (new OpLogCleanupHandler($db, self::installationSettings()))($payload);
+                    try {
+                        (new PatientCsvImportStagingStore())->cleanup_expired();
+                    } catch ( \Throwable ) {
+                        // Stage cleanup is best-effort; keep log retention independent.
+                    }
                 })
                 ->register('slots.generate', static function (array $payload) use ($db, $op): void {
                     (new SlotsGenerateHandler($db, self::settingsFactory(), $op))($payload);
