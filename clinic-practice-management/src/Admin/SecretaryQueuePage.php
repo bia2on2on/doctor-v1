@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 
@@ -55,6 +56,16 @@ final class SecretaryQueuePage
         return $list;
     }
 
+    private static function render_clinic_choice_notice(): void {
+        ?>
+<div class="wrap" dir="rtl">
+    <div class="notice notice-warning">
+        <p><?php echo esc_html( 'در این نصب بیش از یک مطب وجود دارد. برای دیدن صف، ابتدا باید مطب مشخص شود.' ); ?></p>
+    </div>
+</div>
+        <?php
+    }
+
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::QUEUE_READ)) {
@@ -72,7 +83,13 @@ final class SecretaryQueuePage
             'finance_url' => current_user_can(RolesAndCapabilities::FINANCE_READ)
                 ? admin_url('admin.php?page=cpms-finance') : null,
         ];
-        $clinicians = self::activeClinicians();
+        try {
+            $clinicians = self::activeClinicians();
+        } catch ( ScopeRequiredException $e ) {
+            // Multi-clinic install without an explicit clinic: show a notice only, no queue data.
+            self::render_clinic_choice_notice();
+            return;
+        }
         ?>
 <div class="wrap" dir="rtl" id="cpms-queue-wrap">
     <h1 class="cpms-q-title">

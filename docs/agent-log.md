@@ -10039,3 +10039,10 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Tools: `sign.php`/`sign.py` default the key to the script folder and refuse a missing key by name; README gained the sign command with paths, the placeholder `doc.sample.json` note, the keep-your-own-doc-outside sentence, the corrected enforcement list (`updates` enforced, `handwriting` enforced for new use, six flags stored only) and a Renewal section. Tools are UNVERIFIED here: no PHP and no PyNaCl run on this machine.
 - No schema, migration, key, signature or workflow change. PHP was not run; CI evidence comes from the PR check runs.
 - Follow-up (LICENSE-RENEW-2): the two opening-brace findings of the WPCS gate are fixed; `docs/api/error-codes.md` gained the row for `CLINIC_LICENSE_DOCUMENT_OLDER_THAN_CURRENT` (admin-page code, no REST status); the INVALID and unreadable-state fixtures no longer rely on the strict flag, and the expired-document cell asserts the payload's flag switch. PHP still not run; the check runs of the branch head are the evidence.
+
+### [2026-12-10 UTC] — secretary queue shows a clinic-choice message (QUEUE-CLINIC-CHOOSE-3)
+
+- **مبنای شروع:** شاخهٔ `arena/0216ed1a-doctor-v1` از commit `02634afd407ec767cb3448802c0288dfb1f76783` (main).
+- **دامنه و تغییرات:** در `SecretaryQueuePage::render()` خطای `ScopeRequiredException` فقط روی فراخوانی `activeClinicians()` گرفته می‌شود و یک پیام انتخاب مطب نمایش داده می‌شود؛ بررسی دسترسی قبل از آن اجرا می‌شود. تست جدید `SecretaryQueueClinicChoiceTest` سه حالت را پوشش می‌دهد. خارج از دامنه: `App::scope()`، resolver، `AdminClinicSelector`، `SystemPage`، مهاجرت‌ها و workflowها.
+- **اعتبارسنجی:** PHP اجرا نشده است؛ تست‌ها هنوز اجرا نشده‌اند (NOT RUN). تأیید فقط با CI انجام می‌شود.
+- **تحویل و موارد باز:** Draft PR پس از push؛ ارجاع به چند فراخوانی دیگر `App::scope()` در `CpmsSetupWizard.php` در توضیحات PR ثبت شده است.
