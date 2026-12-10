@@ -20,7 +20,7 @@ final class LicenseKeys
     /**
      * Placeholder — base64-invalid on purpose until the official legacy release key is supplied.
      */
-    public const PRODUCTION_PUBLIC_B64 = 'REPLACE_AT_RELEASE_WITH_ED25519_PUBLIC_B64';
+    public const PRODUCTION_PUBLIC_B64 = 'c1MQy/U55knKv+G8mMyrgfvE9W6xAkk4BolVZBNjKco=';
 
     /**
      * Locally trusted v2 verification ring: key_id => base64-encoded Ed25519 public key.
