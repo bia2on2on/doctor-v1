@@ -261,7 +261,7 @@ final class InstallationSettings
     public function setBackupIntervalHours(int $hours): void
     {
         if ($hours < self::MIN_BACKUP_INTERVAL_HOURS || $hours > self::MAX_BACKUP_INTERVAL_HOURS) {
-            throw new InvalidArgumentException('فاصلهٔ بکاپ باید بین ۱ تا ۷۲۰ ساعت باشد.');
+            throw new InvalidArgumentException( 'فاصلهٔ بکاپ باید بین ۱ تا ۷۲۰ ساعت باشد.' );
         }
         ($this->writeOption)(self::OPTION_BACKUP_INTERVAL_HOURS, $hours);
     }
