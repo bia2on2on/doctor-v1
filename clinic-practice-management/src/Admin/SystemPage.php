@@ -427,7 +427,7 @@ final class SystemPage
     public static function licenseActivate(): void
     {
         self::guard('cpms_license_activate');
-        $key = trim((string) ($_POST['license_key'] ?? ''));
+        $key = trim( (string) wp_unslash( $_POST['license_key'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- guard() verified the nonce; the licence gateway must receive the key as typed.
         if ($key === '') {
             self::notify('License Key خالی است');
         }
