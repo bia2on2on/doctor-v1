@@ -217,11 +217,11 @@ cp composer.json composer.lock "$STAGE/$NAME/"
     }
     $ids = array_keys($licenses);
     sort($ids);
-    if (count($data["dependencies"]) !== 14 || $ids !== ["Apache-2.0", "MIT"]) {
+    if (count($data["dependencies"]) !== 15 || $ids !== ["Apache-2.0", "MIT"]) {
         fwrite(STDERR, "BUILD FAILED: runtime license closure differs from reviewed evidence\n");
         exit(1);
     }
-    echo "LICENSES:   14 runtime packages; Apache-2.0 + MIT\n";
+    echo "LICENSES:   15 runtime packages; Apache-2.0 + MIT\n";
   ' "$STAGE/production-licenses.json"
 )
 
