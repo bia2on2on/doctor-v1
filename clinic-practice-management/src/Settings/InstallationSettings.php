@@ -92,11 +92,11 @@ final class InstallationSettings
     public const OPTION_BACKUP_ENABLED = 'cpms_backup_enabled';
     public const DEFAULT_BACKUP_ENABLED = false;
 
-    /** @var string کلید Option برای backup.interval_hours — پیش‌فرض 24، بازه 1..168 (هم‌تراز SystemPage) */
+    /** @var string کلید Option برای backup.interval_hours — پیش‌فرض 24، بازه 1..720 (هم‌تراز SystemPage) */
     public const OPTION_BACKUP_INTERVAL_HOURS = 'cpms_backup_interval_hours';
     public const DEFAULT_BACKUP_INTERVAL_HOURS = 24;
     private const MIN_BACKUP_INTERVAL_HOURS = 1;
-    private const MAX_BACKUP_INTERVAL_HOURS = 168;
+    private const MAX_BACKUP_INTERVAL_HOURS = 720;
 
     /** @var string کلید Option برای backup.keep_count — پیش‌فرض 14، بازه 1..365 */
     public const OPTION_BACKUP_KEEP_COUNT = 'cpms_backup_keep_count';
@@ -238,7 +238,7 @@ final class InstallationSettings
     /**
      * فاصلهٔ بکاپ دوره‌ای (ساعت) — سطح نصب.
      *
-     * پیش‌فرض: 24؛ بازهٔ معتبر: 1..168 (هم‌تراز SystemPage).
+     * پیش‌فرض: 24؛ بازهٔ معتبر: 1..720 (هم‌تراز SystemPage).
      * غایب/غیرعددی/خارج بازه → پیش‌فرض امن 24.
      */
     public function getBackupIntervalHours(): int
@@ -256,12 +256,12 @@ final class InstallationSettings
     }
 
     /**
-     * @throws InvalidArgumentException اگر خارج بازه 1..168 باشد (fail-closed).
+     * @throws InvalidArgumentException اگر خارج بازه 1..720 باشد (fail-closed).
      */
     public function setBackupIntervalHours(int $hours): void
     {
         if ($hours < self::MIN_BACKUP_INTERVAL_HOURS || $hours > self::MAX_BACKUP_INTERVAL_HOURS) {
-            throw new InvalidArgumentException('فاصلهٔ بکاپ باید بین ۱ تا ۱۶۸ ساعت باشد.');
+            throw new InvalidArgumentException('فاصلهٔ بکاپ باید بین ۱ تا ۷۲۰ ساعت باشد.');
         }
         ($this->writeOption)(self::OPTION_BACKUP_INTERVAL_HOURS, $hours);
     }

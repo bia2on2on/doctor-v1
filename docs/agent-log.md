@@ -10053,3 +10053,10 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - The other rows keep their current handling: int casts (`interval_hours`, `keep_count`), presence tests (`enabled`, `ack`), the `RESTORE` literal compare, the fixed-list `channel` check, `backup_id` values limited to the generator alphabet `[a-z0-9-]` (BackupService.php:100), `signature_b64` base64 text, `payload_json` already unslashed at the read (SystemPage.php:450), `clinic_id` unslashed inside `AdminClinicSelector::requested_clinic_id()` (AdminClinicSelector.php:81), and the nonce read.
 - New `clinic-practice-management/tests/Integration/SystemPageUnslashTest.php`: the FIX cell posts a slashed key with a quote and a backslash through `SystemPage::licenseActivate()` and asserts the captured outbound JSON body carries the typed key; the control cell posts a signed document the way the browser posts it and pins the paste path as unchanged.
 - PHP not executed on this machine; the check runs of the branch head are the evidence.
+
+### [2026-12-10 UTC] — Backup schedule presets (BACKUP-SCHEDULE-1)
+
+- **مبنای شروع:** شاخهٔ فعال از `origin/main` با HEAD `4971d4aa210de7bcf412aac0e552e2e049c39631`؛ فهرست PRهای باز خالی بود.
+- **دامنه و تغییرات:** گزینه‌های روزانه، هفتگی و ماهانه با فاصله‌های ۲۴، ۱۶۸ و ۷۲۰ ساعت در صفحهٔ سیستم؛ انتخاب فعال/غیرفعال موجود حفظ شد. فاصلهٔ سفارشی ذخیره‌شده به‌صورت گزینهٔ منتخب نمایش می‌یابد.
+- **اعتبارسنجی:** فایل PHP در این محیط اجرا نشد؛ آزمون‌های محلی اجرا نشدند. بررسی بایت‌به‌بایتِ پیشوند لاگ و اسکن واژگان ممنوع پس از تکمیل diff انجام می‌شود.
+- **تحویل و موارد باز:** تغییر کد و آزمون یکپارچه‌سازی آمادهٔ بررسی است؛ وضعیت CI در گزارش نهایی ثبت می‌شود.
