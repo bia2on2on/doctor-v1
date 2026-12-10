@@ -10053,3 +10053,9 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - The other rows keep their current handling: int casts (`interval_hours`, `keep_count`), presence tests (`enabled`, `ack`), the `RESTORE` literal compare, the fixed-list `channel` check, `backup_id` values limited to the generator alphabet `[a-z0-9-]` (BackupService.php:100), `signature_b64` base64 text, `payload_json` already unslashed at the read (SystemPage.php:450), `clinic_id` unslashed inside `AdminClinicSelector::requested_clinic_id()` (AdminClinicSelector.php:81), and the nonce read.
 - New `clinic-practice-management/tests/Integration/SystemPageUnslashTest.php`: the FIX cell posts a slashed key with a quote and a backslash through `SystemPage::licenseActivate()` and asserts the captured outbound JSON body carries the typed key; the control cell posts a signed document the way the browser posts it and pins the paste path as unchanged.
 - PHP not executed on this machine; the check runs of the branch head are the evidence.
+
+### [2026-12-10 UTC] — DB gate: recognise Ubuntu MySQL 8
+
+- OBSERVED: installer on MySQL 8.0.46-0ubuntu0.24.04.6 with comment "(Ubuntu)" was refused with engine unknown; the gate required "MySQL" in the comment.
+- CHANGE: `DatabaseCompatibilityGate::engine()` now also accepts a version shaped x.y.z-dash-ubuntu (no MariaDB marker in version or comment) when the MySQL 8 pattern matches; 5.7 on Ubuntu stays refused, MariaDB paths stay intact.
+- Tests: new methods in `DatabaseCompatibilityGateActivationCheckTest` cover Ubuntu 8.0.46/8.0.45 accepted, official 8.0.43 accepted, Ubuntu 5.7 refused, Ubuntu MariaDB 10.11.6 on MariaDB path, TiDB refused, MariaDB 11.4/11.8 accepted. PHP not run here; check runs of the branch head are the evidence.
