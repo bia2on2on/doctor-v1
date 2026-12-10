@@ -115,6 +115,7 @@
 | `CLINIC_LICENSE_ENDPOINT_INSECURE` | 500 | Endpoint لایسنس باید HTTPS باشد | — |
 | `CLINIC_LICENSE_NOT_CONFIGURED` | 500 | آدرس سرور لایسنس تنظیم نشده (عملیات به‌صورت NOT_CONFIGURED ادامه دارد؛ Setup در Health/Admin) | — |
 | `CLINIC_LICENSE_NOT_ACTIVATED` | 409 | Refresh بدون فعال‌سازی قبلی (ابتدا Activate با کلید/سند) | — |
+| `CLINIC_LICENSE_DOCUMENT_OLDER_THAN_CURRENT` | — | سندِ چسبانده‌شده در صفحهٔ سیستم تاریخِ صدورِ قدیمی‌تر (یا بدونِ تاریخِ صدور) از سندِ ذخیره‌شدهٔ تأییدشده دارد — هیچ نوشتنی انجام نمی‌شود و سند جاری دست‌نخورده می‌ماند؛ فقط پیامِ صفحهٔ مدیریت (کد در REST منتشر نمی‌شود) | — |
 
 > **Phase 16 Slice 1 — `RESTRICTED` علت‌محور است:** «انقضای عادی تجاری» (سندِ امضاشدهٔ معتبری که صرفاً از grace گذشته باشد؛ علتِ داخلیِ مشتق‌شده `expired`) همچنان با همان وضعیتِ expired/restricted/needs-renewal نمایش داده می‌شود، ولی عملیاتِ محافظت‌شدهٔ کسب‌وکارِ جدید را صرفاً به‌خاطرِ پایانِ سالانه مسدود نمی‌کند. سایر علت‌های `RESTRICTED` — پایان پنجرهٔ فعال‌سازی/مهلت مهاجرت، vendor-unreachable/stale، و علتِ غایب/ناشناخته (fail-closed) — همچنان مسدود می‌کنند. `CLINIC_LICENSE_BLOCKED` هر جا Gate واقعاً عملیاتی را رد کند برقرار می‌ماند.
 
