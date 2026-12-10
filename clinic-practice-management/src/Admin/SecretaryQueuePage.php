@@ -56,12 +56,11 @@ final class SecretaryQueuePage
         return $list;
     }
 
-    private static function renderClinicChoiceNotice(): void
-    {
+    private static function render_clinic_choice_notice(): void {
         ?>
 <div class="wrap" dir="rtl">
     <div class="notice notice-warning">
-        <p><?php echo esc_html('در این نصب بیش از یک مطب وجود دارد. برای دیدن صف، ابتدا باید مطب مشخص شود.'); ?></p>
+        <p><?php echo esc_html( 'در این نصب بیش از یک مطب وجود دارد. برای دیدن صف، ابتدا باید مطب مشخص شود.' ); ?></p>
     </div>
 </div>
         <?php
@@ -86,9 +85,9 @@ final class SecretaryQueuePage
         ];
         try {
             $clinicians = self::activeClinicians();
-        } catch (ScopeRequiredException $e) {
+        } catch ( ScopeRequiredException $e ) {
             // Multi-clinic install without an explicit clinic: show a notice only, no queue data.
-            self::renderClinicChoiceNotice();
+            self::render_clinic_choice_notice();
             return;
         }
         ?>
