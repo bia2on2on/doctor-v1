@@ -10059,3 +10059,10 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Use the existing Jalali formatter for license expiry and queue scheduler/heartbeat details.
 - Render the prescription print time as Jalali while leaving its UTC/Gregorian service value intact.
 - Add Integration checks for health output, queue diagnosis, and print rendering.
+
+### [2026-12-10 UTC] — Backup schedule presets (BACKUP-SCHEDULE-1)
+
+- **مبنای شروع:** شاخهٔ فعال از `origin/main` با HEAD `4971d4aa210de7bcf412aac0e552e2e049c39631`؛ فهرست PRهای باز خالی بود.
+- **دامنه و تغییرات:** گزینه‌های روزانه، هفتگی و ماهانه با فاصله‌های ۲۴، ۱۶۸ و ۷۲۰ ساعت در صفحهٔ سیستم؛ انتخاب فعال/غیرفعال موجود حفظ شد. فاصلهٔ سفارشی ذخیره‌شده به‌صورت گزینهٔ منتخب نمایش می‌یابد.
+- **اعتبارسنجی:** فایل PHP در این محیط اجرا نشد؛ آزمون‌های محلی اجرا نشدند. بررسی بایت‌به‌بایتِ پیشوند لاگ و اسکن واژگان ممنوع پس از تکمیل diff انجام می‌شود.
+- **تحویل و موارد باز:** تغییر کد و آزمون یکپارچه‌سازی آمادهٔ بررسی است؛ وضعیت CI در گزارش نهایی ثبت می‌شود.
