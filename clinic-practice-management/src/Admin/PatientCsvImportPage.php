@@ -54,16 +54,28 @@ final class PatientCsvImportPage
     {
         self::require_capability();
         $user_id = (int) get_current_user_id();
-        $report = get_transient(self::report_key($user_id));
-        if ($report !== false) {
-            delete_transient(self::report_key($user_id));
+        $clinic_id = 0;
+        $scope_required = false;
+        try {
+            $scope = App::scope();
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext API.
+            $clinic_id = (int) $scope->clinicId;
+        } catch (ScopeRequiredException) {
+            $scope_required = true;
+        } catch (Throwable) {
+            // The normal page path reports scope or storage failures below.
+        }
+
+        $report_key = $clinic_id > 0 ? self::report_key($user_id, $clinic_id) : null;
+        $report = $report_key !== null ? get_transient($report_key) : false;
+        if ($report !== false && $report_key !== null) {
+            delete_transient($report_key);
             delete_transient(self::notice_key($user_id));
             if (is_array($report)) {
                 try {
-                    App::scope();
                     PatientCsvImportService::from_app()->cleanup_expired();
                 } catch (Throwable) {
-                    // Keep the completed import report available if scope or cleanup fails.
+                    // Keep the completed import report available if cleanup fails.
                 }
                 self::render_commit_report($report);
                 return;
@@ -76,7 +88,6 @@ final class PatientCsvImportPage
             delete_transient(self::notice_key($user_id));
         }
 
-        $scope_required = false;
         $pending = null;
         try {
             App::scope();
@@ -205,7 +216,11 @@ final class PatientCsvImportPage
         $token = isset($_POST['token']) && is_string($_POST['token'])
             ? sanitize_text_field(wp_unslash($_POST['token']))
             : '';
+        $clinic_id = 0;
         try {
+            $scope = App::scope();
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext API.
+            $clinic_id = (int) $scope->clinicId;
             $report = PatientCsvImportService::from_app()->commit($token, $user_id);
         } catch (ScopeRequiredException) {
             self::render_standalone_notice(
@@ -227,7 +242,8 @@ final class PatientCsvImportPage
             );
             return;
         }
-        if (!set_transient(self::report_key($user_id), $report, 120)) {
+        $report_key = self::report_key($user_id, $clinic_id);
+        if (!set_transient($report_key, $report, 120)) {
             self::render_commit_report($report);
             return;
         }
@@ -567,9 +583,9 @@ final class PatientCsvImportPage
         return self::NOTICE_PREFIX . $user_id;
     }
 
-    private static function report_key(int $user_id): string
+    private static function report_key(int $user_id, int $clinic_id): string
     {
-        return self::REPORT_PREFIX . $user_id;
+        return self::REPORT_PREFIX . $user_id . '_' . $clinic_id;
     }
 
     private static function render_standalone_notice(string $message): void

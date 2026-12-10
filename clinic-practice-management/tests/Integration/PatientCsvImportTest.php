@@ -449,6 +449,59 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         self::assertStringContainsString('سقف نسخهٔ نمایشی', $report['rows'][1]['reason']);
     }
 
+    public function testPostCommitReportTransientIsBoundToClinic(): void
+    {
+        $clinicOneKey = 'cpms_patient_csv_report_' . $this->secretaryId . '_1';
+        $report = [
+            'created_count' => 1,
+            'rejected_count' => 0,
+            'duplicate_count' => 0,
+            'demo_cap_count' => 0,
+            'rows' => [
+                [
+                    'row_number' => 2,
+                    'name' => 'Clinic one report marker',
+                    'status' => 'created',
+                    'reason' => 'ثبت شد.',
+                ],
+            ],
+        ];
+        set_transient($clinicOneKey, $report, 120);
+
+        try {
+            \ClinicCore\Application\Scope\ScopeContext::set(ClinicScope::forClinic(2));
+            ob_start();
+            try {
+                PatientCsvImportPage::render();
+                $clinicTwoHtml = (string) ob_get_clean();
+            } finally {
+                if (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+            }
+            self::assertStringNotContainsString('Clinic one report marker', $clinicTwoHtml);
+            self::assertStringNotContainsString('گزارش نهایی درون‌ریزی بیماران', $clinicTwoHtml);
+            self::assertSame($report, get_transient($clinicOneKey));
+
+            \ClinicCore\Application\Scope\ScopeContext::set(ClinicScope::forClinic(1));
+            ob_start();
+            try {
+                PatientCsvImportPage::render();
+                $clinicOneHtml = (string) ob_get_clean();
+            } finally {
+                if (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+            }
+            self::assertStringContainsString('Clinic one report marker', $clinicOneHtml);
+            self::assertFalse(get_transient($clinicOneKey));
+        } finally {
+            delete_transient($clinicOneKey);
+            App::resetScope();
+            \ClinicCore\Application\Scope\ScopeContext::set(ClinicScope::forClinic(1));
+        }
+    }
+
     public function testPreviewAndFinalReportEscapeSubmittedName(): void
     {
         $row = $this->validRow('<script>alert(1)</script>', $this->uniqueNationalId(), $this->uniqueMobile());
