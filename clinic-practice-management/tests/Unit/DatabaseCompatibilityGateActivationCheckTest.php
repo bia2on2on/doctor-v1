@@ -322,4 +322,99 @@ final class DatabaseCompatibilityGateActivationCheckTest extends TestCase
             @unlink( $rogue_script );
         }
     }
+
+    public function testUbuntuDistroMysql8IsAcceptedAsMysql(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '8.0.46-0ubuntu0.24.04.6', '(Ubuntu)' );
+
+        self::assertTrue( $result['supported'], 'ubuntu distro mysql 8 must be accepted: 8.0.46-0ubuntu0.24.04.6' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MYSQL, $result['engine'], 'engine for: 8.0.46-0ubuntu0.24.04.6' );
+        self::assertSame(
+            DatabaseCompatibilityGate::ENGINE_MYSQL,
+            DatabaseCompatibilityGate::engine( '8.0.46-0ubuntu0.24.04.6', '(Ubuntu)' ),
+            'engine() for: 8.0.46-0ubuntu0.24.04.6'
+        );
+    }
+
+    public function testUbuntuDistroMysql8SecondReleaseIsAcceptedAsMysql(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '8.0.45-0ubuntu0.22.04.1', '(Ubuntu)' );
+
+        self::assertTrue( $result['supported'], 'ubuntu distro mysql 8 must be accepted: 8.0.45-0ubuntu0.22.04.1' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MYSQL, $result['engine'], 'engine for: 8.0.45-0ubuntu0.22.04.1' );
+    }
+
+    public function testOfficialMysql8StaysAccepted(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '8.0.43', 'MySQL Community Server - GPL' );
+
+        self::assertTrue( $result['supported'], 'official mysql 8 must stay accepted: 8.0.43' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MYSQL, $result['engine'], 'engine for: 8.0.43' );
+    }
+
+    public function testUbuntuDistroMysql57StaysRefused(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '5.7.44-0ubuntu0.18.04.1', '(Ubuntu)' );
+
+        self::assertFalse( $result['supported'], 'ubuntu distro mysql 5.7 must stay refused: 5.7.44-0ubuntu0.18.04.1' );
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '5.7.44-0ubuntu0.18.04.1', '(Ubuntu)' ),
+            'engine() for: 5.7.44-0ubuntu0.18.04.1'
+        );
+    }
+
+    public function testUbuntuDistroMariaDbStaysOnMariaDbPath(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '10.11.6-MariaDB-0ubuntu0.24.04.1', 'mariadb.org binary distribution' );
+
+        self::assertTrue( $result['supported'], 'ubuntu distro mariadb 10.11 must be accepted: 10.11.6-MariaDB-0ubuntu0.24.04.1' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, $result['engine'], 'engine for: 10.11.6-MariaDB-0ubuntu0.24.04.1' );
+        self::assertSame(
+            DatabaseCompatibilityGate::ENGINE_MARIADB,
+            DatabaseCompatibilityGate::engine( '10.11.6-MariaDB-0ubuntu0.24.04.1', 'mariadb.org binary distribution' ),
+            'engine() for: 10.11.6-MariaDB-0ubuntu0.24.04.1'
+        );
+    }
+
+    public function testTidbStringStaysRefused(): void
+    {
+        $result = DatabaseCompatibilityGate::check( '8.0.11-TiDB-v7.1.0', '' );
+
+        self::assertFalse( $result['supported'], 'tidb string must stay refused: 8.0.11-TiDB-v7.1.0' );
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '8.0.11-TiDB-v7.1.0', '' ),
+            'engine() for: 8.0.11-TiDB-v7.1.0'
+        );
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '8.0.11-TiDB-v7.1.0', 'TiDB Server (Apache License 2.0) Community Edition' ),
+            'engine() for: 8.0.11-TiDB-v7.1.0 with a TiDB comment'
+        );
+    }
+
+    public function testUbuntuAlternativeIsClosedWhenMariaDbMarkerIsPresent(): void
+    {
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '8.0.36-0ubuntu0.22.04.1', 'mariadb.org binary distribution' ),
+            'mariadb marker in the comment closes the ubuntu alternative'
+        );
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '8.0.36-MariaDB-0ubuntu0.22.04.1', '(Ubuntu)' ),
+            'mariadb marker in the version closes the ubuntu alternative'
+        );
+        self::assertNull(
+            DatabaseCompatibilityGate::engine( '8.0.36-0debian0.12.1', '(Debian)' ),
+            'a non-ubuntu distro tag stays unrecognised'
+        );
+    }
+
+    public function testMariaDb114And118StayAccepted(): void
+    {
+        $result_114 = DatabaseCompatibilityGate::check( '11.4.13-MariaDB', 'mariadb.org binary distribution' );
+        self::assertTrue( $result_114['supported'], 'mariadb 11.4 must stay accepted: 11.4.13-MariaDB' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, $result_114['engine'], 'engine for: 11.4.13-MariaDB' );
+
+        $result_118 = DatabaseCompatibilityGate::check( '11.8.6-MariaDB', 'mariadb.org binary distribution' );
+        self::assertTrue( $result_118['supported'], 'mariadb 11.8 must stay accepted: 11.8.6-MariaDB' );
+        self::assertSame( DatabaseCompatibilityGate::ENGINE_MARIADB, $result_118['engine'], 'engine for: 11.8.6-MariaDB' );
+    }
 }
