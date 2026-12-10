@@ -96,7 +96,7 @@ final class InstallationSettings
     public const OPTION_BACKUP_INTERVAL_HOURS = 'cpms_backup_interval_hours';
     public const DEFAULT_BACKUP_INTERVAL_HOURS = 24;
     private const MIN_BACKUP_INTERVAL_HOURS = 1;
-    private const MAX_BACKUP_INTERVAL_HOURS = 720;
+    private const MAX_BACKUP_INTERVAL_HOURS    = 720;
 
     /** @var string کلید Option برای backup.keep_count — پیش‌فرض 14، بازه 1..365 */
     public const OPTION_BACKUP_KEEP_COUNT = 'cpms_backup_keep_count';

@@ -306,13 +306,13 @@ final class SystemPage
                 <input type="hidden" name="action" value="cpms_backup_save">
                 <label><input type="checkbox" name="enabled" value="1" <?php checked($installationSettings->getBackupEnabled()); ?>> بکاپ دوره‌ای</label>
                 &nbsp; برنامهٔ بکاپ:
-                <?php $backup_interval_hours = $installationSettings->getBackupIntervalHours(); ?>
+                <?php $backup_interval_hours = App::installationSettings()->getBackupIntervalHours(); ?>
                 <select name="interval_hours">
-                    <option value="24" <?php selected($backup_interval_hours, 24); ?>>روزانه</option>
-                    <option value="168" <?php selected($backup_interval_hours, 168); ?>>هفتگی</option>
-                    <option value="720" <?php selected($backup_interval_hours, 720); ?>>ماهانه (هر ۳۰ روز)</option>
-                    <?php if (!in_array($backup_interval_hours, [24, 168, 720], true)) : ?>
-                        <option value="<?php echo esc_attr((string) $backup_interval_hours); ?>" selected="selected"><?php echo esc_html(sprintf('سفارشی: %d ساعت', $backup_interval_hours)); ?></option>
+                    <option value="24" <?php selected( $backup_interval_hours, 24 ); ?>>روزانه</option>
+                    <option value="168" <?php selected( $backup_interval_hours, 168 ); ?>>هفتگی</option>
+                    <option value="720" <?php selected( $backup_interval_hours, 720 ); ?>>ماهانه (هر ۳۰ روز)</option>
+                    <?php if ( ! in_array( $backup_interval_hours, array( 24, 168, 720 ), true ) ) : ?>
+                        <option value="<?php echo esc_attr( (string) $backup_interval_hours ); ?>" selected="selected"><?php echo esc_html( sprintf( 'سفارشی: %d ساعت', $backup_interval_hours ) ); ?></option>
                     <?php endif; ?>
                 </select>
                 <p class="description">روزانه: هر ۲۴ ساعت؛ هفتگی: هر ۱۶۸ ساعت؛ ماهانه: هر ۷۲۰ ساعت (۳۰ روز).</p>
@@ -477,7 +477,7 @@ final class SystemPage
         $s = App::installationSettings();
         // M-2 GREEN: سطح نصب — بدون Clinic/Scope، با validation 1..720 / 1..365
         $s->setBackupEnabled(isset($_POST['enabled']));
-        $s->setBackupIntervalHours(max(1, min(720, (int) ($_POST['interval_hours'] ?? 24))));
+        $s->setBackupIntervalHours( max( 1, min( 720, (int) ( $_POST['interval_hours'] ?? 24 ) ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified by guard() before this read.
         $s->setBackupKeepCount(max(1, min(365, (int) ($_POST['keep_count'] ?? 14))));
         self::notify('تنظیمات بکاپ ذخیره شد', true);
     }
