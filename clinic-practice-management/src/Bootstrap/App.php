@@ -3032,9 +3032,10 @@ final class App
                     // هیچ App::scope()/Settingsِ Clinic/کاربر/ScopeContext‌ای لمس نمی‌شود.
                     (new OpLogCleanupHandler($db, self::installationSettings()))($payload);
                     try {
-                        (new PatientCsvImportStagingStore())->cleanup_expired();
-                    } catch ( \Throwable ) {
+                        ( new PatientCsvImportStagingStore() )->cleanup_expired();
+                    } catch ( \Throwable $cleanup_error ) {
                         // Stage cleanup is best-effort; keep log retention independent.
+                        unset( $cleanup_error );
                     }
                 })
                 ->register('slots.generate', static function (array $payload) use ($db, $op): void {
