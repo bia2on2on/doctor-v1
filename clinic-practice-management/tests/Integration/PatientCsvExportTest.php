@@ -41,8 +41,11 @@ final class PatientCsvExportTest extends WP_UnitTestCase
 
     public function testExportStreamsCurrentClinicRowsWithSampleHeaderAndParserRoundTrip(): void
     {
+        $clinic_one = $this->createClinic();
         $clinic_two = $this->createClinic();
+        cpms_test_seed_membership($this->secretary_id, $clinic_one, RolesAndCapabilities::ROLE_SECRETARY);
         cpms_test_seed_membership($this->secretary_id, $clinic_two, RolesAndCapabilities::ROLE_SECRETARY);
+        ScopeContext::set(ClinicScope::forClinic($clinic_one));
 
         $formula_row = [
             'first_name' => '=SUM(1)',
@@ -67,7 +70,7 @@ final class PatientCsvExportTest extends WP_UnitTestCase
         App::patientService()->create($normal_row, $this->secretary_id);
         ScopeContext::set(ClinicScope::forClinic($clinic_two));
         App::patientService()->create($outside_row, $this->secretary_id);
-        ScopeContext::set(ClinicScope::forClinic(1));
+        ScopeContext::set(ClinicScope::forClinic($clinic_one));
 
         $old_post = $_POST;
         $_POST['clinic_id'] = $clinic_two;
@@ -131,7 +134,7 @@ final class PatientCsvExportTest extends WP_UnitTestCase
         $accountant_id = $this->makeUser(RolesAndCapabilities::ROLE_ACCOUNTANT);
         wp_set_current_user($accountant_id);
         $page_refusal = $this->captureWpDie(static fn () => PatientAdminPage::render());
-        $export_refusal = $this->captureWpDie(static fn () => PatientAdminPage::handleExport());
+        $export_refusal = $this->captureWpDie(static fn () => PatientAdminPage::handle_export());
         self::assertNotNull($page_refusal);
         self::assertNotNull($export_refusal);
         self::assertSame($page_refusal['message'], $export_refusal['message']);
@@ -142,7 +145,7 @@ final class PatientCsvExportTest extends WP_UnitTestCase
         $_POST = ['action' => 'cpms_patient_csv_export'];
         $_REQUEST = $_POST;
         try {
-            $missing_nonce = $this->captureWpDie(static fn () => PatientAdminPage::handleExport());
+            $missing_nonce = $this->captureWpDie(static fn () => PatientAdminPage::handle_export());
         } finally {
             $_POST = $old_post;
             $_REQUEST = $old_request;

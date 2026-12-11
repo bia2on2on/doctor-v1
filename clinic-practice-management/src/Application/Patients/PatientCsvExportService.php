@@ -13,8 +13,7 @@ use RuntimeException;
 // php://output sends the export to the response stream; no disk file is created.
 
 /** Streams a scoped, re-importable patient CSV. */
-final class PatientCsvExportService
-{
+final class PatientCsvExportService {
     private const PAGE_SIZE = 200;
     private const FILE_NAME = 'patient-list.csv';
     private const HEADER    = [ 'نام', 'نام خانوادگی', 'کد ملی', 'شماره تماس' ];
@@ -25,8 +24,7 @@ final class PatientCsvExportService
     ) {
     }
 
-    public static function from_app(): self
-    {
+    public static function from_app(): self {
         $db = App::db();
 
         return new self( new PatientRepository( $db ), App::op() );
@@ -35,19 +33,17 @@ final class PatientCsvExportService
     /**
      * @return array<string, string>
      */
-    public static function response_headers(): array
-    {
+    public static function response_headers(): array {
         return [
-            'Content-Type'              => 'text/csv; charset=utf-8',
-            'Content-Disposition'       => 'attachment; filename="' . rawurlencode( self::FILE_NAME ) . '"',
-            'Cache-Control'             => 'private, max-age=0, no-cache',
-            'X-Content-Type-Options'    => 'nosniff',
+            'Content-Type'           => 'text/csv; charset=utf-8',
+            'Content-Disposition'    => 'attachment; filename="' . rawurlencode( self::FILE_NAME ) . '"',
+            'Cache-Control'          => 'private, max-age=0, no-cache',
+            'X-Content-Type-Options' => 'nosniff',
         ];
     }
 
     /** Stream rows directly to php://output without collecting the result set. */
-    public function stream(): int
-    {
+    public function stream(): int {
         $scope = App::scope();
         // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Scope API.
         $clinic_id = (int) $scope->clinicId;
@@ -106,8 +102,7 @@ final class PatientCsvExportService
      * @param resource    $stream
      * @param list<string> $cells
      */
-    private function write_row( $stream, array $cells ): void
-    {
+    private function write_row( $stream, array $cells ): void {
         if ( fputcsv( $stream, $cells, ',', '"', '' ) === false ) {
             throw new RuntimeException( 'Patient CSV export stream write failed.' );
         }

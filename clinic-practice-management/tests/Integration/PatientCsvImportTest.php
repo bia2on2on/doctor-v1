@@ -339,6 +339,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
 
         $oldPost = $_POST;
         $oldRequest = $_REQUEST;
+        $buffer_level = ob_get_level();
         $_POST = [
             '_wpnonce' => wp_create_nonce(PatientCsvImportPage::COMMIT_NONCE_ACTION),
             'token' => $preview['token'],
@@ -351,7 +352,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         } finally {
             $_POST = $oldPost;
             $_REQUEST = $oldRequest;
-            if (ob_get_level() > 0) {
+            while (ob_get_level() > $buffer_level) {
                 ob_end_clean();
             }
         }
@@ -483,12 +484,13 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         $otherClinic = $this->createClinic();
         $before = $this->patientCount();
         App::resetScope();
+        $buffer_level = ob_get_level();
         ob_start();
         try {
             PatientCsvImportPage::render();
             $html = (string) ob_get_clean();
         } finally {
-            if (ob_get_level() > 0) {
+            while (ob_get_level() > $buffer_level) {
                 ob_end_clean();
             }
             App::db()->query(
@@ -572,6 +574,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
             ],
         ];
         set_transient($clinicOneKey, $report, 120);
+        $buffer_level = ob_get_level();
 
         try {
             \ClinicCore\Application\Scope\ScopeContext::set(ClinicScope::forClinic(2));
@@ -580,7 +583,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
                 PatientCsvImportPage::render();
                 $clinicTwoHtml = (string) ob_get_clean();
             } finally {
-                if (ob_get_level() > 0) {
+                while (ob_get_level() > $buffer_level) {
                     ob_end_clean();
                 }
             }
@@ -594,7 +597,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
                 PatientCsvImportPage::render();
                 $clinicOneHtml = (string) ob_get_clean();
             } finally {
-                if (ob_get_level() > 0) {
+                while (ob_get_level() > $buffer_level) {
                     ob_end_clean();
                 }
             }
