@@ -86,11 +86,18 @@ final class PatientCsvExportTest extends WP_UnitTestCase
 
         self::assertSame(2, $count);
         self::assertStringStartsWith("\xEF\xBB\xBF", $csv);
-        $sample_header = rtrim(explode("\n", substr(PatientCsvImportService::sample_csv(), 3), 2)[0], "\r");
+        $sample_header = str_getcsv(
+            rtrim(explode("\n", substr(PatientCsvImportService::sample_csv(), 3), 2)[0], "\r"),
+            ',',
+            '"',
+            ''
+        );
         $export_lines = explode("\n", substr($csv, 3));
-        $export_header = rtrim($export_lines[0], "\r");
-        self::assertSame($sample_header, $export_header);
-        self::assertCount(4, str_getcsv($export_header, ',', '"', ''));
+        $export_header = str_getcsv(rtrim($export_lines[0], "\r"), ',', '"', '');
+        $expected_header = ['نام', 'نام خانوادگی', 'کد ملی', 'شماره تماس'];
+        self::assertSame($expected_header, $sample_header);
+        self::assertSame($expected_header, $export_header);
+        self::assertCount(4, $export_header);
         foreach (array_slice($export_lines, 1, 2) as $line) {
             self::assertCount(4, str_getcsv(rtrim($line, "\r"), ',', '"', ''));
         }
