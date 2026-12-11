@@ -12,6 +12,7 @@ use ClinicCore\Admin\DoctorDashboardPage;
 use ClinicCore\Admin\DoctorHandwritingPage;
 use ClinicCore\Admin\LocationAdminPage;
 use ClinicCore\Admin\PatientAdminPage;
+use ClinicCore\Admin\PatientCsvImportPage;
 use ClinicCore\Admin\PrescriptionPrintPage;
 use ClinicCore\Admin\RoleCapabilitiesPage;
 use ClinicCore\Admin\SecretaryFinancePage;
@@ -74,6 +75,7 @@ final class WooCommerceAdminAccessCoexistenceTest extends WP_UnitTestCase
         'cpms-queue'              => [SecretaryQueuePage::class, 'menu'],
         'cpms-finance'            => [SecretaryFinancePage::class, 'menu'],
         'cpms-patients'           => [PatientAdminPage::class, 'menu'],
+        'cpms-patient-csv-import' => [PatientCsvImportPage::class, 'menu'],
     ];
 
     /** @var array<string,mixed> */

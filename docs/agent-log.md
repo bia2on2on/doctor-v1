@@ -10072,3 +10072,7 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - OBSERVED: installer on MySQL 8.0.46-0ubuntu0.24.04.6 with comment "(Ubuntu)" was refused with engine unknown; the gate required "MySQL" in the comment.
 - CHANGE: `DatabaseCompatibilityGate::engine()` now also accepts a version shaped x.y.z-dash-ubuntu (no MariaDB marker in version or comment) when the MySQL 8 pattern matches; 5.7 on Ubuntu stays refused, MariaDB paths stay intact.
 - Tests: new methods in `DatabaseCompatibilityGateActivationCheckTest` cover Ubuntu 8.0.46/8.0.45 accepted, official 8.0.43 accepted, Ubuntu 5.7 refused, Ubuntu MariaDB 10.11.6 on MariaDB path, TiDB refused, MariaDB 11.4/11.8 accepted. PHP not run here; check runs of the branch head are the evidence.
+
+### [2026-12-10 UTC] — Patient CSV import (preview, per-row report)
+
+- افزودن پیش‌نمایش CSV بیماران، ثبت نهایی ردیفی و گزارش نتیجه؛ ثبت رکوردها از مسیر سرویس موجود و نگهداری موقت در فضای خصوصی.

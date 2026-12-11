@@ -59,7 +59,7 @@ def main():
         require(lock["platform-overrides"]["php"] == "8.1.0", "Lock was not resolved at the PHP floor")
         require(lock["platform"]["php"] == ">=8.1", "Lock PHP policy differs from the plugin")
         packages = {package["name"]: package for package in lock["packages"]}
-        require(len(packages) == 14, "Reviewed production closure must contain exactly 14 packages")
+        require(len(packages) == 15, "Reviewed production closure must contain exactly 15 packages")
         require(packages["aws/aws-sdk-php"]["version"] == "3.399.0", "Resolved SDK differs from approved evidence")
         require(not any(package.get("abandoned") for package in packages.values()), "Abandoned runtime package")
         licenses = {license_id for package in packages.values() for license_id in package["license"]}

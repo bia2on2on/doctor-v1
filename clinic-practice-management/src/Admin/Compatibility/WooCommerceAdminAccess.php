@@ -97,6 +97,7 @@ final class WooCommerceAdminAccess {
         'cpms-queue'              => RolesAndCapabilities::QUEUE_READ,
         'cpms-finance'            => RolesAndCapabilities::FINANCE_READ,
         'cpms-patients'           => RolesAndCapabilities::PATIENT_READ,
+        'cpms-patient-csv-import' => RolesAndCapabilities::PATIENT_CREATE,
     ];
 
     public static function register(): void {

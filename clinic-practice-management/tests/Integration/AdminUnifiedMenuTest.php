@@ -20,6 +20,7 @@ use ClinicCore\Admin\OrganizationManagerBootstrapPage;
 use ClinicCore\Admin\OrganizationManagerMembershipPage;
 use ClinicCore\Admin\OrganizationManagerPage;
 use ClinicCore\Admin\PatientAdminPage;
+use ClinicCore\Admin\PatientCsvImportPage;
 use ClinicCore\Admin\PrescriptionPrintPage;
 use ClinicCore\Admin\PublicShortcodeAdminPage;
 use ClinicCore\Admin\RoleCapabilitiesPage;
@@ -144,6 +145,7 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
         DoctorDashboardPage::menu();
         DoctorHandwritingPage::menu();
         PatientAdminPage::menu();
+        PatientCsvImportPage::menu();
         ClinicReceptionRecoveryPage::menu();
         PublicShortcodeAdminPage::menu();
         CpmsAdminMenu::order_submenu();

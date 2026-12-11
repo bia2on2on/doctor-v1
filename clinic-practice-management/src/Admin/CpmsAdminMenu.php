@@ -73,6 +73,12 @@ final class CpmsAdminMenu {
 		'cpms-handwriting'                    => array( 'دست‌خط', 'operations', RolesAndCapabilities::NOTE_CREATE, false ),
 		'cpms-prescription-print'             => array( 'چاپ نسخه', 'operations', RolesAndCapabilities::RX_READ, false ),
 		'cpms-patients'                       => array( 'بیماران', 'patients', RolesAndCapabilities::PATIENT_READ, true ),
+		'cpms-patient-csv-import'             => array(
+			'درون‌ریزی بیماران',
+			'patients',
+			RolesAndCapabilities::PATIENT_CREATE,
+			true,
+		),
 		'cpms-finance'                        => array( 'مالی و تسویه', 'finance', RolesAndCapabilities::FINANCE_READ, true ),
 		'cpms-finance-delegation'             => array( 'واگذاری مالی حساس', 'finance', 'read', false ),
 		'cpms-organizations'                  => array( 'سازمان‌ها', 'org', 'read', true ),
