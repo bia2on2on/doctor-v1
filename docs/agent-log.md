@@ -9665,7 +9665,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Approved exception: UninstallExecutorOptionsTest — four assertions changed for G3/G4 (explicit option list and explicit transient keys). The listed option and the listed transient are still asserted removed with fixture checks, and the unlisted prefixed pair is asserted to survive with actual values printed.
 - PRODUCTION DEFECT FIXED: FacilitySetupService.php:64 defines OPTION_PREFIX = 'cpms_facility_setup_plan_' and :1792 appends the organization id, so that option name does not depend on the configurable option prefix. DeleteTargets gained FACILITY_SETUP_PLAN_OPTION_PREFIX and delete_plugin_options() now discovers that family with one narrow LIKE pattern instead of probing organization 0 under the injected prefix.
 - PRODUCTION DEFECT FIXED: the transient list carried the literal 'cpms_update_check_', which UpdateService.php:114 shows does not match a real key, because that key is CACHE_PREFIX . '_' . channel . '_' . fingerprint. The dead entry is removed. The update-check family is not removable by explicit key; that is code reading, not asserted by a test.
-- UNKNOWN: PHP was not executed locally. CI supplies the runtime evidence.
+- UNKNOWN: PHP was not executed in this environment. CI supplies the runtime evidence.
 
 ## UNINSTALL-TWO-MODES-9D (2026-12-03)
 
@@ -9679,7 +9679,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - ASSERTIONS OLD (67999875) vs NEW: FilesTest 49/49, KeepModeTest 55/55, OptionsTest 28/14, PagesTest 37/37, TablesTest 50/50, UsersTest 73/64, ModeAdminTest 11/11, PortalPageMarkerTest 10/10, RolesCapsTest 17/17, DeleteModeIntakeTest 19/19, DeleteModeResolverTest 5/5, DeletePathGuardTest 16/16, EntryGuardTest 10/10, StepGuardsTest 4/4. The 23 removed assertion lines belong to the two DOWNGRADE rows; TablesTest shows no net removal because two assertions were rewritten in place.
 - DOC-DEBT (non-blocking): removing three lines from UninstallExecutor.php shifts nine indicative line references in test comments by three lines. Those references were already approximate before this change, since UninstallExecutorUsersTest.php:407 pointed at :418 while the roles-subset gate sat at :422, so they are read as pointers and left as they are.
 - OBSERVED (local gates): test_workflow_contracts ran 190 tests, OK; check-workflow-yaml.py printed WORKFLOW_YAML_OK files=17; tenant-tripwire reported hardcodes 0 and suspects 3 over 311 files; git diff --check clean; changed PHP checked for structure with /tmp/phpcheck.py, a Python checker, because this machine carries no PHP runtime.
-- UNKNOWN: PHP was not executed locally. CI supplies the runtime evidence.
+- UNKNOWN: PHP was not executed in this environment. CI supplies the runtime evidence.
 
 ## UNINSTALL-PR49-FIX-SYNC (2026-12-03)
 
@@ -9689,7 +9689,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Approved exception: UninstallExecutorTablesTest fixture naming. Old `$name = $this->tablePrefix . $suffix;` and `$registered = $this->tablePrefix . DeleteTargets::KNOWN_TABLE_SUFFIXES[n];` became `$this->registryName($suffix)` and `$this->registryName(DeleteTargets::KNOWN_TABLE_SUFFIXES[n])`, where registryName() calls the production mapping on an executor built with the injected prefix. The same tests still assert named removal and keep, with fixture-existence checks and actual values in the messages; the assertion count went from 50 to 52 with none removed.
 - RECORD-ONLY (code reading, not asserted by a test): the uninstall.php `catch ( \Throwable )` wrapper and the mode re-check at UninstallExecutor.php:158-165 fall back to MODE_KEEP. No test was added for them.
 - COMMENT: the DeleteModeResolver.php docblock said the legacy flag name was kept "so that its automatic deletion in keep mode is documented". Nothing in src/ reads, changes or removes that flag in either mode, and UninstallExecutorKeepModeTest asserts it is not rewritten. The sentence now states that.
-- UNKNOWN: PHP was not executed locally. CI supplies the runtime evidence.
+- UNKNOWN: PHP was not executed in this environment. CI supplies the runtime evidence.
 
 ### [2026-12-03 UTC] — HOLD-RACE-1 — booking-hold fractional release (a) + concurrent confirm (c)
 
@@ -9699,7 +9699,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - New tests: tests/Integration/HoldFractionalReleaseTest.php (fixed clock, disposable schema), HoldConcurrentConfirmTest.php, and the private worker HoldConcurrentConfirmWorker.php. Existing tests unchanged: whole-second backdated expiry fixtures stay green under the sub-second release bound.
 - Counterfactual (INFERENCE, PHP not executed locally): restoring the release bound to nowUtcSql() makes the fractional release test fail (hold stays active, held_count 1); removing the conversion guard or the locked re-read status check lets the race loser book a second appointment.
 - Still open: DB unique key (item b), dual-clinic doctor gap (parked); release criteria 2, 3, 5 untouched. This entry does not state criterion 4 is closed.
-- UNKNOWN: PHP was not executed locally. CI supplies the runtime evidence.
+- UNKNOWN: PHP was not executed in this environment. CI supplies the runtime evidence.
 
 ### [2026-12-03 UTC] — UNINSTALL-GAPS-1: full-mode leftovers (A), settings wording (B), operator guide (C)
 
@@ -9709,7 +9709,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Existing tests: no expectation changed; none deleted or weakened. KNOWN_OPTION_NAMES untouched (still 13 names); the census test UninstallExecutorOptionsTest::testCensusEveryProductionWriteSiteOptionIsInTheExplicitList asserts ownership per name, not list size, and is unaffected. Why cpms_delete_mode was absent from KNOWN_OPTION_NAMES: that list scopes to add_option/update_option write sites of neighbouring service classes (DeleteTargets.php:107-108 docblock), and the option is the mode selector read by run() and the re-check; it is now removed by the dedicated final step instead.
 - New tests: tests/Integration/UninstallFullTransientRemovalTest.php (6 methods), UninstallFullOptionRowsTest.php (9), UninstallFullDeleteModeOrderTest.php (1), UninstallFullSettingsTextTest.php (2); tests/Unit/UninstallModeAdminMultisiteSourceTest.php (1, structural source check).
 - RECORD-ONLY: the rights-bounded update-check variant cpms_update_check_<channel>_until-<n> is dynamic (license claim) and stays outside the explicit list — a full run leaves it in place, and a test pins that survival. The legacy flag cpms_wipe_on_uninstall is untouched in both modes. DeleteModeStore::resolve() multisite wiring still has no direct test. The multisite notice branch is «code reading, not asserted by a test»: WP 7.1.3 is_multisite() reads constants only (load.php:1448-1458) and defining MULTISITE mid-suite would leak into later tests of the same process. The KeepModeTest comment saying the update-check family is not removed by an explicit key is now partly stale (the two 'none' keys are explicit); that file sits outside this PR's allowed edit set, so it is recorded here.
-- UNKNOWN: PHP was not executed locally. CI supplies the runtime evidence.
+- UNKNOWN: PHP was not executed in this environment. CI supplies the runtime evidence.
 
 ### [2026-12-03 UTC] — UNIFORM-403-1 — Uniform 403 for staff REST routes
 
@@ -9819,7 +9819,7 @@ Source quotes read from the frozen files (code reading, not asserted by a test e
 - Approved exception: UpgradeSafetyTest:32 PENULTIMATE_VERSION moves 0031 -> 0032 because :335 rolls one step back from the head and :186 reads the penultimate; the rollback-result and fixture assertions stay.
 - Approved exception: HoldAccountSerializedReuseTest moves to the new rule at four sites, with the stale-close (BookingService.php:694) and decrement (:701-706) before the claim (:710) as the reason. testTExpiredBackdated... :338 held_count 2 -> 1 (fixture insertSlot(2,0): 0+1-1+1). testTR1 Part 1 :974 held_count 2 -> 1 (insertSlot(3,1): 1-1+1) after the stored seed is backdated; Part 2 :1058 held_count 2 -> 1 (insertSlot(2,0): 0+1-1+1). testTR3 :853 held_count increments -> constant 1 (insertSlot(8,1): 1-1+1) with the seed backdated before each subcase and restored after it, so the post-filter positive control still reuses the seed. Each site keeps its refusal assertion and adds: old row status 'expired' and new row id differs from the old row id, each preceded by a fixture-existence check; the messages print the actual values. The projection rewrites still hand the parser their own value, so the fail-closed proof is unchanged.
 - New tests: tests/Integration/HoldDuplicateGuardTest.php (11 flows, disposable schema, expiry by backdated UPDATE). Existing dumper/loader test files gained one focused method each for the GENERATED skip.
-- MariaDB and MySQL were not executed locally; PHP was not executed locally. CI supplies the runtime evidence.
+- MariaDB and MySQL were not executed locally; PHP was not executed in this environment. CI supplies the runtime evidence.
 - Follow-up PR: move the stale workflow pins and the tests/bin proof files to the new head, and add 0033 to phpunit.mariadb-10.11.xml (file list 18 -> 19).
 
 ---
@@ -9968,7 +9968,7 @@ D-N1: a cpms_notifications row whose recipient_wp_user_id is a skipped administr
 - OBSERVED: `install_id_masked` is produced only in `LicenseService::statusMeta()` and consumed only by `SystemPage.php` (license panel row «نصب»); greps across `src` found no REST, export, audit or log consumer of the masked or the full id.
 - OBSERVED: `statusMeta()` already returns the full `install_id` beside `install_id_masked`; `LicenseService.php` stayed unchanged (read-only accessor already exists).
 - The System page license panel now renders the full id in a read-only text input (escaped through `esc_attr`, no script), only inside the pre-activation branch that shows the offline licence form. The masked line is unchanged. An empty id renders nothing through the `render_install_id_field` helper.
-- New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed locally.
+- New integration file `clinic-practice-management/tests/Integration/LicenseInstallIdDisplayTest.php` (three cells, no providers); cells trace the page render and the helper; PHP was not executed in this environment.
 - DOC-DEBT: the empty-id branch is unreachable through the browser path, because the repository creates and returns a non-empty 32-hex id; the cell exercises the helper through reflection.
 
 ### [2026-12-08] — restore step 6
@@ -10076,3 +10076,9 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 ### [2026-12-10 UTC] — Patient CSV import (preview, per-row report)
 
 - افزودن پیش‌نمایش CSV بیماران، ثبت نهایی ردیفی و گزارش نتیجه؛ ثبت رکوردها از مسیر سرویس موجود و نگهداری موقت در فضای خصوصی.
+
+### [2026-12-11 UTC] — Plugin header identity and LICENSE
+
+- Add update and author URIs to the plugin header.
+- Add a root licence, a Persian README section, and a header identity test.
+- PHP was not executed in this environment.

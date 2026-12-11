@@ -78,3 +78,7 @@ bin/cpms audit verify 10000 # صحت زنجیر هش Audit
 WordPress 6.9 to 7.1.5 (compatibility target)
 License covers a single site.
 Not for multisite.
+
+## مجوز
+
+این افزونه نرم‌افزار اختصاصی mataban.ir است و تمام حقوق آن محفوظ است؛ استفاده از آن نیازمند مجوز معتبر است. اجزای شخص ثالث تابع مجوزهای خود در THIRD-PARTY-NOTICES.md هستند.
