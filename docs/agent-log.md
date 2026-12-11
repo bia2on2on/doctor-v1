@@ -10076,3 +10076,12 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 ### [2026-12-10 UTC] — Patient CSV import (preview, per-row report)
 
 - افزودن پیش‌نمایش CSV بیماران، ثبت نهایی ردیفی و گزارش نتیجه؛ ثبت رکوردها از مسیر سرویس موجود و نگهداری موقت در فضای خصوصی.
+
+### [2026-12-11 UTC] — Patient list CSV export and import follow-ups
+
+- [O] Start: branch `arena/a7aab52b-doctor-v1` matched main tip `82e5f37b73603adb9f688f725a23d471b5cccfb7`; GitHub REST listed no open PRs.
+- [O] Export: the admin-post action checks global and clinic-scoped `PATIENT_READ`, verifies a nonce, records an `EXPORT` audit event, and returns a fixed-name CSV attachment with BOM and response guards. `PatientRepository::export_page()` reads active rows in 200-row keyset batches; output uses `php://output` and no export file is created. The `OpLogger` context stores a count field only.
+- [O] Formula defense: `PatientCsvFormulaNeutralizer` runs before `fputcsv()`, which receives an explicit empty escape argument. Unit and integration checks cover the neutralizer and import-parser round trip.
+- [O] Import follow-ups: the help reads `PatientCsvParser` limits, states UTF-8 plus comma/semicolon separators, identifies the header row, and keeps the sample download available when scope is missing. T1, T2 and T4 checks were added or strengthened; T3 is covered by `PatientCsvImportStagingStoreTest::testStageIsBoundToOwnerAndClaimedOnce`.
+- [U] F1: `AdminClinicSelector` appears on Settings, System and Clinicians screens; the reviewed patient-import path has no clinic-selection step. The existing import notice remains, and no selector was added to the patient page.
+- [O] Local validation: PHP was not run; `git diff --check` passed.
