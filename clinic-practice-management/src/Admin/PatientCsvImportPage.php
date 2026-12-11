@@ -6,6 +6,7 @@ namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Patients\PatientCsvImportService;
 use ClinicCore\Application\Patients\PatientCsvParseException;
+use ClinicCore\Application\Patients\PatientCsvParser;
 use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
@@ -72,8 +73,10 @@ final class PatientCsvImportPage {
             }
         }
 
-        $service = PatientCsvImportService::from_app();
-        $notice  = get_transient( self::notice_key( $user_id ) );
+        $service      = PatientCsvImportService::from_app();
+        $max_bytes_fa = PersianDigits::format_int( PatientCsvParser::MAX_BYTES );
+        $max_rows_fa  = PersianDigits::format_int( PatientCsvParser::MAX_ROWS );
+        $notice       = get_transient( self::notice_key( $user_id ) );
         if ( $notice !== false ) {
             delete_transient( self::notice_key( $user_id ) );
         }
@@ -103,16 +106,24 @@ final class PatientCsvImportPage {
                 .cpms-patient-import .button{min-height:44px;padding:8px 16px}
             </style>
             <h1>درون‌ریزی بیماران</h1>
+            <p class="description">فایل خروجی برای ورود دوباره مناسب است.</p>
             <p class="description">
-                فایل باید با قالب CSV UTF-8 ذخیره شود.
-                نام، نام خانوادگی و شماره تماس الزامی‌اند؛
-                کد ملی اختیاری است و ستون‌های ناشناخته
-                نادیده گرفته می‌شوند.
-                سقف فایل ۱ مگابایت و سقف ردیف داده ۵۰۰ است.
+                در Excel، فایل را با گزینهٔ «CSV UTF-8» ذخیره کنید؛
+                جداکنندهٔ ویرگول یا نقطه‌ویرگول پذیرفته می‌شود.<br>
+                ردیف نخست عنوان ستون‌هاست؛ نام، نام خانوادگی و شماره تماس الزامی‌اند؛
+                کد ملی اختیاری است؛ فایل نمونه را از دکمهٔ زیر بگیرید.<br>
+                حجم فایل حداکثر <?php echo esc_html( $max_bytes_fa ); ?> بایت و تعداد ردیف‌های
+                داده حداکثر <?php echo esc_html( $max_rows_fa ); ?> است؛
+                ستون‌های ناشناخته نادیده گرفته می‌شوند.
             </p>
             <?php if ( is_string( $notice ) && $notice !== '' ) : ?>
                 <div class="notice notice-error"><p><?php echo esc_html( $notice ); ?></p></div>
             <?php endif; ?>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                <?php wp_nonce_field( self::SAMPLE_NONCE_ACTION ); ?>
+                <input type="hidden" name="action" value="<?php echo esc_attr( self::SAMPLE_ACTION ); ?>">
+                <button type="submit" class="button">دریافت پروندهٔ نمونهٔ CSV</button>
+            </form>
             <?php if ( $scope_required ) : ?>
                 <div class="notice notice-warning">
                     <p>
@@ -146,22 +157,11 @@ final class PatientCsvImportPage {
                             required
                         >
                     </p>
-                    <p class="description">
-                        سطر نخست باید عنوان ستون‌ها باشد.
-                        ستون کد ملی اختیاری است؛
-                        ستون‌های ناشناخته نادیده گرفته و گزارش می‌شوند.
-                    </p>
                     <p>
                         <button type="submit" class="button button-primary">
                             بررسی و پیش‌نمایش
                         </button>
                     </p>
-                </form>
-
-                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-                    <?php wp_nonce_field( self::SAMPLE_NONCE_ACTION ); ?>
-                    <input type="hidden" name="action" value="<?php echo esc_attr( self::SAMPLE_ACTION ); ?>">
-                    <button type="submit" class="button">دریافت پروندهٔ نمونهٔ CSV</button>
                 </form>
 
                 <?php if ( is_array( $pending ) ) : ?>

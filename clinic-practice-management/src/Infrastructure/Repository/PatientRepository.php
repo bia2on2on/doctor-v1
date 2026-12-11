@@ -392,6 +392,27 @@ final class PatientRepository
     }
 
     /**
+     * Bounded active-patient page for the current Clinic's CSV export.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function export_page( int $clinic_id, int $after_id, int $limit ): array {
+        if ( $clinic_id <= 0 ) {
+            return [];
+        }
+        $after_id = max( 0, $after_id );
+        $limit    = max( 1, min( 500, $limit ) );
+
+        return $this->db->fetchAll(
+            'SELECT id, first_name, last_name, national_id, mobile'
+            . ' FROM ' . $this->db->table( 'cpms_patients' )
+            . ' WHERE clinic_id = %d AND status = %s AND id > %d'
+            . ' ORDER BY id ASC LIMIT %d',
+            [ $clinic_id, 'active', $after_id, $limit ]
+        );
+    }
+
+    /**
      * @param array<string, mixed> $fields فقط فیلدهای Whitelist (بقیه حذف می‌شوند)
      */
     public function create(array $fields): int

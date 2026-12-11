@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+use ClinicCore\Application\Authorization\AuthorizationException;
+use ClinicCore\Application\Patients\PatientCsvExportService;
+use ClinicCore\Application\Patients\PatientCsvParser;
+use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Time\PersianDigits;
@@ -36,15 +40,20 @@ final class PatientAdminPage
 {
     public const PAGE_SLUG = 'cpms-patients';
 
-    private const NONCE_ACTION = 'cpms_patient_create';
-    private const SEARCH_NONCE_ACTION = 'cpms_patient_search';
-    private const NOTICE_KEY = 'cpms_patient_notice';
-    private const SEARCH_LIMIT = 10;
+    private const NONCE_ACTION          = 'cpms_patient_create';
+    private const SEARCH_NONCE_ACTION   = 'cpms_patient_search';
+    private const EXPORT_NONCE_ACTION   = 'cpms_patient_csv_export';
+    private const EXPORT_ACTION         = 'cpms_patient_csv_export';
+    private const NOTICE_KEY            = 'cpms_patient_notice';
+    private const SEARCH_LIMIT          = 10;
+    private const SCOPE_REQUIRED_NOTICE =
+        'برای دریافت خروجی بیماران، مطب مشخصی در دسترس نیست؛ تا آن زمان امکان اجرا نیست.';
 
     public static function register(): void
     {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_cpms_patient_create', [self::class, 'handleCreate']);
+        add_action( 'admin_post_' . self::EXPORT_ACTION, [self::class, 'handle_export'] );
         PatientCsvImportPage::register();
     }
 
@@ -78,6 +87,12 @@ final class PatientAdminPage
         if ($notice !== false) {
             delete_transient(self::NOTICE_KEY);
         }
+        $scope_required = false;
+        try {
+            App::scope();
+        } catch ( ScopeRequiredException ) {
+            $scope_required = true;
+        }
 
         // B0-PR1: the search term (which may be a patient national ID) is accepted
         // ONLY in the POST body — never in the URL/query string, where it would be
@@ -101,6 +116,8 @@ final class PatientAdminPage
             } else {
                 try {
                     $results = App::patientService()->search($q, self::SEARCH_LIMIT);
+                } catch ( ScopeRequiredException ) {
+                    $scope_required = true;
                 } catch (BookingException $e) {
                     $searchError = $e->getMessage();
                 }
@@ -108,6 +125,7 @@ final class PatientAdminPage
         }
 
         $canCreate = self::canCreate();
+        $max_export_rows_fa = PersianDigits::format_int( PatientCsvParser::MAX_ROWS );
         ?>
         <div class="wrap" dir="rtl">
             <h1>بیماران</h1>
@@ -116,6 +134,9 @@ final class PatientAdminPage
 
             <?php if (is_string($notice) && $notice !== '') : ?>
                 <div class="notice <?php echo str_starts_with($notice, 'خطا') ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
+            <?php endif; ?>
+            <?php if ( $scope_required ) : ?>
+                <div class="notice notice-warning"><p><?php echo esc_html( self::SCOPE_REQUIRED_NOTICE ); ?></p></div>
             <?php endif; ?>
 
             <form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ); ?>" class="cpms-autofocus">
@@ -136,9 +157,29 @@ final class PatientAdminPage
                 </p>
             </form>
 
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ); ?>">
+                <?php wp_nonce_field( self::EXPORT_NONCE_ACTION ); ?>
+                <input type="hidden" name="action" value="<?php echo esc_attr( self::EXPORT_ACTION ); ?>">
+                <p class="submit">
+                    <button type="submit" class="button" formaction="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                        دریافت خروجی CSV بیماران
+                    </button>
+                </p>
+                <p class="description">
+                    <?php
+                    echo esc_html(
+                        sprintf(
+                            'اگر تعداد بیماران از %1$s بیشتر است، برای واردکردن دوباره، فایل را به چند فایل با حداکثر %1$s ردیف تقسیم کنید.',
+                            $max_export_rows_fa
+                        )
+                    );
+                    ?>
+                </p>
+            </form>
+
             <?php if ($searchError !== '') : ?>
                 <div class="notice notice-error"><p><?php echo esc_html($searchError); ?></p></div>
-            <?php elseif ($searched && $results === []) : ?>
+            <?php elseif ( $searched && $results === [] && ! $scope_required ) : ?>
                 <?php echo CpmsUi::emptyState('🔍', 'بیماری یافت نشد.', 'هیچ بیماری با این مشخصات پیدا نشد. املای نام/موبایل/کد ملی را بررسی کنید یا از «افزودن بیمار» استفاده کنید.', $canCreate ? 'افزودن بیمار' : '', $canCreate ? admin_url('admin.php?page=' . self::PAGE_SLUG . '#cpms-add-patient') : ''); ?>
             <?php elseif ($results !== []) : ?>
 				<?php $limit_fa = PersianDigits::format_int( self::SEARCH_LIMIT ); ?>
@@ -199,6 +240,59 @@ final class PatientAdminPage
             <?php endif; ?>
         </div>
         <?php
+    }
+
+    /** Patient CSV export — action nonce, patient-read capability, and scoped authorization. */
+    public static function handle_export(): void {
+        $user_id = (int) get_current_user_id();
+        if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_READ ) ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+        check_admin_referer( self::EXPORT_NONCE_ACTION );
+
+        try {
+            $scope = App::scope();
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Scope API.
+            $clinic_id = (int) $scope->clinicId;
+        } catch ( ScopeRequiredException ) {
+            wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
+            exit;
+        }
+        if ( $clinic_id <= 0 ) {
+            wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
+            exit;
+        }
+        try {
+            App::authorization_service()->authorize(
+                $user_id,
+                $clinic_id,
+                RolesAndCapabilities::PATIENT_READ
+            );
+        } catch ( AuthorizationException ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+
+        $user = wp_get_current_user();
+        App::audit()->log(
+            'EXPORT',
+            [
+                'wp_user_id' => $user_id,
+                'role'       => is_string( $user->roles[0] ?? null ) ? $user->roles[0] : 'unknown',
+            ],
+            'patient_csv',
+            null,
+            null,
+            null,
+            null,
+            [ 'phase' => 'download' ],
+            $clinic_id
+        );
+
+        foreach ( PatientCsvExportService::response_headers() as $name => $value ) {
+            header( $name . ': ' . $value );
+        }
+        PatientCsvExportService::from_app()->stream();
+        exit;
     }
 
     /**

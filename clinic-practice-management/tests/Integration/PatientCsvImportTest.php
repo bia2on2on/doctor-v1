@@ -10,9 +10,11 @@ use ClinicCore\Application\Licensing\DemoLimits;
 use ClinicCore\Application\Patients\PatientCsvImportService;
 use ClinicCore\Application\Patients\PatientCsvImportStagingStore;
 use ClinicCore\Application\Patients\PatientCsvParseException;
+use ClinicCore\Application\Patients\PatientCsvParser;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
@@ -239,6 +241,24 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         self::assertSame($before, $this->patientCount());
     }
 
+    public function testCsvNamedPhpScriptIsRefusedBeforeStaging(): void
+    {
+        $upload = ['name' => 'patient-script.csv', 'contents' => "<?php echo 'blocked';"];
+        self::assertSame('csv', strtolower((string) pathinfo($upload['name'], PATHINFO_EXTENSION)));
+        try {
+            $this->importer->preview($upload['contents'], $this->secretaryId);
+            self::fail('PHP source does not satisfy the CSV header structure.');
+        } catch (PatientCsvParseException $exception) {
+            self::assertSame('header_required', $exception->error_code);
+            self::assertStringContainsString(
+                'ستون‌های نام، نام خانوادگی و شماره تماس الزامی هستند',
+                $exception->getMessage()
+            );
+        }
+        self::assertNull($this->store->pending($this->secretaryId, 1));
+        self::assertSame([], glob($this->stageRoot . '/*'));
+    }
+
     public function testOneServiceFailureDoesNotPreventTheNextRow(): void
     {
         $firstMobile = $this->uniqueMobile();
@@ -319,6 +339,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
 
         $oldPost = $_POST;
         $oldRequest = $_REQUEST;
+        $buffer_level = ob_get_level();
         $_POST = [
             '_wpnonce' => wp_create_nonce(PatientCsvImportPage::COMMIT_NONCE_ACTION),
             'token' => $preview['token'],
@@ -331,7 +352,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         } finally {
             $_POST = $oldPost;
             $_REQUEST = $oldRequest;
-            if (ob_get_level() > 0) {
+            while (ob_get_level() > $buffer_level) {
                 ob_end_clean();
             }
         }
@@ -367,6 +388,26 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         $this->store->save($this->secretaryId, 1, $cleanupToken, $payload, time() - 10);
         self::assertGreaterThanOrEqual(1, $this->importer->cleanup_expired());
         self::assertNull($this->store->pending($this->secretaryId, 1));
+    }
+
+    public function testPatientCreateCapabilityGuardsPreviewAndCommit(): void
+    {
+        $row = $this->validRow('مجوز', $this->uniqueNationalId(), $this->uniqueMobile());
+        $preview = $this->importer->preview($this->csvFor([$row]), $this->secretaryId);
+        $without_create = $this->makeUser('subscriber');
+        self::assertFalse(user_can($without_create, RolesAndCapabilities::PATIENT_CREATE));
+        foreach ([
+            fn () => $this->importer->preview('', $without_create),
+            fn () => $this->importer->commit($preview['token'], $without_create),
+        ] as $attempt) {
+            try {
+                $attempt();
+                self::fail('A user without patient-create access must be refused.');
+            } catch (BookingException $exception) {
+                self::assertSame('CLINIC_PERMISSION_DENIED', $exception->errorCode);
+            }
+        }
+        self::assertNotNull($this->store->pending($this->secretaryId, 1));
     }
 
     public function testAdminHandlersRequireCapabilityAndNonce(): void
@@ -443,12 +484,13 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         $otherClinic = $this->createClinic();
         $before = $this->patientCount();
         App::resetScope();
+        $buffer_level = ob_get_level();
         ob_start();
         try {
             PatientCsvImportPage::render();
             $html = (string) ob_get_clean();
         } finally {
-            if (ob_get_level() > 0) {
+            while (ob_get_level() > $buffer_level) {
                 ob_end_clean();
             }
             App::db()->query(
@@ -460,6 +502,12 @@ final class PatientCsvImportTest extends WP_UnitTestCase
 
         self::assertStringContainsString('مدیر سامانه باید یک مطب را انتخاب کند', $html);
         self::assertStringContainsString('تا آن زمان امکان اجرا نیست', $html);
+        self::assertStringContainsString('CSV UTF-8', $html);
+        self::assertStringContainsString('جداکنندهٔ ویرگول یا نقطه‌ویرگول پذیرفته می‌شود', $html);
+        self::assertStringContainsString('ردیف نخست عنوان ستون‌هاست', $html);
+        self::assertStringContainsString('پروندهٔ نمونهٔ CSV', $html);
+        self::assertStringContainsString(PersianDigits::format_int(PatientCsvParser::MAX_BYTES), $html);
+        self::assertStringContainsString(PersianDigits::format_int(PatientCsvParser::MAX_ROWS), $html);
         self::assertSame($before, $this->patientCount());
     }
 
@@ -491,16 +539,14 @@ final class PatientCsvImportTest extends WP_UnitTestCase
         self::assertNotSame('', $preview['demo_warning']);
         $cap_text = PersianDigits::format_int(DemoLimits::PATIENT_CAP);
         $remaining_capacity = max(0, DemoLimits::PATIENT_CAP - $this->patientCount());
+        $remaining_phrase = 'ظرفیت باقی‌مانده ' . PersianDigits::format_int($remaining_capacity) . ' نفر است';
         self::assertStringContainsString($cap_text, $preview['demo_warning']);
-        self::assertStringContainsString(
-            PersianDigits::format_int($remaining_capacity),
-            $preview['demo_warning']
-        );
+        self::assertStringContainsString($remaining_phrase, $preview['demo_warning']);
         ob_start();
         PatientCsvImportPage::render_preview_result($preview);
         $previewHtml = (string) ob_get_clean();
         self::assertStringContainsString($cap_text, $previewHtml);
-        self::assertStringContainsString(PersianDigits::format_int($remaining_capacity), $previewHtml);
+        self::assertStringContainsString($remaining_phrase, $previewHtml);
 
         $report = $this->importer->commit($preview['token'], $this->secretaryId);
         self::assertNotNull($report);
@@ -528,6 +574,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
             ],
         ];
         set_transient($clinicOneKey, $report, 120);
+        $buffer_level = ob_get_level();
 
         try {
             \ClinicCore\Application\Scope\ScopeContext::set(ClinicScope::forClinic(2));
@@ -536,7 +583,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
                 PatientCsvImportPage::render();
                 $clinicTwoHtml = (string) ob_get_clean();
             } finally {
-                if (ob_get_level() > 0) {
+                while (ob_get_level() > $buffer_level) {
                     ob_end_clean();
                 }
             }
@@ -550,7 +597,7 @@ final class PatientCsvImportTest extends WP_UnitTestCase
                 PatientCsvImportPage::render();
                 $clinicOneHtml = (string) ob_get_clean();
             } finally {
-                if (ob_get_level() > 0) {
+                while (ob_get_level() > $buffer_level) {
                     ob_end_clean();
                 }
             }
