@@ -2,11 +2,13 @@
 /**
  * Plugin Name:       Clinic Practice Management (CPMS)
  * Plugin URI:        https://mataban.ir
+ * Update URI:        https://mataban.ir
  * Description:       سیستم اختصاصی مدیریت مطب و پرونده الکترونیک بیمار (نوبت‌دهی، ویزیت، مالی، Audit). داده‌های پزشکی در جداول اختصاصی cpms_* — نه wp_posts.
  * Version:           1.0.0
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Author:            CPMS
+ * Author URI:        https://mataban.ir
  * License:           proprietary
  * Text Domain:       cpms
  *

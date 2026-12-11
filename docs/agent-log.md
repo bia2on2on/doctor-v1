@@ -10086,3 +10086,9 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - [U] T2: the parser-level test rejects PHP source before staging, but does not submit a `.csv`-named upload through `uploaded_csv()`; the PHPUnit upload seam needs a real HTTP upload.
 - [U] F1: `AdminClinicSelector` appears on Settings, System and Clinicians screens; the reviewed patient-import path has no clinic-selection step. The existing import notice remains, and no selector was added to the patient page.
 - [O] Local validation: PHP was not run; `git diff --check` passed.
+
+### [2026-12-11 UTC] — Plugin header identity and LICENSE
+
+- Add update and author URIs to the plugin header.
+- Add a root licence, a Persian README section, and a header identity test.
+- PHP was not executed in this environment.
