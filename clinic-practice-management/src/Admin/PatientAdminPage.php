@@ -6,6 +6,7 @@ namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Patients\PatientCsvExportService;
+use ClinicCore\Application\Patients\PatientCsvParser;
 use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
@@ -124,6 +125,7 @@ final class PatientAdminPage
         }
 
         $canCreate = self::canCreate();
+        $max_export_rows_fa = PersianDigits::format_int( PatientCsvParser::MAX_ROWS );
         ?>
         <div class="wrap" dir="rtl">
             <h1>بیماران</h1>
@@ -162,6 +164,14 @@ final class PatientAdminPage
                     <button type="submit" class="button" formaction="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                         دریافت خروجی CSV بیماران
                     </button>
+                </p>
+                <p class="description">
+                    <?php echo esc_html(
+                        sprintf(
+                            'اگر تعداد بیماران از %1$s بیشتر است، برای واردکردن دوباره، فایل را به چند فایل با حداکثر %1$s ردیف تقسیم کنید.',
+                            $max_export_rows_fa
+                        )
+                    ); ?>
                 </p>
             </form>
 

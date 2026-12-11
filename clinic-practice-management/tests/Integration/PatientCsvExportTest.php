@@ -12,6 +12,7 @@ use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Time\PersianDigits;
 use RuntimeException;
 use WP_UnitTestCase;
 
@@ -180,6 +181,14 @@ final class PatientCsvExportTest extends WP_UnitTestCase
             self::assertStringContainsString('cpms_patient_csv_export', $scoped_html);
             self::assertStringContainsString('دریافت خروجی CSV بیماران', $scoped_html);
             self::assertStringContainsString('name="_wpnonce"', $scoped_html);
+            $max_rows_fa = PersianDigits::format_int(PatientCsvParser::MAX_ROWS);
+            self::assertStringContainsString(
+                sprintf(
+                    'اگر تعداد بیماران از %1$s بیشتر است، برای واردکردن دوباره، فایل را به چند فایل با حداکثر %1$s ردیف تقسیم کنید.',
+                    $max_rows_fa
+                ),
+                $scoped_html
+            );
 
             $this->createClinic();
             App::resetScope();
