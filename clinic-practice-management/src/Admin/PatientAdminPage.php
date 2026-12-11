@@ -166,12 +166,14 @@ final class PatientAdminPage
                     </button>
                 </p>
                 <p class="description">
-                    <?php echo esc_html(
+                    <?php
+                    echo esc_html(
                         sprintf(
                             'اگر تعداد بیماران از %1$s بیشتر است، برای واردکردن دوباره، فایل را به چند فایل با حداکثر %1$s ردیف تقسیم کنید.',
                             $max_export_rows_fa
                         )
-                    ); ?>
+                    );
+                    ?>
                 </p>
             </form>
 
