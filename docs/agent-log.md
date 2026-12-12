@@ -10095,4 +10095,4 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 
 ### [2026-12-12 UTC] — REPORTS-UI-2 admin reports
 
-Added a scoped report screen using the existing report service.
+Added a scoped report screen, browser print view, and CSV request and download actions using existing services. Added menu and export checks and updated the user guide.

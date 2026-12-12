@@ -8,6 +8,7 @@ use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Application\Scope\ScopeContext;
 
+// phpcs:disable Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- Keep assignments unaligned.
 /** Report screen backed by the report service. */
 final class ReportsAdminPage {
     public const PAGE_SLUG = 'cpms-reports';
@@ -26,8 +27,9 @@ final class ReportsAdminPage {
             return;
         }
         $base = rtrim( (string) CPMS_PLUGIN_URL, '/' );
-        wp_enqueue_style( 'cpms-reports', $base . '/assets/css/cpms-reports.css', [], null );
-        wp_enqueue_script( 'cpms-reports', $base . '/assets/js/cpms-reports.js', [], null, true );
+        $version = defined( 'CPMS_VERSION' ) ? CPMS_VERSION : 'dev';
+        wp_enqueue_style( 'cpms-reports', $base . '/assets/css/cpms-reports.css', [], $version );
+        wp_enqueue_script( 'cpms-reports', $base . '/assets/js/cpms-reports.js', [], $version, true );
     }
 
     public static function menu(): void {
@@ -100,30 +102,30 @@ final class ReportsAdminPage {
                     <p><label for="cpms-report-to">تا تاریخ</label><br><input id="cpms-report-to" name="to" type="date" value="<?php echo esc_attr( $to ); ?>"></p>
                     <button class="button button-primary" type="submit">نمایش</button>
                 </form>
-                <?php if ( '' !== $error ) : ?><p role="alert"><?php echo esc_html( $error ); ?></p><?php endif; ?>
+                <?php if ( '' !== $error ) : ?>
+                    <p role="alert"><?php echo esc_html( $error ); ?></p>
+                <?php endif; ?>
                 <?php if ( is_array( $result ) ) : ?>
                     <h2><?php echo esc_html( (string) $result['label'] ); ?></h2>
                     <p><?php echo esc_html( (string) $result['from_jalali'] . ' — ' . (string) $result['to_jalali'] ); ?></p>
                     <?php if ( $service->supports_print_export( $type ) ) : ?>
                         <button class="button cpms-reports-print" type="button">چاپ</button>
                     <?php endif; ?>
-                    <?php if ( $can_export && $service->supports_print_export( $type ) ) : ?>
-                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-                            <?php wp_nonce_field( 'cpms_report_export' ); ?>
-                            <input type="hidden" name="action" value="cpms_report_export">
-                            <input type="hidden" name="report_type" value="<?php echo esc_attr( $type ); ?>">
-                            <input type="hidden" name="from" value="<?php echo esc_attr( (string) $result['from'] ); ?>">
-                            <input type="hidden" name="to" value="<?php echo esc_attr( (string) $result['to'] ); ?>">
-                            <button type="submit" class="button">خروجی CSV</button>
-                        </form>
-                    <?php endif; ?>
+                    <?php self::render_export_control( $can_export && $service->supports_print_export( $type ), $type, (string) $result['from'], (string) $result['to'] ); ?>
                     <?php self::render_table( $result ); ?>
+                    <?php if ( ! empty( $result['by_method'] ) && is_array( $result['by_method'] ) ) : ?>
+                        <h3>روش‌های پرداخت</h3>
+                        <?php self::render_table( [ 'rows' => $result['by_method'] ] ); ?>
+                    <?php endif; ?>
+                    <?php if ( ! empty( $result['has_more'] ) ) : ?>
+                        <p>نتایج بیشتری وجود دارد.</p>
+                    <?php endif; ?>
                 <?php endif; ?>
                 <?php if ( $can_export ) : ?>
                     <section><h2>خروجی‌های آماده</h2>
                         <p>پس از ثبت درخواست، برای مشاهده فایل آماده صفحه را تازه‌سازی کنید.</p>
                         <?php foreach ( $exports as $export ) : ?>
-                            <?php if ( ! is_array( $export ) ) { continue; } ?>
+                            <?php if ( is_array( $export ) ) : ?>
                             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                                 <?php wp_nonce_field( 'cpms_report_download' ); ?>
                                 <input type="hidden" name="action" value="cpms_report_download">
@@ -131,6 +133,7 @@ final class ReportsAdminPage {
                                 <span><?php echo esc_html( (string) $export['file_name'] ); ?></span>
                                 <button type="submit" class="button">دانلود CSV</button>
                             </form>
+                            <?php endif; ?>
                         <?php endforeach; ?>
                     </section>
                 <?php endif; ?>
@@ -141,6 +144,22 @@ final class ReportsAdminPage {
         } finally {
             App::replaceExplicitScope( $previous );
         }
+    }
+
+    public static function render_export_control( bool $enabled, string $type, string $from, string $to ): void {
+        if ( ! $enabled || ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
+            return;
+        }
+        ?>
+        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+            <?php wp_nonce_field( 'cpms_report_export' ); ?>
+            <input type="hidden" name="action" value="cpms_report_export">
+            <input type="hidden" name="report_type" value="<?php echo esc_attr( $type ); ?>">
+            <input type="hidden" name="from" value="<?php echo esc_attr( $from ); ?>">
+            <input type="hidden" name="to" value="<?php echo esc_attr( $to ); ?>">
+            <button type="submit" class="button">خروجی CSV</button>
+        </form>
+        <?php
     }
 
     private static function can_export(): bool {
@@ -204,8 +223,9 @@ final class ReportsAdminPage {
             if ( ! self::can_export() ) {
                 throw new \RuntimeException( 'denied' );
             }
-            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- export_guard verifies the action nonce.
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- export_guard verifies the action nonce.
             $id = isset( $_POST['export_id'] ) && is_scalar( $_POST['export_id'] ) ? absint( $_POST['export_id'] ) : 0;
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
             $file = App::exportService()->download( (int) get_current_user_id(), $id );
         } catch ( \Throwable $exception ) {
             wp_die( 'دریافت خروجی قابل انجام نیست', 403 );
@@ -228,6 +248,9 @@ final class ReportsAdminPage {
         if ( [] !== $summary ) {
             echo '<table class="widefat"><tbody>';
             foreach ( $summary as $key => $value ) {
+                if ( is_array( $value ) ) {
+                    $value = wp_json_encode( $value, JSON_UNESCAPED_UNICODE );
+                }
                 if ( is_scalar( $value ) || null === $value ) {
                     echo '<tr><th scope="row">' . esc_html( (string) $key ) . '</th><td>' . esc_html( (string) $value ) . '</td></tr>';
                 }

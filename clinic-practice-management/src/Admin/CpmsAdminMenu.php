@@ -79,7 +79,7 @@ final class CpmsAdminMenu {
 			RolesAndCapabilities::PATIENT_CREATE,
 			true,
 		),
-		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ),
+		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep new entries unaligned.
 		'cpms-finance'                        => array( 'مالی و تسویه', 'finance', RolesAndCapabilities::FINANCE_READ, true ),
 		'cpms-finance-delegation'             => array( 'واگذاری مالی حساس', 'finance', 'read', false ),
 		'cpms-organizations'                  => array( 'سازمان‌ها', 'org', 'read', true ),

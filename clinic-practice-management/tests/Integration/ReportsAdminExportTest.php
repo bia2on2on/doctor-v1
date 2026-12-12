@@ -9,6 +9,24 @@ use ClinicCore\Auth\RolesAndCapabilities;
 use WP_UnitTestCase;
 
 final class ReportsAdminExportTest extends WP_UnitTestCase {
+    public function test_control_requires_export_capability_and_type_support(): void {
+        $user = self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        wp_set_current_user( $user );
+        ob_start();
+        ReportsAdminPage::render_export_control( true, 'visits', '', '' );
+        $this->assertSame( '', ob_get_clean() );
+        $actor = get_userdata( $user );
+        $actor->add_cap( RolesAndCapabilities::EXPORT );
+        wp_set_current_user( 0 );
+        wp_set_current_user( $user );
+        ob_start();
+        ReportsAdminPage::render_export_control( true, 'visits', '', '' );
+        $this->assertStringContainsString( 'cpms_report_export', (string) ob_get_clean() );
+        ob_start();
+        ReportsAdminPage::render_export_control( false, 'walk_ins_recorded', '', '' );
+        $this->assertSame( '', ob_get_clean() );
+    }
+
     public function test_export_refuses_missing_capability(): void {
         $user = self::factory()->user->create( [ 'role' => 'subscriber' ] );
         wp_set_current_user( $user );

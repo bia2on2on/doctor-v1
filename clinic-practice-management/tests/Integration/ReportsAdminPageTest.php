@@ -18,6 +18,7 @@ final class ReportsAdminPageTest extends WP_UnitTestCase {
         $this->assertEmpty( $GLOBALS['submenu'][ CpmsAdminMenu::parent_slug() ] ?? [] );
         $actor = get_userdata( $user );
         $actor->add_cap( RolesAndCapabilities::REPORT_READ );
+        wp_set_current_user( 0 );
         wp_set_current_user( $user );
         ReportsAdminPage::menu();
         $rows = $GLOBALS['submenu'][ CpmsAdminMenu::parent_slug() ] ?? [];
