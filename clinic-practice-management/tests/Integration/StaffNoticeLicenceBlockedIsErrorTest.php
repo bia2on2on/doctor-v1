@@ -93,12 +93,13 @@ final class StaffNoticeLicenceBlockedIsErrorTest extends WP_UnitTestCase
         wp_set_current_user($this->admin);
         set_transient('cpms_staff_notice', $notice, 60);
 
+        $level = ob_get_level();
         ob_start();
         try {
             StaffManagementPage::render();
-            $html = (string) ob_get_clean();
         } finally {
-            if (ob_get_level() > 0) {
+            $html = (string) ob_get_contents();
+            while (ob_get_level() > $level) {
                 ob_end_clean();
             }
         }

@@ -80,14 +80,13 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
         // Driven as the server drives it: serve the response, then encode the
         // result only when the filter did not take it over.
         $served = false;
+        $level  = ob_get_level();
         ob_start();
         try {
             $result = $this->serveFilter($response, $served);
-            $echoed = (string) ob_get_clean();
         } finally {
-            if (ob_get_level() > 0) {
-                ob_end_clean();
-            }
+            $echoed = (string) ob_get_contents();
+            $this->unwindBuffers($level);
         }
 
         self::assertTrue($served, 'the route takes over the serve step');
@@ -102,26 +101,24 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
         wp_set_current_user($this->doctor);
         $response = $this->dispatch('/' . self::NS . '/reports/avg_waiting/print');
 
+        $level = ob_get_level();
         ob_start();
         try {
-            $first = $this->serveFilter($response, $served);
-            $first_output = (string) ob_get_clean();
+            $this->serveFilter($response, $served);
         } finally {
-            if (ob_get_level() > 0) {
-                ob_end_clean();
-            }
+            $first_output = (string) ob_get_contents();
+            $this->unwindBuffers($level);
         }
         self::assertTrue($served);
         self::assertStringStartsWith('<!DOCTYPE html>', $first_output);
 
+        $level = ob_get_level();
         ob_start();
         try {
             $second = $this->serveFilter($response, $second_served);
-            $second_output = (string) ob_get_clean();
         } finally {
-            if (ob_get_level() > 0) {
-                ob_end_clean();
-            }
+            $second_output = (string) ob_get_contents();
+            $this->unwindBuffers($level);
         }
         self::assertFalse($second_served, 'the listener is gone after its own response');
         self::assertSame('', $second_output, 'nothing else is written by it');
@@ -176,6 +173,14 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
         $served  = true === $filter;
 
         return $filter;
+    }
+
+    /** Remove only the buffers this test opened, leaving a caller's own buffer in place. */
+    private function unwindBuffers(int $level): void
+    {
+        while (ob_get_level() > $level) {
+            ob_end_clean();
+        }
     }
 
     private function errorCode(WP_REST_Response $response): string
