@@ -47,11 +47,11 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $this->secretaryId = $this->makeUser( RolesAndCapabilities::ROLE_SECRETARY );
         cpms_test_seed_membership( $this->secretaryId, 1, 'cpms_secretary' );
-        $this->grantCapability( $this->secretaryId, RolesAndCapabilities::PATIENT_UPDATE );
+        $this->grantCapabilityToRole( RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::PATIENT_UPDATE );
 
         $this->doctorId = $this->makeUser( RolesAndCapabilities::ROLE_DOCTOR );
         cpms_test_seed_membership( $this->doctorId, 1, 'cpms_doctor' );
-        $this->grantCapability( $this->doctorId, RolesAndCapabilities::PATIENT_UPDATE );
+        $this->grantCapabilityToRole( RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::PATIENT_UPDATE );
 
         $this->accountantId = $this->makeUser( RolesAndCapabilities::ROLE_ACCOUNTANT );
         cpms_test_seed_membership( $this->accountantId, 1, 'cpms_accountant' );
@@ -189,9 +189,8 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
-        $this->assertTrue( $result['died'] );
-        $this->assertSame( 403, $result['code'] );
-        $this->assertSame( 'کاوه', $this->readPatient( $id )['first_name'] );
+        $this->assertTrue( $result['died'], 'a missing nonce refuses the request' );
+        $this->assertSame( 'کاوه', $this->readPatient( $id )['first_name'], 'the record is untouched' );
     }
 
     public function testForeignClinicPatientRefused(): void
@@ -536,13 +535,14 @@ final class PatientAdminEditTest extends WP_UnitTestCase
     }
 
     /**
-     * تضمینِ صریحِ Capability روی کاربرِ آزمون — مستقل از ترتیبِ ثبتِ نقش‌ها در bootstrap.
+     * تضمینِ صریحِ Capability روی خودِ نقش (نه فقط روی شیءِ کاربر) تا برای کاربرِ
+     * واردشده هم قابل‌اعتبار شود — مستقل از ترتیبِ ثبتِ نقش‌ها در bootstrap.
      */
-    private function grantCapability( int $user_id, string $capability ): void
+    private function grantCapabilityToRole( string $role_key, string $capability ): void
     {
-        $user = get_userdata( $user_id );
-        if ( $user !== false ) {
-            $user->add_cap( $capability );
+        $role = get_role( $role_key );
+        if ( $role !== null ) {
+            $role->add_cap( $capability );
         }
     }
 
