@@ -1,0 +1,82 @@
+name: Build release ZIP (strict)
+
+# اجرای دستی از تب Actions؛ ZIP در مخزن ذخیره نمی‌شود و فقط Artifact است.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: clinic-practice-management
+
+jobs:
+  build-release-zip:
+    name: Build release ZIP (strict)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.1 and Composer 2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: curl, mbstring, xml
+          coverage: none
+          tools: composer:v2
+
+      - name: Run strict build (CPMS_RELEASE_STRICT=1)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          CPMS_RELEASE_STRICT=1 bash bin/build-release.sh 2>&1 | tee "$RUNNER_TEMP/cpms-strict-build.log"
+
+      - name: Verify exactly one release ZIP and its main plugin file
+        id: verify
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          zips=(dist/clinic-practice-management-*.zip)
+          [ "${#zips[@]}" -eq 1 ] || { echo "::error::expected exactly one release ZIP in dist/, found ${#zips[@]}"; ls -la dist || true; exit 1; }
+          ZIP="${zips[0]}"
+          ENTRIES_FILE="$RUNNER_TEMP/cpms-zip-entries.txt"
+          unzip -Z1 "$ZIP" > "$ENTRIES_FILE"
+          grep -qx 'clinic-practice-management/clinic-practice-management.php' "$ENTRIES_FILE" || { echo "::error::$ZIP has no clinic-practice-management/clinic-practice-management.php"; exit 1; }
+          SHA="$(sha256sum "$ZIP" | awk '{print $1}')"
+          printf '%s  %s\n' "$SHA" "$(basename "$ZIP")" > "$ZIP.sha256"
+          { echo "zip_path=$ZIP"
+            echo "zip_name=$(basename "$ZIP")"
+            echo "zip_size=$(stat -c%s "$ZIP")"
+            echo "zip_sha256=$SHA"
+            echo "zip_entries=$(wc -l < "$ENTRIES_FILE" | tr -d ' ')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write run summary
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ZIP="${{ steps.verify.outputs.zip_path }}"
+          SIZE="${{ steps.verify.outputs.zip_size }}"
+          VERSION="$(unzip -p "$ZIP" clinic-practice-management/clinic-practice-management.php | grep -m1 'Version:' | sed -E 's/.*Version:[[:space:]]*//' | tr -d '\r')"
+          MIB="$(awk -v b="$SIZE" 'BEGIN{printf "%.2f", b/1048576}')"
+          { echo "### Release ZIP (strict)"
+            echo
+            echo "| مورد | مقدار |"
+            echo "| --- | --- |"
+            echo "| نام فایل | \`${{ steps.verify.outputs.zip_name }}\` |"
+            echo "| حجم | $SIZE بایت ($MIB MiB) |"
+            echo "| نسخهٔ افزونه | $VERSION |"
+            echo "| تعداد ورودی ZIP | ${{ steps.verify.outputs.zip_entries }} |"
+            echo "| sha256 | \`${{ steps.verify.outputs.zip_sha256 }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clinic-practice-management-zip
+          path: clinic-practice-management/dist/clinic-practice-management-*.zip*
+          retention-days: 30
+          if-no-files-found: error
