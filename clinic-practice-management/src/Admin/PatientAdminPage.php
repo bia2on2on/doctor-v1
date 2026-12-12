@@ -58,7 +58,7 @@ final class PatientAdminPage
     {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_cpms_patient_create', [self::class, 'handleCreate']);
-        add_action( 'admin_post_' . self::EDIT_ACTION, [self::class, 'handleUpdate'] );
+        add_action( 'admin_post_' . self::EDIT_ACTION, [ self::class, 'handle_update' ] );
         add_action( 'admin_post_' . self::EXPORT_ACTION, [self::class, 'handle_export'] );
         PatientCsvImportPage::register();
     }
@@ -84,9 +84,8 @@ final class PatientAdminPage
     }
 
     /** دسترسی به فرم «ویرایش بیمار» — همان capability مسیر REST به‌روزرسانی. */
-    public static function canEdit(): bool
-    {
-        return current_user_can(RolesAndCapabilities::PATIENT_UPDATE);
+    public static function can_edit(): bool {
+        return current_user_can( RolesAndCapabilities::PATIENT_UPDATE );
     }
 
     public static function render(): void
@@ -101,10 +100,9 @@ final class PatientAdminPage
         } else {
             // noticeهای ویرایش کلیدشان user_id است تا برای چند کاربر هم‌زمان
             // قاطی نشوند؛ اگر notice سراسری نباشد، همین را می‌خوانیم.
-            $edit_notice_key = self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id();
-            $notice = get_transient( $edit_notice_key );
+            $notice = get_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
             if ($notice !== false) {
-                delete_transient( $edit_notice_key );
+                delete_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
             }
         }
         $scope_required = false;
@@ -145,7 +143,6 @@ final class PatientAdminPage
         }
 
         $canCreate = self::canCreate();
-        $canEdit = self::canEdit();
         $max_export_rows_fa = PersianDigits::format_int( PatientCsvParser::MAX_ROWS );
         ?>
         <div class="wrap" dir="rtl">
@@ -166,10 +163,10 @@ final class PatientAdminPage
             // capability و Scope کنترل می‌شود؛ URL فقط انتخاب‌کننده است، نه authority.
             $edit_id = isset( $_GET['patient_id'] ) ? absint( $_GET['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- the selector picks which record to render; loading stays Clinic-scoped
             if ( $edit_id > 0 ) {
-                if ( ! self::canEdit() ) {
+                if ( ! self::can_edit( ) ) {
                     wp_die( 'دسترسی ندارید', 403 );
                 }
-                self::renderEditSection( $edit_id );
+                self::render_edit_section( $edit_id );
                 echo '</div>';
                 return;
             }
@@ -230,9 +227,12 @@ final class PatientAdminPage
                             <td><?php echo esc_html((string) $p['mrn']); ?></td>
                             <td>
                                 <?php echo esc_html(trim((string) $p['first_name'] . ' ' . (string) $p['last_name'])); ?>
-                                <?php if ($canEdit) : ?>
+                                <?php if ( self::can_edit( ) ) : ?>
                                     <br>
-                                    <a class="button-link" href="<?php echo esc_url(admin_url('admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . (int) $p['id'])); ?>">ویرایش</a>
+                                    <?php
+                                    $edit_url = admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . (int) $p['id'] );
+                                    ?>
+                                    <a class="button-link" href="<?php echo esc_url( $edit_url ); ?>">ویرایش</a>
                                 <?php endif; ?>
                             </td>
                             <td><?php echo esc_html((string) $p['mobile']); ?></td>
@@ -402,15 +402,14 @@ final class PatientAdminPage
      * که مسیر REST به‌روزرسانی از آن استفاده می‌کند. خطاها پس از redirect با
      * notice خطا و draftِ مقدارهای تایپ‌شده نمایش داده می‌شوند.
      */
-    public static function handleUpdate(): void
-    {
-        $user_id = (int) get_current_user_id();
-        if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
+    public static function handle_update(): void {
+        $user_id = (int) get_current_user_id( );
+        if ( ! is_user_logged_in( ) || ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
         check_admin_referer( self::EDIT_NONCE_ACTION );
 
-        self::assertUpdateAccess( $user_id );
+        self::assert_update_access( $user_id );
 
         $patient_id = isset( $_POST['patient_id'] ) ? absint( $_POST['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         if ( $patient_id <= 0 ) {
@@ -418,28 +417,30 @@ final class PatientAdminPage
         }
 
         try {
-            App::patientService()->get( $patient_id );
+            App::patientService( )->get( $patient_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
 
-        $in = [];
-        foreach ( self::editFields() as $field ) {
+        $in = array();
+        foreach ( self::edit_fields( ) as $field ) {
             if ( ! array_key_exists( $field, $_POST ) ) {
                 continue;
             }
-            $in[ $field ] = self::sanitizeEditValue( $field, wp_unslash( $_POST[ $field ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+            $in[ $field ] = self::sanitize_edit_value( $field, wp_unslash( $_POST[ $field ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         }
 
         try {
-            $updated = App::patientService()->update( $patient_id, $in, $user_id );
+            $updated = App::patientService( )->update( $patient_id, $in, $user_id );
         } catch ( BookingException $e ) {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_NOT_FOUND' === $e->errorCode ) {
                 wp_die( 'بیمار یافت نشد', 404 );
             }
-            $notice = 'خطا: ' . $e->getMessage();
+            $notice = 'خطا: ' . $e->getMessage( );
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_LICENSE_BLOCKED' === $e->errorCode ) {
                 $notice = 'خطا: مجوز سامانه به‌روزرسانی این بیمار را نمی‌دهد؛ تغییری ثبت نشد.';
             }
@@ -464,21 +465,19 @@ final class PatientAdminPage
      * مقدارها از رکورد فعلی می‌آید؛ در صورت خطای اعتبارسنجی، draftِ
      * کاربر (scoped به همان کاربر) جای مقدار قدیمی را می‌گیرد.
      */
-    private static function renderEditSection( int $edit_id ): void
-    {
-        self::assertUpdateAccess( (int) get_current_user_id() );
+    private static function render_edit_section( int $edit_id ): void {
+        self::assert_update_access( (int) get_current_user_id( ) );
 
         try {
-            $patient = App::patientService()->get( $edit_id );
+            $patient = App::patientService( )->get( $edit_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
 
-        $user_id = (int) get_current_user_id();
-        $draft_key = self::EDIT_DRAFT_KEY . '_' . $user_id;
-        $draft = get_transient( $draft_key );
+        $draft_key = self::EDIT_DRAFT_KEY . '_' . (int) get_current_user_id( );
+        $draft     = get_transient( $draft_key );
         if ( is_array( $draft ) ) {
             delete_transient( $draft_key );
             $values = array_merge( $patient, $draft );
@@ -494,10 +493,10 @@ final class PatientAdminPage
             <input type="hidden" name="action" value="<?php echo esc_attr( self::EDIT_ACTION ); ?>">
             <input type="hidden" name="patient_id" value="<?php echo esc_attr( (string) $edit_id ); ?>">
             <table class="form-table" role="presentation">
-            <?php foreach ( self::editFields() as $field ) : ?>
+            <?php foreach ( self::edit_fields( ) as $field ) : ?>
                 <tr>
-                    <th><label for="cpms_pe_<?php echo esc_attr( $field ); ?>"><?php echo esc_html( self::editFieldLabel( $field ) ); ?></label></th>
-                    <td><?php echo self::renderEditField( $field, $values[ $field ] ?? '' ); ?></td>
+                    <th><label for="cpms_pe_<?php echo esc_attr( $field ); ?>"><?php echo esc_html( self::edit_field_label( $field ) ); ?></label></th>
+                    <td><?php echo wp_kses_post( self::render_edit_field( $field, $values[ $field ] ?? '' ) ); ?></td>
                 </tr>
             <?php endforeach; ?>
             </table>
@@ -513,15 +512,11 @@ final class PatientAdminPage
      * همان مرز مجوزی که مسیر REST به‌روزرسانی دارد: Scope فعال + عضویت فعالِ
      * همان Clinic + capability. پیام‌ها یکسان «دسترسی ندارید» می‌مانند.
      */
-    private static function assertUpdateAccess( int $user_id ): void
-    {
+    private static function assert_update_access( int $user_id ): void {
         try {
-            $scope = App::scope();
-            App::authorization_service()->authorize(
-                $user_id,
-                (int) $scope->clinicId,
-                RolesAndCapabilities::PATIENT_UPDATE
-            );
+            $scope = App::scope( );
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            App::authorization_service( )->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::PATIENT_UPDATE );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         } catch ( AuthorizationException $e ) {
@@ -536,16 +531,14 @@ final class PatientAdminPage
      *
      * @return list<string>
      */
-    private static function editFields(): array
-    {
+    private static function edit_fields(): array {
         return array_values( array_diff( PatientService::STAFF_EDITABLE, [ 'status' ] ) );
     }
 
     /**
      * برچسب‌های فارسی فیلدها؛ همان واژه‌هایی که فرم ایجاد و سایر صفحه‌ها استفاده می‌کنند.
      */
-    private static function editFieldLabel( string $field ): string
-    {
+    private static function edit_field_label( string $field ): string {
         return match ( $field ) {
             'first_name' => 'نام',
             'last_name' => 'نام خانوادگی',
@@ -570,49 +563,48 @@ final class PatientAdminPage
     /**
      * یک ردیف فرم را بر اساس نوع فیلد می‌سازد؛ همهٔ مقادیر escape می‌شوند.
      */
-    private static function renderEditField( string $field, mixed $value ): string
-    {
-        $id = 'cpms_pe_' . $field;
-        $text = is_scalar( $value ) ? (string) $value : '';
+    private static function render_edit_field( string $field, mixed $value ): string {
+        $element_id = 'cpms_pe_' . $field;
+        $text       = is_scalar( $value ) ? (string) $value : '';
 
         if ( in_array( $field, [ 'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications' ], true ) ) {
-            $json = is_array( $value ) ? json_encode( $value, JSON_UNESCAPED_UNICODE ) : $text;
+            $json = is_array( $value ) ? wp_json_encode( $value, JSON_UNESCAPED_UNICODE ) : $text;
             if ( ! is_string( $json ) ) {
                 $json = '';
             }
-            return '<textarea id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="3" maxlength="10000" dir="ltr">' . esc_html( (string) $json ) . '</textarea>';
+            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="3" maxlength="10000" dir="ltr">' . esc_html( (string) $json ) . '</textarea>';
         }
 
         if ( 'gender' === $field ) {
-            $options = [
+            $options = array(
                 ''        => 'انتخاب کنید',
                 'unknown' => 'نامشخص',
                 'male'    => 'مرد',
                 'female'  => 'زن',
                 'other'   => 'سایر',
-            ];
-            $html = '<select id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '">';
+            );
+            $selects = '';
             foreach ( $options as $option_value => $option_label ) {
-                $html .= '<option value="' . esc_attr( $option_value ) . '"' . selected( $text, $option_value, false ) . '>' . esc_html( $option_label ) . '</option>';
+                $selects .= '<option value="' . esc_attr( $option_value ) . '"' . selected( $text, $option_value, false ) . '>' . esc_html( $option_label ) . '</option>';
             }
 
-            return $html . '</select>';
+            return $selects . '</select>';
         }
 
         if ( 'birth_date' === $field ) {
-            return '<input type="date" id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" dir="ltr" value="' . esc_attr( $text ) . '">';
+            return '<input type="date" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" dir="ltr" value="' . esc_attr( $text ) . '">';
         }
 
         if ( 'national_id' === $field ) {
-            return '<input type="text" id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="numeric" maxlength="10" dir="ltr" autocomplete="off" value="' . esc_attr( $text ) . '">';
+            return '<input type="text" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="numeric" maxlength="10" dir="ltr" autocomplete="off" value="' . esc_attr( $text ) . '">';
         }
 
         if ( in_array( $field, [ 'phone', 'emergency_contact_phone' ], true ) ) {
-            return '<input type="tel" id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="tel" maxlength="32" dir="ltr" autocomplete="off" value="' . esc_attr( $text ) . '">';
+            return '<input type="tel" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="tel" maxlength="32" dir="ltr" autocomplete="off" value="' . esc_attr( $text ) . '">';
         }
 
         if ( in_array( $field, [ 'medical_history', 'surgery_history' ], true ) ) {
-            return '<textarea id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="4" maxlength="10000" dir="ltr">' . esc_html( $text ) . '</textarea>';
+            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="4" maxlength="10000" dir="ltr">' . esc_html( $text ) . '</textarea>';
         }
 
         $max_length = match ( $field ) {
@@ -622,14 +614,13 @@ final class PatientAdminPage
             default => 120,
         };
 
-        return '<input type="text" id="' . esc_attr( $id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" maxlength="' . (string) $max_length . '" autocomplete="off" value="' . esc_attr( $text ) . '">';
+        return '<input type="text" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" maxlength="' . (string) $max_length . '" autocomplete="off" value="' . esc_attr( $text ) . '">';
     }
 
     /**
      * sanitize قبل از تحویل به سرویس؛ validation نهایی در سرویس است.
      */
-    private static function sanitizeEditValue( string $field, mixed $value ): string
-    {
+    private static function sanitize_edit_value( string $field, mixed $value ): string {
         if ( ! is_scalar( $value ) ) {
             return '';
         }

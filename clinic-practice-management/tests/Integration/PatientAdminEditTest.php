@@ -106,7 +106,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'surgery_history' => '',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertFalse( $result['died'], 'the handler accepts a valid secretary update' );
         $this->assertStringContainsString( 'page=cpms-patients', $result['redirect'] );
@@ -161,7 +161,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'first_name' => 'هک',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertTrue( $result['died'] );
         $this->assertSame( 403, $result['code'] );
@@ -180,7 +180,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'first_name' => 'هک',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertTrue( $result['died'] );
         $this->assertSame( 403, $result['code'] );
@@ -228,7 +228,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'first_name' => 'هک',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertTrue( $result['died'] );
         $this->assertSame( 404, $result['code'], 'a foreign-clinic patient uses the repo 404 convention' );
@@ -271,7 +271,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'surgery_history' => '',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertFalse( $result['died'] );
         $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
@@ -306,7 +306,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'national_id' => '5556667778',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertFalse( $result['died'] );
         $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
@@ -347,7 +347,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'first_name' => 'تغییر',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertFalse( $result['died'] );
         $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
@@ -414,7 +414,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'first_name' => 'کاوه',
             'last_name' => 'ویرایش‌شده',
         ];
-        $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
         $this->assertFalse( $result['died'] );
         $this->assertSame( 'ویرایش‌شده', $this->readPatient( $id )['last_name'] );
