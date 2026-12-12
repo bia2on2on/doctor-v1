@@ -192,6 +192,50 @@ final class ReportsController extends RestBase
      */
     private function printView(WP_REST_Request $r): WP_REST_Response|WP_Error
     {
+        $html = $this->printHtml($r);
+        if ($html instanceof WP_Error) {
+            return $html;
+        }
+
+        // WP_REST_Server::serve_request() runs the response data through
+        // wp_json_encode() for its route responses, so an HTML string would reach the
+        // browser quoted and escaped. The documented way to answer a non-JSON
+        // body from a REST route is to serve it in `rest_pre_serve_request` and
+        // return true: headers and status are already sent from the response
+        // object, and WordPress skips the JSON encoding
+        // (wp-includes/rest-api/class-wp-rest-server.php, 7.1.3: the `$served`
+        // filter is applied before `$result = wp_json_encode( $result, ... )`).
+        // One-shot listener: it detaches itself on its first invocation (or at
+        // shutdown when a caller inspects the response object without serving
+        // it), so no later response can be written by it.
+        $one_shot = static function ( $handled, $result, $request, $server ) use ( $html, &$one_shot ): bool {
+            unset( $result, $request, $server );
+            remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
+            if ( true === $handled ) {
+                return true;
+            }
+            header( 'Content-Type: text/html; charset=UTF-8' );
+            echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the document escapes each dynamic value in renderPrintHtml().
+            return true;
+        };
+
+        add_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX, 4 );
+        register_shutdown_function( static function () use ( &$one_shot ): void {
+            remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
+        } );
+
+        return new WP_REST_Response( $html, 200, [
+            'Content-Type'           => 'text/html; charset=UTF-8',
+            'Cache-Control'          => 'private, max-age=0, no-cache',
+            'X-Content-Type-Options' => 'nosniff',
+        ] );
+    }
+
+    /**
+     * Capability, nonce and scope checks for the printable document.
+     */
+    private function printHtml( WP_REST_Request $r ): string|WP_Error
+    {
         $error = $this->requireNonce($r);
         if ($error instanceof WP_Error) {
             return $error;
@@ -214,11 +258,7 @@ final class ReportsController extends RestBase
                 $r['to'] ?? null
             );
 
-            return new WP_REST_Response($this->renderPrintHtml($result, $this->userId($r)), 200, [
-                'Content-Type' => 'text/html; charset=utf-8',
-                'Cache-Control' => 'private, max-age=0, no-cache',
-                'X-Content-Type-Options' => 'nosniff',
-            ]);
+            return $this->renderPrintHtml($result, $this->userId($r));
         } catch (ReportException $e) {
             return $this->error($e->errorCode, $e->httpStatus, $e->getMessage(), $e->data);
         } catch (ScopeRequiredException $e) {

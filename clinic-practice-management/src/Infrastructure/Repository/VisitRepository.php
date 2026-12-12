@@ -263,6 +263,57 @@ final class VisitRepository
     }
 
     /**
+     * Awaiting-settlement projection of the finance tab (D1): CURRENT Clinic +
+     * CURRENT operational Location + Location-local operational day + exactly the
+     * two FINISHED statuses, optionally narrowed to one Clinician. The active
+     * (non-voided) invoice is LEFT JOINed so the caller can tell a visit that may
+     * still be invoiced from one that already carries an invoice; the join reads
+     * the invoice identity only, no financial total.
+     *
+     * @param list<string> $statuses Finished statuses to list.
+     * @return list<array<string, mixed>>
+     */
+    public function awaiting_settlement_board( int $clinic_id, int $location_id, string $visit_date, ?int $clinician_id = null, array $statuses = array( 'consultation_completed', 'awaiting_payment' ), int $limit = 101 ): array {
+        $limit = max( 1, min( 101, $limit ) );
+        $statuses = array_values( $statuses );
+        if ( array() === $statuses ) {
+            return array();
+        }
+
+        $where  = 'WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s'
+            . ' AND v.status IN (' . implode( ',', array_fill( 0, count( $statuses ), '%s' ) ) . ')';
+        $params = array_merge( array( $clinic_id, $location_id, $visit_date ), $statuses );
+        if ( null !== $clinician_id ) {
+            $where   .= ' AND v.clinician_id = %d';
+            $params[] = $clinician_id;
+        }
+        $params[] = $limit;
+
+        $rows = $this->db->fetchAll(
+            'SELECT v.id AS visit_id, v.status, v.visit_date, v.check_in_at,'
+            . ' p.first_name AS patient_first_name, p.last_name AS patient_last_name,'
+            . ' c.full_name AS clinician_name,'
+            . ' i.id AS invoice_id'
+            . ' FROM ' . $this->db->table( 'cpms_visits' ) . ' v'
+            . ' INNER JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = v.patient_id AND p.clinic_id = v.clinic_id'
+            . ' INNER JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id'
+            // At most one active (non-voided) invoice is issued per visit by the
+            // existing service guard; MAX(id) keeps the row set deduplicated without
+            // a GROUP BY while still selecting the latest issuance.
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id = ('
+                . ' SELECT MAX( i2.id ) FROM ' . $this->db->table( 'cpms_invoices' ) . ' i2'
+                . ' WHERE i2.visit_id = v.id AND i2.clinic_id = v.clinic_id'
+                . " AND i2.status != 'voided'"
+            . ')'
+            . ' ' . $where
+            . ' ORDER BY v.check_in_at ASC, v.id ASC LIMIT %d',
+            $params
+        );
+
+        return is_array( $rows ) ? $rows : array();
+    }
+
+    /**
      * Bounded Phase 12 Slice 2 projection of invoice-eligible Visits: CURRENT
      * Clinic + CURRENT operational Location + Location-local operational day +
      * exactly `consultation_completed`. One joined query keeps patient and

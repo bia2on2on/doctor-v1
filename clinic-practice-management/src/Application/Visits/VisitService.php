@@ -57,6 +57,9 @@ final class VisitService
 
     private const QUEUE_STATUSES = ['waiting', 'called', 'in_consultation'];
 
+    /** Finished states the finance tab lists (outside the live queue set). */
+    private const SETTLEMENT_STATUSES = ['consultation_completed', 'awaiting_payment'];
+
     private readonly MembershipRepository $memberships;
 
     /** @var DateTimeImmutable|null test seam for deterministic operational day (Phase 10) */
@@ -671,6 +674,86 @@ final class VisitService
             'queue'         => array_map( [ $this, 'presentVisit' ], $queue ),
             'last_event_id' => $this->visits->lastEventId( $clinic_id, $operational_date, $scope_clinician_id, $location_id ),
             'location_id'   => $location_id,
+        ];
+    }
+
+    /**
+     * Awaiting-settlement board (منبع مالیِ تب «در انتظار تسویه» — D1).
+     *
+     * Same trusted Clinic/Location/operational-day resolution and the same
+     * QUEUE_READ authority as today(), but the rows are the two FINISHED visit
+     * states that the live queue projection does not carry:
+     *  - `consultation_completed` with no active (non-voided) invoice — the
+     *    invoice-issuing control belongs here;
+     *  - `awaiting_payment`, which by contract already has its invoice — the
+     *    settle control belongs here.
+     * A visit carrying an active invoice is answered with `has_invoice = true`
+     * and is therefore not offered for a second issuance. queue[] itself is
+     * unchanged.
+     *
+     * @return array<string, mixed>
+     */
+    public function awaitingSettlement( int $actor_user_id, ?int $clinician_id = null ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- legacy PSR-style, established contract
+        $this->requireQueueReader( $actor_user_id );
+        $clinic_id          = $this->queueClinicId();
+        $scope_clinician_id = $this->queueScopeClinicianId( $actor_user_id, $clinic_id, $clinician_id ); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- legacy alignment
+        $location_id        = $this->queueLocationId( $clinic_id, $actor_user_id );
+
+        $operational_date = null;
+        if ( null !== $location_id ) {
+            $operational_date = $this->operationalDateForLocation( $location_id, $clinic_id );
+        } else {
+            try {
+                $eligible_for_date = $this->eligibleLocationIdsForActor( $clinic_id, $actor_user_id );
+                if ( 1 === count( $eligible_for_date ) ) {
+                    $location_id      = $eligible_for_date[0]; // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- legacy alignment
+                    $operational_date = $this->operationalDateForLocation( $location_id, $clinic_id ); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- legacy alignment
+                } else {
+                    $operational_date = $this->nowUtc()->format( 'Y-m-d' );
+                }
+            } catch ( \Throwable $e ) {
+                $operational_date = $this->nowUtc()->format( 'Y-m-d' );
+            }
+        }
+
+        // No eligible Location means no finance row is claimed for a Location the
+        // actor does not hold — the same empty answer today() gives.
+        $visits = [];
+        if ( null !== $location_id ) {
+            $visits = $this->visits->awaiting_settlement_board(
+                $clinic_id,
+                $location_id,
+                $operational_date,
+                $scope_clinician_id,
+                self::SETTLEMENT_STATUSES
+            );
+        }
+
+        return [
+            'date' => $operational_date,
+            'location_id' => $location_id,
+            'visits' => array_map( [ $this, 'presentSettlementVisit' ], $visits ),
+        ];
+    }
+
+    /**
+     * Projection of one awaiting-settlement row. Selectors and display values
+     * only: the row is a list entry, not a financial authority.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function presentSettlementVisit( array $row ): array {
+        $invoice_id = isset( $row['invoice_id'] ) && null !== $row['invoice_id'] ? (int) $row['invoice_id'] : null;
+
+        return [
+            'id' => (int) $row['visit_id'],
+            'patient_name' => trim( (string) ( $row['patient_first_name'] ?? '' ) . ' ' . (string) ( $row['patient_last_name'] ?? '' ) ),
+            'clinician_name' => $row['clinician_name'] ?? null,
+            'status' => (string) $row['status'],
+            'check_in_at' => $row['check_in_at'] ?? null,
+            'has_invoice' => null !== $invoice_id,
+            'invoice_id' => $invoice_id,
         ];
     }
 

@@ -149,7 +149,8 @@ final class StaffManagementPage
             <?php endif; ?>
 
             <?php if (is_string($notice) && $notice !== '') : ?>
-                <div class="notice <?php echo str_starts_with($notice, 'خطا') ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
+                <?php $notice_is_error = str_starts_with($notice, 'خطا') || str_contains($notice, self::LICENSE_BLOCKED_MESSAGE); ?>
+                <div class="notice <?php echo $notice_is_error ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
             <?php endif; ?>
 
             <?php if ($rows !== []) : ?>
