@@ -72,6 +72,9 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             $wpdb->delete( $wpdb->prefix . 'cpms_clinics', [ 'id' => $this->foreignClinicId ] );
         }
 
+        // هرگز اجازه نمی‌دهیم gateِ موقت در حافظهٔ کلاس App به تست‌های بعدی جا بماند.
+        $this->unbindLicenseGate();
+
         parent::tearDown();
     }
 
@@ -90,7 +93,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'patient_id' => $id,
             'first_name' => 'کاوه',
             'last_name' => 'نو',
-            'national_id' => '5556667778',
+            'national_id' => '0499370899',
             'birth_date' => '1990-05-05',
             'gender' => 'female',
             'address' => 'تهران، خیابان ولیعصر',
@@ -294,7 +297,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
     public function testDuplicateNationalIdRefused(): void
     {
-        $this->seedPatient( 'کاوه', 'اول', '09120000111', '5556667778' );
+        $this->seedPatient( 'کاوه', 'اول', '09120000111', '0499370899' );
         $second = $this->seedPatient( 'سارا', 'دو', '09120000222' );
 
         wp_set_current_user( $this->secretaryId );
@@ -303,7 +306,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             '_wpnonce' => wp_create_nonce( 'cpms_patient_update' ),
             'patient_id' => $second,
             'first_name' => 'سارا',
-            'national_id' => '5556667778',
+            'national_id' => '0499370899',
         ];
 
         $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
@@ -340,30 +343,32 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         wp_set_current_user( $this->secretaryId );
         App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
-        $this->bindDenyingLicenseGate();
         $_POST = [
             '_wpnonce' => wp_create_nonce( 'cpms_patient_update' ),
             'patient_id' => $id,
             'first_name' => 'تغییر',
         ];
 
-        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+        $this->bindDenyingLicenseGate();
+        try {
+            $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
 
-        $this->assertFalse( $result['died'] );
-        $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
-        $this->assertIsString( $notice );
-        $this->assertStringContainsString( 'خطا', $notice );
-        $this->assertStringNotContainsString( 'به‌روزرسانی شد', $notice );
-        $this->assertSame( 'کاوه', $this->readPatient( $id )['first_name'] );
+            $this->assertFalse( $result['died'] );
+            $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
+            $this->assertIsString( $notice );
+            $this->assertStringContainsString( 'خطا', $notice );
+            $this->assertStringNotContainsString( 'به‌روزرسانی شد', $notice );
+            $this->assertSame( 'کاوه', $this->readPatient( $id )['first_name'] );
 
-        $_GET = [ 'patient_id' => $id ];
-        $_SERVER['REQUEST_METHOD'] = 'GET';
-        ob_start();
-        PatientAdminPage::render();
-        $html = (string) ob_get_clean();
-        $this->assertStringContainsString( 'notice-error', $html );
-
-        $this->unbindLicenseGate();
+            $_GET = [ 'patient_id' => $id ];
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+            ob_start();
+            PatientAdminPage::render();
+            $html = (string) ob_get_clean();
+            $this->assertStringContainsString( 'notice-error', $html );
+        } finally {
+            $this->unbindLicenseGate();
+        }
     }
 
     // ------------------------------------------------------------------
