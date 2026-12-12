@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Backup\RestoreBarrierStore;
 use ClinicCore\Application\Backup\RestoreIdentityCleanup;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Backup\BackupException;
