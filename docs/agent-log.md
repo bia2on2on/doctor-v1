@@ -10093,6 +10093,6 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Add a root licence, a Persian README section, and a header identity test.
 - PHP was not executed in this environment.
 
-### [2026-12-12 UTC] — REPORTS-UI-2 admin reports
+### [2026-12-12 UTC] — REPORTS-UI-3 scoped admin reports
 
-Added a scoped report screen, browser print view, and CSV request and download actions using existing services. Added menu and export checks and updated the user guide.
+Added clinic selection for report views and CSV actions, adjusted menu access, and added scoped integration coverage.

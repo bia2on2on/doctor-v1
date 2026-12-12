@@ -112,9 +112,11 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
         return $user;
     }
 
-    private function registerEveryCpmsPage(): void
+    private function registerEveryCpmsPage(bool $full_access = true): void
     {
-        $this->signInWithAllCapabilities();
+        if ($full_access) {
+            $this->signInWithAllCapabilities();
+        }
 
         $GLOBALS['menu'] = [];
         $GLOBALS['submenu'] = [];
@@ -189,6 +191,43 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
     {
         self::assertNotFalse(has_action('admin_menu', [ClinicReceptionRecoveryPage::class, 'menu']));
         self::assertNotFalse(has_action('admin_post_cpms_reception_recovery_assign', [ClinicReceptionRecoveryPage::class, 'handle_assign']));
+    }
+
+    public function testRoleMenusOnlyShowCapabilitiesHeldByTheActor(): void
+    {
+        RolesAndCapabilities::register();
+        foreach ([RolesAndCapabilities::ROLE_DOCTOR, RolesAndCapabilities::ROLE_SECRETARY, RolesAndCapabilities::ROLE_ACCOUNTANT, RolesAndCapabilities::ROLE_MANAGER] as $role) {
+            $user = (int) self::factory()->user->create(['role' => $role]);
+            wp_set_current_user($user);
+            $GLOBALS['_wp_submenu_nopriv'] = [];
+            $this->registerEveryCpmsPage(false);
+            foreach ((array) ($GLOBALS['menu'] ?? []) as $row) {
+                if (is_array($row) && ($row[2] ?? '') === CpmsAdminMenu::parent_slug()) {
+                    self::assertTrue(current_user_can((string) $row[1]));
+                }
+            }
+            foreach ((array) ($GLOBALS['submenu'][CpmsAdminMenu::parent_slug()] ?? []) as $row) {
+                if (is_array($row) && isset(CpmsAdminMenu::PAGES[$row[2] ?? ''])) {
+                    self::assertTrue(current_user_can((string) $row[1]));
+                }
+            }
+            if ($role === RolesAndCapabilities::ROLE_DOCTOR) {
+                $old_plugin_page = $GLOBALS['plugin_page'] ?? null;
+                $old_pagenow = $GLOBALS['pagenow'] ?? null;
+                $GLOBALS['plugin_page'] = CpmsAdminMenu::PAGE_SLUG;
+                $GLOBALS['pagenow'] = 'admin.php';
+                try {
+                    self::assertTrue(user_can_access_admin_page());
+                } finally {
+                    $GLOBALS['plugin_page'] = $old_plugin_page;
+                    $GLOBALS['pagenow'] = $old_pagenow;
+                }
+                ob_start();
+                CpmsAdminMenu::render_landing();
+                $html = (string) ob_get_clean();
+                self::assertStringContainsString('cpms-reports', $html);
+            }
+        }
     }
 
     public function testExactlyOneCpmsTopLevelMenuExists(): void

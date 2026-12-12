@@ -177,7 +177,7 @@ final class ReportsAdminPage {
                     <?php endif; ?>
                 <?php endif; ?>
                 <?php if ( $can_export ) : ?>
-                    <section><h2>خروجی‌های آماده</h2>
+                    <section class="cpms-reports-history"><h2>خروجی‌های آماده</h2>
                         <p>پس از ثبت درخواست، برای مشاهده فایل آماده صفحه را تازه‌سازی کنید.</p>
                         <?php foreach ( $exports as $export ) : ?>
                             <?php if ( is_array( $export ) ) : ?>

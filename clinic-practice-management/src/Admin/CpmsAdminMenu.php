@@ -67,7 +67,7 @@ final class CpmsAdminMenu {
 	 * @var array<string, array{0: string, 1: string, 2: string, 3?: bool}>
 	 */
 	public const PAGES = array(
-		'cpms-dashboard'                      => array( 'داشبورد', 'home', RolesAndCapabilities::CONFIG, true ),
+		'cpms-dashboard'                      => array( 'داشبورد', 'home', 'read', true ),
 		'cpms-queue'                          => array( 'صف امروز', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-doctor'                         => array( 'امروز پزشک', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep new entries unaligned.
@@ -171,7 +171,7 @@ final class CpmsAdminMenu {
 			'مدیریت مطب',
 			self::CONTAINER_CAPABILITY,
 			self::parent_slug(),
-			array( CpmsDashboard::class, 'render' ),
+			array( self::class, 'render_landing' ),
 			'dashicons-building',
 			3
 		);
@@ -182,10 +182,30 @@ final class CpmsAdminMenu {
 			self::parent_slug(),
 			'داشبورد',
 			'داشبورد',
-			RolesAndCapabilities::CONFIG,
+			'read',
 			self::PAGE_SLUG,
-			array( CpmsDashboard::class, 'render' )
+			array( self::class, 'render_landing' )
 		);
+	}
+
+	/** Entry point for the shared menu container. */
+	public static function render_landing(): void {
+		if ( current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			CpmsDashboard::render();
+			return;
+		}
+		if ( ! self::has_any_accessible_page() ) {
+			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			return;
+		}
+		echo '<div class="wrap" dir="rtl"><h1>مدیریت مطب</h1><ul>';
+		foreach ( self::PAGES as $slug => $page ) {
+			if ( empty( $page[3] ) || self::PAGE_SLUG === $slug || ! current_user_can( (string) $page[2] ) ) {
+				continue;
+			}
+			echo '<li><a href="' . esc_url( admin_url( 'admin.php?page=' . $slug ) ) . '">' . esc_html( (string) $page[0] ) . '</a></li>';
+		}
+		echo '</ul></div>';
 	}
 
 	/**
