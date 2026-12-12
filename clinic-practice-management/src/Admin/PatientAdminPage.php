@@ -164,7 +164,7 @@ final class PatientAdminPage
             // «ویرایش» یک بخش از همین صفحه است: لینکِ هر ردیف (یا آدرس مستقیم با
             // patient_id) به همان فرم پیش‌پرشده می‌رسد. دسترسی دوباره با
             // capability و Scope کنترل می‌شود؛ URL فقط انتخاب‌کننده است، نه authority.
-            $edit_id = isset( $_GET['patient_id'] ) ? absint( $_GET['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- read-only selector; row loading is Clinic-scoped
+            $edit_id = isset( $_GET['patient_id'] ) ? absint( $_GET['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- the selector picks which record to render; loading stays Clinic-scoped
             if ( $edit_id > 0 ) {
                 if ( ! self::canEdit() ) {
                     wp_die( 'دسترسی ندارید', 403 );
