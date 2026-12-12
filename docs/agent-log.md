@@ -10093,6 +10093,14 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Add a root licence, a Persian README section, and a header identity test.
 - PHP was not executed in this environment.
 
+### [2026-12-12 UTC] — RELEASE-FIXES-3 restore identity journal
+
+- Clear restored-user journal metadata after verified completion, before removing its barrier.
+- F1: strict count verification reports journal read errors.
+- F2: read journal user IDs strictly, then invalidate their user-meta cache entries after deletion.
+- Tests: cache priming, count-read failure and failed-completion recovery coverage added.
+- Docs: corrected the restore-policy comment and recorded barrier-clear failure debt in the design.
+
 ### [2026-12-12 UTC] — RELEASE-FIXES-1 (six installer-reported defects)
 
 - [O] Base: branch `arena/2828ec08-doctor-v1` from `be641cd992cefcc5a0a98fdc999213a62ecebd56` (= origin/main); base `docs/agent-log.md` 2890201 bytes, sha256 `49da979b3a0951505d657f535f9353ca0eef9815fa3919156a45dc4e2af15936`.
