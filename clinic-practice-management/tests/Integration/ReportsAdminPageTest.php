@@ -21,7 +21,7 @@ final class ReportsAdminPageTest extends WP_UnitTestCase {
         wp_set_current_user( $user );
         ReportsAdminPage::menu();
         $rows = $GLOBALS['submenu'][ CpmsAdminMenu::parent_slug() ] ?? [];
-        $this->assertSame( ReportsAdminPage::PAGE_SLUG, $rows[0][2] ?? null );
+        $this->assertContains( ReportsAdminPage::PAGE_SLUG, array_column( $rows, 2 ) );
     }
 
     public function test_render_refuses_user_without_capability(): void {

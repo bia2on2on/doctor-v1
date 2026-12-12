@@ -142,6 +142,7 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
         SmsSettingsPage::menu();
         SecretaryQueuePage::menu();
         SecretaryFinancePage::menu();
+        \ClinicCore\Admin\ReportsAdminPage::menu();
         DoctorDashboardPage::menu();
         DoctorHandwritingPage::menu();
         PatientAdminPage::menu();
