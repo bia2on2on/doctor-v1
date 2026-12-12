@@ -44,7 +44,7 @@ final class RestoreIdentityCleanup {
 
     /** Remove restore-created-user markers after their restore has completed successfully. */
     public function forget_journaled_users(): void {
-        $table = $this->db->wpdb()->usermeta;
+        $table      = $this->db->wpdb()->usermeta;
         $was_strict = $this->db->is_strict();
         $this->db->setStrict( true );
         try {
