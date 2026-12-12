@@ -15,6 +15,8 @@ final class ReportsAdminPage {
     public static function register(): void {
         add_action( 'admin_menu', [ self::class, 'menu' ] );
         add_action( 'admin_enqueue_scripts', [ self::class, 'enqueue' ] );
+        add_action( 'admin_post_cpms_report_export', [ self::class, 'export' ] );
+        add_action( 'admin_post_cpms_report_download', [ self::class, 'download' ] );
     }
 
     public static function enqueue(): void {
@@ -69,6 +71,12 @@ final class ReportsAdminPage {
             $from = isset( $_GET['from'] ) && is_string( $_GET['from'] ) ? sanitize_text_field( wp_unslash( $_GET['from'] ) ) : '';
             $to = isset( $_GET['to'] ) && is_string( $_GET['to'] ) ? sanitize_text_field( wp_unslash( $_GET['to'] ) ) : '';
             // phpcs:enable WordPress.Security.NonceVerification.Recommended
+            $can_export = self::can_export();
+            $exports = [];
+            if ( $can_export ) {
+                $history = App::exportService()->listFor( (int) get_current_user_id() );
+                $exports = is_array( $history['exports'] ?? null ) ? $history['exports'] : [];
+            }
             $result = null;
             $error = '';
             if ( '' !== $type ) {
@@ -99,7 +107,32 @@ final class ReportsAdminPage {
                     <?php if ( $service->supports_print_export( $type ) ) : ?>
                         <button class="button cpms-reports-print" type="button">چاپ</button>
                     <?php endif; ?>
+                    <?php if ( $can_export && $service->supports_print_export( $type ) ) : ?>
+                        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                            <?php wp_nonce_field( 'cpms_report_export' ); ?>
+                            <input type="hidden" name="action" value="cpms_report_export">
+                            <input type="hidden" name="report_type" value="<?php echo esc_attr( $type ); ?>">
+                            <input type="hidden" name="from" value="<?php echo esc_attr( (string) $result['from'] ); ?>">
+                            <input type="hidden" name="to" value="<?php echo esc_attr( (string) $result['to'] ); ?>">
+                            <button type="submit" class="button">خروجی CSV</button>
+                        </form>
+                    <?php endif; ?>
                     <?php self::render_table( $result ); ?>
+                <?php endif; ?>
+                <?php if ( $can_export ) : ?>
+                    <section><h2>خروجی‌های آماده</h2>
+                        <p>پس از ثبت درخواست، برای مشاهده فایل آماده صفحه را تازه‌سازی کنید.</p>
+                        <?php foreach ( $exports as $export ) : ?>
+                            <?php if ( ! is_array( $export ) ) { continue; } ?>
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                                <?php wp_nonce_field( 'cpms_report_download' ); ?>
+                                <input type="hidden" name="action" value="cpms_report_download">
+                                <input type="hidden" name="export_id" value="<?php echo esc_attr( (string) $export['notification_id'] ); ?>">
+                                <span><?php echo esc_html( (string) $export['file_name'] ); ?></span>
+                                <button type="submit" class="button">دانلود CSV</button>
+                            </form>
+                        <?php endforeach; ?>
+                    </section>
                 <?php endif; ?>
             </div>
             <?php
@@ -108,6 +141,84 @@ final class ReportsAdminPage {
         } finally {
             App::replaceExplicitScope( $previous );
         }
+    }
+
+    private static function can_export(): bool {
+        if ( ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
+            return false;
+        }
+        try {
+            $scope = App::scope();
+            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::EXPORT ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
+            return true;
+        } catch ( \Throwable $exception ) {
+            return false;
+        }
+    }
+
+    /** PatientAdminPage::handle_export follows the same admin-post guard. */
+    private static function export_guard( string $nonce ): void {
+        if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::REPORT_READ ) || ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+        check_admin_referer( $nonce );
+    }
+
+    public static function export(): void {
+        self::export_guard( 'cpms_report_export' );
+        $previous = ScopeContext::tryGet();
+        try {
+            $scope = App::scope();
+            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::REPORT_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
+            App::replaceExplicitScope( $scope );
+            if ( ! self::can_export() ) {
+                throw new \RuntimeException( 'denied' );
+            }
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- export_guard verifies the action nonce.
+            $type = isset( $_POST['report_type'] ) && is_string( $_POST['report_type'] ) ? sanitize_text_field( wp_unslash( $_POST['report_type'] ) ) : '';
+            $from = isset( $_POST['from'] ) && is_string( $_POST['from'] ) ? sanitize_text_field( wp_unslash( $_POST['from'] ) ) : '';
+            $to = isset( $_POST['to'] ) && is_string( $_POST['to'] ) ? sanitize_text_field( wp_unslash( $_POST['to'] ) ) : '';
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
+            $reports = App::reportService();
+            if ( ! $reports->isKnownType( $type ) || ! $reports->supports_print_export( $type ) ) {
+                throw new \RuntimeException( 'denied' );
+            }
+            App::exportService()->request( (int) get_current_user_id(), $type, '' !== $from ? $from : null, '' !== $to ? $to : null );
+        } catch ( \Throwable $exception ) {
+            wp_die( 'درخواست خروجی قابل انجام نیست', 403 );
+            return;
+        } finally {
+            App::replaceExplicitScope( $previous );
+        }
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
+        exit;
+    }
+
+    public static function download(): void {
+        self::export_guard( 'cpms_report_download' );
+        $previous = ScopeContext::tryGet();
+        try {
+            $scope = App::scope();
+            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::REPORT_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
+            App::replaceExplicitScope( $scope );
+            if ( ! self::can_export() ) {
+                throw new \RuntimeException( 'denied' );
+            }
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- export_guard verifies the action nonce.
+            $id = isset( $_POST['export_id'] ) && is_scalar( $_POST['export_id'] ) ? absint( $_POST['export_id'] ) : 0;
+            $file = App::exportService()->download( (int) get_current_user_id(), $id );
+        } catch ( \Throwable $exception ) {
+            wp_die( 'دریافت خروجی قابل انجام نیست', 403 );
+            return;
+        } finally {
+            App::replaceExplicitScope( $previous );
+        }
+        nocache_headers();
+        header( 'Content-Type: text/csv; charset=utf-8' );
+        header( 'Content-Disposition: attachment; filename="' . rawurlencode( sanitize_file_name( $file['file_name'] ) ) . '"' );
+        header( 'X-Content-Type-Options: nosniff' );
+        echo $file['content']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CSV bytes produced by the export service.
+        exit;
     }
 
     /** @param array<string, mixed> $result Report result. */
