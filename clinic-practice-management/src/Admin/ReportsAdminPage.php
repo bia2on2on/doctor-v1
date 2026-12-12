@@ -7,6 +7,7 @@ namespace ClinicCore\Admin;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Application\Scope\ScopeContext;
+use ClinicCore\Application\Scope\ClinicScope;
 
 // phpcs:disable Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- Keep assignments unaligned.
 /** Report screen backed by the report service. */
@@ -54,17 +55,67 @@ final class ReportsAdminPage {
         }
     }
 
+    /** @return list<array{clinic_id:int, clinic_name:string}> */
+    private static function eligible_clinics(): array {
+        $actor = (int) get_current_user_id();
+        $choices = [];
+        foreach ( AdminClinicSelector::choices( $actor, RolesAndCapabilities::REPORT_READ ) as $choice ) {
+            if ( null !== AdminClinicSelector::establish( $actor, $choice['clinic_id'], RolesAndCapabilities::REPORT_READ ) ) {
+                $choices[] = $choice;
+            }
+        }
+        return $choices;
+    }
+
+    /** @param array<string|int, mixed> $source Request selector. */
+    private static function selected_scope( array $source ): ?ClinicScope {
+        $choices = self::eligible_clinics();
+        if ( isset( $source['clinic_id'] ) && ! is_scalar( $source['clinic_id'] ) ) {
+            throw new \RuntimeException( 'denied' );
+        }
+        $requested = AdminClinicSelector::requested_clinic_id( $source );
+        if ( [] === $choices || 0 === $requested ) {
+            throw new \RuntimeException( 'denied' );
+        }
+        if ( null === $requested && 1 === count( $choices ) ) {
+            $requested = $choices[0]['clinic_id'];
+        }
+        if ( null === $requested ) {
+            return null;
+        }
+        if ( ! in_array( $requested, array_column( $choices, 'clinic_id' ), true ) ) {
+            throw new \RuntimeException( 'denied' );
+        }
+        $scope = AdminClinicSelector::establish( (int) get_current_user_id(), $requested, RolesAndCapabilities::REPORT_READ );
+        if ( null === $scope ) {
+            throw new \RuntimeException( 'denied' );
+        }
+        return $scope;
+    }
+
     public static function render(): void {
         if ( ! current_user_can( RolesAndCapabilities::REPORT_READ ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
             return;
         }
 
+        try {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector, verified by the membership service.
+            $scope = self::selected_scope( $_GET );
+            if ( null === $scope ) {
+                echo '<div class="wrap cpms-reports" dir="rtl"><h1>گزارش‌ها</h1>';
+                AdminClinicSelector::render_selector( self::PAGE_SLUG, 'cpms_reports_clinic', self::eligible_clinics(), 0, 'درمانگاه' );
+                echo '</div>';
+                return;
+            }
+        } catch ( \Throwable $exception ) {
+            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
+            return;
+        }
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property.
+        $clinic_id = (int) $scope->clinicId;
         $previous = ScopeContext::tryGet();
         try {
-            $scope = App::scope();
-            // ReportsController::requireScopedClinicPermission uses the same authority.
-            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::REPORT_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
             App::replaceExplicitScope( $scope );
             $service = App::reportService();
             $catalog = $service->catalog( (int) get_current_user_id() );
@@ -91,7 +142,11 @@ final class ReportsAdminPage {
             ?>
             <div class="wrap cpms-reports" dir="rtl">
                 <h1>گزارش‌ها</h1>
+                <?php if ( count( self::eligible_clinics() ) > 1 ) : ?>
+                    <?php AdminClinicSelector::render_selector( self::PAGE_SLUG, 'cpms_reports_clinic', self::eligible_clinics(), $clinic_id, 'درمانگاه' ); ?>
+                <?php endif; ?>
                 <form method="get">
+                    <input type="hidden" name="clinic_id" value="<?php echo esc_attr( (string) $clinic_id ); ?>">
                     <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
                     <p><label for="cpms-report-type">گزارش</label><br>
                         <select id="cpms-report-type" name="report_type" required>
@@ -111,7 +166,7 @@ final class ReportsAdminPage {
                     <?php if ( $service->supports_print_export( $type ) ) : ?>
                         <button class="button cpms-reports-print" type="button">چاپ</button>
                     <?php endif; ?>
-                    <?php self::render_export_control( $can_export && $service->supports_print_export( $type ), $type, (string) $result['from'], (string) $result['to'] ); ?>
+                    <?php self::render_export_control( $can_export && $service->supports_print_export( $type ), $type, (string) $result['from'], (string) $result['to'], $clinic_id ); ?>
                     <?php self::render_table( $result ); ?>
                     <?php if ( ! empty( $result['by_method'] ) && is_array( $result['by_method'] ) ) : ?>
                         <h3>روش‌های پرداخت</h3>
@@ -129,6 +184,7 @@ final class ReportsAdminPage {
                             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                                 <?php wp_nonce_field( 'cpms_report_download' ); ?>
                                 <input type="hidden" name="action" value="cpms_report_download">
+                                <input type="hidden" name="clinic_id" value="<?php echo esc_attr( (string) $clinic_id ); ?>">
                                 <input type="hidden" name="export_id" value="<?php echo esc_attr( (string) $export['notification_id'] ); ?>">
                                 <span><?php echo esc_html( (string) $export['file_name'] ); ?></span>
                                 <button type="submit" class="button">دانلود CSV</button>
@@ -140,13 +196,13 @@ final class ReportsAdminPage {
             </div>
             <?php
         } catch ( \Throwable $exception ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
         } finally {
             App::replaceExplicitScope( $previous );
         }
     }
 
-    public static function render_export_control( bool $enabled, string $type, string $from, string $to ): void {
+    public static function render_export_control( bool $enabled, string $type, string $from, string $to, int $clinic_id = 0 ): void {
         if ( ! $enabled || ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
             return;
         }
@@ -154,6 +210,7 @@ final class ReportsAdminPage {
         <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
             <?php wp_nonce_field( 'cpms_report_export' ); ?>
             <input type="hidden" name="action" value="cpms_report_export">
+            <input type="hidden" name="clinic_id" value="<?php echo esc_attr( (string) $clinic_id ); ?>">
             <input type="hidden" name="report_type" value="<?php echo esc_attr( $type ); ?>">
             <input type="hidden" name="from" value="<?php echo esc_attr( $from ); ?>">
             <input type="hidden" name="to" value="<?php echo esc_attr( $to ); ?>">
@@ -178,7 +235,7 @@ final class ReportsAdminPage {
     /** PatientAdminPage::handle_export follows the same admin-post guard. */
     private static function export_guard( string $nonce ): void {
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::REPORT_READ ) || ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
         }
         check_admin_referer( $nonce );
     }
@@ -187,8 +244,12 @@ final class ReportsAdminPage {
         self::export_guard( 'cpms_report_export' );
         $previous = ScopeContext::tryGet();
         try {
-            $scope = App::scope();
-            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::REPORT_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- export_guard checks the nonce.
+            $scope = self::selected_scope( $_POST );
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
+            if ( null === $scope ) {
+                throw new \RuntimeException( 'denied' );
+            }
             App::replaceExplicitScope( $scope );
             if ( ! self::can_export() ) {
                 throw new \RuntimeException( 'denied' );
@@ -204,12 +265,13 @@ final class ReportsAdminPage {
             }
             App::exportService()->request( (int) get_current_user_id(), $type, '' !== $from ? $from : null, '' !== $to ? $to : null );
         } catch ( \Throwable $exception ) {
-            wp_die( 'درخواست خروجی قابل انجام نیست', 403 );
+            wp_die( 'درخواست خروجی قابل انجام نیست', '', [ 'response' => 403 ] );
             return;
         } finally {
             App::replaceExplicitScope( $previous );
         }
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property.
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . (int) $scope->clinicId ) );
         exit;
     }
 
@@ -217,8 +279,12 @@ final class ReportsAdminPage {
         self::export_guard( 'cpms_report_download' );
         $previous = ScopeContext::tryGet();
         try {
-            $scope = App::scope();
-            App::authorization_service()->authorize( (int) get_current_user_id(), (int) $scope->clinicId, RolesAndCapabilities::REPORT_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property
+            // phpcs:disable WordPress.Security.NonceVerification.Missing -- export_guard checks the nonce.
+            $scope = self::selected_scope( $_POST );
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
+            if ( null === $scope ) {
+                throw new \RuntimeException( 'denied' );
+            }
             App::replaceExplicitScope( $scope );
             if ( ! self::can_export() ) {
                 throw new \RuntimeException( 'denied' );
@@ -228,7 +294,7 @@ final class ReportsAdminPage {
             // phpcs:enable WordPress.Security.NonceVerification.Missing
             $file = App::exportService()->download( (int) get_current_user_id(), $id );
         } catch ( \Throwable $exception ) {
-            wp_die( 'دریافت خروجی قابل انجام نیست', 403 );
+            wp_die( 'دریافت خروجی قابل انجام نیست', '', [ 'response' => 403 ] );
             return;
         } finally {
             App::replaceExplicitScope( $previous );
@@ -246,16 +312,19 @@ final class ReportsAdminPage {
         $rows = is_array( $result['rows'] ?? null ) ? $result['rows'] : [];
         $summary = is_array( $result['summary'] ?? null ) ? $result['summary'] : [];
         if ( [] !== $summary ) {
-            echo '<table class="widefat"><tbody>';
+            echo '<div style="overflow-x:auto"><table class="widefat"><tbody>';
             foreach ( $summary as $key => $value ) {
                 if ( is_array( $value ) ) {
-                    $value = wp_json_encode( $value, JSON_UNESCAPED_UNICODE );
-                }
-                if ( is_scalar( $value ) || null === $value ) {
+                    foreach ( $value as $item_key => $item_value ) {
+                        if ( is_scalar( $item_value ) || null === $item_value ) {
+                            echo '<tr><th scope="row">' . esc_html( (string) $key . ' — ' . (string) $item_key ) . '</th><td>' . esc_html( (string) $item_value ) . '</td></tr>';
+                        }
+                    }
+                } elseif ( is_scalar( $value ) || null === $value ) {
                     echo '<tr><th scope="row">' . esc_html( (string) $key ) . '</th><td>' . esc_html( (string) $value ) . '</td></tr>';
                 }
             }
-            echo '</tbody></table>';
+            echo '</tbody></table></div>';
         }
         if ( [] === $rows || ! is_array( reset( $rows ) ) ) {
             return;

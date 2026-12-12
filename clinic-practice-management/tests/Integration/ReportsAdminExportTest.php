@@ -6,9 +6,68 @@ namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Admin\ReportsAdminPage;
 use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Bootstrap\App;
 use WP_UnitTestCase;
 
 final class ReportsAdminExportTest extends WP_UnitTestCase {
+    use RealTableMigrations;
+
+    /** @return array{int,int,int} */
+    private function export_fixture(): array {
+        $this->withRealTables( static fn (): array => App::migrations()->migrate() );
+        App::resetScope();
+        RolesAndCapabilities::register();
+        $db = App::db();
+        $clinic_a = (int) $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_clinics' ) . ' ORDER BY id LIMIT 1' );
+        $org = (int) $db->fetchValue( 'SELECT organization_id FROM ' . $db->table( 'cpms_clinics' ) . ' WHERE id = %d', [ $clinic_a ] );
+        $now = $db->nowUtcSql();
+        $this->assertTrue( $db->insert( 'cpms_clinics', [ 'organization_id' => $org, 'name' => 'Foreign clinic', 'slug' => 'reports-export-' . bin2hex( random_bytes( 5 ) ), 'timezone' => 'UTC', 'created_at' => $now, 'updated_at' => $now ] ) );
+        $clinic_b = $db->wpdb_last_insert_id();
+        $user = self::factory()->user->create( [ 'role' => RolesAndCapabilities::ROLE_ACCOUNTANT ] );
+        $this->assertGreaterThan( 0, cpms_test_seed_membership( $user, $clinic_a, RolesAndCapabilities::ROLE_ACCOUNTANT ) );
+        wp_set_current_user( $user );
+        $_POST = [ 'clinic_id' => (string) $clinic_a, 'report_type' => 'avg_waiting', 'from' => '2026-03-14', 'to' => '2026-03-14' ];
+        $_REQUEST['_wpnonce'] = wp_create_nonce( 'cpms_report_export' );
+        return [ $clinic_a, $clinic_b, $user ];
+    }
+
+    public function test_export_handler_refuses_foreign_clinic(): void {
+        [ , $clinic_b ] = $this->export_fixture();
+        $_POST['clinic_id'] = (string) $clinic_b;
+        try {
+            $this->assert_denied();
+        } finally {
+            $_POST = [];
+            unset( $_REQUEST['_wpnonce'] );
+            App::resetScope();
+        }
+    }
+
+    public function test_export_handler_enqueues_scoped_job(): void {
+        [ $clinic_a, , $user ] = $this->export_fixture();
+        $redirect = static function (): string { throw new \RuntimeException( 'redirect' ); };
+        add_filter( 'wp_redirect', $redirect, PHP_INT_MAX );
+        try {
+            try {
+                ReportsAdminPage::export();
+                $this->fail( 'Expected redirect' );
+            } catch ( \RuntimeException $exception ) {
+                $this->assertSame( 'redirect', $exception->getMessage() );
+            }
+            $row = App::db()->fetchRow( 'SELECT payload_json FROM ' . App::db()->table( 'cpms_jobs' ) . ' WHERE type = %s ORDER BY id DESC LIMIT 1', [ 'report.export' ] );
+            $this->assertIsArray( $row );
+            $payload = json_decode( (string) $row['payload_json'], true );
+            $this->assertSame( $clinic_a, $payload['clinic_id'] ?? null );
+            $this->assertSame( $user, $payload['actor_id'] ?? null );
+            $this->assertSame( 'avg_waiting', $payload['type'] ?? null );
+        } finally {
+            remove_filter( 'wp_redirect', $redirect, PHP_INT_MAX );
+            $_POST = [];
+            unset( $_REQUEST['_wpnonce'] );
+            App::resetScope();
+        }
+    }
+
     public function test_control_requires_export_capability_and_type_support(): void {
         $user = self::factory()->user->create( [ 'role' => 'subscriber' ] );
         wp_set_current_user( $user );
