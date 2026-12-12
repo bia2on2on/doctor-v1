@@ -206,7 +206,9 @@ final class ReportsController extends RestBase
         //
         // The listener answers once and removes itself, and a shutdown hook
         // removes it too when a caller inspects the response object without
-        // serving it, so no later response is written by it.
+        // serving it, so no later response is written by it. The status and
+        // headers above are already sent by serve_request() before this filter
+        // runs, so the body is the only thing left to write.
         // phpcs:disable Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- closure body on its own line, as above.
         $one_shot = static function ( $handled, $result, $request, $server ) use ( $html, &$one_shot ): bool {
             unset( $result, $request, $server );
@@ -214,7 +216,6 @@ final class ReportsController extends RestBase
             if ( true === $handled ) {
                 return true;
             }
-            header( 'Content-Type: text/html; charset=UTF-8' );
             echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- renderPrintHtml() escapes the dynamic values it writes.
             return true;
         };
