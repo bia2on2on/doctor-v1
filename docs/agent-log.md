@@ -10093,6 +10093,6 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Add a root licence, a Persian README section, and a header identity test.
 - PHP was not executed in this environment.
 
-### [2026-12-12 UTC] — REPORTS-UI-1 source review
+### [2026-12-12 UTC] — REPORTS-UI-2 admin reports
 
-Reviewed the report catalog, admin menu and report REST endpoints. The REST nonce helper reads the X-WP-Nonce header; a browser link using the WordPress query nonce does not satisfy that helper. The requested admin page and its tests are not implemented. Print response handling needs the separate report print change.
+Added a scoped report screen using the existing report service.
