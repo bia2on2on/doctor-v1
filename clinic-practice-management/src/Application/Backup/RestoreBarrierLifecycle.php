@@ -43,6 +43,7 @@ final class RestoreBarrierLifecycle {
                 'Restore marker state does not permit completion.'
             );
         }
+        $this->cleanup->forget_journaled_users();
         $this->store->clear_if_owner( $this->fence, $attempt_id, $marker );
     }
 
