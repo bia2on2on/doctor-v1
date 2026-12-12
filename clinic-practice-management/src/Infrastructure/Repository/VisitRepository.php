@@ -274,7 +274,7 @@ final class VisitRepository
      * @return list<array<string, mixed>>
      */
     public function awaiting_settlement_board( int $clinic_id, int $location_id, string $visit_date, ?int $clinician_id = null, array $statuses = array( 'consultation_completed', 'awaiting_payment' ), int $limit = 101 ): array {
-        $limit = max( 1, min( 101, $limit ) );
+        $limit    = max( 1, min( 101, $limit ) );
         $statuses = array_values( $statuses );
         if ( array() === $statuses ) {
             return array();

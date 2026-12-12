@@ -149,8 +149,13 @@ final class StaffManagementPage
             <?php endif; ?>
 
             <?php if (is_string($notice) && $notice !== '') : ?>
-                <?php $notice_is_error = str_starts_with($notice, 'خطا') || str_contains($notice, self::LICENSE_BLOCKED_MESSAGE); ?>
-                <div class="notice <?php echo $notice_is_error ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
+                <?php
+                // The licence refusal is a failure even though it does not carry the
+                // «خطا» prefix the other failure texts use.
+                $notice_is_error = str_starts_with( $notice, 'خطا' ) || str_contains( $notice, self::LICENSE_BLOCKED_MESSAGE );
+                $notice_class    = $notice_is_error ? 'notice-error' : 'notice-success';
+                ?>
+                <div class="notice <?php echo esc_attr( $notice_class ); ?> is-dismissible"><p><?php echo esc_html( $notice ); ?></p></div>
             <?php endif; ?>
 
             <?php if ($rows !== []) : ?>

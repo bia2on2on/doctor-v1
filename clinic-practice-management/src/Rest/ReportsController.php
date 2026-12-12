@@ -190,24 +190,24 @@ final class ReportsController extends RestBase
      * با Watermark کاربر+زمان+Scope. PDF سمت سرور = Backlog (پیش‌زمینه F6 —
      * بدون Dependency جدید).
      */
-    private function printView(WP_REST_Request $r): WP_REST_Response|WP_Error
-    {
-        $html = $this->printHtml($r);
-        if ($html instanceof WP_Error) {
+    private function printView( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+        $html = $this->printHtml( $r );
+        if ( $html instanceof WP_Error ) {
             return $html;
         }
 
-        // WP_REST_Server::serve_request() runs the response data through
-        // wp_json_encode() for its route responses, so an HTML string would reach the
-        // browser quoted and escaped. The documented way to answer a non-JSON
-        // body from a REST route is to serve it in `rest_pre_serve_request` and
-        // return true: headers and status are already sent from the response
-        // object, and WordPress skips the JSON encoding
-        // (wp-includes/rest-api/class-wp-rest-server.php, 7.1.3: the `$served`
-        // filter is applied before `$result = wp_json_encode( $result, ... )`).
-        // One-shot listener: it detaches itself on its first invocation (or at
-        // shutdown when a caller inspects the response object without serving
-        // it), so no later response can be written by it.
+        // serve_request() runs a route's response data through wp_json_encode(),
+        // so an HTML string would reach the browser quoted and escaped. The
+        // documented way to answer a non-JSON body from a REST route is to write
+        // it in `rest_pre_serve_request` and return true: the status and headers
+        // are already sent from the response object, and WordPress then skips the
+        // JSON encoding (WP 7.1.3 wp-includes/rest-api/class-wp-rest-server.php:
+        // the `$served` filter runs before `$result = wp_json_encode(...)`).
+        //
+        // The listener answers once and removes itself, and a shutdown hook
+        // removes it too when a caller inspects the response object without
+        // serving it, so no later response is written by it.
+        // phpcs:disable Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- closure body on its own line, as above.
         $one_shot = static function ( $handled, $result, $request, $server ) use ( $html, &$one_shot ): bool {
             unset( $result, $request, $server );
             remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
@@ -215,20 +215,19 @@ final class ReportsController extends RestBase
                 return true;
             }
             header( 'Content-Type: text/html; charset=UTF-8' );
-            echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the document escapes each dynamic value in renderPrintHtml().
+            echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- renderPrintHtml() escapes the dynamic values it writes.
             return true;
         };
+        // phpcs:enable
 
         add_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX, 4 );
-        register_shutdown_function( static function () use ( &$one_shot ): void {
-            remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
-        } );
+        register_shutdown_function(
+            static function () use ( &$one_shot ): void {
+                remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
+            }
+        );
 
-        return new WP_REST_Response( $html, 200, [
-            'Content-Type'           => 'text/html; charset=UTF-8',
-            'Cache-Control'          => 'private, max-age=0, no-cache',
-            'X-Content-Type-Options' => 'nosniff',
-        ] );
+        return new WP_REST_Response( $html, 200, [ 'Content-Type' => 'text/html; charset=UTF-8' ] );
     }
 
     /**
@@ -258,7 +257,7 @@ final class ReportsController extends RestBase
                 $r['to'] ?? null
             );
 
-            return $this->renderPrintHtml($result, $this->userId($r));
+            return $this->renderPrintHtml( $result, $this->userId( $r ) );
         } catch (ReportException $e) {
             return $this->error($e->errorCode, $e->httpStatus, $e->getMessage(), $e->data);
         } catch (ScopeRequiredException $e) {

@@ -64,7 +64,7 @@ final class StaffNoticeLicenceBlockedIsErrorTest extends WP_UnitTestCase
             $html,
             'the refusal is an error notice, not a success notice'
         );
-        self::assertStringNotContainsString('notice-success is-dismissible', $html, 'no green box for the refusal');
+        self::assertStringNotContainsString('notice-success', $html, 'no green box for the refusal');
     }
 
     /** An ordinary save stays green, and a «خطا»-prefixed failure stays red. */

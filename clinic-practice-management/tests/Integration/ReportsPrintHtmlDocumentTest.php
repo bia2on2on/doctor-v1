@@ -68,23 +68,21 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
     public function testPrintRouteServesTheDocumentThroughTheServeStep(): void
     {
         wp_set_current_user($this->doctor);
-        [$response, $request] = $this->printResponse('/' . self::NS . '/reports/avg_waiting/print');
+        $response = $this->dispatch('/' . self::NS . '/reports/avg_waiting/print');
 
         self::assertSame(200, $response->get_status(), 'the authorized print route answers — ' . $this->errorCode($response));
         $document = (string) $response->get_data();
         self::assertStringStartsWith('<!DOCTYPE html>', $document, 'the response carries the document');
         self::assertStringContainsString('watermark', $document, 'the printable surface is intact');
         self::assertStringContainsString('dir="rtl"', $document, 'the document keeps its RTL direction');
+        self::assertSame('text/html; charset=UTF-8', $response->get_headers()['Content-Type'] ?? null);
 
-        $headers = $response->get_headers();
-        self::assertSame('text/html; charset=UTF-8', $headers['Content-Type'] ?? null);
-
-        // Exactly the step WP_REST_Server::serve_request() performs before it
-        // would JSON-encode the body.
+        // Driven as the server drives it: serve the response, then encode the
+        // result only when the filter did not take it over.
         $served = false;
         ob_start();
         try {
-            $served = apply_filters('rest_pre_serve_request', false, $response, $request, rest_get_server());
+            $result = $this->serveFilter($response, $served);
             $echoed = (string) ob_get_clean();
         } finally {
             if (ob_get_level() > 0) {
@@ -92,51 +90,54 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
             }
         }
 
-        self::assertTrue($served, 'the route takes over the serve step, so no JSON encoding happens');
+        self::assertTrue($served, 'the route takes over the serve step');
         self::assertSame($document, $echoed, 'the browser receives the document itself');
-        self::assertStringNotContainsString('\\u003C', $echoed, 'no JSON-escaped markup');
+        self::assertStringNotContainsString('\u003C', $echoed, 'no JSON-escaped markup');
+        self::assertStringStartsWith('"', (string) wp_json_encode($result), 'the old path would have handed the document to the encoder');
     }
 
     /** The listener answers one serve only; a later response is written normally. */
     public function testServeListenerDetachesAfterItsResponse(): void
     {
         wp_set_current_user($this->doctor);
-        [$response, $request] = $this->printResponse('/' . self::NS . '/reports/avg_waiting/print');
+        $response = $this->dispatch('/' . self::NS . '/reports/avg_waiting/print');
 
         ob_start();
         try {
-            apply_filters('rest_pre_serve_request', false, $response, $request, rest_get_server());
-            $first = (string) ob_get_clean();
+            $first = $this->serveFilter($response, $served);
+            $first_output = (string) ob_get_clean();
         } finally {
             if (ob_get_level() > 0) {
                 ob_end_clean();
             }
         }
-        self::assertStringStartsWith('<!DOCTYPE html>', $first);
+        self::assertTrue($served);
+        self::assertStringStartsWith('<!DOCTYPE html>', $first_output);
 
         ob_start();
         try {
-            $second = apply_filters('rest_pre_serve_request', false, $response, $request, rest_get_server());
+            $second = $this->serveFilter($response, $second_served);
             $second_output = (string) ob_get_clean();
         } finally {
             if (ob_get_level() > 0) {
                 ob_end_clean();
             }
         }
-        self::assertFalse($second, 'the listener is gone after its own response');
+        self::assertFalse($second_served, 'the listener is gone after its own response');
         self::assertSame('', $second_output, 'nothing else is written by it');
+        self::assertFalse($second, 'the later response is handed back untouched');
     }
 
     /** The same guards as before: no nonce, no capability, no document. */
     public function testPrintRouteKeepsItsCapabilityAndNonceChecks(): void
     {
         wp_set_current_user($this->doctor);
-        [$noNonce] = $this->printResponse('/' . self::NS . '/reports/avg_waiting/print', false);
+        $noNonce = $this->dispatch('/' . self::NS . '/reports/avg_waiting/print', false);
         self::assertSame(403, $noNonce->get_status(), 'the nonce is required — ' . $this->errorCode($noNonce));
         self::assertStringNotContainsString('<!DOCTYPE html>', (string) wp_json_encode($noNonce->get_data()), 'no document without a nonce');
 
         wp_set_current_user($this->outsider);
-        [$denied] = $this->printResponse('/' . self::NS . '/reports/avg_waiting/print');
+        $denied = $this->dispatch('/' . self::NS . '/reports/avg_waiting/print');
         self::assertSame(403, $denied->get_status(), 'report authority is required — ' . $this->errorCode($denied));
         self::assertStringNotContainsString('<!DOCTYPE html>', (string) wp_json_encode($denied->get_data()), 'no document without authority');
     }
@@ -145,25 +146,36 @@ final class ReportsPrintHtmlDocumentTest extends WP_UnitTestCase
     public function testReadOnlyReportTypeStaysUnprintable(): void
     {
         wp_set_current_user($this->doctor);
-        [$response] = $this->printResponse('/' . self::NS . '/reports/walk_ins_recorded/print');
+        $response = $this->dispatch('/' . self::NS . '/reports/walk_ins_recorded/print');
 
         self::assertSame(404, $response->get_status(), 'a read-only type is not printable — ' . $this->errorCode($response));
         self::assertStringNotContainsString('<!DOCTYPE html>', (string) wp_json_encode($response->get_data()));
     }
 
-    /**
-     * @return array{0: WP_REST_Response, 1: WP_REST_Request}
-     */
-    private function printResponse(string $route, bool $withNonce = true): array
+    private function dispatch(string $route, bool $withNonce = true): WP_REST_Response
     {
         $request = new WP_REST_Request('GET', $route);
         if ($withNonce) {
             $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
         }
         $request->set_header('X-CPMS-Clinic-Id', (string) $this->clinic);
-        $response = rest_do_request($request);
 
-        return [$response, $request];
+        return rest_do_request($request);
+    }
+
+    /**
+     * The exact filter step WP_REST_Server::serve_request() performs before it
+     * would JSON-encode the body.
+     *
+     * @return mixed the value WordPress would encode when nobody served it
+     */
+    private function serveFilter(WP_REST_Response $response, ?bool &$served)
+    {
+        $request = new WP_REST_Request('GET', '/' . self::NS . '/reports/avg_waiting/print');
+        $filter  = apply_filters('rest_pre_serve_request', false, $response, $request, rest_get_server());
+        $served  = true === $filter;
+
+        return $filter;
     }
 
     private function errorCode(WP_REST_Response $response): string

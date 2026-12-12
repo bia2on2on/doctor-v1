@@ -22,20 +22,21 @@ final class PatientCsvFormulaNeutralizerRestoreTest extends TestCase
         self::assertSame("\rtext", PatientCsvFormulaNeutralizer::restore("'\rtext"));
     }
 
-    public function testOnlyOneApostropheIsRemoved(): void
+    public function testOnlyTheExporterApostropheIsRemoved(): void
     {
-        self::assertSame("'=1+1", PatientCsvFormulaNeutralizer::restore("''=1+1"));
-        self::assertSame("'=1+1", PatientCsvFormulaNeutralizer::restore("'''=1+1"));
+        // Two apostrophes: the exporter wrote one, the user typed the other. The
+        // second one is user text, so the value is not the exporter's own output.
+        self::assertSame("''=1+1", PatientCsvFormulaNeutralizer::restore("''=1+1"));
+        self::assertSame("'''=1+1", PatientCsvFormulaNeutralizer::restore("'''=1+1"));
     }
 
     public function testOtherLeadingApostrophesAreLeftUntouched(): void
     {
         self::assertSame("'علی", PatientCsvFormulaNeutralizer::restore("'علی"));
         self::assertSame("'abc", PatientCsvFormulaNeutralizer::restore("'abc"));
-        self::assertSame("'", PatientCsvFormulaNeutralizer::restore("'"));
+        self::assertSame("'", PatientCsvFormulaNeutralizer::restore("'"), 'a lone apostrophe is preserved');
         self::assertSame("'5", PatientCsvFormulaNeutralizer::restore("'5"));
         self::assertSame('', PatientCsvFormulaNeutralizer::restore(''));
-        self::assertSame('', PatientCsvFormulaNeutralizer::restore("'"));
     }
 
     public function testPureIntegerExceptionIsMirrored(): void

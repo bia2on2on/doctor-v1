@@ -730,9 +730,9 @@ final class VisitService
         }
 
         return [
-            'date' => $operational_date,
+            'date'        => $operational_date,
             'location_id' => $location_id,
-            'visits' => array_map( [ $this, 'presentSettlementVisit' ], $visits ),
+            'visits'      => array_map( [ $this, 'present_settlement_visit' ], $visits ),
         ];
     }
 
@@ -743,17 +743,17 @@ final class VisitService
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private function presentSettlementVisit( array $row ): array {
+    private function present_settlement_visit( array $row ): array {
         $invoice_id = isset( $row['invoice_id'] ) && null !== $row['invoice_id'] ? (int) $row['invoice_id'] : null;
 
         return [
-            'id' => (int) $row['visit_id'],
-            'patient_name' => trim( (string) ( $row['patient_first_name'] ?? '' ) . ' ' . (string) ( $row['patient_last_name'] ?? '' ) ),
+            'id'             => (int) $row['visit_id'],
+            'patient_name'   => trim( (string) ( $row['patient_first_name'] ?? '' ) . ' ' . (string) ( $row['patient_last_name'] ?? '' ) ),
             'clinician_name' => $row['clinician_name'] ?? null,
-            'status' => (string) $row['status'],
-            'check_in_at' => $row['check_in_at'] ?? null,
-            'has_invoice' => null !== $invoice_id,
-            'invoice_id' => $invoice_id,
+            'status'         => (string) $row['status'],
+            'check_in_at'    => $row['check_in_at'] ?? null,
+            'has_invoice'    => null !== $invoice_id,
+            'invoice_id'     => $invoice_id,
         ];
     }
 
