@@ -95,13 +95,13 @@ final class PatientAdminPage
         }
 
         $notice = get_transient(self::NOTICE_KEY);
-        if ($notice !== false) {
+        if ( $notice !== false ) {
             delete_transient(self::NOTICE_KEY);
         } else {
             // noticeهای ویرایش کلیدشان user_id است تا برای چند کاربر هم‌زمان
             // قاطی نشوند؛ اگر notice سراسری نباشد، همین را می‌خوانیم.
             $notice = get_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
-            if ($notice !== false) {
+            if ( $notice !== false ) {
                 delete_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
             }
         }
@@ -163,7 +163,7 @@ final class PatientAdminPage
             // capability و Scope کنترل می‌شود؛ URL فقط انتخاب‌کننده است، نه authority.
             $edit_id = isset( $_GET['patient_id'] ) ? absint( $_GET['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- the selector picks which record to render; loading stays Clinic-scoped
             if ( $edit_id > 0 ) {
-                if ( ! self::can_edit( ) ) {
+                if ( ! self::can_edit() ) {
                     wp_die( 'دسترسی ندارید', 403 );
                 }
                 self::render_edit_section( $edit_id );
@@ -222,12 +222,12 @@ final class PatientAdminPage
                         <tr><th>کد پرونده</th><th>نام و نام خانوادگی</th><th>موبایل</th><th>وضعیت</th></tr>
                     </thead>
                     <tbody>
-                    <?php foreach ($results as $p) : ?>
+                    <?php foreach ( $results as $p ) : ?>
                         <tr>
                             <td><?php echo esc_html((string) $p['mrn']); ?></td>
                             <td>
-                                <?php echo esc_html(trim((string) $p['first_name'] . ' ' . (string) $p['last_name'])); ?>
-                                <?php if ( self::can_edit( ) ) : ?>
+                                <?php echo esc_html( trim( (string) $p['first_name'] . ' ' . (string) $p['last_name'] ) ); ?>
+                                <?php if ( self::can_edit() ) : ?>
                                     <br>
                                     <?php
                                     $edit_url = admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . (int) $p['id'] );
@@ -403,8 +403,8 @@ final class PatientAdminPage
      * notice خطا و draftِ مقدارهای تایپ‌شده نمایش داده می‌شوند.
      */
     public static function handle_update(): void {
-        $user_id = (int) get_current_user_id( );
-        if ( ! is_user_logged_in( ) || ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
+        $user_id = (int) get_current_user_id();
+        if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
         check_admin_referer( self::EDIT_NONCE_ACTION );
@@ -417,7 +417,7 @@ final class PatientAdminPage
         }
 
         try {
-            App::patientService( )->get( $patient_id );
+            App::patientService()->get( $patient_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
         } catch ( ScopeRequiredException $e ) {
@@ -425,7 +425,7 @@ final class PatientAdminPage
         }
 
         $in = array();
-        foreach ( self::edit_fields( ) as $field ) {
+        foreach ( self::edit_fields() as $field ) {
             if ( ! array_key_exists( $field, $_POST ) ) {
                 continue;
             }
@@ -433,13 +433,13 @@ final class PatientAdminPage
         }
 
         try {
-            $updated = App::patientService( )->update( $patient_id, $in, $user_id );
+            $updated = App::patientService()->update( $patient_id, $in, $user_id );
         } catch ( BookingException $e ) {
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_NOT_FOUND' === $e->errorCode ) {
                 wp_die( 'بیمار یافت نشد', 404 );
             }
-            $notice = 'خطا: ' . $e->getMessage( );
+            $notice = 'خطا: ' . $e->getMessage();
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_LICENSE_BLOCKED' === $e->errorCode ) {
                 $notice = 'خطا: مجوز سامانه به‌روزرسانی این بیمار را نمی‌دهد؛ تغییری ثبت نشد.';
@@ -466,17 +466,17 @@ final class PatientAdminPage
      * کاربر (scoped به همان کاربر) جای مقدار قدیمی را می‌گیرد.
      */
     private static function render_edit_section( int $edit_id ): void {
-        self::assert_update_access( (int) get_current_user_id( ) );
+        self::assert_update_access( (int) get_current_user_id() );
 
         try {
-            $patient = App::patientService( )->get( $edit_id );
+            $patient = App::patientService()->get( $edit_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
 
-        $draft_key = self::EDIT_DRAFT_KEY . '_' . (int) get_current_user_id( );
+        $draft_key = self::EDIT_DRAFT_KEY . '_' . (int) get_current_user_id();
         $draft     = get_transient( $draft_key );
         if ( is_array( $draft ) ) {
             delete_transient( $draft_key );
@@ -493,7 +493,7 @@ final class PatientAdminPage
             <input type="hidden" name="action" value="<?php echo esc_attr( self::EDIT_ACTION ); ?>">
             <input type="hidden" name="patient_id" value="<?php echo esc_attr( (string) $edit_id ); ?>">
             <table class="form-table" role="presentation">
-            <?php foreach ( self::edit_fields( ) as $field ) : ?>
+            <?php foreach ( self::edit_fields() as $field ) : ?>
                 <tr>
                     <th><label for="cpms_pe_<?php echo esc_attr( $field ); ?>"><?php echo esc_html( self::edit_field_label( $field ) ); ?></label></th>
                     <td><?php echo wp_kses_post( self::render_edit_field( $field, $values[ $field ] ?? '' ) ); ?></td>
@@ -514,9 +514,9 @@ final class PatientAdminPage
      */
     private static function assert_update_access( int $user_id ): void {
         try {
-            $scope = App::scope( );
+            $scope = App::scope();
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
-            App::authorization_service( )->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::PATIENT_UPDATE );
+            App::authorization_service()->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::PATIENT_UPDATE );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         } catch ( AuthorizationException $e ) {
