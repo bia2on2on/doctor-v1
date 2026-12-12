@@ -42,12 +42,16 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         App::migrations()->migrate();
         \ClinicCore\Settings\Settings::flushCache();
         App::resetScope();
+        // نقش‌ها همیشه قبل از ساختِ کاربرانِ آزمون باید روی‌هم‌گذاری شوند (bootstrap معمولاً این کار را می‌کند).
+        RolesAndCapabilities::register();
 
         $this->secretaryId = $this->makeUser( RolesAndCapabilities::ROLE_SECRETARY );
         cpms_test_seed_membership( $this->secretaryId, 1, 'cpms_secretary' );
+        $this->grantCapability( $this->secretaryId, RolesAndCapabilities::PATIENT_UPDATE );
 
         $this->doctorId = $this->makeUser( RolesAndCapabilities::ROLE_DOCTOR );
         cpms_test_seed_membership( $this->doctorId, 1, 'cpms_doctor' );
+        $this->grantCapability( $this->doctorId, RolesAndCapabilities::PATIENT_UPDATE );
 
         $this->accountantId = $this->makeUser( RolesAndCapabilities::ROLE_ACCOUNTANT );
         cpms_test_seed_membership( $this->accountantId, 1, 'cpms_accountant' );
@@ -531,9 +535,25 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         $pids_property->setValue( null, $pids );
     }
 
+    /**
+     * تضمینِ صریحِ Capability روی کاربرِ آزمون — مستقل از ترتیبِ ثبتِ نقش‌ها در bootstrap.
+     */
+    private function grantCapability( int $user_id, string $capability ): void
+    {
+        $user = get_userdata( $user_id );
+        if ( $user !== false ) {
+            $user->add_cap( $capability );
+        }
+    }
+
     private function makeUser( string $role ): int
     {
-        $user_id = (int) self::factory()->user->create( [ 'role' => $role ] );
+        $login = 'pe_' . $role . '_' . bin2hex( random_bytes( 3 ) );
+        $user_id = (int) wp_create_user( $login, 'InitialStaffPass123', $login . '@test.local' );
+        $user    = get_userdata( $user_id );
+        if ( $user !== false ) {
+            $user->set_role( $role );
+        }
         self::assertGreaterThan( 0, $user_id );
         return $user_id;
     }
