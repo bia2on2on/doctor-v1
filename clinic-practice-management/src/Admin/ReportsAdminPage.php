@@ -14,6 +14,18 @@ final class ReportsAdminPage {
 
     public static function register(): void {
         add_action( 'admin_menu', [ self::class, 'menu' ] );
+        add_action( 'admin_enqueue_scripts', [ self::class, 'enqueue' ] );
+    }
+
+    public static function enqueue(): void {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- page identification only.
+        $page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
+        if ( self::PAGE_SLUG !== $page || ! defined( 'CPMS_PLUGIN_URL' ) ) {
+            return;
+        }
+        $base = rtrim( (string) CPMS_PLUGIN_URL, '/' );
+        wp_enqueue_style( 'cpms-reports', $base . '/assets/css/cpms-reports.css', [], null );
+        wp_enqueue_script( 'cpms-reports', $base . '/assets/js/cpms-reports.js', [], null, true );
     }
 
     public static function menu(): void {
@@ -67,7 +79,7 @@ final class ReportsAdminPage {
                 }
             }
             ?>
-            <div class="wrap" dir="rtl">
+            <div class="wrap cpms-reports" dir="rtl">
                 <h1>گزارش‌ها</h1>
                 <form method="get">
                     <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
@@ -84,6 +96,9 @@ final class ReportsAdminPage {
                 <?php if ( is_array( $result ) ) : ?>
                     <h2><?php echo esc_html( (string) $result['label'] ); ?></h2>
                     <p><?php echo esc_html( (string) $result['from_jalali'] . ' — ' . (string) $result['to_jalali'] ); ?></p>
+                    <?php if ( $service->supports_print_export( $type ) ) : ?>
+                        <button class="button cpms-reports-print" type="button">چاپ</button>
+                    <?php endif; ?>
                     <?php self::render_table( $result ); ?>
                 <?php endif; ?>
             </div>
