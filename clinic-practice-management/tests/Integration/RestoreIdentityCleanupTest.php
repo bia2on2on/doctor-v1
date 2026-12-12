@@ -119,4 +119,39 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
         self::assertFalse( get_userdata( $journaled ), 'recovery removes the imported non-administrator' );
         self::assertFalse( $this->store->is_set(), 'recovery clears the matching barrier' );
     }
+
+    public function test_successful_restore_leaves_restored_users_alone_on_a_later_failed_teardown(): void {
+        $successful_user = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        update_user_meta( $successful_user, WpUserRestorePolicy::SOURCE_ID_META, '4245' );
+        $failed_user = 0;
+
+        $this->run_fenced( function () use ( $successful_user, &$failed_user ): void {
+            $this->lifecycle->begin( self::ATTEMPT, self::BACKUP );
+            $this->lifecycle->complete_verified( self::ATTEMPT, true );
+            $this->lifecycle->begin( self::OTHER_ATTEMPT, self::BACKUP );
+            $failed_user = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+            update_user_meta( $failed_user, WpUserRestorePolicy::SOURCE_ID_META, '4246' );
+            $this->lifecycle->record_failure( self::OTHER_ATTEMPT, 'RESTORE_APPLY_FAILED' );
+            $this->lifecycle->recover_current();
+        } );
+
+        self::assertNotFalse( get_userdata( $successful_user ), 'completed restore user stays after later teardown' );
+        self::assertSame( '', (string) get_user_meta( $successful_user, WpUserRestorePolicy::SOURCE_ID_META, true ), 'completed user marker is cleared' );
+        self::assertFalse( get_userdata( $failed_user ), 'failed attempt user is removed by teardown' );
+        self::assertFalse( $this->store->is_set(), 'later teardown clears its barrier' );
+    }
+
+    public function test_failed_attempt_still_removes_its_own_users(): void {
+        $failed_user = 0;
+        $this->run_fenced( function () use ( &$failed_user ): void {
+            $this->lifecycle->begin( self::ATTEMPT, self::BACKUP );
+            $failed_user = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+            update_user_meta( $failed_user, WpUserRestorePolicy::SOURCE_ID_META, '4247' );
+            $this->lifecycle->record_failure( self::ATTEMPT, 'RESTORE_APPLY_FAILED' );
+            $this->lifecycle->recover_current();
+        } );
+
+        self::assertFalse( get_userdata( $failed_user ), 'failed attempt user is removed by teardown' );
+        self::assertFalse( $this->store->is_set(), 'teardown clears the attempt barrier' );
+    }
 }

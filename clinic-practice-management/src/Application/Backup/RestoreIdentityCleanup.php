@@ -42,6 +42,23 @@ final class RestoreIdentityCleanup {
         $this->delete_journaled_users();
     }
 
+    /** Remove restore-created-user markers after their restore has completed successfully. */
+    public function forget_journaled_users(): void {
+        $table = $this->db->wpdb()->usermeta;
+        if ( ! $this->db->query(
+            'DELETE FROM %i WHERE meta_key = %s',
+            [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
+        ) ) {
+            throw BackupException::of( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', 'Restored WP user journal could not be cleared.' );
+        }
+        if ( 0 !== (int) $this->db->fetchValue(
+            'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
+            [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
+        ) ) {
+            throw BackupException::of( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', 'Restored WP user journal remains after completion.' );
+        }
+    }
+
     /**
      * Deletes the non-administrator users that a restore created (journaled with SOURCE_ID_META).
      * Administrators and users without the journal are left as they are.

@@ -10092,3 +10092,8 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Add update and author URIs to the plugin header.
 - Add a root licence, a Persian README section, and a header identity test.
 - PHP was not executed in this environment.
+
+### [2026-12-12 UTC] — RELEASE-FIXES-3 restore identity journal
+
+- Clear restored-user journal metadata after verified restore completion, before removing its barrier.
+- Add lifecycle coverage for a later failed teardown and for removal of the failed attempt's imported user.
