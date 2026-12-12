@@ -10095,5 +10095,8 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 
 ### [2026-12-12 UTC] — RELEASE-FIXES-3 restore identity journal
 
-- Clear restored-user journal metadata after verified restore completion, before removing its barrier.
-- Add lifecycle coverage for a later failed teardown and for removal of the failed attempt's imported user.
+- Clear restored-user journal metadata after verified completion, before removing its barrier.
+- F1: strict count verification reports journal read errors.
+- F2: read journal user IDs strictly, then invalidate their user-meta cache entries after deletion.
+- Tests: cache priming, count-read failure and failed-completion recovery coverage added.
+- Docs: corrected the restore-policy comment and recorded barrier-clear failure debt in the design.

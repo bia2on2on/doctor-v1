@@ -123,6 +123,7 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
     public function test_successful_restore_leaves_restored_users_alone_on_a_later_failed_teardown(): void {
         $successful_user = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
         update_user_meta( $successful_user, WpUserRestorePolicy::SOURCE_ID_META, '4245' );
+        self::assertSame( '4245', (string) get_user_meta( $successful_user, WpUserRestorePolicy::SOURCE_ID_META, true ), 'prime the user meta cache before completion' );
         $failed_user = 0;
 
         $this->run_fenced( function () use ( $successful_user, &$failed_user ): void {
@@ -153,5 +154,77 @@ final class RestoreIdentityCleanupTest extends WP_UnitTestCase {
 
         self::assertFalse( get_userdata( $failed_user ), 'failed attempt user is removed by teardown' );
         self::assertFalse( $this->store->is_set(), 'teardown clears the attempt barrier' );
+    }
+
+    public function test_completion_failure_keeps_marker_and_recovery_deletes_journaled_user(): void {
+        global $wpdb;
+        $user_id = 0;
+        $failure = null;
+        $this->run_fenced( function () use ( &$user_id, &$failure, $wpdb ): void {
+            $this->lifecycle->begin( self::ATTEMPT, self::BACKUP );
+            $user_id = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+            update_user_meta( $user_id, WpUserRestorePolicy::SOURCE_ID_META, '4248' );
+            $previous_suppression = (bool) $wpdb->suppress_errors( true );
+            $fault = static function ( string $query ) use ( $wpdb ): string {
+                if (
+                    stripos( $query, 'DELETE FROM' ) !== false &&
+                    stripos( $query, $wpdb->usermeta ) !== false &&
+                    stripos( $query, WpUserRestorePolicy::SOURCE_ID_META ) !== false
+                ) {
+                    return 'DELETE FROM ' . $wpdb->usermeta . ' WHERE missing_restore_column = 1';
+                }
+                return $query;
+            };
+            add_filter( 'query', $fault, 5 );
+            try {
+                $this->lifecycle->complete_verified( self::ATTEMPT, true );
+            } catch ( BackupException $exception ) {
+                $failure = $exception->getErrorCode();
+            } finally {
+                remove_filter( 'query', $fault, 5 );
+                $wpdb->suppress_errors( $previous_suppression );
+            }
+            $this->lifecycle->record_failure( self::ATTEMPT, 'RESTORE_APPLY_FAILED' );
+            $marker = get_option( RestoreBarrierStore::OPTION );
+            self::assertSame( 'RESTORE_FAILED_NEEDS_TEARDOWN', $marker['state'] ?? null, 'failed completion keeps the failed marker' );
+            $this->lifecycle->recover_current();
+        } );
+
+        self::assertSame( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', $failure );
+        self::assertFalse( get_userdata( $user_id ), 'recovery deletes the journaled account after clear failure' );
+        self::assertFalse( $this->store->is_set(), 'recovery clears the failed marker' );
+    }
+
+    public function test_journal_count_read_failure_throws_clear_error(): void {
+        global $wpdb;
+        $user_id = (int) self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        update_user_meta( $user_id, WpUserRestorePolicy::SOURCE_ID_META, '4249' );
+        $previous_suppression = (bool) $wpdb->suppress_errors( true );
+        $fault = static function ( string $query ) use ( $wpdb ): string {
+            if (
+                stripos( $query, 'SELECT COUNT(*) FROM' ) !== false &&
+                stripos( $query, $wpdb->usermeta ) !== false &&
+                stripos( $query, WpUserRestorePolicy::SOURCE_ID_META ) !== false
+            ) {
+                return 'SELECT missing_restore_column FROM ' . $wpdb->usermeta;
+            }
+            return $query;
+        };
+        add_filter( 'query', $fault, 5 );
+        $failure = null;
+        $message = '';
+        try {
+            ( new RestoreIdentityCleanup( App::db() ) )->forget_journaled_users();
+        } catch ( BackupException $exception ) {
+            $failure = $exception->getErrorCode();
+            $message = $exception->getMessage();
+        } finally {
+            remove_filter( 'query', $fault, 5 );
+            $wpdb->suppress_errors( $previous_suppression );
+        }
+
+        self::assertSame( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', $failure );
+        self::assertStringContainsString( 'read failed', $message );
+        self::assertNotFalse( get_userdata( $user_id ), 'count read failure does not delete the account' );
     }
 }

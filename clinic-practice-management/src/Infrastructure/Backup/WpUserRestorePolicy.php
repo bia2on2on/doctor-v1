@@ -363,7 +363,7 @@ final class WpUserRestorePolicy {
         $this->assert_user_meta_reads_back( $id, $cap_key, $caps_value );
         update_user_meta( $id, $lvl_key, 0 );
         $this->assert_user_meta_reads_back( $id, $lvl_key, '0' );
-        // Journal (not an account key): lets teardown and step 4 find the users this restore created.
+        // Failed-attempt teardown uses this journal; verified completion clears the markers.
         update_user_meta( $id, self::SOURCE_ID_META, (string) $old_id );
         $this->assert_user_meta_reads_back( $id, self::SOURCE_ID_META, (string) $old_id );
 

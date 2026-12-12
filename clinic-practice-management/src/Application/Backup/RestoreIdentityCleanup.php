@@ -45,16 +45,55 @@ final class RestoreIdentityCleanup {
     /** Remove restore-created-user markers after their restore has completed successfully. */
     public function forget_journaled_users(): void {
         $table = $this->db->wpdb()->usermeta;
+        $was_strict = $this->db->is_strict();
+        $this->db->setStrict( true );
+        try {
+            $rows = $this->db->fetchAll(
+                'SELECT DISTINCT user_id AS uid FROM %i WHERE meta_key = %s',
+                [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
+            );
+        } finally {
+            $this->db->setStrict( $was_strict );
+        }
+        $user_ids = [];
+        foreach ( $rows as $row ) {
+            $user_id = (int) ( $row['uid'] ?? 0 );
+            if ( $user_id > 0 ) {
+                $user_ids[] = $user_id;
+            }
+        }
+
         if ( ! $this->db->query(
             'DELETE FROM %i WHERE meta_key = %s',
             [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
         ) ) {
             throw BackupException::of( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', 'Restored WP user journal could not be cleared.' );
         }
-        if ( 0 !== (int) $this->db->fetchValue(
-            'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
-            [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
-        ) ) {
+        foreach ( $user_ids as $user_id ) {
+            wp_cache_delete( $user_id, 'user_meta' );
+        }
+
+        $was_strict = $this->db->is_strict();
+        $this->db->setStrict( true );
+        try {
+            try {
+                $remaining = $this->db->fetchValue(
+                    'SELECT COUNT(*) FROM %i WHERE meta_key = %s',
+                    [ $table, WpUserRestorePolicy::SOURCE_ID_META ]
+                );
+            } catch ( \Throwable ) {
+                throw BackupException::of(
+                    'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED',
+                    'Restored WP user journal count read failed.'
+                );
+            }
+        } finally {
+            $this->db->setStrict( $was_strict );
+        }
+        if ( null === $remaining ) {
+            throw BackupException::of( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', 'Restored WP user journal count read failed.' );
+        }
+        if ( 0 !== (int) $remaining ) {
             throw BackupException::of( 'RESTORE_IDENTITY_JOURNAL_CLEAR_FAILED', 'Restored WP user journal remains after completion.' );
         }
     }
