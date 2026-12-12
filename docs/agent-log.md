@@ -10095,4 +10095,4 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 
 ### [2026-12-12 UTC] — REPORTS-UI-3 scoped admin reports
 
-Added clinic selection for report views and CSV actions, adjusted menu access, and added scoped integration coverage.
+Added clinic selection for report views and CSV actions, adjusted menu and WooCommerce access, and added scoped integration coverage.
