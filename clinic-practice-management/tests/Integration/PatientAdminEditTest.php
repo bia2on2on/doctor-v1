@@ -108,7 +108,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
 
-        $this->assertFalse( $result['died'], 'handler must not refuse a valid secretary update' );
+        $this->assertFalse( $result['died'], 'the handler accepts a valid secretary update' );
         $this->assertStringContainsString( 'page=cpms-patients', $result['redirect'] );
         $this->assertStringContainsString( 'patient_id=' . $id, $result['redirect'] );
 
@@ -231,7 +231,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         $result = $this->runHandler( static fn () => PatientAdminPage::handleUpdate() );
 
         $this->assertTrue( $result['died'] );
-        $this->assertSame( 404, $result['code'], 'a foreign-clinic patient must use the repo 404 convention' );
+        $this->assertSame( 404, $result['code'], 'a foreign-clinic patient uses the repo 404 convention' );
         $this->assertSame( 'بیمار یافت نشد', $result['message'] );
 
         $name = (string) $wpdb->get_var(

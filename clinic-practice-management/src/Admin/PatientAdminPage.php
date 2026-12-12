@@ -115,7 +115,7 @@ final class PatientAdminPage
         }
 
         // B0-PR1: the search term (which may be a patient national ID) is accepted
-        // ONLY in the POST body — never in the URL/query string, where it would be
+        // in the POST body, not in the URL/query string, where it would be
         // written to web-server access logs and browser history. A POST without a
         // valid nonce is refused outright (fail closed); the search stays read-only.
         $q = '';
