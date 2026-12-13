@@ -472,10 +472,15 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             throw new \RuntimeException( 'EDIT_REDIRECT' );
         };
         $die_filter = static fn () => $die;
-        $jump_filter = static fn () => $jump;
 
         add_filter( 'wp_die_handler', $die_filter );
-        add_filter( 'wp_redirect', $jump_filter );
+        // wp_redirect یک filterِ عادی است (باید رشتهٔ location برگرداند)؛
+        // خودِ $jump را مستقیم ثبت می‌کنیم تا همان لحظه exception پرتاب کند.
+        add_filter( 'wp_redirect', $jump );
+
+        // WordPress در wp-load خودش $_REQUEST را از $_GET و $_POST می‌سازد؛
+        // تستِ مستقیمِ handler هم باید همین را شبیه‌سازی کند چون check_admin_referer از $_REQUEST می‌خواند.
+        $_REQUEST = array_merge( $_REQUEST, $_POST );
 
         try {
             $handler();
@@ -485,7 +490,8 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             }
         } finally {
             remove_filter( 'wp_die_handler', $die_filter );
-            remove_filter( 'wp_redirect', $jump_filter );
+            remove_filter( 'wp_redirect', $jump );
+            $_REQUEST = [];
         }
 
         return $captured;

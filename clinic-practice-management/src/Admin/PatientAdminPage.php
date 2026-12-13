@@ -496,7 +496,7 @@ final class PatientAdminPage
             <?php foreach ( self::edit_fields() as $field ) : ?>
                 <tr>
                     <th><label for="cpms_pe_<?php echo esc_attr( $field ); ?>"><?php echo esc_html( self::edit_field_label( $field ) ); ?></label></th>
-                    <td><?php echo wp_kses_post( self::render_edit_field( $field, $values[ $field ] ?? '' ) ); ?></td>
+                    <td><?php echo self::render_edit_field( $field, $values[ $field ] ?? '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- هر فیلد markup خود-escape‌شده برمی‌گرداند (esc_attr/esc_html و selectِ ساخته‌شده با optionهای escaped). ?></td>
                 </tr>
             <?php endforeach; ?>
             </table>
@@ -588,7 +588,7 @@ final class PatientAdminPage
                 $selects .= '<option value="' . esc_attr( $option_value ) . '"' . selected( $text, $option_value, false ) . '>' . esc_html( $option_label ) . '</option>';
             }
 
-            return $selects . '</select>';
+            return '<select id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text">' . $selects . '</select>';
         }
 
         if ( 'birth_date' === $field ) {
