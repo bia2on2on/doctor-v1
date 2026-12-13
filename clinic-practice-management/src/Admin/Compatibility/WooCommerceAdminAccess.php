@@ -82,7 +82,7 @@ final class WooCommerceAdminAccess {
      * @var array<string,string>
      */
     public const PAGES = [
-        'cpms-dashboard'          => 'read',
+        'cpms-dashboard'          => RolesAndCapabilities::CONFIG,
         'cpms-wizard'             => RolesAndCapabilities::CONFIG,
         'cpms-staff'              => RolesAndCapabilities::CONFIG,
         'cpms-locations'          => RolesAndCapabilities::CONFIG,

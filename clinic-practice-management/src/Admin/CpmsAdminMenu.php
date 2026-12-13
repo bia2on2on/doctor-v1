@@ -67,7 +67,7 @@ final class CpmsAdminMenu {
 	 * @var array<string, array{0: string, 1: string, 2: string, 3?: bool}>
 	 */
 	public const PAGES = array(
-		'cpms-dashboard'                      => array( 'داشبورد', 'home', 'read', true ),
+		'cpms-dashboard'                      => array( 'داشبورد', 'home', RolesAndCapabilities::CONFIG, true ),
 		'cpms-queue'                          => array( 'صف امروز', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-doctor'                         => array( 'امروز پزشک', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep new entries unaligned.
@@ -178,14 +178,16 @@ final class CpmsAdminMenu {
 
 		// آیتمِ هم‌اسلاگ: کلیک روی آیتم Top-Level به داشبورد می‌رود و WordPress
 		// آیتم تکراری نمی‌سازد.
-		add_submenu_page(
-			self::parent_slug(),
-			'داشبورد',
-			'داشبورد',
-			'read',
-			self::PAGE_SLUG,
-			array( self::class, 'render_landing' )
-		);
+		if ( current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			add_submenu_page(
+				self::parent_slug(),
+				'داشبورد',
+				'داشبورد',
+				RolesAndCapabilities::CONFIG,
+				self::PAGE_SLUG,
+				array( self::class, 'render_landing' )
+			);
+		}
 	}
 
 	/** Entry point for the shared menu container. */
@@ -194,6 +196,11 @@ final class CpmsAdminMenu {
 			CpmsDashboard::render();
 			return;
 		}
+		if ( ! self::has_capability_gated_page() ) {
+			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			return;
+		}
+
 		if ( ! self::has_any_accessible_page() ) {
 			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
 			return;
@@ -206,6 +213,16 @@ final class CpmsAdminMenu {
 			echo '<li><a href="' . esc_url( admin_url( 'admin.php?page=' . $slug ) ) . '">' . esc_html( (string) $page[0] ) . '</a></li>';
 		}
 		echo '</ul></div>';
+	}
+
+	private static function has_capability_gated_page(): bool {
+		foreach ( self::PAGES as $page ) {
+			if ( 'read' !== (string) $page[2] && current_user_can( (string) $page[2] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -309,6 +326,14 @@ final class CpmsAdminMenu {
 			if ( is_array( $row ) && isset( $row[2] ) ) {
 				$rows[ (string) $row[2] ] = $row;
 			}
+		}
+
+		// ردیفِ والدِ خودکارِ هسته (هم‌اسلاگ با داشبورد، با capabilityِ ظرف) فقط
+		// برای کاربری می‌ماند که خودِ داشبورد را می‌تواند باز کند. برای بقیه، اولین
+		// ردیفِ واقعی — یعنی اولین صفحهٔ قابل‌بازکردن — هدفِ کلیکِ منوی Top-Level
+		// می‌شود؛ همان صفحه‌ای که رَجیستریِ هم‌زیستی با capabilityِ همین کاربر دارد.
+		if ( ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			unset( $rows[ self::PAGE_SLUG ] );
 		}
 
 		// ترتیبِ رَجیستری برای همهٔ صفحاتِ ثبت‌شده — از جمله صفحاتِ «نامرئی».

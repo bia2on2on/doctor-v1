@@ -30,6 +30,7 @@ use ClinicCore\Admin\SettingsAdmin;
 use ClinicCore\Admin\SmsSettingsPage;
 use ClinicCore\Admin\StaffManagementPage;
 use ClinicCore\Admin\SystemPage;
+use ClinicCore\Admin\Compatibility\WooCommerceAdminAccess;
 use ClinicCore\Auth\RolesAndCapabilities;
 use WP_UnitTestCase;
 
@@ -211,23 +212,158 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
                     self::assertTrue(current_user_can((string) $row[1]));
                 }
             }
-            if ($role === RolesAndCapabilities::ROLE_DOCTOR) {
-                $old_plugin_page = $GLOBALS['plugin_page'] ?? null;
-                $old_pagenow = $GLOBALS['pagenow'] ?? null;
-                $GLOBALS['plugin_page'] = CpmsAdminMenu::PAGE_SLUG;
-                $GLOBALS['pagenow'] = 'admin.php';
-                try {
-                    self::assertTrue(user_can_access_admin_page());
-                } finally {
-                    $GLOBALS['plugin_page'] = $old_plugin_page;
-                    $GLOBALS['pagenow'] = $old_pagenow;
-                }
-                ob_start();
-                CpmsAdminMenu::render_landing();
-                $html = (string) ob_get_clean();
-                self::assertStringContainsString('cpms-reports', $html);
+
+            $target = $this->topLevelClickTarget();
+            self::assertNotNull($target, "{$role}: the container needs a submenu target");
+            $old_plugin_page = $GLOBALS['plugin_page'] ?? null;
+            $old_pagenow = $GLOBALS['pagenow'] ?? null;
+            $GLOBALS['plugin_page'] = $target;
+            $GLOBALS['pagenow'] = 'admin.php';
+            $opens = user_can_access_admin_page();
+            $GLOBALS['plugin_page'] = $old_plugin_page;
+            $GLOBALS['pagenow'] = $old_pagenow;
+            self::assertTrue($opens, "{$role}: the top-level click target must open");
+            self::assertArrayHasKey($target, WooCommerceAdminAccess::PAGES, "{$role}: the top-level click target must be a registry page");
+            self::assertFalse($this->wooCommerceVerdict($target), "{$role}: WooCommerce must not redirect the top-level click");
+
+            if (current_user_can(RolesAndCapabilities::CONFIG)) {
+                self::assertSame(CpmsAdminMenu::PAGE_SLUG, $target, "{$role}: a config actor lands on the dashboard");
+
+                continue;
             }
+
+            ob_start();
+            CpmsAdminMenu::render_landing();
+            $html = (string) ob_get_clean();
+            self::assertStringContainsString('مدیریت مطب', $html, "{$role}: the landing page must render");
+            self::assertStringNotContainsString('دسترسی ندارید', $html, "{$role}: the landing page must not deny");
         }
+    }
+
+    private function wooCommerceVerdict(string $slug): bool
+    {
+        return WooCommerceAdminAccess::decide(
+            true,
+            'admin.php',
+            $slug,
+            true,
+            WooCommerceAdminAccess::PAGES,
+            static fn (string $capability): bool => current_user_can($capability),
+            static fn (string $page, string $capability): bool => WooCommerceAdminAccess::is_registered_page($page, $capability)
+        );
+    }
+
+    /**
+     * menu-header.php links a top-level entry to $submenu[<parent>][0][2].
+     */
+    private function topLevelClickTarget(): ?string
+    {
+        $rows = $GLOBALS['submenu'][CpmsAdminMenu::parent_slug()] ?? [];
+        if (!is_array($rows) || [] === $rows) {
+            return null;
+        }
+
+        $first = array_values($rows)[0] ?? null;
+        if (!is_array($first) || !isset($first[2]) || !is_string($first[2])) {
+            return null;
+        }
+
+        return $first[2];
+    }
+
+    public function testAdministratorTopLevelClickLandsOnTheDashboard(): void
+    {
+        $GLOBALS['menu'] = [];
+        $GLOBALS['submenu'] = [];
+        $GLOBALS['_wp_submenu_nopriv'] = [];
+        RolesAndCapabilities::register();
+        wp_set_current_user((int) self::factory()->user->create(['role' => 'administrator']));
+        CpmsAdminMenu::menu();
+
+        self::assertSame(
+            CpmsAdminMenu::PAGE_SLUG,
+            $this->topLevelClickTarget(),
+            'administrator top-level click target must be the dashboard'
+        );
+
+        $old_plugin_page = $GLOBALS['plugin_page'] ?? null;
+        $old_pagenow = $GLOBALS['pagenow'] ?? null;
+        $GLOBALS['plugin_page'] = $this->topLevelClickTarget();
+        $GLOBALS['pagenow'] = 'admin.php';
+        $opens = user_can_access_admin_page();
+        $GLOBALS['plugin_page'] = $old_plugin_page;
+        $GLOBALS['pagenow'] = $old_pagenow;
+        self::assertTrue($opens, 'administrator top-level click target must open');
+    }
+
+    public function testReadOnlyUserStaysUnderTheWooCommercePolicyOnTheTopLevelClick(): void
+    {
+        $GLOBALS['menu'] = [];
+        $GLOBALS['submenu'] = [];
+        $GLOBALS['_wp_submenu_nopriv'] = [];
+        RolesAndCapabilities::register();
+        wp_set_current_user((int) self::factory()->user->create(['role' => 'subscriber']));
+        CpmsAdminMenu::menu();
+        OrganizationManagerPage::menu();
+        CpmsAdminMenu::order_submenu();
+
+        self::assertTrue($this->wooCommerceVerdict(CpmsAdminMenu::PAGE_SLUG), 'a read-only user must stay non-exempt on the landing slug');
+        $target = $this->topLevelClickTarget();
+        self::assertNotNull($target, 'a read-only user still gets the read-gated row as the click target');
+        self::assertTrue($this->wooCommerceVerdict((string) $target), 'a read-only user must stay non-exempt on the click target');
+    }
+
+    public static function capture_admin_die(): array
+    {
+        return [self::class, 'throw_admin_die'];
+    }
+
+    public static function throw_admin_die($message): void
+    {
+        throw new \RuntimeException(is_string($message) ? $message : '');
+    }
+
+    public function testReadOnlyUserGetsNoLandingPage(): void
+    {
+        $GLOBALS['menu'] = [];
+        $GLOBALS['submenu'] = [];
+        $GLOBALS['_wp_submenu_nopriv'] = [];
+        RolesAndCapabilities::register();
+        wp_set_current_user((int) self::factory()->user->create(['role' => 'subscriber']));
+        self::assertTrue(current_user_can('read'));
+        self::assertFalse(current_user_can(RolesAndCapabilities::CONFIG));
+
+        self::assertTrue(
+            WooCommerceAdminAccess::decide(
+                true,
+                'admin.php',
+                CpmsAdminMenu::PAGE_SLUG,
+                true,
+                WooCommerceAdminAccess::PAGES,
+                static fn (string $capability): bool => current_user_can($capability),
+                static fn (string $slug, string $capability): bool => true
+            ),
+            'a read-only user must stay under the WooCommerce policy'
+        );
+
+        $old_plugin_page = $GLOBALS['plugin_page'] ?? null;
+        $old_pagenow = $GLOBALS['pagenow'] ?? null;
+        $GLOBALS['plugin_page'] = CpmsAdminMenu::PAGE_SLUG;
+        $GLOBALS['pagenow'] = 'admin.php';
+        $message = null;
+        add_filter('wp_die_handler', [self::class, 'capture_admin_die'], PHP_INT_MAX);
+        ob_start();
+        try {
+            CpmsAdminMenu::render_landing();
+        } catch (\RuntimeException $e) {
+            $message = $e->getMessage();
+        }
+        ob_end_clean();
+        remove_filter('wp_die_handler', [self::class, 'capture_admin_die'], PHP_INT_MAX);
+        $GLOBALS['plugin_page'] = $old_plugin_page;
+        $GLOBALS['pagenow'] = $old_pagenow;
+        self::assertNotNull($message, 'a read-only user must not receive the landing page');
+        self::assertStringContainsString('دسترسی ندارید', (string) $message);
     }
 
     public function testExactlyOneCpmsTopLevelMenuExists(): void
