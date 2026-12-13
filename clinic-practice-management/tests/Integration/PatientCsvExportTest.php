@@ -107,7 +107,11 @@ final class PatientCsvExportTest extends WP_UnitTestCase
 
         $parsed = (new PatientCsvParser())->parse($csv);
         self::assertSame(2, $parsed['data_rows']);
-        self::assertSame("'=SUM(1)", $parsed['rows'][0]['first_name']);
+        // D4: the exporter writes the neutralised cell («'=SUM(1)») and the
+        // importer unwinds exactly that apostrophe, so the round trip keeps the
+        // patient's own value instead of storing the exporter's marker.
+        self::assertSame('=SUM(1)', $parsed['rows'][0]['first_name']);
+        self::assertSame($formula_row['first_name'], $parsed['rows'][0]['first_name']);
         self::assertSame($formula_row['last_name'], $parsed['rows'][0]['last_name']);
         self::assertSame($formula_row['national_id'], $parsed['rows'][0]['national_id']);
         self::assertSame($formula_row['mobile'], $parsed['rows'][0]['mobile']);

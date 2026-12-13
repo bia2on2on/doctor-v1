@@ -213,7 +213,9 @@ final class PatientCsvParser {
      * @param array<int, string|null> $record
      */
     private function cell( array $record, int $index ): string {
-        return trim( (string) ( $record[ $index ] ?? '' ) );
+        return PatientCsvFormulaNeutralizer::restore(
+            trim( (string) ( $record[ $index ] ?? '' ) )
+        );
     }
 
     /**

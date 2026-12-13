@@ -115,8 +115,14 @@ final class CpmsDb
 
         $has_suppress = method_exists( $this->wpdb, 'suppress_errors' );
         $has_show     = property_exists( $this->wpdb, 'show_errors' );
-        $state        = [
+        // The CALLER's own suppression state, read BEFORE this guard turns
+        // suppression on: a deliberate silent write (e.g. the operational log
+        // during first activation, before its table exists) must not publish a
+        // diagnostic line, while a caller that did not suppress keeps its report.
+        $caller_silent = $has_suppress ? (bool) $this->wpdb->suppress_errors : false;
+        $state         = [
             'suppress'      => $has_suppress ? $this->wpdb->suppress_errors( true ) : null,
+            'caller_silent' => $caller_silent,
             'show'          => $has_show ? (bool) $this->wpdb->show_errors : null,
             'ez_count'      => is_array( $EZSQL_ERROR ) ? count( $EZSQL_ERROR ) : 0,
             'queries_count' => is_array( $this->wpdb->queries ?? null ) ? count( $this->wpdb->queries ) : 0,
@@ -137,7 +143,11 @@ final class CpmsDb
             --$this->nid_guard_depth;
             try {
                 $new_error = is_array( $EZSQL_ERROR ) && count( $EZSQL_ERROR ) > (int) $state['ez_count'];
-                if ( 0 === $this->nid_guard_depth && ( $failed || $new_error ) ) {
+                // wpdb::print_error() appends to $EZSQL_ERROR BEFORE it honours
+                // suppress_errors, so a caller-suppressed failure reaches this point
+                // too. Such a call stays silent; an unsuppressed failure is still
+                // reported exactly as before.
+                if ( 0 === $this->nid_guard_depth && ( $failed || $new_error ) && ! $state['caller_silent'] ) {
                     $this->log_redacted_nid_failure( $state );
                 }
                 $this->scrub_nid_diagnostics( $state );

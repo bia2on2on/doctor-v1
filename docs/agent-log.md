@@ -10093,6 +10093,39 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - Add a root licence, a Persian README section, and a header identity test.
 - PHP was not executed in this environment.
 
+### [2026-12-12 UTC] — RELEASE-FIXES-3 restore identity journal
+
+- Clear restored-user journal metadata after verified completion, before removing its barrier.
+- F1: strict count verification reports journal read errors.
+- F2: read journal user IDs strictly, then invalidate their user-meta cache entries after deletion.
+- Tests: cache priming, count-read failure and failed-completion recovery coverage added.
+- Docs: corrected the restore-policy comment and recorded barrier-clear failure debt in the design.
+
+### [2026-12-12 UTC] — RELEASE-FIXES-1 (six installer-reported defects)
+
+- [O] Base: branch `arena/2828ec08-doctor-v1` from `be641cd992cefcc5a0a98fdc999213a62ecebd56` (= origin/main); base `docs/agent-log.md` 2890201 bytes, sha256 `49da979b3a0951505d657f535f9353ca0eef9815fa3919156a45dc4e2af15936`.
+- [O] D1 confirmed: `VisitService::QUEUE_STATUSES` = waiting/called/in_consultation, and `today()` filters `queue[]` with it, so the finance tab's filter for consultation_completed/awaiting_payment had no possible match. Fix: new `VisitService::awaitingSettlement()` + `VisitRepository::awaiting_settlement_board()` (Clinic + operational Location + Location-local day, optional clinician) behind GET `/clinic/v1/secretary/awaiting` with the same QUEUE_READ authority and the same Clinic/Location resolution as `/secretary/today`; `has_invoice` comes from a non-voided invoice, so an invoiced visit is not offered for a second issuance. `queue[]` and its consumers (`SecretaryQueuePage`, finance focus preload) are unchanged.
+- [O] D2 confirmed in part: the shared clinical creates answer 200 (`ClinicalController::wrap()`), while `DoctorDashboardPage` required 201 on five create actions. `docs/api/api-contract.md` documents those routes without a 201, and existing integration positive controls assert 200, so the client was corrected with one `created()` predicate (2xx succeeds, 4xx/5xx still error). the `handwriting` and Doctor Portal upload routes already answer 201 and were not touched.
+- [O] D3 confirmed: `ReportsController::printView()` returned the document as REST data, and `WP_REST_Server::serve_request()` (7.1.3) runs `wp_json_encode()` over it. Fix: the route now serves the document through `rest_pre_serve_request` (one-shot listener) and returns `Content-Type: text/html; charset=UTF-8`; nonce, capability and Clinic-scope checks and the value escaping are unchanged. `walk_ins_recorded` stays unprintable (404) because its own contract test requires that (`Phase14StaffPortalReportsWalkInCountRedTest`).
+- [O] D4 confirmed: the importer only trimmed, so the exporter apostrophe was stored. Fix: `PatientCsvFormulaNeutralizer::restore()` removes exactly one leading apostrophe when the remainder starts with an exporter-neutralised character (shared `UNSAFE_PREFIXES`) and is not a pure integer; `PatientCsvParser::cell()` applies it before duplicate detection.
+- [O] D5 confirmed: the staff page classified a notice as an error only when it started with «خطا», so the licence refusal rendered green. Fix: the refusal text is also classified as an error; the same green rendering in `RoleCapabilitiesPage` (787) and `FinanceDelegationPage` (92) is recorded as an observation, not changed.
+- [O] D6 confirmed: the line is written by `error_log()` in `CpmsDb::log_redacted_nid_failure()`. `wpdb::print_error()` appends to `$EZSQL_ERROR` before honouring `suppress_errors`, so the operational log's silenced first-activation write was reported. Fix: the guard captures the caller's own suppression state and publishes nothing for it; unsuppressed failures and the MIGRATION_START row are unchanged.
+- [N] Tests added: `PatientCsvFormulaNeutralizerRestoreTest` (unit), `SecretaryFinanceAwaitingSettlementTest`, `DoctorCreateActionStatusContractTest`, `ReportsPrintHtmlDocumentTest`, `StaffNoticeLicenceBlockedIsErrorTest`, `GuardedQuerySuppressionSilenceTest`.
+- [O] CI round one (run 49018481792, head 2ab8b9a): Unit matrix and WPCS red. The two unit failures were the test's own expectation (restore() keeps two leading apostrophes, and a lone apostrophe, intact); 31 WPCS hits on added lines (spacing, method name, alignment, one inline echo block). Fixed without touching behaviour.
+- [O] CI round two (run 49019357852, head 6d8a454): 15 of the 16 checks green (each Unit matrix, WPCS, PHPStan, Tenant Tripwire, both Real WP Acceptance, four Closure jobs). Integration red on 5: two of my own tests unmade PHPUnit's output buffer (`ob_get_clean` down to level 0 — RiskyTestError), and `PatientCsvExportTest` asserted the OLD importer behaviour (`'=SUM(1)`), which is the locked wrong behaviour D4 corrects — that single assertion edited, with the reason inline.
+- [O] CI round three (run for head d622849): 15 green, Integration red on my two D3 serve-step tests only — the listener's `header()` call warned because PHPUnit had already sent headers, and serve_request() sends the response headers before the filter anyway. The call was removed (body write and the one-shot detach remain).
+- [N] Local validation: PHP is not installed in this environment, so no PHPUnit/PHPCS/PHPStan run; JS specs executed with `node` (each spec passed). CI is the test runner for this branch.
+
 ### [2026-12-12 UTC] — REPORTS-UI-3 scoped admin reports
 
 Added clinic selection for report views and CSV actions, adjusted menu and WooCommerce access, and added scoped integration coverage.
+
+**Final fix after the installer check (REPORTS-UI-4):**
+The dashboard page is gated on the configuration capability.
+The menu click targets the first page the user may open.
+Doctors and secretaries reach the queue; accountants reach reports.
+Managers and administrators reach the dashboard.
+A user holding only read receives no landing page.
+An installer wrote and tested the patch with PHP: 1366 unit tests had eight prior environment errors.
+Eight integration classes passed twice; the full integration failure list matched the earlier head.
+The WooCommerce redirect result comes from code review and the registry decision, not a live site.
