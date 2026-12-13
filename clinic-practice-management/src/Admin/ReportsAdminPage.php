@@ -14,6 +14,99 @@ use ClinicCore\Application\Scope\ClinicScope;
 final class ReportsAdminPage {
     public const PAGE_SLUG = 'cpms-reports';
 
+    /**
+     * برچسب فارسیِ کلیدهای خروجی گزارش (ستون ردیف، کلید Summary و مقدارهای
+     * تفکیکی مثل وضعیت/منبع/قدمت). منبع، کلیدهای ReportService است؛ این نقشه
+     * فقط «نمایش» را ترجمه می‌کند و به مقدار سلول‌ها دست نمی‌زند. کلید ناشناخته
+     * عیناً همان کلید خام چاپ می‌شود (ceiling: بدون ترجمهٔ ماشینی).
+     *
+     * @var array<string, string>
+     */
+    // phpcs:disable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- نقشهٔ کلید→برچسب؛ هم‌ترازیِ ستونی با کلیدهای فارسی/انگلیسی ناخواناست.
+    private const LABELS = [
+        // ستون‌های ردیف (row columns)
+        'id' => 'شناسه',
+        'reference_code' => 'کد رهگیری',
+        'date' => 'تاریخ',
+        'date_jalali' => 'تاریخ شمسی',
+        'time' => 'ساعت',
+        'patient_name' => 'نام بیمار',
+        'mrn' => 'شماره پرونده',
+        'clinician_name' => 'پزشک',
+        'status' => 'وضعیت',
+        'is_walkin_express' => 'نوبت فوری',
+        'cancelled_by' => 'لغوکننده',
+        'reason' => 'دلیل',
+        'no_show_at' => 'زمان عدم حضور',
+        'source' => 'نوع مراجعه',
+        'check_in_at' => 'زمان پذیرش',
+        'checked_out_at' => 'زمان خروج',
+        'visits' => 'تعداد ویزیت',
+        'avg_wait_sec' => 'میانگین انتظار (ثانیه)',
+        'avg_wait_min' => 'میانگین انتظار (دقیقه)',
+        'avg_duration_sec' => 'میانگین مدت ویزیت (ثانیه)',
+        'avg_duration_min' => 'میانگین مدت ویزیت (دقیقه)',
+        'gross' => 'مبلغ ناخالص',
+        'refunded' => 'بازپرداخت',
+        'net' => 'مبلغ خالص',
+        'payments' => 'تعداد پرداخت',
+        'method' => 'روش پرداخت',
+        'amount' => 'مبلغ',
+        'invoice_number' => 'شماره فاکتور',
+        'total' => 'مبلغ کل',
+        'paid_amount' => 'مبلغ پرداخت‌شده',
+        'balance' => 'مانده',
+        'created_at' => 'تاریخ ایجاد',
+        'suggested_date' => 'تاریخ پیشنهادی',
+        'suggested_date_jalali' => 'تاریخ پیشنهادی شمسی',
+        // کلیدهای Summary
+        'count' => 'تعداد',
+        'by_status' => 'تفکیک وضعیت',
+        'by_source' => 'تفکیک نوع مراجعه',
+        'avg_sec' => 'میانگین (ثانیه)',
+        'avg_min' => 'میانگین (دقیقه)',
+        'payment_count' => 'تعداد پرداخت',
+        'invoice_count' => 'تعداد فاکتور',
+        'total_balance' => 'مجموع مانده',
+        'aging' => 'قدمت مطالبات',
+        // مقدارهای تفکیکی: وضعیت نوبت
+        'pending' => 'در انتظار تأیید',
+        'confirmed' => 'تأییدشده',
+        'completed' => 'انجام‌شده',
+        'no_show' => 'عدم حضور',
+        'cancelled_by_patient' => 'لغو توسط بیمار',
+        'cancelled_by_staff' => 'لغو توسط مطب',
+        'rescheduled' => 'جابه‌جاشده',
+        // مقدارهای تفکیکی: وضعیت ویزیت
+        'checked_in' => 'ثبت‌شده',
+        'waiting' => 'در صف',
+        'called' => 'فراخوانده‌شده',
+        'in_consultation' => 'در ویزیت',
+        'consultation_completed' => 'پایان ویزیت',
+        'awaiting_payment' => 'در انتظار پرداخت',
+        'paid' => 'پرداخت‌شده',
+        'checked_out' => 'خارج‌شده',
+        'cancelled' => 'لغوشده',
+        'skipped' => 'ردشده',
+        // مقدارهای تفکیکی: منبع مراجعه، وضعیت پرداخت/فاکتور، روش پرداخت
+        'scheduled' => 'نوبت‌دار',
+        'walk_in' => 'حضوری',
+        'captured' => 'تأییدشده',
+        'voided' => 'باطل‌شده',
+        'open' => 'باز',
+        'partial' => 'پرداخت جزئی',
+        'cash' => 'نقدی',
+        'card_pos' => 'کارت‌خوان',
+        'online' => 'آنلاین',
+        'other' => 'سایر',
+        // مقدارهای تفکیکی: قدمت مطالبات (بازه‌های روز)
+        'current' => 'تا ۳۰ روز',
+        'd30' => '۳۱ تا ۶۰ روز',
+        'd60' => '۶۱ تا ۹۰ روز',
+        'd90plus' => 'بیش از ۹۰ روز',
+    ];
+    // phpcs:enable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
+
     public static function register(): void {
         add_action( 'admin_menu', [ self::class, 'menu' ] );
         add_action( 'admin_enqueue_scripts', [ self::class, 'enqueue' ] );
@@ -317,11 +410,11 @@ final class ReportsAdminPage {
                 if ( is_array( $value ) ) {
                     foreach ( $value as $item_key => $item_value ) {
                         if ( is_scalar( $item_value ) || null === $item_value ) {
-                            echo '<tr><th scope="row">' . esc_html( (string) $key . ' — ' . (string) $item_key ) . '</th><td>' . esc_html( (string) $item_value ) . '</td></tr>';
+                            echo '<tr><th scope="row">' . esc_html( ( self::LABELS[ $key ] ?? (string) $key ) . ' — ' . ( self::LABELS[ $item_key ] ?? (string) $item_key ) ) . '</th><td>' . esc_html( (string) $item_value ) . '</td></tr>';
                         }
                     }
                 } elseif ( is_scalar( $value ) || null === $value ) {
-                    echo '<tr><th scope="row">' . esc_html( (string) $key ) . '</th><td>' . esc_html( (string) $value ) . '</td></tr>';
+                    echo '<tr><th scope="row">' . esc_html( self::LABELS[ $key ] ?? (string) $key ) . '</th><td>' . esc_html( (string) $value ) . '</td></tr>';
                 }
             }
             echo '</tbody></table></div>';
@@ -332,7 +425,7 @@ final class ReportsAdminPage {
         $columns = array_keys( reset( $rows ) );
         echo '<div style="overflow-x:auto"><table class="widefat striped"><thead><tr>';
         foreach ( $columns as $column ) {
-            echo '<th scope="col">' . esc_html( (string) $column ) . '</th>';
+            echo '<th scope="col">' . esc_html( self::LABELS[ $column ] ?? (string) $column ) . '</th>';
         }
         echo '</tr></thead><tbody>';
         foreach ( $rows as $row ) {
