@@ -74,6 +74,7 @@ final class WooCommerceAdminAccessCoexistenceTest extends WP_UnitTestCase
         'cpms-prescription-print' => [PrescriptionPrintPage::class, 'menu'],
         'cpms-queue'              => [SecretaryQueuePage::class, 'menu'],
         'cpms-finance'            => [SecretaryFinancePage::class, 'menu'],
+        'cpms-reports' => [\ClinicCore\Admin\ReportsAdminPage::class, 'menu'],
         'cpms-patients'           => [PatientAdminPage::class, 'menu'],
         'cpms-patient-csv-import' => [PatientCsvImportPage::class, 'menu'],
     ];
@@ -463,7 +464,14 @@ final class WooCommerceAdminAccessCoexistenceTest extends WP_UnitTestCase
             // WordPress can retain a menu row as a registration even for a user who cannot
             // access it; registration is not authorization. The filter must still consult the
             // page's own capability and preserve the third-party verdict for that user.
-            wp_set_current_user($this->user_holding(['cpms_nonexistent_probe_capability']));
+            if ('read' === $capability) {
+                if (get_role('cpms_woo_empty_probe') === null) {
+                    add_role('cpms_woo_empty_probe', 'empty probe', []);
+                }
+                wp_set_current_user((int) self::factory()->user->create(['role' => 'cpms_woo_empty_probe']));
+            } else {
+                wp_set_current_user($this->user_holding(['cpms_nonexistent_probe_capability']));
+            }
             $this->assertFalse(current_user_can($capability), "probe user must not hold {$capability}");
             $this->serve_admin_request('admin.php', $slug, true);
             $this->assertTrue($this->verdict(), "{$slug} must stay under the policy without {$capability}");

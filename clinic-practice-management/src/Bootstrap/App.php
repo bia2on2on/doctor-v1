@@ -579,6 +579,7 @@ final class App
         SmsSettingsPage::register();
         SecretaryQueuePage::register();
         SecretaryFinancePage::register();
+        \ClinicCore\Admin\ReportsAdminPage::register();
         DoctorDashboardPage::register();
         DoctorHandwritingPage::register();
         PatientAdminPage::register(); // Chunk G — Patient Management Entry (operational, capability-driven)

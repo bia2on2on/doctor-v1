@@ -478,8 +478,11 @@ final class ExportService
     {
         return implode(',', array_map(static function ($cell): string {
             $cell = (string) $cell;
-            // محافظت Formula-Injection: =,+,-,@ و کنترل‌کاراکترهای ابتدایی
-            if (preg_match('/^[=+\-@\t\r]/', $cell) === 1) {
+            // محافظت Formula-Injection: =,+,-,@ و کنترل‌کاراکترهای ابتدایی.
+            // عددِ ساده (علامت اختیاری + ارقام، با اعشارِ ستون‌های DECIMAL(12,2))
+            // متن نیست: پیشوند `'` مبلغ منفی را در Excel متنی می‌کرد (‎-1234 ← '-1234).
+            $is_plain_number = preg_match( '/^[+-]?[0-9]+(?:\.[0-9]+)?$/D', $cell ) === 1;
+            if ( ! $is_plain_number && preg_match( '/^[=+\-@\t\r]/', $cell ) === 1 ) {
                 $cell = "'" . $cell;
             }
             if (preg_match('/[",\r\n]/', $cell) === 1) {

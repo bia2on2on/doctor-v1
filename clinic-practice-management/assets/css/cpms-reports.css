@@ -1,0 +1,9 @@
+.cpms-reports select,
+.cpms-reports input { max-width: 100%; }
+.cpms-reports { overflow-wrap: anywhere; }
+@media print {
+    #adminmenumain, #wpadminbar, #wpfooter, .cpms-reports form,
+    .cpms-reports-print, .cpms-reports-history, .cpms-sectionnav, .notice, .update-nag { display: none !important; }
+    #wpcontent, #wpbody-content { margin: 0 !important; padding: 0 !important; }
+    .cpms-reports { margin: 0; }
+}

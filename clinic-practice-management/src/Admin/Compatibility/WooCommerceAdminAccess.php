@@ -96,6 +96,7 @@ final class WooCommerceAdminAccess {
         'cpms-prescription-print' => RolesAndCapabilities::RX_READ,
         'cpms-queue'              => RolesAndCapabilities::QUEUE_READ,
         'cpms-finance'            => RolesAndCapabilities::FINANCE_READ,
+        'cpms-reports' => RolesAndCapabilities::REPORT_READ, // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep the entry unaligned.
         'cpms-patients'           => RolesAndCapabilities::PATIENT_READ,
         'cpms-patient-csv-import' => RolesAndCapabilities::PATIENT_CREATE,
     ];
