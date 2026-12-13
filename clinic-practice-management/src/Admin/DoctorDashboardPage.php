@@ -262,6 +262,14 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
         return d.message || d.code || 'خطا';
     }
 
+    // A create action succeeded when the server answered 2xx. The shared clinical
+    // create routes (E8/E10/E12/E13 and E16 upload) answer 200 per
+    // docs/api/api-contract.md; the Doctor Portal and handwriting uploads answer
+    // 201. Both are success — a 4xx/5xx stays an error and shows errMessage().
+    function created(resp) {
+        return !!resp && resp.status >= 200 && resp.status < 300;
+    }
+
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -592,7 +600,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                     visibility: document.getElementById('cpms-doc-note-vis').value,
                     content_text: document.getElementById('cpms-doc-note-text').value
                 }).then(function (r) {
-                    if (r.status !== 201) { notice(errMessage(r), 'error'); return; }
+                    if (!created(r)) { notice(errMessage(r), 'error'); return; }
                     notice('یادداشت ثبت شد.', 'success');
                     loadRecord();
                 });
@@ -620,7 +628,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                     }],
                     is_patient_visible: document.getElementById('cpms-doc-rx-visible').checked
                 }).then(function (r) {
-                    if (r.status !== 201) { notice(errMessage(r), 'error'); return; }
+                    if (!created(r)) { notice(errMessage(r), 'error'); return; }
                     notice('نسخه Draft ثبت شد — پس از بررسی نهایی‌سازی کنید.', 'success');
                     loadRecord();
                 });
@@ -640,7 +648,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                         is_patient_visible: document.getElementById('cpms-doc-rec-visible').checked
                     }]
                 }).then(function (r) {
-                    if (r.status !== 201) { notice(errMessage(r), 'error'); return; }
+                    if (!created(r)) { notice(errMessage(r), 'error'); return; }
                     notice('توصیه ثبت شد.', 'success');
                     loadRecord();
                 });
@@ -650,7 +658,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                 if (document.getElementById('cpms-doc-fu-date').value) { body.suggested_date = document.getElementById('cpms-doc-fu-date').value; }
                 if (document.getElementById('cpms-doc-fu-days').value) { body.interval_days = document.getElementById('cpms-doc-fu-days').value; }
                 api('POST', 'visits/' + CFG.visit_id + '/follow-ups', body).then(function (r) {
-                    if (r.status !== 201) { notice(errMessage(r), 'error'); return; }
+                    if (!created(r)) { notice(errMessage(r), 'error'); return; }
                     notice('پیگیری ثبت شد.', 'success');
                     loadRecord();
                 });
@@ -665,7 +673,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                 fd.append('category', document.getElementById('cpms-doc-file-cat').value);
                 fd.append('visibility', document.getElementById('cpms-doc-file-vis').value);
                 api('POST', 'files', fd, true).then(function (r) {
-                    if (r.status !== 201) { notice(errMessage(r), 'error'); return; }
+                    if (!created(r)) { notice(errMessage(r), 'error'); return; }
                     notice('فایل آپلود شد.', 'success');
                     loadRecord();
                 });

@@ -58,9 +58,11 @@ final class SecretaryFinancePage
             'can_refund' => current_user_can(RolesAndCapabilities::PAYMENT_REFUND),
             'can_adjust' => current_user_can(RolesAndCapabilities::INVOICE_ADJUST),
             'can_config' => current_user_can(RolesAndCapabilities::CONFIG),
-            // تب «در انتظار تسویه» دادهٔ صف امروز (secretary/today با QUEUE_READ) را می‌خواهد؛
-            // حسابدار (Ch. G) بدون QUEUE_READ است → تب را برای او پنهان می‌کنیم تا به صف/
-            // بالینی دسترسی نکند (UI hiding ≠ authz، ولی همین صفحه برای رست هم cap-گیت است).
+            // تب «در انتظار تسویه» با QUEUE_READ باز می‌شود؛ حسابدار (Ch. G) بدون
+            // QUEUE_READ است → تب را برای او پنهان می‌کنیم تا به صف/بالینی دسترسی
+            // نکند (UI hiding ≠ authz، ولی همین صفحه برای رست هم cap-گیت است).
+            // ردیف‌های پایان‌یافته/در انتظار تسویه از منبع مالیِ مجزا می‌آیند؛ queue[]
+            // امروز فقط وضعیت‌های زندهٔ صف را دارد و برای همین تب هرگز پر نمی‌شد.
             'can_queue' => current_user_can(RolesAndCapabilities::QUEUE_READ),
             // ویزیت انتخاب‌شده از صف امروز (?visit=ID) — پیش‌بارگذاری فرم صدور/تسویه
             'focus_visit' => isset($_GET['visit']) ? (int) $_GET['visit'] : 0,
@@ -475,28 +477,36 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         loadSummary().catch(function (e) { notice(String(e.message || e), 'error'); });
     });
 
-    // ---------- در انتظار تسویه (از صف امروز) ----------
+    // ---------- در انتظار تسویه (منبع مالیِ مجزا — D1) ----------
 
+    // ردیف‌های این تب از خواندنِ مالیِ اختصاصیِ همین تب می‌آیند، نه از queue[] صف
+    // امروز: آن صف فقط waiting/called/in_consultation را دارد و همین تب هرگز پر
+    // نمی‌شد. سرور هر دو حالت را می‌دهد — ویزیت پایان‌یافتهٔ بدون فاکتور (قابل صدور)
+    // و ویزیتِ دارای فاکتور فعال (قابل تسویه) — و «صدور فاکتور» فقط برای ردیفِ
+    // بدون فاکتور می‌آید، پس ویزیتِ فاکتوردار دوباره برای صدور پیشنهاد نمی‌شود.
     function loadAwaiting() {
         if (!CFG.can_queue) { return Promise.resolve(); }
-        return api('GET', 'secretary/today').then(function (r) {
-            if (r.__status !== 200) { throw new Error(errMessage(r)); }
-            var rows = (r.body.data.queue || []).filter(function (v) {
-                return v.status === 'consultation_completed' || v.status === 'awaiting_payment';
-            });
-            var tbody = document.getElementById('cpms-fin-awaiting-tbody');
+        var tbody = document.getElementById('cpms-fin-awaiting-tbody');
+        if (!tbody) { return Promise.resolve(); }
+        tbody.innerHTML = '<tr><td colspan="5">در حال بارگذاری…</td></tr>';
+        return api('GET', 'secretary/awaiting').then(function (r) {
+            if (r.__status !== 200) {
+                tbody.innerHTML = '<tr><td colspan="5">' + esc(errMessage(r)) + '</td></tr>';
+                return;
+            }
+            var payload = (r.body && r.body.data) || {};
+            var rows = payload.visits || [];
             tbody.innerHTML = rows.length === 0
                 ? '<tr><td colspan="5">مراجعه تسویه‌نشده‌ای نیست. 👌</td></tr>'
                 : rows.map(function (v) {
-                    var hasInvoice = v.status === 'awaiting_payment';
-                    var act = hasInvoice
+                    var act = v.has_invoice
                         ? '<button class="button button-small button-primary" data-act="settle" data-id="' + v.id + '">تسویه</button>'
                         : (CFG.can_invoice
                             ? '<button class="button button-small button-primary" data-act="issue" data-id="' + v.id + '">صدور فاکتور</button>'
                             : '—');
                     return '<tr><td><strong>' + esc(v.patient_name) + '</strong></td>' +
                         '<td>' + esc(v.clinician_name || '—') + '</td>' +
-                        '<td>' + (STATUS_LABELS[v.status] || v.status) + '</td>' +
+                        '<td>' + (STATUS_LABELS[v.status] || esc(v.status)) + '</td>' +
                         '<td dir="ltr">' + fmtTime(v.check_in_at) + '</td>' +
                         '<td>' + act + '</td></tr>';
                 }).join('');

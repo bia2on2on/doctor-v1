@@ -50,6 +50,28 @@ final class QueueController extends RestBase {
 			]
 		);
 
+		// D1 — finance tab's own data source: the finished visits the live queue
+		// does not carry. Same QUEUE_READ guard and the same trusted Clinic/Location
+		// resolution as /secretary/today; queue[] of today is untouched.
+		register_rest_route(
+			self::NS,
+			'/secretary/awaiting',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->guard( $r, RolesAndCapabilities::QUEUE_READ, fn() => $this->visits->awaitingSettlement( $this->userId( $r ) ) ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->permCap( $r, RolesAndCapabilities::QUEUE_READ ),
+					'args'                => [
+						'clinician_id' => [
+							'required'          => false,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+						],
+					],
+				],
+			]
+		);
+
 		register_rest_route(
 			self::NS,
 			'/visits/checkin',
