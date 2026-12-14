@@ -623,7 +623,7 @@ def run_admin_bootstrap_and_b4_boundary(page, check, wp_eval_php, base_url, out_
     loc_body = page.content()
     check(
         "classic.b4.pure_admin_no_silent_grant_on_locations",
-        "برای مدیریت شعبه‌ها، عضویت فعال و مجوز Clinic-scoped در یک Clinic لازم است" in loc_body
+        "برای مدیریت شعبه‌ها، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است" in loc_body
         and page.locator('form:has(input[name="action"][value="cpms_location_save"])').count() == 0,
         "pure WP Administrator sees no-silent-grant notice and zero Location write forms on cpms-locations",
     )
@@ -1220,7 +1220,7 @@ def run_clinic_manager_location_lifecycle(page, check, wp_eval_php, base_url, ou
     offered_clinics = clinic_select.locator("option").evaluate_all("els => els.map(e => e.getAttribute('value') || '')")
     check(
         "classic.location_mgmt.requires_explicit_clinic_selection",
-        "Clinic را صریحاً از فهرست انتخاب کنید" in page.content()
+        "مطب را صریحاً از فهرست انتخاب کنید" in page.content()
         and clinic_select.count() == 1
         and clinic_select.input_value() == ""
         and offered_clinics == ["", str(clinic_id)]
