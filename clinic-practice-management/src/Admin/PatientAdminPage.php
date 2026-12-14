@@ -51,7 +51,7 @@ final class PatientAdminPage
     private const EDIT_NONCE_ACTION     = 'cpms_patient_update';
     private const EDIT_NOTICE_KEY       = 'cpms_patient_update_notice';
     private const EDIT_DRAFT_KEY        = 'cpms_patient_update_draft';
-    private const JSON_FIELDS          = [
+    private const JSON_FIELDS           = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
     ];
     private const SCOPE_REQUIRED_NOTICE =
@@ -183,7 +183,7 @@ final class PatientAdminPage
                         <th><label for="cpms_pat_q">جستجوی بیمار</label></th>
                         <td>
                             <input type="search" id="cpms_pat_q" name="q" class="regular-text"
-                                   placeholder="نام، نام خانوادگی، موبایل، کد ملی یا کد پرونده" autocomplete="off">
+                                placeholder="نام، نام خانوادگی، موبایل، کد ملی یا کد پرونده" autocomplete="off">
                         </td>
                     </tr>
                 </table>

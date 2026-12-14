@@ -805,7 +805,7 @@ final class PatientService
     private function cleanDate(string $v, bool $mustBePast = false): string
     {
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) !== 1) {
-            throw new BookingException('CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است؛ تاریخ را به شکل سال-ماه-روز وارد کنید');
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است؛ تاریخ را به شکل سال-ماه-روز وارد کنید' );
         }
         $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $v, new \DateTimeZone('UTC'));
         if ($dt === false || $dt->format('Y-m-d') !== $v) {
@@ -857,7 +857,7 @@ final class PatientService
         } elseif (is_string($v)) {
             $decoded = json_decode($v, true);
             if ($decoded === null && strtolower(trim($v)) !== 'null') {
-                throw new BookingException('CLINIC_VALIDATION_FAILED', 'قالب این فیلد نامعتبر است');
+                throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'قالب این فیلد نامعتبر است' );
             }
             $json = is_string($v) && $v !== '' ? $v : 'null';
         } else {
