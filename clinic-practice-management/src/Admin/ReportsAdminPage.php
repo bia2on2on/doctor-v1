@@ -106,6 +106,51 @@ final class ReportsAdminPage {
         'd90plus' => 'بیش از ۹۰ روز',
     ];
     // phpcs:enable WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned
+    /**
+     * مقدارهای ماشین‌وارِ سلول‌ها — فقط برای نمایشِ روی صفحه؛ مقدارِ ناشناخته
+     * عیناً برگردانده می‌شود و هرگز خالی نمی‌شود.
+     *
+     * @var array<string, string>
+     */
+    private const VALUE_LABELS = [
+        // وضعیت نوبت
+        'pending'                => 'در انتظار',
+        'confirmed'              => 'تأییدشده',
+        'completed'              => 'انجام‌شده',
+        'no_show'                => 'عدم حضور',
+        'cancelled_by_patient'   => 'لغو توسط بیمار',
+        'cancelled_by_staff'     => 'لغو توسط مطب',
+        'rescheduled'            => 'جابه‌جاشده',
+        // وضعیت ویزیت
+        'checked_in'             => 'ثبت‌شده',
+        'waiting'                => 'در صف',
+        'called'                 => 'فراخوانده‌شده',
+        'in_consultation'        => 'در ویزیت',
+        'consultation_completed' => 'پایان ویزیت',
+        'awaiting_payment'       => 'در انتظار پرداخت',
+        'paid'                   => 'پرداخت‌شده',
+        'checked_out'            => 'خارج‌شده',
+        'cancelled'              => 'لغوشده',
+        'skipped'                => 'ردشده',
+        // منبع مراجعه
+        'scheduled'              => 'نوبت‌دار',
+        'walk_in'                => 'حضوری',
+        // وضعیت پرداخت
+        'captured'               => 'تأییدشده',
+        'voided'                 => 'باطل‌شده',
+        'refunded'               => 'بازپرداخت‌شده',
+        // وضعیت فاکتور
+        'open'                   => 'پرداخت‌نشده',
+        'partial'                => 'پرداخت جزئی',
+        // روش پرداخت
+        'cash'                   => 'نقدی',
+        'card_pos'               => 'کارت‌خوان',
+        'online'                 => 'آنلاین',
+        'other'                  => 'سایر',
+        // وضعیت پیگیری
+        'booked'                 => 'نوبت ثبت شد',
+        'done'                   => 'انجام‌شده',
+    ];
 
     public static function register(): void {
         add_action( 'admin_menu', [ self::class, 'menu' ] );
@@ -400,6 +445,10 @@ final class ReportsAdminPage {
         exit;
     }
 
+    private static function value_label( string $value ): string {
+        return self::VALUE_LABELS[ $value ] ?? $value;
+    }
+
     /** @param array<string, mixed> $result Report result. */
     private static function render_table( array $result ): void {
         $rows = is_array( $result['rows'] ?? null ) ? $result['rows'] : [];
@@ -435,7 +484,11 @@ final class ReportsAdminPage {
             echo '<tr>';
             foreach ( $columns as $column ) {
                 $value = $row[ $column ] ?? '';
-                echo '<td>' . esc_html( is_scalar( $value ) ? (string) $value : '' ) . '</td>';
+                $text = is_scalar( $value ) ? (string) $value : '';
+                if ( in_array( $column, [ 'status', 'source', 'method' ], true ) ) {
+                    $text = self::value_label( $text );
+                }
+                echo '<td>' . esc_html( $text ) . '</td>';
             }
             echo '</tr>';
         }

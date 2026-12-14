@@ -254,6 +254,54 @@ final class ReportsAdminPageTest extends WP_UnitTestCase {
         $this->assertSame( [ 'walk_ins_recorded' ], $without_columns, 'هر نوع گزارشِ فهرستی باید با این fixture ستون داشته باشد: ' . implode( ',', $with_columns ) );
     }
 
+    /** @param array<string, mixed> $result */
+    private function render_table_html( array $result ): string {
+        $method = new \ReflectionMethod( ReportsAdminPage::class, 'render_table' );
+        $method->setAccessible( true );
+        ob_start();
+        try {
+            $method->invoke( null, $result );
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    public function test_machine_word_cell_values_are_persian_on_screen(): void {
+        $expected = [
+            'status' => [
+                'pending' => 'در انتظار', 'confirmed' => 'تأییدشده', 'completed' => 'انجام‌شده', 'no_show' => 'عدم حضور',
+                'cancelled_by_patient' => 'لغو توسط بیمار', 'cancelled_by_staff' => 'لغو توسط مطب', 'rescheduled' => 'جابه‌جاشده',
+                'checked_in' => 'ثبت‌شده', 'waiting' => 'در صف', 'called' => 'فراخوانده‌شده', 'in_consultation' => 'در ویزیت',
+                'consultation_completed' => 'پایان ویزیت', 'awaiting_payment' => 'در انتظار پرداخت', 'paid' => 'پرداخت‌شده',
+                'checked_out' => 'خارج‌شده', 'cancelled' => 'لغوشده', 'skipped' => 'ردشده',
+                'captured' => 'تأییدشده', 'voided' => 'باطل‌شده', 'refunded' => 'بازپرداخت‌شده',
+                'open' => 'پرداخت‌نشده', 'partial' => 'پرداخت جزئی', 'booked' => 'نوبت ثبت شد', 'done' => 'انجام‌شده',
+            ],
+            'source' => [ 'scheduled' => 'نوبت‌دار', 'walk_in' => 'حضوری' ],
+            'method' => [ 'cash' => 'نقدی', 'card_pos' => 'کارت‌خوان', 'online' => 'آنلاین', 'other' => 'سایر' ],
+        ];
+        foreach ( $expected as $column => $values ) {
+            $rows = [];
+            foreach ( array_keys( $values ) as $raw ) {
+                $rows[] = [ $column => $raw ];
+            }
+            $html = $this->render_table_html( [ 'rows' => $rows ] );
+            foreach ( $values as $raw => $persian ) {
+                $this->assertStringContainsString( '<td>' . $persian . '</td>', $html, $column . '=' . $raw );
+                $this->assertStringNotContainsString( '<td>' . $raw . '</td>', $html, $column . '=' . $raw );
+            }
+        }
+    }
+
+    public function test_unknown_machine_word_cell_value_falls_back_to_raw_value(): void {
+        $html = $this->render_table_html( [ 'rows' => [ [ 'status' => 'future_unknown_status', 'source' => 'future_unknown_source', 'method' => 'future_unknown_method' ] ] ] );
+        foreach ( [ 'future_unknown_status', 'future_unknown_source', 'future_unknown_method' ] as $raw ) {
+            $this->assertStringContainsString( '<td>' . $raw . '</td>', $html );
+        }
+        $this->assertStringNotContainsString( '<td></td>', $html );
+    }
+
     public function test_catalog_options_escape_and_hide_unavailable(): void {
         $catalog = [
             [ 'type' => 'allowed', 'label' => '<b>report</b>', 'available' => true ],
