@@ -89,13 +89,13 @@ final class CustomRoleDefinitionsPage {
 		self::render_notice( $notice );
 
 		echo '<div class="notice notice-info inline"><p>';
-		echo esc_html__( 'نقش سفارشی مخصوص همین Clinic است؛ کلید فنی نقش پس از ساخت هرگز تغییر نمی‌کند و فقط نام نمایشی قابل ویرایش است.', 'cpms' ) . ' ';
-		echo esc_html__( 'شما فقط می‌توانید مجوزهایی را بدهید که خودتان در همین Clinic دارید؛ مجوزهای حساس قابل واگذاری نیستند.', 'cpms' );
+		echo esc_html__( 'نقش سفارشی مخصوص همین مطب است؛ کلید فنی نقش پس از ساخت هرگز تغییر نمی‌کند و فقط نام نمایشی قابل ویرایش است.', 'cpms' ) . ' ';
+		echo esc_html__( 'شما فقط می‌توانید مجوزهایی را بدهید که خودتان در همین مطب دارید؛ مجوزهای حساس قابل واگذاری نیستند.', 'cpms' );
 		echo '</p></div>';
 
 		if ( [] === $choices ) {
 			echo '<div class="notice notice-warning inline"><p>';
-			echo esc_html__( 'برای مدیریت نقش سفارشی، ابتدا باید عضویت فعالِ همین Clinic با مجوز پیکربندی (cpms_config) داشته باشید. وضعیت Administrator وردپرس به‌تنهایی مجوز Clinic ایجاد نمی‌کند.', 'cpms' );
+			echo esc_html__( 'برای مدیریت نقش سفارشی، ابتدا باید عضویت فعالِ همین مطب با مجوز پیکربندی (cpms_config) داشته باشید. وضعیت Administrator وردپرس به‌تنهایی مجوز مطب ایجاد نمی‌کند.', 'cpms' );
 			echo '</p></div></div>';
 
 			return;
@@ -104,7 +104,7 @@ final class CustomRoleDefinitionsPage {
 		self::render_clinic_selector( $choices, $clinic_id );
 
 		if ( $clinic_id <= 0 ) {
-			echo '<p>' . esc_html__( 'Clinic معتبری انتخاب نشده است.', 'cpms' ) . '</p></div>';
+			echo '<p>' . esc_html__( 'مطب معتبری انتخاب نشده است.', 'cpms' ) . '</p></div>';
 
 			return;
 		}
@@ -114,7 +114,7 @@ final class CustomRoleDefinitionsPage {
 			$delegable = App::custom_role_management_service()->delegable_capabilities( $actor, $clinic_id );
 		} catch ( ScopeRequiredException | AuthorizationException | CustomRoleManagementException $e ) {
 			echo '<div class="notice notice-error inline"><p>';
-			echo esc_html__( 'دسترسی مدیریت نقش سفارشی برای این Clinic مجاز نیست.', 'cpms' );
+			echo esc_html__( 'دسترسی مدیریت نقش سفارشی برای این مطب مجاز نیست.', 'cpms' );
 			echo '</p></div></div>';
 
 			return;
@@ -172,7 +172,7 @@ final class CustomRoleDefinitionsPage {
 		} catch ( CustomRoleManagementException $e ) {
 			self::set_notice( 'error', self::describe_failure( $e ) );
 		} catch ( ScopeRequiredException | AuthorizationException $e ) {
-			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این Clinic مجاز نیست.', 'cpms' ) );
+			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این مطب مجاز نیست.', 'cpms' ) );
 		} catch ( \RuntimeException $e ) {
 			self::report_infrastructure_failure( $e, __FUNCTION__ );
 		}
@@ -213,7 +213,7 @@ final class CustomRoleDefinitionsPage {
 		} catch ( CustomRoleManagementException $e ) {
 			self::set_notice( 'error', self::describe_failure( $e ) );
 		} catch ( ScopeRequiredException | AuthorizationException $e ) {
-			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این Clinic مجاز نیست.', 'cpms' ) );
+			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این مطب مجاز نیست.', 'cpms' ) );
 		} catch ( \RuntimeException $e ) {
 			self::report_infrastructure_failure( $e, __FUNCTION__ );
 		}
@@ -254,7 +254,7 @@ final class CustomRoleDefinitionsPage {
 		} catch ( CustomRoleManagementException $e ) {
 			self::set_notice( 'error', self::describe_failure( $e ) );
 		} catch ( ScopeRequiredException | AuthorizationException $e ) {
-			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این Clinic مجاز نیست.', 'cpms' ) );
+			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این مطب مجاز نیست.', 'cpms' ) );
 		} catch ( \RuntimeException $e ) {
 			self::report_infrastructure_failure( $e, __FUNCTION__ );
 		}
@@ -304,7 +304,7 @@ final class CustomRoleDefinitionsPage {
 		} catch ( CustomRoleManagementException $e ) {
 			self::set_notice( 'error', self::describe_failure( $e ) );
 		} catch ( ScopeRequiredException | AuthorizationException $e ) {
-			self::set_notice( 'error', __( 'بایگانی نقش در این Clinic برای شما مجاز نیست.', 'cpms' ) );
+			self::set_notice( 'error', __( 'بایگانی نقش در این مطب برای شما مجاز نیست.', 'cpms' ) );
 		} catch ( \RuntimeException $e ) {
 			self::report_infrastructure_failure( $e, __FUNCTION__ );
 		}
@@ -348,7 +348,7 @@ final class CustomRoleDefinitionsPage {
 		} catch ( CustomRoleManagementException $e ) {
 			self::set_notice( 'error', self::describe_failure( $e ) );
 		} catch ( ScopeRequiredException | AuthorizationException $e ) {
-			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این Clinic مجاز نیست.', 'cpms' ) );
+			self::set_notice( 'error', __( 'دسترسی مدیریت نقش سفارشی برای این مطب مجاز نیست.', 'cpms' ) );
 		} catch ( \RuntimeException $e ) {
 			self::report_infrastructure_failure( $e, __FUNCTION__ );
 		}
@@ -364,9 +364,9 @@ final class CustomRoleDefinitionsPage {
 	private static function render_clinic_selector( array $choices, int $clinic_id ): void {
 		echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '" style="margin:12px 0">';
 		echo '<input type="hidden" name="page" value="' . esc_attr( self::PAGE_SLUG ) . '">';
-		echo '<label for="cpms-custom-role-clinic">' . esc_html__( 'Clinic', 'cpms' ) . '</label> ';
+		echo '<label for="cpms-custom-role-clinic">' . esc_html__( 'مطب', 'cpms' ) . '</label> ';
 		echo '<select name="cpms_clinic_id" id="cpms-custom-role-clinic" required>';
-		echo '<option value="" ' . selected( 0, $clinic_id, false ) . '>' . esc_html__( '— انتخاب Clinic —', 'cpms' ) . '</option>';
+		echo '<option value="" ' . selected( 0, $clinic_id, false ) . '>' . esc_html__( '— انتخاب مطب —', 'cpms' ) . '</option>';
 
 		foreach ( $choices as $choice ) {
 			echo '<option value="' . esc_attr( (string) $choice['clinic_id'] ) . '" ' . selected( $clinic_id, $choice['clinic_id'], false ) . '>';
@@ -382,10 +382,10 @@ final class CustomRoleDefinitionsPage {
 	 * @param list<array{clinic_id:int, id:int, role_key:string, display_name:string|null, status:string, version:int, updated_at:string, capabilities:list<string>}> $definitions
 	 */
 	private static function render_list( array $definitions, int $clinic_id ): void {
-		echo '<h2 class="title">' . esc_html__( 'نقش‌های سفارشی این Clinic', 'cpms' ) . '</h2>';
+		echo '<h2 class="title">' . esc_html__( 'نقش‌های سفارشی این مطب', 'cpms' ) . '</h2>';
 
 		if ( [] === $definitions ) {
-			echo '<p>' . esc_html__( 'هنوز نقش سفارشی‌ای برای این Clinic تعریف نشده است.', 'cpms' ) . '</p>';
+			echo '<p>' . esc_html__( 'هنوز نقش سفارشی‌ای برای این مطب تعریف نشده است.', 'cpms' ) . '</p>';
 
 			return;
 		}
@@ -467,7 +467,7 @@ final class CustomRoleDefinitionsPage {
 
 	/** @param array{role_key:string,version:int} $definition */
 	private static function render_archive_form( int $clinic_id, array $definition ): void {
-		$explanation = __( 'بایگانی پایانی و برگشت‌ناپذیر است؛ تعریف و کلید محفوظ می‌مانند اما قابل ویرایش، انتساب یا فعال‌سازی نیستند. ابتدا همهٔ اعضای این Clinic، حتی اعضای معلق، باید صریحاً نقش دیگری بگیرند.', 'cpms' );
+		$explanation = __( 'بایگانی پایانی و برگشت‌ناپذیر است؛ تعریف و کلید محفوظ می‌مانند اما قابل ویرایش، انتساب یا فعال‌سازی نیستند. ابتدا همهٔ اعضای این مطب، حتی اعضای معلق، باید صریحاً نقش دیگری بگیرند.', 'cpms' );
 		echo '<p class="description">' . esc_html( $explanation ) . '</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		echo '<input type="hidden" name="action" value="cpms_custom_role_archive">';
@@ -552,7 +552,7 @@ final class CustomRoleDefinitionsPage {
 	 */
 	private static function render_capability_checkboxes( string $field_name, array $selected, array $delegable ): void {
 		echo '<fieldset>';
-		echo '<legend>' . esc_html__( 'مجوزهای قابل واگذاری (بر پایه اختیار مؤثر شما در این Clinic)', 'cpms' ) . '</legend>';
+		echo '<legend>' . esc_html__( 'مجوزهای قابل واگذاری (بر پایه اختیار مؤثر شما در این مطب)', 'cpms' ) . '</legend>';
 		echo '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 16px">';
 
 		foreach ( $delegable as $capability ) {
@@ -578,11 +578,11 @@ final class CustomRoleDefinitionsPage {
 			case CustomRoleManagementException::CODE_CAPABILITY_NOT_ALLOWED:
 				return __( 'یکی از مجوزهای انتخابی در فهرست مجاز نیست (مجوز حساس، وردپرس، ووکامرس یا ناشناخته حذف شد و ذخیره انجام نشد).', 'cpms' );
 			case CustomRoleManagementException::CODE_CAPABILITY_NOT_DELEGABLE:
-				return __( 'یکی از مجوزهای انتخابی خارج از اختیار مؤثر شما در این Clinic است؛ هیچ تغییری ذخیره نشد.', 'cpms' );
+				return __( 'یکی از مجوزهای انتخابی خارج از اختیار مؤثر شما در این مطب است؛ هیچ تغییری ذخیره نشد.', 'cpms' );
 			case CustomRoleManagementException::CODE_KEY_CONFLICT:
-				return __( 'این کلید فنی در همین Clinic قبلاً تعریف شده است.', 'cpms' );
+				return __( 'این کلید فنی در همین مطب قبلاً تعریف شده است.', 'cpms' );
 			case CustomRoleManagementException::CODE_MEMBERSHIP_REFERENCES:
-				return __( 'بایگانی انجام نشد: هنوز عضویت‌هایی در همین Clinic این نقش را دارند، حتی اگر معلق باشند. ابتدا نقش همه را صریحاً تغییر دهید؛ هیچ جابه‌جایی خودکاری انجام نمی‌شود.', 'cpms' );
+				return __( 'بایگانی انجام نشد: هنوز عضویت‌هایی در همین مطب این نقش را دارند، حتی اگر معلق باشند. ابتدا نقش همه را صریحاً تغییر دهید؛ هیچ جابه‌جایی خودکاری انجام نمی‌شود.', 'cpms' );
 			case CustomRoleManagementException::CODE_TERMINAL_STATE:
 				return __( 'این نقش بایگانی شده و پایانی است؛ ویرایش یا فعال‌سازی آن مجاز نیست.', 'cpms' );
 			case CustomRoleManagementException::CODE_INVALID_STATE:
@@ -590,7 +590,7 @@ final class CustomRoleDefinitionsPage {
 			case CustomRoleManagementException::CODE_STALE_VERSION:
 				return __( 'این نقش هم‌زمان تغییر کرده است؛ صفحه را تازه کنید و دوباره تلاش کنید.', 'cpms' );
 			default:
-				return __( 'نقش سفارشی موردنظر در این Clinic یافت نشد.', 'cpms' );
+				return __( 'نقش سفارشی موردنظر در این مطب یافت نشد.', 'cpms' );
 		}
 	}
 
@@ -632,7 +632,7 @@ final class CustomRoleDefinitionsPage {
 			}
 			$choices[] = [
 				'clinic_id'   => $clinic_id,
-				'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'Clinic #' . $clinic_id ) ),
+				'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'مطب #' . $clinic_id ) ),
 			];
 		}
 

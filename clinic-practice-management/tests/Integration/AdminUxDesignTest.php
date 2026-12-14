@@ -111,8 +111,8 @@ final class AdminUxDesignTest extends WP_UnitTestCase
         // must not misrepresent the unauthorized/unselected state as an empty list.
         unset($_GET['clinic_id']);
         $html = $this->render(fn () => StaffManagementPage::render());
-        $this->assertStringContainsString('Clinic را صریحاً از فهرست بالا انتخاب کنید', $html);
-        $this->assertStringContainsString('عضویت فعال و مجوز Clinic-scoped', $html);
+        $this->assertStringContainsString('مطب را صریحاً از فهرست بالا انتخاب کنید', $html);
+        $this->assertStringContainsString('عضویت فعال و مجوز مبتنی بر مطب', $html);
         $this->assertStringNotContainsString('name="action" value="cpms_staff_save"', $html);
         $this->assertStringNotContainsString('cpms_staff_assign_custom_role', $html);
     }

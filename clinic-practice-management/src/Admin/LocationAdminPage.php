@@ -78,28 +78,28 @@ final class LocationAdminPage
         ?>
         <div class="wrap" dir="rtl">
             <h1>شعبه‌ها و محل‌ها</h1>
-            <p class="description">این صفحه فقط برای افزودن و ویرایش یک <strong>Location دیگر داخل Clinic انتخاب‌شده</strong> است؛ ساخت Clinic جدید زیر Organization از <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinic-management' ) ); ?>">مدیریت Clinicها</a> انجام می‌شود. Locationهای غیراصلی را می‌توان بدون حذف سابقه غیرفعال/فعال کرد؛ شعبهٔ اصلی همواره فعال می‌ماند. منطقهٔ زمانی فقط روی آینده اثر دارد و نوبت‌ها، ویزیت‌ها، پرونده‌ها و مالی تاریخی را بازنویسی نمی‌کند.</p>
+            <p class="description">این صفحه فقط برای افزودن و ویرایش یک <strong>Location دیگر داخل مطب انتخاب‌شده</strong> است؛ ساخت مطب جدید زیر Organization از <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinic-management' ) ); ?>">مدیریت مطب‌ها</a> انجام می‌شود. Locationهای غیراصلی را می‌توان بدون حذف سابقه غیرفعال/فعال کرد؛ شعبهٔ اصلی همواره فعال می‌ماند. منطقهٔ زمانی فقط روی آینده اثر دارد و نوبت‌ها، ویزیت‌ها، پرونده‌ها و مالی تاریخی را بازنویسی نمی‌کند.</p>
             <?php if ( $clinic_id > 0 ) : ?>
-                <p class="description">نقش‌ها را در <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-staff&clinic_id=' . $clinic_id . '#u_role' ) ); ?>">مدیریت کاربران و دسترسی‌های همین Clinic</a> تعیین کنید. نقش عضویت و GRANT/DENY Clinic-local است؛ این صفحه مجوز یا دسترسی پیش‌فرضِ Location/Clinical/Financial/PHI ایجاد نمی‌کند.</p>
+                <p class="description">نقش‌ها را در <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-staff&clinic_id=' . $clinic_id . '#u_role' ) ); ?>">مدیریت کاربران و دسترسی‌های همین مطب</a> تعیین کنید. نقش عضویت و GRANT/DENY مبتنی بر مطب است؛ این صفحه مجوز یا دسترسی پیش‌فرضِ Location/Clinical/Financial/PHI ایجاد نمی‌کند.</p>
             <?php else : ?>
-                <div class="notice notice-info"><p>برای ادامه، Clinic را صریحاً از فهرست انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p></div>
+                <div class="notice notice-info"><p>برای ادامه، مطب را صریحاً از فهرست انتخاب کنید؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود.</p></div>
             <?php endif; ?>
 
             <?php if ( $clinic_choices !== [] ) : ?>
                 <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="cpms-autofocus">
                     <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
-                    <label for="cpms_location_clinic">Clinic هدف</label>
+                    <label for="cpms_location_clinic">مطب هدف</label>
                     <select id="cpms_location_clinic" name="clinic_id" required>
-                        <option value="">انتخاب Clinic</option>
+                        <option value="">انتخاب مطب</option>
                         <?php foreach ( $clinic_choices as $choice ) : ?>
                             <option value="<?php echo (int) $choice['clinic_id']; ?>" <?php selected( $clinic_id, (int) $choice['clinic_id'] ); ?>><?php echo esc_html( (string) $choice['clinic_name'] ); ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <button type="submit" class="button">اعمال Clinic</button>
-                    <p class="description">انتخاب فقط context است؛ سرور در هر write عضویت فعال و مجوز Clinic-scoped را دوباره بررسی می‌کند.</p>
+                    <button type="submit" class="button">اعمال مطب</button>
+                    <p class="description">انتخاب فقط context است؛ سرور در هر write عضویت فعال و مجوز مبتنی بر مطب را دوباره بررسی می‌کند.</p>
                 </form>
             <?php else : ?>
-                <div class="notice notice-error"><p>برای مدیریت شعبه‌ها، عضویت فعال و مجوز Clinic-scoped در یک Clinic لازم است.</p></div>
+                <div class="notice notice-error"><p>برای مدیریت شعبه‌ها، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است.</p></div>
             <?php endif; ?>
 
             <?php if ( is_string( $notice ) && $notice !== '' ) : ?>
@@ -142,7 +142,7 @@ final class LocationAdminPage
                     </tbody>
                 </table>
             <?php elseif ( $clinic_id > 0 ) : ?>
-                <?php echo wp_kses_post( CpmsUi::emptyState( '🏢', 'فقط شعبهٔ اصلی وجود دارد', 'شعبه‌های این Clinic این‌جا فهرست می‌شوند. شعبهٔ اصلی توسط راه‌اندازی ساخته شده است و از این صفحه قابل ویرایش نیست.', 'افزودن شعبه', admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . $clinic_id ) ) ); ?>
+                <?php echo wp_kses_post( CpmsUi::emptyState( '🏢', 'فقط شعبهٔ اصلی وجود دارد', 'شعبه‌های این مطب این‌جا فهرست می‌شوند. شعبهٔ اصلی توسط راه‌اندازی ساخته شده است و از این صفحه قابل ویرایش نیست.', 'افزودن شعبه', admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . $clinic_id ) ) ); ?>
             <?php endif; ?>
 
             <?php if ( $clinic_id > 0 ) : ?>
@@ -159,7 +159,7 @@ final class LocationAdminPage
                         <tr><th><label for="loc_slug">شناسه (slug)</label></th>
                             <td>
                                 <input type="text" id="loc_slug" name="slug" class="regular-text" required value="">
-                                <p class="description">حروف انگلیسی کوچک، عدد، خط تیره و زیرخط — یکتا در همین Clinic.</p>
+                                <p class="description">حروف انگلیسی کوچک، عدد، خط تیره و زیرخط — یکتا در همین مطب.</p>
                             </td>
                         </tr>
                         <tr><th><label for="loc_tz">منطقهٔ زمانی</label></th>
@@ -183,7 +183,7 @@ final class LocationAdminPage
                     <input type="hidden" name="location_id" value="<?php echo (int) $edit['id']; ?>">
                     <table class="form-table" role="presentation">
                         <tr><th>شناسه (slug)</th><td><span class="ltr"><?php echo esc_html( (string) $edit['slug'] ); ?></span> <code>(ثابت)</code></td></tr>
-                        <tr><th>مالک (Clinic)</th><td><code>(ثابت — #<?php echo (int) $edit['clinic_id']; ?>)</code></td></tr>
+                        <tr><th>مالک (مطب)</th><td><code>(ثابت — #<?php echo (int) $edit['clinic_id']; ?>)</code></td></tr>
                         <tr><th><label for="loc_edit_name">نام شعبه</label></th><td><input type="text" id="loc_edit_name" name="name" class="regular-text" maxlength="190" required value="<?php echo esc_attr( (string) $edit['name'] ); ?>"></td></tr>
                         <tr><th><label for="loc_edit_address">آدرس</label></th><td><?php AddressSelectorField::render( (string) ( $edit['address'] ?? '' ), 'loc_edit_address', 'address_province', 'address_city', 'loc_edit_address' ); ?><input type="text" id="loc_edit_address" name="address" class="regular-text" maxlength="255" value="<?php echo esc_attr( (string) ( $edit['address'] ?? '' ) ); ?>"></td></tr>
                         <tr><th><label for="loc_edit_phone">تلفن</label></th><td><input type="text" id="loc_edit_phone" name="phone" class="regular-text ltr" maxlength="32" value="<?php echo esc_attr( (string) ( $edit['phone'] ?? '' ) ); ?>"></td></tr>
@@ -252,7 +252,7 @@ final class LocationAdminPage
             : null;
         $requested_clinic_id = $raw_clinic_id !== null ? absint( $raw_clinic_id ) : null;
 
-        $notice        = 'خطا: دسترسی مدیریت شعبه‌ها برای این Clinic مجاز نیست.';
+        $notice        = 'خطا: دسترسی مدیریت شعبه‌ها برای این مطب مجاز نیست.';
         $authorization = self::authorize_location_write( $actor_user_id, $requested_clinic_id );
         if ( $authorization['error'] === '' ) {
             $raw_location_id = isset( $_POST['location_id'] ) ? wp_unslash( $_POST['location_id'] ) : 0;
@@ -392,7 +392,7 @@ final class LocationAdminPage
             return 'اعتبارسنجی ناموفق';
         }
         if ( $code === LocationException::CONFLICT ) {
-            return 'شناسهٔ (slug) این شعبه در همین Clinic قبلاً استفاده شده است.';
+            return 'شناسهٔ (slug) این شعبه در همین مطب قبلاً استفاده شده است.';
         }
         if ( $code === LocationException::NOT_FOUND ) {
             return 'محل موردنظر یافت نشد.';
@@ -426,7 +426,7 @@ final class LocationAdminPage
     private static function authorize_location_write( int $actor_user_id, ?int $requested_clinic_id ): array
     {
         if ( $actor_user_id <= 0 || $requested_clinic_id === null || $requested_clinic_id <= 0 ) {
-            return ['error' => 'Clinic را صریحاً انتخاب کنید.', 'clinic_id' => 0];
+            return ['error' => 'مطب را صریحاً انتخاب کنید.', 'clinic_id' => 0];
         }
 
         try {
@@ -436,7 +436,7 @@ final class LocationAdminPage
 
             return ['error' => '', 'clinic_id' => (int) $scope->clinicId];
         } catch ( ScopeRequiredException | AuthorizationException $e ) {
-            return ['error' => 'دسترسی مدیریت شعبه‌ها برای این Clinic مجاز نیست.', 'clinic_id' => 0];
+            return ['error' => 'دسترسی مدیریت شعبه‌ها برای این مطب مجاز نیست.', 'clinic_id' => 0];
         }
     }
 
@@ -457,7 +457,7 @@ final class LocationAdminPage
             }
             $choices[] = [
                 'clinic_id'   => $clinic_id,
-                'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'Clinic #' . $clinic_id ) ),
+                'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'مطب #' . $clinic_id ) ),
             ];
         }
 

@@ -218,7 +218,7 @@ final class QueueDiagnosis {
         }
         $origin = match ( $source ) {
             'installation'  => 'سطح نصب',
-            'legacy_clinic' => 'داده‌های قبلیِ Clinic (سازگاری)',
+            'legacy_clinic' => 'داده‌های قبلیِ مطب (سازگاری)',
             default         => 'منبع نامشخص',
         };
 

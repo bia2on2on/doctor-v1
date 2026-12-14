@@ -55,7 +55,7 @@ final class C9RestMessageI18nTest extends WP_UnitTestCase
      * خروجی فارسیِ **جاری** — بایت‌به‌بایت از `FinanceService.php:1111`
      * (C7-S3، ‏`c4cf9024`). حاوی ZWNJ ‏(U+200C) در «نمی‌شود» است.
      */
-    private const FINANCE_MSG = 'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — Clinic از شیء هدف استخراج نمی‌شود.';
+    private const FINANCE_MSG = 'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — مطب از شیء هدف استخراج نمی‌شود.';
 
     /**
      * پاکت ۴۰۴ غیرافشایِ موجود (parity) — `ScheduleService` برای پزشکِ
@@ -64,7 +64,7 @@ final class C9RestMessageI18nTest extends WP_UnitTestCase
     private const NOT_FOUND_MSG = 'پزشک یافت نشد';
 
     /** نشانگرِ واریانتِ **پویای** از قبل موجودِ `SystemClinicResolver` (Phase-2 P2-B، ‏`1f8b36d`). */
-    private const RESOLVER_MARKER = 'تعداد Clinicهای نصب';
+    private const RESOLVER_MARKER = 'تعداد مطب‌های نصب';
 
     private const SCHEDULE_EN = 'Weekly schedule operation requires a valid clinic context.';
 
@@ -235,11 +235,11 @@ final class C9RestMessageI18nTest extends WP_UnitTestCase
 
     /**
      * C/1 — Slice-6A: مسیر finance services.read دیگر از SystemClinicResolver
-     * عبور نمی‌کند و «تعداد Clinicهای نصب» را افشا نمی‌کند.
+     * عبور نمی‌کند و «تعداد مطب‌های نصب» را افشا نمی‌کند.
      *
      * رفتار قدیمی (پیش از Slice-6A): `FinanceService::listServices()` بدون Scope
      * به `App::scope()` و از آن‌جا به `SystemClinicResolver` می‌رفت؛ با بیش از یک
-     * Clinic، پیام پویای حاملِ «تعداد Clinicهای نصب» به‌همراه `clinic_count` در
+     * Clinic، پیام پویای حاملِ «تعداد مطب‌های نصب» به‌همراه `clinic_count` در
      * data برمی‌گشت (موضوع تست قبلی). معماری بازبینی‌شدهٔ Slice-6A برای عملیات
      * مالی فقط Scope صریحِ معتبر می‌پذیرد (global capability هرگز مرجع نهایی
      * Clinic نیست)؛ بنابراین این endpoint حالت همان گارد fail-closed ساده را
@@ -263,7 +263,7 @@ final class C9RestMessageI18nTest extends WP_UnitTestCase
         $this->assertArrayNotHasKey(
             'clinic_count',
             $env['data'],
-            'Slice-6A: پاکت خطای finance نباید تعداد Clinicهای نصب را افشا کند'
+            'Slice-6A: پاکت خطای finance نباید تعداد مطب‌های نصب را افشا کند'
         );
         $this->assertStringNotContainsString(
             self::RESOLVER_MARKER,

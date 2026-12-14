@@ -170,7 +170,7 @@ final class CpmsSetupWizard
         if ( ! self::has_clinic_local_config( (int) get_current_user_id(), $settings->clinicId() ) ) {
             echo '<div class="wrap" dir="rtl"><h1>راه‌اندازی</h1>';
             echo '<div class="notice notice-error" data-cpms-wizard-access="denied"><p>';
-            echo esc_html( 'دسترسی ندارید. برای مشاهده و ویرایش راه‌اندازی، عضویت فعال و مجوز پیکربندی در همین Clinic لازم است.' );
+            echo esc_html( 'دسترسی ندارید. برای مشاهده و ویرایش راه‌اندازی، عضویت فعال و مجوز پیکربندی در همین مطب لازم است.' );
             echo '</p></div></div>';
             return;
         }
@@ -1586,7 +1586,7 @@ final class CpmsSetupWizard
         }
 
         if ( ! self::bind_requested_clinic( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
-            wp_die( 'Clinic انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید.', 403 );
+            wp_die( 'مطب انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید.', 403 );
         }
 
         if ( CpmsAdminMenu::is_first_practice_setup_pending() ) {
@@ -1601,7 +1601,7 @@ final class CpmsSetupWizard
         } catch ( \Throwable ) {
             // Any failure to establish the Settings Clinic is a hard denial.
             // Never infer or write to another Clinic.
-            set_transient( self::NOTICE_KEY, 'خطا: Clinic را صریحاً انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.', 60 );
+            set_transient( self::NOTICE_KEY, 'خطا: مطب را صریحاً انتخاب کنید؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود.', 60 );
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
             exit;
         }
@@ -1733,13 +1733,13 @@ final class CpmsSetupWizard
         }
 
         if ( ! self::bind_requested_clinic( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
-            wp_die( 'Clinic انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید.', 403 );
+            wp_die( 'مطب انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید.', 403 );
         }
 
         try {
             $settings = App::settings();
         } catch ( \Throwable ) {
-            wp_die( 'Clinic معتبر برای راه‌اندازی یافت نشد.', 403 );
+            wp_die( 'مطب معتبر برای راه‌اندازی یافت نشد.', 403 );
         }
         if ( ! self::has_clinic_local_config( (int) get_current_user_id(), $settings->clinicId() ) ) {
             wp_die( 'برای این کار، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.', 403 );
@@ -1965,13 +1965,13 @@ final class CpmsSetupWizard
         if ( $clinic_id <= 0 ) {
             return;
         }
-        $label = 'Clinic #' . $clinic_id;
+        $label = 'مطب #' . $clinic_id;
         foreach ( AdminClinicSelector::choices( (int) get_current_user_id(), RolesAndCapabilities::CONFIG ) as $choice ) {
             if ( (int) $choice['clinic_id'] === $clinic_id ) {
                 $label = (string) $choice['clinic_name'];
             }
         }
-        echo '<p class="description" data-cpms-wizard-clinic="' . esc_attr( (string) $clinic_id ) . '">Clinic در حال پیکربندی: <strong>' . esc_html( $label ) . '</strong> — همهٔ گام‌ها فقط برای همین Clinic ذخیره می‌شوند. <a href="' . esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ) . '">تغییر Clinic</a></p>';
+        echo '<p class="description" data-cpms-wizard-clinic="' . esc_attr( (string) $clinic_id ) . '">مطب در حال پیکربندی: <strong>' . esc_html( $label ) . '</strong> — همهٔ گام‌ها فقط برای همین مطب ذخیره می‌شوند. <a href="' . esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ) . '">تغییر مطب</a></p>';
     }
 
     /**
@@ -1985,11 +1985,11 @@ final class CpmsSetupWizard
             // the selector is not a reason to read or reveal another Clinic's
             // facility profile in a title or form.
             echo '<div class="wrap" dir="rtl"><h1>راه‌اندازی</h1>';
-            echo '<div class="notice notice-error" data-cpms-clinic-scope="denied"><p>Clinic درخواست‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>';
+            echo '<div class="notice notice-error" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>';
         }
         if ( [] !== $choices ) {
-            echo '<p class="description" data-cpms-clinic-scope="required">برای ادامهٔ راه‌اندازی، Clinic موردنظر را صریحاً انتخاب کنید؛ پیکربندی هر Clinic جدا ذخیره می‌شود.</p>';
-            AdminClinicSelector::render_selector( self::PAGE_SLUG, 'cpms_wizard_clinic', $choices, 0, 'Clinic' );
+            echo '<p class="description" data-cpms-clinic-scope="required">برای ادامهٔ راه‌اندازی، مطب موردنظر را صریحاً انتخاب کنید؛ پیکربندی هر مطب جدا ذخیره می‌شود.</p>';
+            AdminClinicSelector::render_selector( self::PAGE_SLUG, 'cpms_wizard_clinic', $choices, 0, 'مطب' );
         }
         if ( $rejected ) {
             echo '</div>';

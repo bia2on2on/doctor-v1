@@ -963,9 +963,9 @@ final class HandwritingService
             $code = $e->getErrorCode();
             $http = $e->getCode() > 0 ? (int) $e->getCode() : 403;
             $msg = match ($code) {
-                'AUTH_SUSPENDED' => 'عضویت شما در این Clinic معلق است.',
-                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این Clinic ندارید.',
-                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات را در این Clinic ندارید.',
+                'AUTH_SUSPENDED' => 'عضویت شما در این مطب معلق است.',
+                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این مطب ندارید.',
+                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات را در این مطب ندارید.',
                 default => 'دسترسی لازم را ندارید',
             };
             $this->audit->log(

@@ -124,7 +124,7 @@ final class LocationService
                     if ( $this->locations->findBySlug( $trusted_clinic_id, $slug ) !== null ) {
                         throw LocationException::of(
                             LocationException::CONFLICT,
-                            'شناسهٔ (slug) شعبه در همین Clinic قبلاً استفاده شده است',
+                            'شناسهٔ (slug) شعبه در همین مطب قبلاً استفاده شده است',
                             409,
                             ['field' => 'slug']
                         );
@@ -359,7 +359,7 @@ final class LocationService
                     if ( ! $active && $this->locations->active_count_for_clinic( $trusted_clinic_id ) <= 1 ) {
                         throw LocationException::of(
                             LocationException::LIFECYCLE_CONFLICT,
-                            'حداقل یک محل فعال برای Clinic لازم است.',
+                            'حداقل یک محل فعال برای مطب لازم است.',
                             409
                         );
                     }
@@ -419,7 +419,7 @@ final class LocationService
         }
         $organization_id = (int) ( $candidate['organization_id'] ?? 0 );
         if ( $candidate === null || $organization_id <= 0 ) {
-            throw LocationException::of( LocationException::NOT_FOUND, 'Clinic یافت نشد', 404 );
+            throw LocationException::of( LocationException::NOT_FOUND, 'مطب یافت نشد', 404 );
         }
 
         $organization = $this->db->fetchRowForUpdate(
@@ -430,7 +430,7 @@ final class LocationService
             throw new RuntimeException( 'location Organization lock query failed' );
         }
         if ( $organization === null || (int) ( $organization['id'] ?? 0 ) !== $organization_id || (string) ( $organization['status'] ?? '' ) !== 'active' ) {
-            throw LocationException::of( LocationException::NOT_FOUND, 'Clinic یافت نشد', 404 );
+            throw LocationException::of( LocationException::NOT_FOUND, 'مطب یافت نشد', 404 );
         }
 
         $clinic = $this->db->fetchRowForUpdate(
@@ -441,7 +441,7 @@ final class LocationService
             throw new RuntimeException( 'location Clinic lock query failed' );
         }
         if ( $clinic === null || (int) ( $clinic['id'] ?? 0 ) !== $clinic_id || (int) ( $clinic['organization_id'] ?? 0 ) !== $organization_id ) {
-            throw LocationException::of( LocationException::NOT_FOUND, 'Clinic یافت نشد', 404 );
+            throw LocationException::of( LocationException::NOT_FOUND, 'مطب یافت نشد', 404 );
         }
     }
 

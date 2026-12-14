@@ -154,7 +154,7 @@ final class StaffManagementAuthorizationTest extends WP_UnitTestCase
             unset($_GET['clinic_id']);
             $_GET['page'] = StaffManagementPage::PAGE_SLUG;
             $unselected = $this->renderStaffPage();
-            self::assertStringContainsString('Clinic را صریحاً از فهرست بالا انتخاب کنید', $unselected, 'the sole active membership is not treated as a UI default');
+            self::assertStringContainsString('مطب را صریحاً از فهرست بالا انتخاب کنید', $unselected, 'the sole active membership is not treated as a UI default');
             self::assertStringNotContainsString($fixture['display_name'], $unselected, 'staff rows stay hidden before Clinic selection');
             self::assertStringNotContainsString('name="action" value="cpms_staff_save"', $unselected, 'no staff write form is emitted without explicit Clinic selection');
             self::assertStringNotContainsString('cpms_staff_assign_custom_role', $unselected, 'no custom-role assignment form is emitted without explicit Clinic selection');

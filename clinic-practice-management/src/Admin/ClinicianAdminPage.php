@@ -141,9 +141,9 @@ final class ClinicianAdminPage
     <?php if (is_string($notice) && $notice !== '') : ?>
         <div class="notice <?php echo str_starts_with($notice, 'خطا') ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
     <?php endif; ?>
-    <p class="description" data-cpms-active-clinic="<?php echo (int) self::$active_clinic_id; ?>">Clinic جاری: <strong><?php echo esc_html( self::clinic_label( $clinic_choices, self::$active_clinic_id ) ); ?></strong> — پزشکان، برنامهٔ هفتگی و استثناها فقط برای همین Clinic و Locationهای همین Clinic نمایش و ذخیره می‌شوند.</p>
+    <p class="description" data-cpms-active-clinic="<?php echo (int) self::$active_clinic_id; ?>">مطب جاری: <strong><?php echo esc_html( self::clinic_label( $clinic_choices, self::$active_clinic_id ) ); ?></strong> — پزشکان، برنامهٔ هفتگی و استثناها فقط برای همین مطب و Locationهای همین مطب نمایش و ذخیره می‌شوند.</p>
         <?php if ( count( $clinic_choices ) > 1 ) : ?>
-            <?php AdminClinicSelector::render_selector( 'cpms-clinicians', 'cpms_clinicians_clinic', $clinic_choices, self::$active_clinic_id, 'تغییر Clinic' ); ?>
+            <?php AdminClinicSelector::render_selector( 'cpms-clinicians', 'cpms_clinicians_clinic', $clinic_choices, self::$active_clinic_id, 'تغییر مطب' ); ?>
         <?php endif; ?>
 
     <?php if ($selected === null) : ?>
@@ -167,11 +167,11 @@ final class ClinicianAdminPage
 <div class="wrap" dir="rtl">
     <h1>پزشکان و برنامه هفتگی</h1>
         <?php if ( $rejected ) : ?>
-    <div class="notice notice-error" data-cpms-clinic-scope="denied"><p>Clinic درخواست‌شده معتبر نیست یا عضویت فعال و مجوز مدیریت پزشکان آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>
+    <div class="notice notice-error" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز مدیریت پزشکان آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>
         <?php else : ?>
-    <div class="notice notice-info" data-cpms-clinic-scope="required"><p>بیش از یک عضویت فعال دارید. برای مدیریت پزشکان و برنامهٔ کاری، Clinic را صریحاً از Clinicهایی که مجوز مدیریت آن‌ها را دارید انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p></div>
+    <div class="notice notice-info" data-cpms-clinic-scope="required"><p>بیش از یک عضویت فعال دارید. برای مدیریت پزشکان و برنامهٔ کاری، مطب را صریحاً از مطب‌هایی که مجوز مدیریت آن‌ها را دارید انتخاب کنید؛ هیچ مطب‌ی به‌طور پیش‌فرض حدس زده نمی‌شود.</p></div>
         <?php endif; ?>
-        <?php AdminClinicSelector::render_selector( 'cpms-clinicians', 'cpms_clinicians_clinic', $choices, 0, 'Clinic' ); ?>
+        <?php AdminClinicSelector::render_selector( 'cpms-clinicians', 'cpms_clinicians_clinic', $choices, 0, 'مطب' ); ?>
 </div>
         <?php
     }
@@ -186,7 +186,7 @@ final class ClinicianAdminPage
             }
         }
 
-        return 'Clinic #' . $clinic_id;
+        return 'مطب #' . $clinic_id;
     }
 
     /**
@@ -243,10 +243,10 @@ final class ClinicianAdminPage
             return;
         }
         ?>
-    <h2>پزشکان مشارکت‌کننده (عضو همین Clinic)</h2>
-    <p class="description">این پزشکان پروفایل حرفه‌ای خود را در Clinic خانه دارند و با عضویت فعال در همین Clinic مشارکت می‌کنند. برنامهٔ هفتگی و استثناهای آن‌ها در Locationهای همین Clinic از این‌جا مدیریت می‌شود؛ پروفایل فقط در Clinic خانه ویرایش می‌شود.</p>
+    <h2>پزشکان مشارکت‌کننده (عضو همین مطب)</h2>
+    <p class="description">این پزشکان پروفایل حرفه‌ای خود را در مطب خانه دارند و با عضویت فعال در همین مطب مشارکت می‌کنند. برنامهٔ هفتگی و استثناهای آن‌ها در Locationهای همین مطب از این‌جا مدیریت می‌شود؛ پروفایل فقط در مطب خانه ویرایش می‌شود.</p>
     <table class="widefat striped cpms-table-responsive" data-cpms-participants="<?php echo (int) self::$active_clinic_id; ?>" style="max-width:900px">
-        <thead><tr><th>نام</th><th>تخصص</th><th>روزهای برنامه در این Clinic</th><th>عملیات</th></tr></thead>
+        <thead><tr><th>نام</th><th>تخصص</th><th>روزهای برنامه در این مطب</th><th>عملیات</th></tr></thead>
         <tbody>
         <?php foreach ( $rows as $row ) : ?>
             <tr>
@@ -255,7 +255,7 @@ final class ClinicianAdminPage
 				<td data-label="روزهای برنامه">
 					<?php echo esc_html( PersianDigits::format_int( (int) $row['schedule_days'] ) ); ?> روز
 				</td>
-                <td class="cpms-actions-cell" data-label="عملیات"><a class="button button-small" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinicians&clinician_id=' . (int) $row['id'] . '&clinic_id=' . self::$active_clinic_id ) ); ?>">مدیریت برنامه در این Clinic</a></td>
+                <td class="cpms-actions-cell" data-label="عملیات"><a class="button button-small" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinicians&clinician_id=' . (int) $row['id'] . '&clinic_id=' . self::$active_clinic_id ) ); ?>">مدیریت برنامه در این مطب</a></td>
             </tr>
         <?php endforeach; ?>
         </tbody>
@@ -273,8 +273,8 @@ final class ClinicianAdminPage
         ?>
 <div class="wrap" dir="rtl">
     <h1>پزشکان و برنامه هفتگی</h1>
-    <div class="notice notice-error"><p>برای مدیریت پزشکان و برنامه کاری، عضویت فعال و مجوز Clinic-scoped در یک Clinic لازم است.</p></div>
-    <p class="description">مدیر سراسری وردپرس مرجع نصب است، نه مرجع Clinic؛ تا زمانی که عضویت فعالِ یک Clinic را نداشته باشید، فهرست پزشکان و عملیات برنامه کاری در دسترس نیست.</p>
+    <div class="notice notice-error"><p>برای مدیریت پزشکان و برنامه کاری، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است.</p></div>
+    <p class="description">مدیر سراسری وردپرس مرجع نصب است، نه مرجع مطب؛ تا زمانی که عضویت فعالِ یک مطب را نداشته باشید، فهرست پزشکان و عملیات برنامه کاری در دسترس نیست.</p>
 </div>
         <?php
     }
@@ -429,7 +429,7 @@ final class ClinicianAdminPage
         </p>
     </form>
         <?php else : ?>
-    <div class="notice notice-info inline" data-cpms-participant-clinician="<?php echo (int) $cid; ?>"><p>این پزشک با عضویت فعال در همین Clinic مشارکت می‌کند و پروفایل حرفه‌ای‌اش در Clinic خانه نگهداری می‌شود. این‌جا فقط برنامهٔ هفتگی و استثناهای او در Locationهای همین Clinic مدیریت می‌شود.</p></div>
+    <div class="notice notice-info inline" data-cpms-participant-clinician="<?php echo (int) $cid; ?>"><p>این پزشک با عضویت فعال در همین مطب مشارکت می‌کند و پروفایل حرفه‌ای‌اش در مطب خانه نگهداری می‌شود. این‌جا فقط برنامهٔ هفتگی و استثناهای او در Locationهای همین مطب مدیریت می‌شود.</p></div>
         <?php endif; ?>
 
     <h2 class="title">برنامه هفتگی (ساعت‌ها به وقت مطب)</h2>
@@ -450,7 +450,7 @@ final class ClinicianAdminPage
     <?php endif; ?>
     <p class="description">پس از ذخیره، Slotهای رزرو خودکار بازتولید می‌شوند (Job slots.generate). برای حذف یک روز از دکمه «حذف» همان ردیف استفاده کنید.</p>
     <?php if ($locations === []) : ?>
-        <div class="notice notice-error"><p>این Clinic هنوز Location ندارد — تا وقتی Location ثبت شود، برنامه‌ای قابل ثبت نیست (برنامه باید به یک Location صریح گره بخورد).</p></div>
+        <div class="notice notice-error"><p>این مطب هنوز Location ندارد — تا وقتی Location ثبت شود، برنامه‌ای قابل ثبت نیست (برنامه باید به یک Location صریح گره بخورد).</p></div>
     <?php else : ?>
     <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
         <?php wp_nonce_field('cpms_schedule_save'); ?>
@@ -612,7 +612,7 @@ final class ClinicianAdminPage
             if ( $id > 0 ) {
                 $current = $repo->findForClinic( $id, $clinic_id );
                 if ( $current === null ) {
-                    self::backWithError( $id, 'خطا: پزشک در این Clinic یافت نشد.' );
+                    self::backWithError( $id, 'خطا: پزشک در این مطب یافت نشد.' );
                 }
                 // B0-PR2-G7 — a patient/mixed/unknown account is never linked to a
                 // clinician profile from the staff screen (neutral message).
@@ -751,7 +751,7 @@ final class ClinicianAdminPage
         $repo = App::clinicianRepository();
         $current = $repo->findForClinic( $cid, $clinic_id );
         if ( $current === null ) {
-            self::backWithError( 0, 'خطا: پزشک در این Clinic یافت نشد.' );
+            self::backWithError( 0, 'خطا: پزشک در این مطب یافت نشد.' );
         }
         $new_state = (int) $current['is_active'] === 1 ? 0 : 1;
         // B0-PR2-G7 — reactivating a profile linked to a patient/mixed/unknown
@@ -809,7 +809,7 @@ final class ClinicianAdminPage
         $cid = isset($_POST['clinician_id']) ? absint($_POST['clinician_id']) : 0;
         $repo = App::clinicianRepository();
         if ( null === self::schedule_target( $cid, $scope ) ) {
-            self::backWithError($cid, 'خطا: پزشک در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: پزشک در این مطب یافت نشد.' );
         }
 
         /*
@@ -893,7 +893,7 @@ final class ClinicianAdminPage
                     [$submittedId, $cid, $clinicId, $day, $locationId]
                 );
                 if ($existing === null) {
-                    self::backWithError($cid, 'خطا: ردیف برنامه در این Clinic و سلول انتخاب‌شده یافت نشد.');
+                    self::backWithError( $cid, 'خطا: ردیف برنامه در این مطب و سلول انتخاب‌شده یافت نشد.' );
                 }
             }
             if ($existing !== null) {
@@ -923,7 +923,7 @@ final class ClinicianAdminPage
 
         $repo = App::clinicianRepository();
         if ( null === self::schedule_target( $cid, $scope ) ) {
-            self::backWithError($cid, 'خطا: پزشک در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: پزشک در این مطب یافت نشد.' );
         }
         // اطمینان: schedule هم متعلق به همان Clinic باشد.
         // The row's own Clinic and clinician are authoritative (a participant's
@@ -934,7 +934,7 @@ final class ClinicianAdminPage
             [ $id, self::scope_clinic_id( $scope ), $cid ]
         );
         if ($schedRow === null) {
-            self::backWithError($cid, 'خطا: برنامه روز در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: برنامه روز در این مطب یافت نشد.' );
         }
 
         try {
@@ -967,7 +967,7 @@ final class ClinicianAdminPage
             self::backWithError($cid, 'خطا: نوع استثنا نامعتبر است.');
         }
         if ( null === self::schedule_target( $cid, $scope ) ) {
-            self::backWithError($cid, 'خطا: پزشک در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: پزشک در این مطب یافت نشد.' );
         }
 
         $fields = ['clinician_id' => $cid, 'date' => $date, 'type' => $type];
@@ -1013,7 +1013,7 @@ final class ClinicianAdminPage
         $cid = isset($_POST['clinician_id']) ? absint($_POST['clinician_id']) : 0;
         $id = isset($_POST['exception_id']) ? absint($_POST['exception_id']) : 0;
         if ( null === self::schedule_target( $cid, $scope ) ) {
-            self::backWithError($cid, 'خطا: پزشک در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: پزشک در این مطب یافت نشد.' );
         }
         $excRow = App::db()->fetchRow(
             'SELECT e.id FROM ' . App::db()->table('cpms_schedule_exceptions') . ' e '
@@ -1021,7 +1021,7 @@ final class ClinicianAdminPage
             [ $id, self::scope_clinic_id( $scope ), $cid ]
         );
         if ($excRow === null) {
-            self::backWithError($cid, 'خطا: استثنا در این Clinic یافت نشد.');
+            self::backWithError( $cid, 'خطا: استثنا در این مطب یافت نشد.' );
         }
 
         try {
@@ -1085,7 +1085,7 @@ final class ClinicianAdminPage
         if ( null !== $requested_clinic_id ) {
             $explicit_scope = AdminClinicSelector::establish( (int) get_current_user_id(), $requested_clinic_id, RolesAndCapabilities::CONFIG );
             if ( null === $explicit_scope ) {
-                self::backWithError( 0, 'خطا: Clinic انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز مدیریت پزشکان آن را ندارید؛ هیچ تغییری ذخیره نشد.' );
+                self::backWithError( 0, 'خطا: مطب انتخاب‌شده معتبر نیست یا عضویت فعال و مجوز مدیریت پزشکان آن را ندارید؛ هیچ تغییری ذخیره نشد.' );
             }
             self::$redirect_clinic_id = (int) $explicit_scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
 
@@ -1102,7 +1102,7 @@ final class ClinicianAdminPage
             App::authorization_service()->authorize($actorUserId, (int) $scope->clinicId, RolesAndCapabilities::CONFIG);
         } catch (AuthorizationException $e) {
             unset($e);
-            self::backWithError(0, 'خطا: دسترسی لازم برای ویرایش پزشکان در این Clinic را ندارید.');
+            self::backWithError( 0, 'خطا: دسترسی لازم برای ویرایش پزشکان در این مطب را ندارید.' );
         }
 
         return $scope;

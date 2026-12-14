@@ -42,7 +42,7 @@ final class SystemClinicResolver
         if ($count !== 1) {
             throw new ScopeRequiredException(
                 'CLINIC_SCOPE_REQUIRED',
-                'امکان تعیین Clinic فعال به‌صورت ضمنی وجود ندارد — تعداد Clinicهای نصب: '
+                'امکان تعیین مطب فعال به‌صورت ضمنی وجود ندارد — تعداد مطب‌های نصب: '
                     . $count . '. Scope صریح لازم است (پارامتر درخواست، Membership کاربر، یا پیکربندی جریان).',
                 ['clinic_count' => $count]
             );

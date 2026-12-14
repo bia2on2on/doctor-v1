@@ -93,13 +93,13 @@ final class FinanceDelegationPage {
 		}
 
 		echo '<div class="notice notice-warning inline"><p>';
-		echo esc_html__( 'ابطال/بازپرداخت پرداخت به‌صورت پیش‌فرض رد است. واگذاری زیر فقط برای چهار عملیات مالی حساس، محدود به همین Clinic، فقط به عضو فعال، قابل بازگردانی و ثبت‌شده در Audit است.', 'cpms' );
+		echo esc_html__( 'ابطال/بازپرداخت پرداخت به‌صورت پیش‌فرض رد است. واگذاری زیر فقط برای چهار عملیات مالی حساس، محدود به همین مطب، فقط به عضو فعال، قابل بازگردانی و ثبت‌شده در Audit است.', 'cpms' );
 		echo '</p></div>';
 
 		$choices = self::manageable_clinics( $actor );
 		if ( [] === $choices ) {
 			echo '<div class="notice notice-warning inline"><p>';
-			echo esc_html__( 'برای واگذاری باید عضویت فعالِ یک Clinic با مجوز مدیریتی (cpms_config) داشته باشید. وضعیت Administrator وردپرس به‌تنهایی مجوز Clinic ایجاد نمی‌کند.', 'cpms' );
+			echo esc_html__( 'برای واگذاری باید عضویت فعالِ یک مطب با مجوز مدیریتی (cpms_config) داشته باشید. وضعیت Administrator وردپرس به‌تنهایی مجوز مطب ایجاد نمی‌کند.', 'cpms' );
 			echo '</p></div></div>';
 
 			return;
@@ -162,7 +162,7 @@ final class FinanceDelegationPage {
 				continue;
 			}
 			if ( App::authorization_service()->can( $actor, $clinic_id, RolesAndCapabilities::CONFIG ) ) {
-				$clinics[ $clinic_id ] = (string) ( $membership['clinic_name'] ?? ( 'Clinic #' . $clinic_id ) );
+				$clinics[ $clinic_id ] = (string) ( $membership['clinic_name'] ?? ( 'مطب #' . $clinic_id ) );
 			}
 		}
 
@@ -176,7 +176,7 @@ final class FinanceDelegationPage {
 
 		$members = ( new MembershipRepository( App::db() ) )->active_member_user_ids_for_clinic( $clinic_id );
 		if ( [] === $members ) {
-			echo '<p>' . esc_html__( 'عضو فعالی در این Clinic وجود ندارد.', 'cpms' ) . '</p>';
+			echo '<p>' . esc_html__( 'عضو فعالی در این مطب وجود ندارد.', 'cpms' ) . '</p>';
 
 			return;
 		}
