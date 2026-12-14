@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Application\Patients;
 
 use ClinicCore\Application\Auth\PatientSessionProofStore;
+use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Licensing\LicenseGate;
@@ -60,6 +61,17 @@ final class PatientService
 
     private const JSON_FIELDS = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
+    ];
+
+    /**
+     * فیلدهایی که ویرایشِ کارکنی می‌تواند صریحاً خالی‌شان کند (NULL).
+     * فقط ستون‌های NULL-پذیرِ همین جدول؛ نام‌ها (NOT NULL)، جنسیت (NOT NULL با پیش‌فرض)
+     * و کد ملی (قرارداد «خالی = دست نزن») هرگز در این فهرست نیستند.
+     */
+    private const CLEARABLE_FIELDS = [
+        'birth_date', 'address', 'phone', 'emergency_contact_name', 'emergency_contact_phone',
+        'blood_group', 'medication_allergies', 'other_allergies', 'chronic_conditions',
+        'medical_history', 'surgery_history', 'current_medications',
     ];
 
     /**
@@ -561,7 +573,7 @@ final class PatientService
      * @param array<string, mixed> $fields
      * @return array<string, mixed>
      */
-    public function update( int $patient_id, array $fields, int $actor_user_id ): array
+    public function update( int $patient_id, array $fields, int $actor_user_id, bool $clear_blank = false ): array
     {
         $this->assert_license( LicenseGate::OP_PATIENT_UPDATE );
 
@@ -571,7 +583,7 @@ final class PatientService
             throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
         }
 
-        $data = $this->validate_for_update( $fields, self::STAFF_EDITABLE, $patient_id );
+        $data = $this->validate_for_update( $fields, self::STAFF_EDITABLE, $patient_id, false, $clear_blank );
         if ( $data === [] ) {
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'فیلدی برای ویرایش ارسال نشده است' );
         }
@@ -681,9 +693,10 @@ final class PatientService
      * @param array<string, mixed> $fields
      * @return array<string, mixed>
      */
-    private function validate_for_update( array $fields, array $allowed, int $patient_id, bool $is_create = false ): array
+    private function validate_for_update( array $fields, array $allowed, int $patient_id, bool $is_create = false, bool $clear_blank = false ): array
     {
-        $out = [];
+        $out   = [];
+        $clear = [];
         foreach ($allowed as $field) {
             if ( ! array_key_exists( $field, $fields ) ) {
                 continue; // کلید غایب = فیلد اصلاً ارسال‌نشده — مقدارِ موجود دست‌نخورده می‌ماند.
@@ -708,7 +721,12 @@ final class PatientService
                     );
                 }
             } elseif ( $value === null || $value === '' ) {
-                continue; // سایر فیلدها (و Create): قرارداد آپدیت جزئی — خالی = عدم ارسال.
+                // قرارداد آپدیت جزئی: خالی = عدم ارسال. فقط فرمِ ویرایشِ کارکنی
+                // (clear_blank) می‌تواند یک فیلدِ اختیاری را صریحاً خالی کند.
+                if ( $clear_blank && in_array( $field, self::CLEARABLE_FIELDS, true ) ) {
+                    $clear[ $field ] = true;
+                }
+                continue;
             }
             $out[$field] = match ($field) {
                 'first_name', 'last_name' => $this->cleanName((string) $value),
@@ -729,6 +747,9 @@ final class PatientService
             if ($out[$field] === null) {
                 unset($out[$field]);
             }
+        }
+        foreach ( array_keys( $clear ) as $clear_field ) {
+            $out[ $clear_field ] = null; // پاک‌کردن صریح؛ در Repository به NULL ذخیره می‌شود.
         }
 
         // یکتایی Mobile/NationalId در Update (غیر از خود)
@@ -784,7 +805,7 @@ final class PatientService
     private function cleanDate(string $v, bool $mustBePast = false): string
     {
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) !== 1) {
-            throw new BookingException('CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است (فرمت: YYYY-MM-DD)');
+            throw new BookingException('CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است؛ تاریخ را به شکل سال-ماه-روز وارد کنید');
         }
         $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $v, new \DateTimeZone('UTC'));
         if ($dt === false || $dt->format('Y-m-d') !== $v) {
@@ -836,7 +857,7 @@ final class PatientService
         } elseif (is_string($v)) {
             $decoded = json_decode($v, true);
             if ($decoded === null && strtolower(trim($v)) !== 'null') {
-                throw new BookingException('CLINIC_VALIDATION_FAILED', 'JSON نامعتبر است');
+                throw new BookingException('CLINIC_VALIDATION_FAILED', 'قالب این فیلد نامعتبر است');
             }
             $json = is_string($v) && $v !== '' ? $v : 'null';
         } else {
@@ -902,6 +923,27 @@ final class PatientService
         $view['status'] = (string) ($row['status'] ?? '');
 
         return $view;
+    }
+
+    /**
+     * آیا برای این بیمار کد ملی ثبت شده است؟ فقط یک «بله/خیر» برمی‌گردد و خواندن
+     * هم در همان دامنهٔ Clinic فعال است تا شناسهٔ بیمارانِ مطبِ دیگر لو نرود.
+     */
+    public function national_id_present( int $patient_id ): bool {
+        if ( $patient_id <= 0 ) {
+            return false;
+        }
+        try {
+            $scope = App::scope();
+        } catch ( ScopeRequiredException ) {
+            return false;
+        }
+        $row = (array) $this->patients->find( $patient_id );
+        if ( $row === [] || (int) $row['clinic_id'] !== (int) $scope->clinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope is the published scope API.
+            return false;
+        }
+
+        return null !== ( $row['national_id'] ?? null ) && '' !== (string) $row['national_id'];
     }
 
     /**

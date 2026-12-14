@@ -105,10 +105,10 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'emergency_contact_name' => 'مریم',
             'emergency_contact_phone' => '09120000999',
             'blood_group' => 'A+',
-            'medication_allergies' => '["بینسازی"]',
-            'other_allergies' => 'null',
-            'chronic_conditions' => 'null',
-            'current_medications' => 'null',
+            'medication_allergies' => 'بینسازی',
+            'other_allergies' => '',
+            'chronic_conditions' => '',
+            'current_medications' => '',
             'medical_history' => 'سابقهٔ اتناق',
             'surgery_history' => '',
         ];
@@ -288,8 +288,11 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         $_GET = [ 'patient_id' => $id ];
         $_SERVER['REQUEST_METHOD'] = 'GET';
         ob_start();
-        PatientAdminPage::render();
-        $html = (string) ob_get_clean();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
 
         $this->assertStringContainsString( 'notice-error', $html );
         $this->assertStringContainsString( 'id="cpms_pe_last_name"', $html );
@@ -366,8 +369,11 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             $_GET = [ 'patient_id' => $id ];
             $_SERVER['REQUEST_METHOD'] = 'GET';
             ob_start();
-            PatientAdminPage::render();
-            $html = (string) ob_get_clean();
+            try {
+                PatientAdminPage::render();
+            } finally {
+                $html = (string) ob_get_clean();
+            }
             $this->assertStringContainsString( 'notice-error', $html );
         } finally {
             $this->unbindLicenseGate();
@@ -387,8 +393,11 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         $_GET = [ 'patient_id' => $id ];
         $_SERVER['REQUEST_METHOD'] = 'GET';
         ob_start();
-        PatientAdminPage::render();
-        $html = (string) ob_get_clean();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
 
         $this->assertStringContainsString( '&lt;script&gt;alert(1)&lt;/script&gt;', $html );
         $this->assertStringNotContainsString( '<script>alert(1)</script>', $html );
@@ -410,8 +419,11 @@ final class PatientAdminEditTest extends WP_UnitTestCase
             'q' => 'کاوه',
         ];
         ob_start();
-        PatientAdminPage::render();
-        $html = (string) ob_get_clean();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
 
         $this->assertStringContainsString( 'ویرایش', $html );
         $this->assertStringContainsString( 'patient_id=' . $id, $html );
@@ -426,6 +438,320 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $this->assertFalse( $result['died'] );
         $this->assertSame( 'ویرایش‌شده', $this->readPatient( $id )['last_name'] );
+    }
+
+    // ------------------------------------------------------------------
+    //  قرارداد ویرایش: فیلدهای بالینی، کد ملی، پاک‌کردن مقدار
+    // ------------------------------------------------------------------
+
+    /** فیلد بالینی «یک مورد در هر خط» است؛ واژهٔ فارسی نباید رد شود. */
+    public function testClinicalListFieldAcceptsOneItemPerLine(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = [
+            '_wpnonce'              => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id'            => $id,
+            'first_name'            => 'کاوه',
+            'medication_allergies'  => "  پنی‌سیلین  \n\n آسپرین \n",
+            'current_medications'   => 'استامینوفن',
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertFalse( $result['died'] );
+        $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
+        $this->assertIsString( $notice );
+        $this->assertStringNotContainsString( 'خطا', $notice, 'a plain Persian word is accepted, not refused' );
+
+        $row = $this->readPatient( $id );
+        $this->assertSame( [ 'پنی‌سیلین', 'آسپرین' ], $row['medication_allergies'] );
+        $this->assertSame( [ 'استامینوفن' ], $row['current_medications'] );
+    }
+
+    /** شکلِ ذخیره‌شده با همین صفحه باید دقیقاً همان چیزی باشد که مسیر سرویس/رست می‌نویسد. */
+    public function testClinicalListStoredShapeMatchesTheServiceWrite(): void
+    {
+        $id    = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+        $other = $this->seedPatient( 'سارا', 'دو', '09120000222' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+
+        $_POST = [
+            '_wpnonce'             => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id'           => $id,
+            'first_name'           => 'کاوه',
+            'medication_allergies' => 'آسپرین',
+        ];
+        $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        // همان شکل ورودیِ مسیر سرویس (آرایهٔ رشته‌ها) — دقیقاً همان چیزی که رست از body می‌فرستد.
+        App::patientService()->update( $other, [ 'medication_allergies' => [ 'آسپرین' ] ], $this->secretaryId );
+
+        global $wpdb;
+        $page_raw    = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT medication_allergies FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $id ) );
+        $service_raw = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT medication_allergies FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $other ) );
+
+        $this->assertSame( $service_raw, $page_raw, 'the page writes exactly the shape the service/REST writes' );
+    }
+
+    /** کد ملیِ ثبت‌شده چاپ نمی‌شود؛ فقط وجودش با یک راهنمای فارسی اعلام می‌شود. */
+    public function testStoredNationalIdIsNotPrintedButItsPresenceIsHinted(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111', '1234567891' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_GET                      = [ 'patient_id' => $id ];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        ob_start();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
+
+        $this->assertStringContainsString( 'id="cpms_pe_national_id"', $html );
+        $this->assertMatchesRegularExpression( '~id="cpms_pe_national_id"[^>]*value=""~', $html, 'the box is printed without the stored national id' );
+        $this->assertStringContainsString( 'کد ملی ثبت شده', $html, 'the page tells the user a national id is already stored' );
+        $this->assertStringNotContainsString( '1234567891', $html, 'the digits themselves do not appear in the page' );
+    }
+
+    /** کد ملیِ تایپ‌شده هرگز نباید در wp_options (draft) بنشیند. */
+    public function testRefusedSubmitNeverWritesTypedNationalIdToOptions(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = [
+            '_wpnonce'    => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id'  => $id,
+            'first_name'  => '',
+            'national_id' => '1234567891',
+            'phone'       => '09120000001',
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertFalse( $result['died'] );
+        $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
+        $this->assertIsString( $notice );
+        $this->assertStringContainsString( 'خطا', $notice );
+
+        global $wpdb;
+        $like  = '%' . $wpdb->esc_like( '1234567891' ) . '%';
+        $count = (int) $wpdb->get_var(
+            $wpdb->prepare( 'SELECT COUNT(*) FROM ' . $wpdb->options . ' WHERE option_value LIKE %s', $like ) // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        );
+        $this->assertSame( 0, $count, 'the typed national id does not reach wp_options' );
+
+        $_POST                     = [];
+        $_GET                      = [ 'patient_id' => $id ];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        ob_start();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
+        $this->assertStringNotContainsString( '1234567891', $html, 'after a refused submit the box is blank again' );
+        $this->assertSame( '', (string) $wpdb->get_var( $wpdb->prepare( 'SELECT national_id FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $id ) ) );
+    }
+
+    /** کد ملیِ خالی = «دست نزن»؛ مقدار و اتصال‌های بیمار دست‌نخورده می‌مانند. */
+    public function testBlankNationalIdKeepsTheStoredValue(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111', '1234567891' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = [
+            '_wpnonce'    => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id'  => $id,
+            'first_name'  => 'کاوه',
+            'national_id' => '',
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertFalse( $result['died'] );
+        $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
+        $this->assertIsString( $notice );
+        $this->assertStringNotContainsString( 'خطا', $notice );
+
+        global $wpdb;
+        $stored = (string) $wpdb->get_var( $wpdb->prepare( 'SELECT national_id FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $id ) );
+        $this->assertSame( '1234567891', $stored, 'an empty national id box keeps the stored value' );
+    }
+
+    /** پاک‌کردن فیلد اختیاری با ارسال مقدار خالی باید واقعاً ذخیره شود (NULL). */
+    public function testClearingOptionalFieldsStoresNull(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        App::patientService()->update(
+            $id,
+            [
+                'phone'                   => '021-5555',
+                'emergency_contact_phone' => '09120000999',
+                'address'                 => 'تهران، ولیعصر',
+                'medical_history'         => 'سابقهٔ تپش قلب',
+                'medication_allergies'    => [ 'آسپرین' ],
+            ],
+            $this->secretaryId
+        );
+
+        $before = $this->readPatient( $id );
+        $this->assertSame( '021-5555', $before['phone'], 'precondition: the fields start filled' );
+        $this->assertSame( [ 'آسپرین' ], $before['medication_allergies'] );
+
+        $_POST = [
+            '_wpnonce'                => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id'              => $id,
+            'first_name'              => 'کاوه',
+            'phone'                   => '',
+            'emergency_contact_phone' => '',
+            'address'                 => '',
+            'medical_history'         => '',
+            'medication_allergies'    => '',
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertFalse( $result['died'] );
+        $notice = get_transient( 'cpms_patient_update_notice_' . $this->secretaryId );
+        $this->assertIsString( $notice );
+        $this->assertStringNotContainsString( 'خطا', $notice );
+
+        $row = $this->readPatient( $id );
+        $this->assertNull( $row['phone'], 'an emptied phone is cleared, not silently kept' );
+        $this->assertNull( $row['emergency_contact_phone'] );
+        $this->assertNull( $row['address'] );
+        $this->assertNull( $row['medical_history'] );
+        $this->assertNull( $row['medication_allergies'] );
+        $this->assertSame( 'کاوه', $row['first_name'], 'untouched fields keep their value' );
+        $this->assertSame( '09120000111', $row['mobile'], 'mobile stays untouchable' );
+    }
+
+    /** POST ساختگی: status/mobile/clinic_id هرگز از این فرم قابل تغییر نیستند. */
+    public function testCraftedPostCannotReachStatusMobileOrClinic(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = [
+            '_wpnonce'   => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id' => $id,
+            'first_name' => 'کاوه',
+            'status'     => 'archived',
+            'mobile'     => '09129999999',
+            'clinic_id'  => 999999,
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertFalse( $result['died'] );
+        $row = $this->readPatient( $id );
+        $this->assertSame( 'active', $row['status'] );
+        $this->assertSame( '09120000111', $row['mobile'] );
+
+        global $wpdb;
+        $clinic = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT clinic_id FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $id ) );
+        $this->assertSame( 1, $clinic );
+
+        $audit = $wpdb->get_row(
+            $wpdb->prepare(
+                'SELECT * FROM ' . $wpdb->prefix . 'cpms_audit_logs WHERE action = %s AND resource_id = %d ORDER BY id DESC LIMIT 1',
+                'PATIENT_UPDATED',
+                $id
+            ),
+            ARRAY_A
+        );
+        $dump = (string) json_encode( $audit, JSON_UNESCAPED_UNICODE );
+        $this->assertNotSame( '', $dump );
+        $this->assertStringNotContainsString( 'archived', $dump, 'no audit row records a status change' );
+        $this->assertStringNotContainsString( '09129999999', $dump, 'no audit row records a mobile change' );
+    }
+
+    /** شناسهٔ ناموجود: ۴۰۴ و هیچ نوشتنی. */
+    public function testUnknownPatientIdIsRefusedAndWritesNothing(): void
+    {
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+
+        global $wpdb;
+        $before = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_patients' );
+
+        $_POST = [
+            '_wpnonce'   => wp_create_nonce( 'cpms_patient_update' ),
+            'patient_id' => 987654321,
+            'first_name' => 'هک',
+        ];
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_update() );
+
+        $this->assertTrue( $result['died'] );
+        $this->assertSame( 404, $result['code'] );
+        $after = (int) $wpdb->get_var( 'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_patients' );
+        $this->assertSame( $before, $after, 'an unknown patient id writes nothing' );
+    }
+
+    /** برچسب/نام/شناسهٔ فهرست جنسیت برای دسترس‌پذیری. */
+    public function testGenderSelectCarriesIdNameAndLabel(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_GET                      = [ 'patient_id' => $id ];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        ob_start();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
+
+        $this->assertStringContainsString( '<label for="cpms_pe_gender"', $html );
+        $this->assertStringContainsString( '<select id="cpms_pe_gender" name="gender"', $html );
+        $this->assertStringContainsString( '<option value="female"', $html );
+    }
+
+    /** متن‌های بلند فارسی راست‌به‌چپ‌اند؛ متن فرم واژهٔ لاتین ندارد. */
+    public function testProseTextareasAreRtlAndFormTextHasNoLatinWords(): void
+    {
+        $id = $this->seedPatient( 'کاوه', 'اول', '09120000111' );
+
+        wp_set_current_user( $this->secretaryId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_GET                      = [ 'patient_id' => $id ];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        ob_start();
+        try {
+            PatientAdminPage::render();
+        } finally {
+            $html = (string) ob_get_clean();
+        }
+
+        foreach ( [ 'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications', 'medical_history', 'surgery_history' ] as $field ) {
+            $this->assertMatchesRegularExpression( '~<textarea id="cpms_pe_' . $field . '"[^>]*dir="rtl"~', $html, $field . ' prose is RTL' );
+            $this->assertDoesNotMatchRegularExpression( '~<textarea id="cpms_pe_' . $field . '"[^>]*dir="ltr"~', $html, $field . ' is not forced LTR' );
+        }
+        $this->assertMatchesRegularExpression( '~id="cpms_pe_national_id"[^>]*dir="ltr"~', $html, 'the national id stays LTR' );
+        $this->assertMatchesRegularExpression( '~id="cpms_pe_birth_date"[^>]*dir="ltr"~', $html );
+        $this->assertMatchesRegularExpression( '~id="cpms_pe_phone"[^>]*dir="ltr"~', $html );
+
+        $this->assertSame( 4, substr_count( $html, 'هر مورد در یک خط' ), 'each clinical list field carries the one-item-per-line hint' );
+        $this->assertStringNotContainsString( 'Audit', $html, 'no Latin word in the form text' );
+        $this->assertStringNotContainsString( 'API', $html );
+        $this->assertStringNotContainsString( 'JSON نامعتبر', $html );
     }
 
     // ------------------------------------------------------------------

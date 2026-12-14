@@ -51,6 +51,9 @@ final class PatientAdminPage
     private const EDIT_NONCE_ACTION     = 'cpms_patient_update';
     private const EDIT_NOTICE_KEY       = 'cpms_patient_update_notice';
     private const EDIT_DRAFT_KEY        = 'cpms_patient_update_draft';
+    private const JSON_FIELDS          = [
+        'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
+    ];
     private const SCOPE_REQUIRED_NOTICE =
         'برای دریافت خروجی بیماران، مطب مشخصی در دسترس نیست؛ تا آن زمان امکان اجرا نیست.';
 
@@ -180,7 +183,7 @@ final class PatientAdminPage
                         <th><label for="cpms_pat_q">جستجوی بیمار</label></th>
                         <td>
                             <input type="search" id="cpms_pat_q" name="q" class="regular-text"
-                                   placeholder="نام، نام خانوادگی، موبایل، کد ملی یا کد پرونده (MRN)" autocomplete="off">
+                                   placeholder="نام، نام خانوادگی، موبایل، کد ملی یا کد پرونده" autocomplete="off">
                         </td>
                     </tr>
                 </table>
@@ -417,7 +420,7 @@ final class PatientAdminPage
         }
 
         try {
-            App::patientService()->get( $patient_id );
+            $current = App::patientService()->get( $patient_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
         } catch ( ScopeRequiredException $e ) {
@@ -429,11 +432,14 @@ final class PatientAdminPage
             if ( ! array_key_exists( $field, $_POST ) ) {
                 continue;
             }
-            $in[ $field ] = self::sanitize_edit_value( $field, wp_unslash( $_POST[ $field ] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+            // حالتِ فیلد از مقدارِ ذخیره‌شده تعیین می‌شود تا نمایش و ذخیره هم‌قرارداد بمانند.
+            $in[ $field ] = self::parse_edit_value( $field, wp_unslash( $_POST[ $field ] ), self::is_line_list( $current[ $field ] ?? null ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         }
 
         try {
-            $updated = App::patientService()->update( $patient_id, $in, $user_id );
+            // clear_blank: این فرم تکتکِ فیلدهای ویرایشی را می‌فرستد، پس «خالی» یعنی
+            // پاک‌کردنِ صریحِ همان فیلد؛ مسیر رست/پرتال همان قراردادِ قبلی را دارد.
+            $updated = App::patientService()->update( $patient_id, $in, $user_id, true );
         } catch ( BookingException $e ) {
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_NOT_FOUND' === $e->errorCode ) {
@@ -443,6 +449,10 @@ final class PatientAdminPage
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_LICENSE_BLOCKED' === $e->errorCode ) {
                 $notice = 'خطا: مجوز سامانه به‌روزرسانی این بیمار را نمی‌دهد؛ تغییری ثبت نشد.';
+            }
+            if ( array_key_exists( 'national_id', $in ) ) {
+                // کد ملی هرگز در draft (wp_options) ذخیره و بازنمایش نمی‌شود.
+                unset( $in['national_id'] );
             }
             set_transient( self::EDIT_DRAFT_KEY . '_' . $user_id, $in, 60 );
             set_transient( self::EDIT_NOTICE_KEY . '_' . $user_id, $notice, 60 );
@@ -480,14 +490,17 @@ final class PatientAdminPage
         $draft     = get_transient( $draft_key );
         if ( is_array( $draft ) ) {
             delete_transient( $draft_key );
+            unset( $draft['national_id'] ); // draftهای پیش از این نسخه هم کد ملی را برنمی‌گردانند.
             $values = array_merge( $patient, $draft );
         } else {
             $values = $patient;
         }
+        // وجودِ کد ملی با یک خواندنِ محدود به همان Clinic و فقط به‌صورت بله/خیر.
+        $national_id_present = App::patientService()->national_id_present( $edit_id );
 
         ?>
         <h2>ویرایش بیمار</h2>
-        <p class="description">تغییرات این فرم از همان مسیر سرویسی ذخیره و ثبت Audit می‌شود که مسیر API هم استفاده می‌کند.</p>
+        <p class="description">تغییرات این فرم با همان مسیر سرویس ذخیره می‌شود که سایر راه‌های ویرایش بیمار هم از آن استفاده می‌کنند و در گزارش رویدادها ثبت می‌گردد.</p>
         <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="cpms-autofocus">
             <?php wp_nonce_field( self::EDIT_NONCE_ACTION ); ?>
             <input type="hidden" name="action" value="<?php echo esc_attr( self::EDIT_ACTION ); ?>">
@@ -496,7 +509,8 @@ final class PatientAdminPage
             <?php foreach ( self::edit_fields() as $field ) : ?>
                 <tr>
                     <th><label for="cpms_pe_<?php echo esc_attr( $field ); ?>"><?php echo esc_html( self::edit_field_label( $field ) ); ?></label></th>
-                    <td><?php echo self::render_edit_field( $field, $values[ $field ] ?? '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- هر فیلد markup خود-escape‌شده برمی‌گرداند (esc_attr/esc_html و selectِ ساخته‌شده با optionهای escaped). ?></td>
+                    <td><?php echo self::render_edit_field( $field, $values[ $field ] ?? '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- هر فیلد markup خود-escape‌شده برمی‌گرداند (esc_attr/esc_html و selectِ ساخته‌شده با optionهای escaped). ?>
+                        <?php echo self::render_edit_hint( $field, $values[ $field ] ?? null, $national_id_present ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- متن ثابت/escape‌شده. ?></td>
                 </tr>
             <?php endforeach; ?>
             </table>
@@ -567,12 +581,16 @@ final class PatientAdminPage
         $element_id = 'cpms_pe_' . $field;
         $text       = is_scalar( $value ) ? (string) $value : '';
 
-        if ( in_array( $field, [ 'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications' ], true ) ) {
-            $json = is_array( $value ) ? wp_json_encode( $value, JSON_UNESCAPED_UNICODE ) : $text;
-            if ( ! is_string( $json ) ) {
-                $json = '';
+        if ( in_array( $field, self::JSON_FIELDS, true ) ) {
+            if ( self::is_line_list( $value ) ) {
+                // «یک مورد در یک خط» — متنِ فارسی، پس راست‌به‌چپ.
+                $lines = is_array( $value ) ? implode( "\n", array_map( 'strval', $value ) ) : '';
+                return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="3" maxlength="10000" dir="rtl">' . esc_html( $lines ) . '</textarea>';
             }
-            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="3" maxlength="10000" dir="ltr">' . esc_html( (string) $json ) . '</textarea>';
+            // دادهٔ ساختاریافته (موردِ غیرمتنی) — فقط همین فیلد قالبِ خامِ خودش را نگه می‌دارد.
+            $raw = is_string( $value ) ? $value : (string) wp_json_encode( $value, JSON_UNESCAPED_UNICODE );
+
+            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="3" maxlength="10000" dir="ltr">' . esc_html( $raw ) . '</textarea>';
         }
 
         if ( 'gender' === $field ) {
@@ -596,7 +614,9 @@ final class PatientAdminPage
         }
 
         if ( 'national_id' === $field ) {
-            return '<input type="text" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="numeric" maxlength="10" dir="ltr" autocomplete="off" value="' . esc_attr( $text ) . '">';
+            // مقدارِ ذخیره‌شده هرگز — حتی پرنشده — در HTML نمی‌آید؛ وجودش را راهنمای زیرِ
+            // فیلد اعلام می‌کند و خالی‌ماندنِ کادر یعنی «دست نزن».
+            return '<input type="text" id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" inputmode="numeric" maxlength="10" dir="ltr" autocomplete="off" value="">';
         }
 
         if ( in_array( $field, [ 'phone', 'emergency_contact_phone' ], true ) ) {
@@ -604,7 +624,7 @@ final class PatientAdminPage
         }
 
         if ( in_array( $field, [ 'medical_history', 'surgery_history' ], true ) ) {
-            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="4" maxlength="10000" dir="ltr">' . esc_html( $text ) . '</textarea>';
+            return '<textarea id="' . esc_attr( $element_id ) . '" name="' . esc_attr( $field ) . '" class="regular-text" rows="4" maxlength="10000" dir="rtl">' . esc_html( $text ) . '</textarea>';
         }
 
         $max_length = match ( $field ) {
@@ -618,15 +638,73 @@ final class PatientAdminPage
     }
 
     /**
-     * sanitize قبل از تحویل به سرویس؛ validation نهایی در سرویس است.
+     * راهنمای فارسیِ زیرِ فیلد — بدون هیچ واژهٔ لاتین/شناسه.
+     *
+     * @param mixed $value مقدارِ همان فیلد پس از ادغام با draft.
      */
-    private static function sanitize_edit_value( string $field, mixed $value ): string {
+    private static function render_edit_hint( string $field, mixed $value, bool $national_id_present ): string {
+        if ( in_array( $field, self::JSON_FIELDS, true ) ) {
+            return self::is_line_list( $value )
+                ? '<p class="description">هر مورد در یک خط.</p>'
+                : '<p class="description">ساختار دادهٔ این فیلد پیچیده است؛ فقط در صورت اطمینان تغییر دهید.</p>';
+        }
+        if ( 'national_id' === $field && $national_id_present ) {
+            return '<p class="description">کد ملی ثبت شده است؛ برای تغییر، کد جدید را وارد کنید.</p>';
+        }
+
+        return '';
+    }
+
+    /**
+     * آیا مقدارِ ذخیره‌شدهٔ این فیلد فهرستِ سادهٔ متنی است (یک مورد در هر خط)؟
+     * موردِ غیرمتنی (شیء/آرایه) یعنی «قالبِ پیچیده» و آن فیلد ویرایشِ خامِ خودش را نگه می‌دارد.
+     *
+     * @param mixed $value
+     */
+    private static function is_line_list( $value ): bool {
+        if ( null === $value || '' === $value ) {
+            return true; // فیلدِ خالی یا تازه، از همان ابتدا ویرایشِ خطی دارد.
+        }
+        if ( ! is_array( $value ) ) {
+            return false;
+        }
+        foreach ( $value as $item ) {
+            if ( ! is_string( $item ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * مقدارِ ارسالیِ یک فیلد را به شکلِ زیرساختیِ همان فیلد تبدیل می‌کند.
+     * فیلدهای بالینی «یک مورد در یک خط»اند: خط‌های خالی حذف و فاصله‌ها trim می‌شوند و
+     * نتیجه آرایهٔ رشته‌هاست — همان شکلی که مسیر سرویس/رست می‌نویسد.
+     * فیلدی که قالبِ پیچیده دارد همان متنِ خامش را می‌فرستد و اعتبارسنجی در سرویس است.
+     *
+     * @param mixed $value
+     * @return string|list<string>
+     */
+    private static function parse_edit_value( string $field, $value, bool $line_list = true ) {
         if ( ! is_scalar( $value ) ) {
             return '';
         }
         $text = (string) $value;
-        if ( in_array( $field, [ 'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications' ], true ) ) {
-            return sanitize_textarea_field( $text );
+        if ( in_array( $field, self::JSON_FIELDS, true ) ) {
+            if ( ! $line_list ) {
+                return sanitize_textarea_field( $text );
+            }
+            $lines = array();
+            $parts = preg_split( '/\R/u', sanitize_textarea_field( $text ) );
+            foreach ( is_array( $parts ) ? $parts : array() as $line ) {
+                $line = trim( $line );
+                if ( '' !== $line ) {
+                    $lines[] = $line;
+                }
+            }
+            // کادرِ کاملاً خالی یعنی «هیچ موردی» → پاک‌کردنِ همان فیلد (NULL)، نه فهرستِ خالی.
+            return [] === $lines ? '' : $lines;
         }
         if ( 'gender' === $field ) {
             return sanitize_key( $text );
