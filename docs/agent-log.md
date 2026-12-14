@@ -10116,6 +10116,20 @@ The restore worker now passes its held file lock to the host check, and RestoreP
 - [O] CI round three (run for head d622849): 15 green, Integration red on my two D3 serve-step tests only — the listener's `header()` call warned because PHPUnit had already sent headers, and serve_request() sends the response headers before the filter anyway. The call was removed (body write and the one-shot detach remain).
 - [N] Local validation: PHP is not installed in this environment, so no PHPUnit/PHPCS/PHPStan run; JS specs executed with `node` (each spec passed). CI is the test runner for this branch.
 
+### [2026-12-12 UTC] — REPORTS-UI-3 scoped admin reports
+
+Added clinic selection for report views and CSV actions, adjusted menu and WooCommerce access, and added scoped integration coverage.
+
+**Final fix after the installer check (REPORTS-UI-4):**
+The dashboard page is gated on the configuration capability.
+The menu click targets the first page the user may open.
+Doctors and secretaries reach the queue; accountants reach reports.
+Managers and administrators reach the dashboard.
+A user holding only read receives no landing page.
+An installer wrote and tested the patch with PHP: 1366 unit tests had eight prior environment errors.
+Eight integration classes passed twice; the full integration failure list matched the earlier head.
+The WooCommerce redirect result comes from code review and the registry decision, not a live site.
+
 ### [2026-12-12 UTC] — Patient edit screen (PATIENT-EDIT-1)
 
 - [O] Entry points: a new admin-post action `cpms_patient_update` on the existing «بیماران» page. Rows gain a «ویرایش» link (`button-link`, already used by `ClinicianAdminPage.php`) rendered for actors holding `PATIENT_UPDATE`; `?patient_id=N` renders a separate prefilled form on the same page. An inline form inside the results table was rejected because `PatientAdminTest` forbids echoing a 10-digit national id into rendered HTML; the explicit `?patient_id` request keeps that property.

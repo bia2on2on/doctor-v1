@@ -70,6 +70,7 @@ final class CpmsAdminMenu {
 		'cpms-dashboard'                      => array( 'داشبورد', 'home', RolesAndCapabilities::CONFIG, true ),
 		'cpms-queue'                          => array( 'صف امروز', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-doctor'                         => array( 'امروز پزشک', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
+		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep new entries unaligned.
 		'cpms-handwriting'                    => array( 'دست‌خط', 'operations', RolesAndCapabilities::NOTE_CREATE, false ),
 		'cpms-prescription-print'             => array( 'چاپ نسخه', 'operations', RolesAndCapabilities::RX_READ, false ),
 		'cpms-patients'                       => array( 'بیماران', 'patients', RolesAndCapabilities::PATIENT_READ, true ),
@@ -170,21 +171,58 @@ final class CpmsAdminMenu {
 			'مدیریت مطب',
 			self::CONTAINER_CAPABILITY,
 			self::parent_slug(),
-			array( CpmsDashboard::class, 'render' ),
+			array( self::class, 'render_landing' ),
 			'dashicons-building',
 			3
 		);
 
 		// آیتمِ هم‌اسلاگ: کلیک روی آیتم Top-Level به داشبورد می‌رود و WordPress
 		// آیتم تکراری نمی‌سازد.
-		add_submenu_page(
-			self::parent_slug(),
-			'داشبورد',
-			'داشبورد',
-			RolesAndCapabilities::CONFIG,
-			self::PAGE_SLUG,
-			array( CpmsDashboard::class, 'render' )
-		);
+		if ( current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			add_submenu_page(
+				self::parent_slug(),
+				'داشبورد',
+				'داشبورد',
+				RolesAndCapabilities::CONFIG,
+				self::PAGE_SLUG,
+				array( self::class, 'render_landing' )
+			);
+		}
+	}
+
+	/** Entry point for the shared menu container. */
+	public static function render_landing(): void {
+		if ( current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			CpmsDashboard::render();
+			return;
+		}
+		if ( ! self::has_capability_gated_page() ) {
+			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			return;
+		}
+
+		if ( ! self::has_any_accessible_page() ) {
+			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			return;
+		}
+		echo '<div class="wrap" dir="rtl"><h1>مدیریت مطب</h1><ul>';
+		foreach ( self::PAGES as $slug => $page ) {
+			if ( empty( $page[3] ) || self::PAGE_SLUG === $slug || ! current_user_can( (string) $page[2] ) ) {
+				continue;
+			}
+			echo '<li><a href="' . esc_url( admin_url( 'admin.php?page=' . $slug ) ) . '">' . esc_html( (string) $page[0] ) . '</a></li>';
+		}
+		echo '</ul></div>';
+	}
+
+	private static function has_capability_gated_page(): bool {
+		foreach ( self::PAGES as $page ) {
+			if ( 'read' !== (string) $page[2] && current_user_can( (string) $page[2] ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -288,6 +326,14 @@ final class CpmsAdminMenu {
 			if ( is_array( $row ) && isset( $row[2] ) ) {
 				$rows[ (string) $row[2] ] = $row;
 			}
+		}
+
+		// ردیفِ والدِ خودکارِ هسته (هم‌اسلاگ با داشبورد، با capabilityِ ظرف) فقط
+		// برای کاربری می‌ماند که خودِ داشبورد را می‌تواند باز کند. برای بقیه، اولین
+		// ردیفِ واقعی — یعنی اولین صفحهٔ قابل‌بازکردن — هدفِ کلیکِ منوی Top-Level
+		// می‌شود؛ همان صفحه‌ای که رَجیستریِ هم‌زیستی با capabilityِ همین کاربر دارد.
+		if ( ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
+			unset( $rows[ self::PAGE_SLUG ] );
 		}
 
 		// ترتیبِ رَجیستری برای همهٔ صفحاتِ ثبت‌شده — از جمله صفحاتِ «نامرئی».
