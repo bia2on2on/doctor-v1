@@ -45,29 +45,34 @@ final class PatientAdminPage
 {
     public const PAGE_SLUG = 'cpms-patients';
 
-    private const NONCE_ACTION         = 'cpms_patient_create';
-    private const SEARCH_NONCE_ACTION  = 'cpms_patient_search';
-    private const EXPORT_NONCE_ACTION  = 'cpms_patient_csv_export';
-    private const EXPORT_ACTION        = 'cpms_patient_csv_export';
-    private const NOTICE_KEY           = 'cpms_patient_notice';
-    private const SEARCH_LIMIT         = 10;
-    private const EDIT_ACTION          = 'cpms_patient_update';
-    private const EDIT_NONCE_ACTION    = 'cpms_patient_update';
-    private const EDIT_NOTICE_KEY      = 'cpms_patient_update_notice';
-    private const EDIT_DRAFT_KEY       = 'cpms_patient_update_draft';
-    private const JSON_FIELDS          = [
+    private const NONCE_ACTION        = 'cpms_patient_create';
+    private const SEARCH_NONCE_ACTION = 'cpms_patient_search';
+    private const EXPORT_NONCE_ACTION = 'cpms_patient_csv_export';
+    private const EXPORT_ACTION       = 'cpms_patient_csv_export';
+    private const NOTICE_KEY          = 'cpms_patient_notice';
+    private const SEARCH_LIMIT        = 10;
+    private const EDIT_ACTION         = 'cpms_patient_update';
+    private const EDIT_NONCE_ACTION   = 'cpms_patient_update';
+    private const EDIT_NOTICE_KEY     = 'cpms_patient_update_notice';
+    private const EDIT_DRAFT_KEY      = 'cpms_patient_update_draft';
+    private const JSON_FIELDS         = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
     ];
-    private const FOREIGN_CLINIC_MSG   = 'مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز ثبت بیمار در آن را ندارید؛ هیچ بیماری ثبت نشد.';
-    private const NO_MEMBERSHIP_MSG    = 'هیچ عضویت فعالی برای شما ثبت نشده است.';
-    private const EMPTY_MEMBERSHIP_MSG = 'عضویت فعال دارید، اما هیچ مطبی با مجوز بیماران در آن‌ها ندارید.';
-    private const CHOOSE_CLINIC_MSG    = 'برای ثبت بیمار، مطب را صریحاً انتخاب کنید؛ هیچ مطبی حدس زده نمی‌شود.';
+
+    private const MOBILE_CORRECT_ACTION     = 'cpms_patient_mobile_correct';
+    private const MOBILE_CORRECT_NONCE      = 'cpms_patient_mobile_correct';
+    private const MOBILE_CORRECT_NOTICE_KEY = 'cpms_patient_mobile_correct_notice';
+    private const FOREIGN_CLINIC_MSG        = 'مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز ثبت بیمار در آن را ندارید؛ هیچ بیماری ثبت نشد.';
+    private const NO_MEMBERSHIP_MSG         = 'هیچ عضویت فعالی برای شما ثبت نشده است.';
+    private const EMPTY_MEMBERSHIP_MSG      = 'عضویت فعال دارید، اما هیچ مطبی با مجوز بیماران در آن‌ها ندارید.';
+    private const CHOOSE_CLINIC_MSG         = 'برای ثبت بیمار، مطب را صریحاً انتخاب کنید؛ هیچ مطبی حدس زده نمی‌شود.';
 
     public static function register(): void
     {
         add_action('admin_menu', [self::class, 'menu']);
         add_action('admin_post_cpms_patient_create', [self::class, 'handleCreate']);
         add_action( 'admin_post_' . self::EDIT_ACTION, [ self::class, 'handle_update' ] );
+        add_action( 'admin_post_' . self::MOBILE_CORRECT_ACTION, [ self::class, 'handle_correct_mobile' ] );
         add_action( 'admin_post_' . self::EXPORT_ACTION, [self::class, 'handle_export'] );
         PatientCsvImportPage::register();
     }
@@ -112,6 +117,11 @@ final class PatientAdminPage
             $notice = get_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
             if ( $notice !== false ) {
                 delete_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
+            } else {
+                $notice = get_transient( self::MOBILE_CORRECT_NOTICE_KEY . '_' . (int) get_current_user_id() );
+                if ( $notice !== false ) {
+                    delete_transient( self::MOBILE_CORRECT_NOTICE_KEY . '_' . (int) get_current_user_id() );
+                }
             }
         }
         $uid                    = (int) get_current_user_id();
@@ -182,10 +192,11 @@ final class PatientAdminPage
             // capability و Scope کنترل می‌شود؛ URL فقط انتخاب‌کننده است، نه authority.
             $edit_id = isset( $_GET['patient_id'] ) ? absint( $_GET['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput -- the selector picks which record to render; loading stays Clinic-scoped
             if ( $edit_id > 0 ) {
-                if ( ! self::can_edit() ) {
+                $is_config = current_user_can( RolesAndCapabilities::CONFIG );
+                if ( ! self::can_edit() && ! $is_config ) {
                     wp_die( 'دسترسی ندارید', 403 );
                 }
-                self::render_edit_section( $edit_id );
+                self::render_edit_section( $edit_id, $is_config );
                 echo '</div>';
                 return;
             }
@@ -558,12 +569,107 @@ final class PatientAdminPage
     }
 
     /**
+     * تصحیح شماره موبایل بیمار — هندلر جدا با همان سخت‌گیری مسیر ویرایش.
+     * مرز مجوزی: مدیر مطب ( مجوز پیکربندی ) + Scope همان مطب + Nonce.
+     * هیچ مقدار تایپ‌شده در لاگ یا transient ذخیره نمی‌شود.
+     */
+    public static function handle_correct_mobile(): void {
+        $user_id = (int) get_current_user_id();
+        if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+        check_admin_referer( self::MOBILE_CORRECT_NONCE );
+
+        // همان الگوی handle_update: clinic_id از فرم فقط «اشاره» است؛ مرز
+        // عضویت + capability را این‌جا دوباره بررسی می‌کنیم.
+        if ( ScopeContext::tryGet() === null ) {
+            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
+            if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
+                wp_die( 'دسترسی ندارید', 403 );
+            }
+            if ( null !== $requested_clinic_id ) {
+                $clinic_scope = AdminClinicSelector::establish( $user_id, $requested_clinic_id, RolesAndCapabilities::CONFIG );
+                if ( null === $clinic_scope ) {
+                    wp_die( 'دسترسی ندارید', 403 );
+                }
+            } else {
+                $clinic_scope = self::resolve_unique_scope( $user_id, RolesAndCapabilities::CONFIG );
+                if ( null === $clinic_scope ) {
+                    wp_die( 'دسترسی ندارید', 403 );
+                }
+            }
+            App::replaceExplicitScope( $clinic_scope );
+        }
+
+        self::assert_config_access( $user_id );
+
+        $patient_id = isset( $_POST['patient_id'] ) ? absint( $_POST['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        if ( $patient_id <= 0 ) {
+            wp_die( 'بیمار یافت نشد', 404 );
+        }
+
+        try {
+            App::patientService()->get( $patient_id );
+        } catch ( BookingException $e ) {
+            wp_die( 'بیمار یافت نشد', 404 );
+        } catch ( ScopeRequiredException $e ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+
+        $raw = isset( $_POST['mobile'] ) && is_scalar( $_POST['mobile'] ) ? (string) wp_unslash( $_POST['mobile'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+
+        $redirect_clinic_id = 0;
+        try {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            $redirect_clinic_id = (int) App::scope()->clinicId;
+        } catch ( ScopeRequiredException $e ) {
+            $redirect_clinic_id = 0;
+        }
+        $redirect_query = 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . $patient_id . ( $redirect_clinic_id > 0 ? '&clinic_id=' . $redirect_clinic_id : '' );
+
+        try {
+            $updated = App::patientService()->correct_mobile( $patient_id, $raw, $user_id );
+        } catch ( BookingException $e ) {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
+            $error_code = $e->errorCode;
+            if ( 'CLINIC_NOT_FOUND' === $error_code ) {
+                wp_die( 'بیمار یافت نشد', 404 );
+            }
+            $notice = 'خطا: ' . $e->getMessage();
+            if ( 'CLINIC_LICENSE_BLOCKED' === $error_code ) {
+                $notice = 'خطا: مجوز سامانه تصحیح شماره موبایل این بیمار را نمی‌دهد؛ تغییری ثبت نشد.';
+            } elseif ( 'CLINIC_PERMISSION_DENIED' === $error_code || 'CLINIC_UNAUTHORIZED' === $error_code ) {
+                $notice = 'خطا: دسترسی ندارید';
+            }
+            set_transient( self::MOBILE_CORRECT_NOTICE_KEY . '_' . $user_id, $notice, 60 );
+            wp_safe_redirect( admin_url( $redirect_query ) );
+            exit;
+        }
+
+        $name = trim( (string) ( $updated['first_name'] ?? '' ) . ' ' . (string) ( $updated['last_name'] ?? '' ) );
+        set_transient(
+            self::MOBILE_CORRECT_NOTICE_KEY . '_' . $user_id,
+            'شماره موبایل بیمار «' . $name . '» تصحیح شد.',
+            60
+        );
+        wp_safe_redirect( admin_url( $redirect_query ) );
+        exit;
+    }
+
+    /**
      * بخش فرم ویرایش روی همان صفحهٔ «بیماران».
      * مقدارها از رکورد فعلی می‌آید؛ در صورت خطای اعتبارسنجی، draftِ
      * کاربر (scoped به همان کاربر) جای مقدار قدیمی را می‌گیرد.
      */
-    private static function render_edit_section( int $edit_id ): void {
-        self::assert_update_access( (int) get_current_user_id() );
+    private static function render_edit_section( int $edit_id, bool $is_config = false ): void {
+        $can_edit = self::can_edit();
+        if ( $can_edit ) {
+            self::assert_update_access( (int) get_current_user_id() );
+        } elseif ( $is_config ) {
+            self::assert_config_access( (int) get_current_user_id() );
+        } else {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
 
         try {
             $patient = App::patientService()->get( $edit_id );
@@ -580,12 +686,16 @@ final class PatientAdminPage
             wp_die( 'دسترسی ندارید', 403 );
         }
 
-        $draft_key = self::EDIT_DRAFT_KEY . '_' . (int) get_current_user_id();
-        $draft     = get_transient( $draft_key );
-        if ( is_array( $draft ) ) {
-            delete_transient( $draft_key );
-            unset( $draft['national_id'] ); // draftهای پیش از این نسخه هم کد ملی را برنمی‌گردانند.
-            $values = array_merge( $patient, $draft );
+        if ( $can_edit ) {
+            $draft_key = self::EDIT_DRAFT_KEY . '_' . (int) get_current_user_id();
+            $draft     = get_transient( $draft_key );
+            if ( is_array( $draft ) ) {
+                delete_transient( $draft_key );
+                unset( $draft['national_id'] ); // draftهای پیش از این نسخه هم کد ملی را برنمی‌گردانند.
+                $values = array_merge( $patient, $draft );
+            } else {
+                $values = $patient;
+            }
         } else {
             $values = $patient;
         }
@@ -593,6 +703,7 @@ final class PatientAdminPage
         $national_id_present = App::patientService()->national_id_present( $edit_id );
 
         ?>
+        <?php if ( $can_edit ) : ?>
         <h2>ویرایش بیمار</h2>
         <p class="description">تغییرات این فرم با همان مسیر سرویس ذخیره می‌شود که سایر راه‌های ویرایش بیمار هم از آن استفاده می‌کنند و در گزارش رویدادها ثبت می‌گردد.</p>
         <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="cpms-autofocus">
@@ -614,6 +725,28 @@ final class PatientAdminPage
                 <a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . (int) $edit_clinic_id ) ); ?>">انصراف</a>
             </p>
         </form>
+        <?php endif; ?>
+        <?php if ( $is_config ) : ?>
+        <h2>تصحیح شماره موبایل بیمار</h2>
+        <p class="description">اگر شماره موبایل این بیمار به‌اشتباه ثبت شده باشد، می‌توانید شماره درست را جایگزین کنید. این تصحیح تنها برای مدیر مطب (دارندهٔ مجوز پیکربندی) انجام می‌شود.</p>
+        <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+            <?php wp_nonce_field( self::MOBILE_CORRECT_NONCE ); ?>
+            <input type="hidden" name="action" value="<?php echo esc_attr( self::MOBILE_CORRECT_ACTION ); ?>">
+            <input type="hidden" name="patient_id" value="<?php echo esc_attr( (string) $edit_id ); ?>">
+            <input type="hidden" name="clinic_id" value="<?php echo (int) $edit_clinic_id; ?>">
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th><label for="cpms_pc_mobile">شماره موبایل جدید</label></th>
+                    <td><input type="tel" id="cpms_pc_mobile" name="mobile" class="regular-text" inputmode="tel" maxlength="32" dir="ltr" autocomplete="off" required></td>
+                </tr>
+            </table>
+            <p class="description">شماره فعلی (ارقام پایانی): <span dir="ltr">***<?php echo esc_html( substr( (string) ( $patient['mobile'] ?? '' ), -4 ) ); ?></span></p>
+            <p class="description">با تصحیح شماره موبایل، نشست‌های قبلی این بیمار بسته می‌شود و کدهای پیامکیِ ارسال‌شده به شماره قبلی بی‌اعتبار می‌مانند.</p>
+            <p class="submit">
+                <button type="submit" class="button button-primary">تصحیح شماره موبایل</button>
+            </p>
+        </form>
+        <?php endif; ?>
         <?php
     }
 
@@ -626,6 +759,21 @@ final class PatientAdminPage
             $scope = App::scope();
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
             App::authorization_service()->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::PATIENT_UPDATE );
+        } catch ( ScopeRequiredException $e ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        } catch ( AuthorizationException $e ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+    }
+
+    /**
+     * همان مرز مجوزی اما برای مجوز پیکربندی ( مدیر مطب )؛ پیام‌ها یکسان می‌مانند.
+     */
+    private static function assert_config_access( int $user_id ): void {
+        try {
+            $scope = App::scope();
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            App::authorization_service()->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::CONFIG );
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         } catch ( AuthorizationException $e ) {

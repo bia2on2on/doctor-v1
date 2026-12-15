@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ClinicCore\Application\Patients;
 
 use ClinicCore\Application\Auth\PatientSessionProofStore;
+use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Licensing\LicenseGate;
@@ -642,6 +644,139 @@ final class PatientService
                 'patient_id' => $patient_id,
                 'actor'      => $actor_user_id,
                 'fields'     => array_keys( $data ),
+            ]
+        );
+
+        return $this->staffView( $updated );
+    }
+
+    /**
+     * تصحیح شماره موبایل بیمار — فقط برای دارندگان مجوز پیکربندی مطب.
+     * این اقدامِ جدا و سخت‌گیرتر از «ویرایش بیمار» است؛ مرز نشست/رمز یک‌بارمصرف
+     * همان دادهٔ حساب ورود را بازنویسی می‌کند، پس capability جدا (cpms_config)
+     * هم در لایهٔ Handler و هم در همین Service اعمال می‌شود.
+     *
+     * @return array<string, mixed>
+     */
+    public function correct_mobile( int $patient_id, string $raw_mobile, int $actor_user_id ): array {
+        $this->assert_license( LicenseGate::OP_PATIENT_UPDATE );
+
+        try {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            $clinic_id = (int) App::scope()->clinicId;
+        } catch ( ScopeRequiredException $e ) {
+            throw new BookingException( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', 403 );
+        }
+
+        try {
+            App::authorization_service()->authorize( $actor_user_id, $clinic_id, RolesAndCapabilities::CONFIG );
+        } catch ( AuthorizationException $e ) {
+            throw new BookingException( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', 403 );
+        }
+
+        $current = (array) $this->patients->find( $patient_id );
+        if ( $current === [] || (int) $current['clinic_id'] !== $clinic_id ) {
+            // C6: بیمار کلینیک دیگر = مثل نبودن (anti-enum)
+            throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
+        }
+
+        $probe = trim( (string) preg_replace( '/[\x00-\x1F]/u', '', $raw_mobile ) ?? '' );
+        if ( '' === $probe ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره موبایل را وارد کنید' );
+        }
+        $mobile = MobileValidator::normalize( $probe );
+        if ( null === $mobile ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره موبایل نامعتبر است' );
+        }
+
+        $current_mobile = (string) ( $current['mobile'] ?? '' );
+        if ( $mobile === $current_mobile ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره واردشده با شماره ثبت‌شده فعلی یکی است؛ هیچ تغییری ثبت نشد' );
+        }
+
+        // همان گارد یکتاییِ ساخت/واردکردن/ویرایش (به‌ازای مطب)، به‌جز خودِ رکورد.
+        $other = $this->patients->findByMobile( $clinic_id, $mobile );
+        if ( null !== $other && (int) $other['id'] !== $patient_id ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این موبایل متعلق به بیمار دیگری است' );
+        }
+
+        $login_repo   = new PatientLoginRepository( $this->db );
+        $table_exists = $login_repo->table_exists();
+        if ( $table_exists ) {
+            // کلید یکتای حساب (u_pl_mobile) ردیف‌های بسته را هم دربرمی‌گیرد؛
+            // برخورد با آن، مهاجرت را متوقف می‌کند.
+            $collision = $login_repo->find_account_by_mobile( $mobile );
+            if ( null !== $collision ) {
+                throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این شماره موبایل برای حساب دیگری در سامانه ثبت است؛ هیچ تغییری ثبت نشد' );
+            }
+        }
+
+        $affected_users = [];
+        $this->db->transactional(
+            function () use ( $patient_id, $mobile, $current_mobile, $current, $actor_user_id, $clinic_id, $login_repo, $table_exists, &$affected_users ) {
+                // این فیلد در whitelist مخزن نیست (ویرایش کارکنان عمداً موبایل را نمی‌گیرد)؛
+                // مرزِ همین اقدامِ سخت‌گیر مجوزِ نوشتنِ آن را دارد.
+                $this->db->query(
+                    'UPDATE ' . $this->db->table( 'cpms_patients' ) .
+                    ' SET mobile = %s, updated_at = %s WHERE id = %d AND clinic_id = %d',
+                    [ $mobile, $this->db->nowUtcSql(), $patient_id, $clinic_id ]
+                );
+                $written_mobile = $this->db->fetchValue(
+                    'SELECT mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d',
+                    [ $patient_id, $clinic_id ]
+                );
+                if ( (string) $written_mobile !== $mobile ) {
+                    throw new BookingException( 'CLINIC_INTERNAL_ERROR', 'ذخیره شماره موبایل انجام نشد', 500 );
+                }
+
+                $identity_id = isset( $current['identity_id'] ) ? (int) $current['identity_id'] : 0;
+                if ( $identity_id > 0 ) {
+                    $this->db->query(
+                        'UPDATE ' . $this->db->table( 'cpms_patient_identities' ) .
+                        ' SET normalized_mobile = %s, updated_at = %s WHERE id = %d',
+                        [ $mobile, $this->db->nowUtcSql(), $identity_id ]
+                    );
+                }
+
+                $affected_users = [];
+                if ( $table_exists ) {
+                    $affected_users = $login_repo->migrate_live_account_mobile( $current_mobile, $mobile );
+                    $bound          = $login_repo->active_binding_user_ids_for_patient( $clinic_id, $patient_id );
+                    $affected_users = array_values( array_unique( array_merge( $affected_users, $bound ) ) );
+                }
+                if ( [] !== $affected_users ) {
+                    // چالش‌های ماندهٔ شمارهٔ پیشین برای حساب‌های متصل بی‌ارزش می‌شوند.
+                    $this->db->execute(
+                        'UPDATE ' . $this->db->table( 'cpms_otp_tokens' ) .
+                        ' SET consumed_at = %s WHERE mobile = %s AND consumed_at IS NULL',
+                        [ $this->db->nowUtcSql(), $current_mobile ]
+                    );
+                }
+
+                $this->audit->log(
+                    'PATIENT_MOBILE_CORRECTED',
+                    [ 'wp_user_id' => $actor_user_id, 'role' => 'manager' ],
+                    'patient',
+                    $patient_id,
+                    $patient_id,
+                    [ 'mobile' => '***' . substr( $current_mobile, -4 ) ],
+                    [ 'mobile' => '***' . substr( $mobile, -4 ) ],
+                    [],
+                    $clinic_id
+                );
+            }
+        );
+
+        foreach ( $affected_users as $affected_user_id ) {
+            ( new PatientSessionProofStore() )->destroy_all_sessions( (int) $affected_user_id );
+        }
+
+        $updated = (array) $this->patients->find( $patient_id );
+        $this->op->info(
+            'patient.mobile_corrected',
+            [
+                'patient_id' => $patient_id,
+                'actor'      => $actor_user_id,
             ]
         );
 
