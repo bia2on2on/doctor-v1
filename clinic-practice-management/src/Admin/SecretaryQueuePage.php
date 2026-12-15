@@ -67,7 +67,7 @@ final class SecretaryQueuePage
         }
 
         $uid                 = (int) get_current_user_id();
-        $requested_clinic_id = AdminClinicSelector::requested_clinic_id( isset( $_GET ) ? wp_unslash( $_GET ) : [] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; verified for this actor
+        $requested_clinic_id = AdminClinicSelector::requested_clinic_id( wp_unslash( $_GET ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; verified for this actor
         $clinic_choices      = AdminClinicSelector::choices( $uid, RolesAndCapabilities::QUEUE_READ );
         if ( null !== $requested_clinic_id ) {
             $clinic_scope = AdminClinicSelector::establish( $uid, $requested_clinic_id, RolesAndCapabilities::QUEUE_READ );

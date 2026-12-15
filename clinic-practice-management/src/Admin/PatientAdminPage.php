@@ -45,17 +45,17 @@ final class PatientAdminPage
 {
     public const PAGE_SLUG = 'cpms-patients';
 
-    private const NONCE_ACTION          = 'cpms_patient_create';
-    private const SEARCH_NONCE_ACTION   = 'cpms_patient_search';
-    private const EXPORT_NONCE_ACTION   = 'cpms_patient_csv_export';
-    private const EXPORT_ACTION         = 'cpms_patient_csv_export';
-    private const NOTICE_KEY            = 'cpms_patient_notice';
-    private const SEARCH_LIMIT          = 10;
-    private const EDIT_ACTION           = 'cpms_patient_update';
-    private const EDIT_NONCE_ACTION     = 'cpms_patient_update';
-    private const EDIT_NOTICE_KEY       = 'cpms_patient_update_notice';
-    private const EDIT_DRAFT_KEY        = 'cpms_patient_update_draft';
-    private const JSON_FIELDS           = [
+    private const NONCE_ACTION         = 'cpms_patient_create';
+    private const SEARCH_NONCE_ACTION  = 'cpms_patient_search';
+    private const EXPORT_NONCE_ACTION  = 'cpms_patient_csv_export';
+    private const EXPORT_ACTION        = 'cpms_patient_csv_export';
+    private const NOTICE_KEY           = 'cpms_patient_notice';
+    private const SEARCH_LIMIT         = 10;
+    private const EDIT_ACTION          = 'cpms_patient_update';
+    private const EDIT_NONCE_ACTION    = 'cpms_patient_update';
+    private const EDIT_NOTICE_KEY      = 'cpms_patient_update_notice';
+    private const EDIT_DRAFT_KEY       = 'cpms_patient_update_draft';
+    private const JSON_FIELDS          = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
     ];
     private const FOREIGN_CLINIC_MSG   = 'مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز ثبت بیمار در آن را ندارید؛ هیچ بیماری ثبت نشد.';
@@ -115,7 +115,7 @@ final class PatientAdminPage
             }
         }
         $uid                    = (int) get_current_user_id();
-        $source_clinic_selector = array_merge( isset( $_GET ) ? wp_unslash( $_GET ) : [], isset( $_POST ) ? wp_unslash( $_POST ) : [] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- selector only; the search form nonce is verified separately and the write path is re-verified per request.
+        $source_clinic_selector = array_merge( wp_unslash( $_GET ), wp_unslash( $_POST ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- selector only; the search form nonce is verified separately and the write path is re-verified per request.
         $requested_clinic_id    = AdminClinicSelector::requested_clinic_id( is_array( $source_clinic_selector ) ? $source_clinic_selector : [] );
         $clinic_choices         = AdminClinicSelector::choices( $uid, RolesAndCapabilities::PATIENT_READ );
         if ( null !== $requested_clinic_id ) {
@@ -472,7 +472,7 @@ final class PatientAdminPage
         // plus several memberships refuses too (chooser is a render-path thing);
         // absent plus exactly one membership binds automatically.
         if ( ScopeContext::tryGet() === null ) {
-            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( isset( $_POST ) && is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
+            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
             if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
                 wp_die( 'دسترسی ندارید', 403 );
             }
