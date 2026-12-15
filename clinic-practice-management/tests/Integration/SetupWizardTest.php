@@ -776,7 +776,7 @@ final class SetupWizardTest extends WP_UnitTestCase
             });
         } catch (\RuntimeException $error) {
             $denied = true;
-            self::assertStringContainsString('Clinic انتخاب‌شده معتبر نیست', $error->getMessage());
+            self::assertStringContainsString('مطب انتخاب‌شده معتبر نیست', $error->getMessage());
         } finally {
             $_POST = $previous_post;
         }
@@ -837,7 +837,7 @@ final class SetupWizardTest extends WP_UnitTestCase
                 });
             } catch (\RuntimeException $error) {
                 $denied = true;
-                self::assertStringContainsString('Clinic انتخاب‌شده معتبر نیست', $error->getMessage());
+                self::assertStringContainsString('مطب انتخاب‌شده معتبر نیست', $error->getMessage());
             } finally {
                 $_POST = $previous_post;
             }

@@ -436,8 +436,8 @@ final class CustomRoleArchivalTest extends WP_UnitTestCase
             $_GET = $oldGet;
         }
 
-        self::assertStringContainsString('— انتخاب Clinic —', $html);
-        self::assertStringContainsString('Clinic معتبری انتخاب نشده است.', $html);
+        self::assertStringContainsString('— انتخاب مطب —', $html);
+        self::assertStringContainsString('مطب معتبری انتخاب نشده است.', $html);
         self::assertStringNotContainsString('value="cpms_custom_role_deactivate"', $html);
     }
 

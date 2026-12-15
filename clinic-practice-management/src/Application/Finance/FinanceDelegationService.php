@@ -412,7 +412,7 @@ final class FinanceDelegationService {
 		} catch ( AuthorizationException $e ) {
 			throw FinanceException::of(
 				'CLINIC_DELEGATION_DENIED',
-				'واگذاری مجوز مالی حساس فقط با اختیار مدیریتی (cpms_config) همین Clinic مجاز است.',
+				'واگذاری مجوز مالی حساس فقط با اختیار مدیریتی (cpms_config) همین مطب مجاز است.',
 				403,
 				[ 'reason' => $e->getErrorCode(), 'clinic_id' => $clinic_id ]
 			);
@@ -425,7 +425,7 @@ final class FinanceDelegationService {
 		if ( (int) ( $membership['clinic_id'] ?? 0 ) !== $clinic_id ) {
 			throw FinanceException::of(
 				'CLINIC_DELEGATION_DENIED',
-				'واگذاری فقط روی عضویت همین Clinic مجاز است.',
+				'واگذاری فقط روی عضویت همین مطب مجاز است.',
 				403,
 				[ 'clinic_id' => $clinic_id ]
 			);

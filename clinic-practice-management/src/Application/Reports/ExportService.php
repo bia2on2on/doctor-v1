@@ -514,7 +514,7 @@ final class ExportService
         if ($clinicId <= 0) {
             throw new ScopeRequiredException(
                 'CLINIC_SCOPE_REQUIRED',
-                'خروجی گزارش Clinic معتبر در payload ندارد. Clinic از Job است، نه از کاربر جاری.',
+                'خروجی گزارش مطب معتبر در payload ندارد. مطب از Job است، نه از کاربر جاری.',
                 ['clinic_id' => $clinicId]
             );
         }
@@ -587,7 +587,7 @@ final class ExportService
         } catch (AuthorizationException) {
             throw ReportException::of(
                 'CLINIC_EXPORT_CLINIC_NOT_AUTHORIZED',
-                'عضویت فعال و مجوز لازم برای خروجی گرفتن از این Clinic وجود ندارد.',
+                'عضویت فعال و مجوز لازم برای خروجی گرفتن از این مطب وجود ندارد.',
                 403,
                 ['clinic_id' => $clinicId, 'capability' => $permission]
             );
@@ -622,7 +622,7 @@ final class ExportService
     {
         $denied = ReportException::of(
             'CLINIC_EXPORT_CLINIC_NOT_AUTHORIZED',
-            'عضویت فعال در این Clinic برای خروجی گرفتن لازم است.',
+            'عضویت فعال در این مطب برای خروجی گرفتن لازم است.',
             403,
             ['clinic_id' => $clinicId]
         );

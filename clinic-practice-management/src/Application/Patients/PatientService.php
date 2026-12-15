@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace ClinicCore\Application\Patients;
 
 use ClinicCore\Application\Auth\PatientSessionProofStore;
+use ClinicCore\Application\Authorization\AuthorizationException;
+use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Licensing\LicenseGate;
@@ -60,6 +63,17 @@ final class PatientService
 
     private const JSON_FIELDS = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
+    ];
+
+    /**
+     * فیلدهایی که ویرایشِ کارکنی می‌تواند صریحاً خالی‌شان کند (NULL).
+     * فقط ستون‌های NULL-پذیرِ همین جدول؛ نام‌ها (NOT NULL)، جنسیت (NOT NULL با پیش‌فرض)
+     * و کد ملی (قرارداد «خالی = دست نزن») هرگز در این فهرست نیستند.
+     */
+    private const CLEARABLE_FIELDS = [
+        'birth_date', 'address', 'phone', 'emergency_contact_name', 'emergency_contact_phone',
+        'blood_group', 'medication_allergies', 'other_allergies', 'chronic_conditions',
+        'medical_history', 'surgery_history', 'current_medications',
     ];
 
     /**
@@ -561,7 +575,7 @@ final class PatientService
      * @param array<string, mixed> $fields
      * @return array<string, mixed>
      */
-    public function update( int $patient_id, array $fields, int $actor_user_id ): array
+    public function update( int $patient_id, array $fields, int $actor_user_id, bool $clear_blank = false ): array
     {
         $this->assert_license( LicenseGate::OP_PATIENT_UPDATE );
 
@@ -571,7 +585,7 @@ final class PatientService
             throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
         }
 
-        $data = $this->validate_for_update( $fields, self::STAFF_EDITABLE, $patient_id );
+        $data = $this->validate_for_update( $fields, self::STAFF_EDITABLE, $patient_id, false, $clear_blank );
         if ( $data === [] ) {
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'فیلدی برای ویرایش ارسال نشده است' );
         }
@@ -636,6 +650,147 @@ final class PatientService
         return $this->staffView( $updated );
     }
 
+    /**
+     * تصحیح شماره موبایل بیمار — فقط برای دارندگان مجوز پیکربندی مطب.
+     * این اقدامِ جدا و سخت‌گیرتر از «ویرایش بیمار» است؛ مرز نشست/رمز یک‌بارمصرف
+     * همان دادهٔ حساب ورود را بازنویسی می‌کند، پس capability جدا (cpms_config)
+     * هم در لایهٔ Handler و هم در همین Service اعمال می‌شود.
+     *
+     * @return array<string, mixed>
+     */
+    public function correct_mobile( int $patient_id, string $raw_mobile, int $actor_user_id ): array {
+        $this->assert_license( LicenseGate::OP_PATIENT_UPDATE );
+
+        try {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            $clinic_id = (int) App::scope()->clinicId;
+        } catch ( ScopeRequiredException $e ) {
+            throw new BookingException( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', 403 );
+        }
+
+        try {
+            App::authorization_service()->authorize( $actor_user_id, $clinic_id, RolesAndCapabilities::CONFIG );
+        } catch ( AuthorizationException $e ) {
+            throw new BookingException( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', 403 );
+        }
+
+        $current = (array) $this->patients->find( $patient_id );
+        if ( $current === [] || (int) $current['clinic_id'] !== $clinic_id ) {
+            // C6: بیمار کلینیک دیگر = مثل نبودن (anti-enum)
+            throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
+        }
+
+        $probe = trim( (string) preg_replace( '/[\x00-\x1F]/u', '', $raw_mobile ) ?? '' );
+        if ( '' === $probe ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره موبایل را وارد کنید' );
+        }
+        $mobile = MobileValidator::normalize( $probe );
+        if ( null === $mobile ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره موبایل نامعتبر است' );
+        }
+
+        $identity_id    = isset( $current['identity_id'] ) ? (int) $current['identity_id'] : 0;
+        $current_mobile = (string) ( $current['mobile'] ?? '' );
+        if ( $mobile === $current_mobile ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره واردشده با شماره ثبت‌شده فعلی یکی است؛ هیچ تغییری ثبت نشد' );
+        }
+
+        // همان گارد یکتاییِ ساخت/واردکردن/ویرایش (به‌ازای مطب)، به‌جز خودِ رکورد.
+        $other = $this->patients->findByMobile( $clinic_id, $mobile );
+        if ( null !== $other && (int) $other['id'] !== $patient_id ) {
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این موبایل متعلق به بیمار دیگری است' );
+        }
+
+        $skip_account_migration = false;
+        $login_repo             = new PatientLoginRepository( $this->db );
+        $table_exists           = $login_repo->table_exists();
+        if ( $table_exists ) {
+            // کلید یکتای حساب (u_pl_mobile) ردیف‌های بسته را هم دربرمی‌گیرد؛ حساب خودِ همین بیمار پذیرفته، حساب دیگری رد می‌شود.
+            $collision = $login_repo->find_account_by_mobile( $mobile );
+            if ( null !== $collision ) {
+                $own = $login_repo->account_belongs_to_patient( $clinic_id, $patient_id, $identity_id, (int) $collision['wp_user_id'] );
+                if ( ! $own ) {
+                    throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این شماره موبایل برای حساب دیگری در سامانه ثبت است؛ هیچ تغییری ثبت نشد' );
+                }
+                $skip_account_migration = true;
+            }
+        }
+
+        $affected_users = [];
+        $this->db->transactional(
+            function () use ( $patient_id, $mobile, $current_mobile, $actor_user_id, $clinic_id, $login_repo, $table_exists, $identity_id, $skip_account_migration, &$affected_users ) {
+                // این فیلد در whitelist مخزن نیست (ویرایش کارکنان عمداً موبایل را نمی‌گیرد)؛
+                // مرزِ همین اقدامِ سخت‌گیر مجوزِ نوشتنِ آن را دارد.
+                $this->db->query(
+                    'UPDATE ' . $this->db->table( 'cpms_patients' ) .
+                    ' SET mobile = %s, updated_at = %s WHERE id = %d AND clinic_id = %d',
+                    [ $mobile, $this->db->nowUtcSql(), $patient_id, $clinic_id ]
+                );
+                $written_mobile = $this->db->fetchValue(
+                    'SELECT mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d',
+                    [ $patient_id, $clinic_id ]
+                );
+                if ( (string) $written_mobile !== $mobile ) {
+                    throw new BookingException( 'CLINIC_INTERNAL_ERROR', 'ذخیره شماره موبایل انجام نشد', 500 );
+                }
+
+                if ( $identity_id > 0 ) {
+                    $this->db->query(
+                        'UPDATE ' . $this->db->table( 'cpms_patient_identities' ) .
+                        ' SET normalized_mobile = %s, updated_at = %s WHERE id = %d',
+                        [ $mobile, $this->db->nowUtcSql(), $identity_id ]
+                    );
+                }
+
+                $affected_users = [];
+                if ( $table_exists ) {
+                    $moved = [];
+                    if ( ! $skip_account_migration ) {
+                        $moved = $login_repo->migrate_live_account_mobile_for_patient( $current_mobile, $mobile, $clinic_id, $patient_id, $identity_id );
+                    }
+                    $bound          = $login_repo->active_binding_user_ids_for_patient( $clinic_id, $patient_id );
+                    $bound          = array_values( array_filter( $bound, static fn ( int $wp_user_id ): bool => $login_repo->account_belongs_to_patient( $clinic_id, $patient_id, $identity_id, $wp_user_id ) ) );
+                    $affected_users = array_values( array_unique( array_merge( $moved, $bound ) ) );
+                }
+                if ( [] !== $affected_users ) {
+                    // چالش‌های ماندهٔ شمارهٔ پیشین برای حساب‌های متصل بی‌ارزش می‌شوند.
+                    $this->db->execute(
+                        'UPDATE ' . $this->db->table( 'cpms_otp_tokens' ) .
+                        ' SET consumed_at = %s WHERE mobile = %s AND consumed_at IS NULL',
+                        [ $this->db->nowUtcSql(), $current_mobile ]
+                    );
+                }
+
+                $this->audit->log(
+                    'PATIENT_MOBILE_CORRECTED',
+                    [ 'wp_user_id' => $actor_user_id, 'role' => 'manager' ],
+                    'patient',
+                    $patient_id,
+                    $patient_id,
+                    [ 'mobile' => '***' . substr( $current_mobile, -4 ) ],
+                    [ 'mobile' => '***' . substr( $mobile, -4 ) ],
+                    [],
+                    $clinic_id
+                );
+            }
+        );
+
+        foreach ( $affected_users as $affected_user_id ) {
+            ( new PatientSessionProofStore() )->destroy_all_sessions( (int) $affected_user_id );
+        }
+
+        $updated = (array) $this->patients->find( $patient_id );
+        $this->op->info(
+            'patient.mobile_corrected',
+            [
+                'patient_id' => $patient_id,
+                'actor'      => $actor_user_id,
+            ]
+        );
+
+        return $this->staffView( $updated );
+    }
+
     // ================= Internal =================
 
     private function linked_patient_not_found(): BookingException {
@@ -681,9 +836,10 @@ final class PatientService
      * @param array<string, mixed> $fields
      * @return array<string, mixed>
      */
-    private function validate_for_update( array $fields, array $allowed, int $patient_id, bool $is_create = false ): array
+    private function validate_for_update( array $fields, array $allowed, int $patient_id, bool $is_create = false, bool $clear_blank = false ): array
     {
-        $out = [];
+        $out   = [];
+        $clear = [];
         foreach ($allowed as $field) {
             if ( ! array_key_exists( $field, $fields ) ) {
                 continue; // کلید غایب = فیلد اصلاً ارسال‌نشده — مقدارِ موجود دست‌نخورده می‌ماند.
@@ -708,7 +864,12 @@ final class PatientService
                     );
                 }
             } elseif ( $value === null || $value === '' ) {
-                continue; // سایر فیلدها (و Create): قرارداد آپدیت جزئی — خالی = عدم ارسال.
+                // قرارداد آپدیت جزئی: خالی = عدم ارسال. فقط فرمِ ویرایشِ کارکنی
+                // (clear_blank) می‌تواند یک فیلدِ اختیاری را صریحاً خالی کند.
+                if ( $clear_blank && in_array( $field, self::CLEARABLE_FIELDS, true ) ) {
+                    $clear[ $field ] = true;
+                }
+                continue;
             }
             $out[$field] = match ($field) {
                 'first_name', 'last_name' => $this->cleanName((string) $value),
@@ -729,6 +890,9 @@ final class PatientService
             if ($out[$field] === null) {
                 unset($out[$field]);
             }
+        }
+        foreach ( array_keys( $clear ) as $clear_field ) {
+            $out[ $clear_field ] = null; // پاک‌کردن صریح؛ در Repository به NULL ذخیره می‌شود.
         }
 
         // یکتایی Mobile/NationalId در Update (غیر از خود)
@@ -784,7 +948,7 @@ final class PatientService
     private function cleanDate(string $v, bool $mustBePast = false): string
     {
         if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) !== 1) {
-            throw new BookingException('CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است (فرمت: YYYY-MM-DD)');
+            throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'تاریخ نامعتبر است؛ تاریخ را به شکل سال-ماه-روز وارد کنید' );
         }
         $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $v, new \DateTimeZone('UTC'));
         if ($dt === false || $dt->format('Y-m-d') !== $v) {
@@ -836,7 +1000,7 @@ final class PatientService
         } elseif (is_string($v)) {
             $decoded = json_decode($v, true);
             if ($decoded === null && strtolower(trim($v)) !== 'null') {
-                throw new BookingException('CLINIC_VALIDATION_FAILED', 'JSON نامعتبر است');
+                throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'قالب این فیلد نامعتبر است' );
             }
             $json = is_string($v) && $v !== '' ? $v : 'null';
         } else {
@@ -902,6 +1066,27 @@ final class PatientService
         $view['status'] = (string) ($row['status'] ?? '');
 
         return $view;
+    }
+
+    /**
+     * آیا برای این بیمار کد ملی ثبت شده است؟ فقط یک «بله/خیر» برمی‌گردد و خواندن
+     * هم در همان دامنهٔ Clinic فعال است تا شناسهٔ بیمارانِ مطبِ دیگر لو نرود.
+     */
+    public function national_id_present( int $patient_id ): bool {
+        if ( $patient_id <= 0 ) {
+            return false;
+        }
+        try {
+            $scope = App::scope();
+        } catch ( ScopeRequiredException ) {
+            return false;
+        }
+        $row = (array) $this->patients->find( $patient_id );
+        if ( $row === [] || (int) $row['clinic_id'] !== (int) $scope->clinicId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope is the published scope API.
+            return false;
+        }
+
+        return null !== ( $row['national_id'] ?? null ) && '' !== (string) $row['national_id'];
     }
 
     /**

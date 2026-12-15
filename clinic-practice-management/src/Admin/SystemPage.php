@@ -177,7 +177,7 @@ final class SystemPage
 
             <h2>وضعیت Health / سازگاری میزبان</h2>
             <?php if ( $health_scope_required ) : ?>
-                <div class="notice notice-info inline" data-cpms-health-scope="required"><p>بخشی از بررسی‌های Health به پیکربندی Clinic وابسته است و در نصب چند-Clinic بدون Clinic صریح اجرا نمی‌شود؛ هیچ Clinic پیش‌فرضی حدس زده نشد. بخش‌های سطح نصب (مجوز، بکاپ، بازیابی) در دسترس می‌مانند.</p></div>
+                <div class="notice notice-info inline" data-cpms-health-scope="required"><p>بخشی از بررسی‌های Health به پیکربندی مطب وابسته است و در نصب چند-مطب بدون مطب صریح اجرا نمی‌شود؛ هیچ مطب پیش‌فرضی حدس زده نشد. بخش‌های سطح نصب (مجوز، بکاپ، بازیابی) در دسترس می‌مانند.</p></div>
             <?php elseif ( $health_error !== null || $health === null ) : ?>
                 <div class="notice notice-error inline"><p>⛔ بخش Health با خطا مواجه شد (به‌جای Critical Error صفحه فقط این بخش را نشان نمی‌دهد):
                     <code><?php echo esc_html( $health_error ); ?></code></p></div>
@@ -396,15 +396,15 @@ final class SystemPage
             </form>
 
             <h2>به‌روزرسانی امن (ADR-0029)</h2>
-            <p class="description">کانال و بازهٔ بررسی به‌روزرسانی در پیکربندی Clinic ذخیره می‌شود؛ برای خواندن یا تغییر آن Clinic را صریحاً انتخاب کنید.</p>
-            <?php AdminClinicSelector::render_selector( 'cpms-system', 'cpms_system_clinic', $clinic_choices, $selected_clinic_id, 'Clinic' ); ?>
+            <p class="description">کانال و بازهٔ بررسی به‌روزرسانی در پیکربندی مطب ذخیره می‌شود؛ برای خواندن یا تغییر آن مطب را صریحاً انتخاب کنید.</p>
+            <?php AdminClinicSelector::render_selector( 'cpms-system', 'cpms_system_clinic', $clinic_choices, $selected_clinic_id, 'مطب' ); ?>
             <?php if ( null === $settings ) : ?>
                 <?php if ( null !== $requested_clinic_id ) : ?>
-                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>Clinic درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم Clinic-specific نمایش داده نشد.</p></div>
+                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم مخصوص مطب نمایش داده نشد.</p></div>
                 <?php elseif ( [] === $clinic_choices ) : ?>
-                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای تنظیمات Clinic-specific، عضویت فعال و مجوز CONFIG در یک Clinic لازم است. مدیر وردپرس به‌تنهایی مرجع Clinic نیست.</p></div>
+                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای تنظیمات مخصوص مطب، عضویت فعال و مجوز CONFIG در یک مطب لازم است. مدیر وردپرس به‌تنهایی مرجع مطب نیست.</p></div>
                 <?php else : ?>
-                    <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای تنظیمات Clinic-specific، Clinic را صریحاً از فهرست بالا انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p></div>
+                    <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای تنظیمات مخصوص مطب، مطب را صریحاً از فهرست بالا انتخاب کنید؛ هیچ مطب‌ی به‌طور پیش‌فرض حدس زده نمی‌شود.</p></div>
                 <?php endif; ?>
             <?php else : ?>
             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="margin-bottom:10px">
@@ -648,7 +648,7 @@ final class SystemPage
         self::guard('cpms_update_check');
         $scope = self::authorized_clinic_for_write();
         if ( null === $scope ) {
-            self::notify( 'Clinic را صریحاً انتخاب کنید؛ Clinic درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ بررسی‌ای انجام نشد.' );
+            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ بررسی‌ای انجام نشد.' );
             return;
         }
         // Bind only the verified explicit Clinic, so App::settings() and the
@@ -668,7 +668,7 @@ final class SystemPage
         self::guard('cpms_update_settings');
         $scope = self::authorized_clinic_for_write();
         if ( null === $scope ) {
-            self::notify( 'Clinic را صریحاً انتخاب کنید؛ Clinic درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ تنظیمی ذخیره نشد.' );
+            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ تنظیمی ذخیره نشد.' );
             return;
         }
         App::replaceExplicitScope( $scope );
@@ -819,7 +819,7 @@ final class SystemPage
             return;
         }
         // No assignments — reception selector will be empty (reported single-practice failure).
-        echo '<div class="notice notice-warning inline" style="max-width:100%"><p>⚠️ <strong>پذیرش — بدون انتساب پزشک به محل:</strong> برای این درمانگاه هیچ انتسابِ پزشک↔محل ثبت نشده — انتخاب‌گرِ «پزشک» در پذیرش خالی خواهد بود. برای بازیابیِ مجاز به <a href="' . esc_url( admin_url( 'admin.php?page=cpms-reception-recovery&clinic_id=' . $selected_clinic_id ) ) . '">بازیابی پذیرش — انتساب پزشک به محل</a> بروید (Clinic-local، اتمیک + audit).</p></div>';
+        echo '<div class="notice notice-warning inline" style="max-width:100%"><p>⚠️ <strong>پذیرش — بدون انتساب پزشک به محل:</strong> برای این درمانگاه هیچ انتسابِ پزشک↔محل ثبت نشده — انتخاب‌گرِ «پزشک» در پذیرش خالی خواهد بود. برای بازیابیِ مجاز به <a href="' . esc_url( admin_url( 'admin.php?page=cpms-reception-recovery&clinic_id=' . $selected_clinic_id ) ) . '">بازیابی پذیرش — انتساب پزشک به محل</a> بروید (مبتنی بر مطب، اتمیک + audit).</p></div>';
     }
 
     private static function render_queue_section( ?array $queue_diagnosis, string $notice_class ): void {

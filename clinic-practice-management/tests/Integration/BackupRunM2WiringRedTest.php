@@ -323,7 +323,7 @@ final class BackupRunM2WiringRedTest extends WP_UnitTestCase
         // Backup may succeed or fail for other reasons (storage), but must NOT fail due to CLINIC_SCOPE_REQUIRED
         if ($status2 === 'failed') {
             self::assertStringNotContainsString('CLINIC_SCOPE_REQUIRED', $lastError2, 'must not fail due to clinic scope');
-            self::assertStringNotContainsString('امکان تعیین Clinic', $lastError2, 'must not fail due to clinic scope Persian');
+            self::assertStringNotContainsString('امکان تعیین مطب', $lastError2, 'must not fail due to clinic scope Persian');
         } else {
             self::assertContains($status2, ['success', 'queued', 'processing'], 'status should be non-failed after installation enabled. status='.$status2.' error='.$lastError2);
         }

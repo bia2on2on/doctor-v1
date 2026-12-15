@@ -608,10 +608,10 @@ final class Phase4LocationMasterDataTest extends WP_UnitTestCase
             LocationAdminPage::render();
             $unselected = (string) ob_get_clean();
 
-            self::assertStringContainsString('Clinic را صریحاً از فهرست انتخاب کنید', $unselected, 'no default Clinic is inferred');
+            self::assertStringContainsString('مطب را صریحاً از فهرست انتخاب کنید', $unselected, 'no default Clinic is inferred');
             self::assertStringNotContainsString('شعبه اصلی A', $unselected, 'no Location data is rendered before explicit selection');
             self::assertStringNotContainsString('افزودن شعبهٔ جدید', $unselected, 'no Location write form appears before selection');
-            self::assertStringContainsString('مدیریت Clinicها', $unselected, 'Clinic creation is clearly a separate Organization-scoped flow');
+            self::assertStringContainsString('مدیریت مطب‌ها', $unselected, 'Clinic creation is clearly a separate Organization-scoped flow');
 
             $_GET['clinic_id'] = (string) $this->clinicA;
             ob_start();

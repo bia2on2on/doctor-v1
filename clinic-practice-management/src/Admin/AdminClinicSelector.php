@@ -130,13 +130,13 @@ final class AdminClinicSelector {
             <input type="hidden" name="page" value="<?php echo esc_attr( $page_slug ); ?>">
             <label for="<?php echo esc_attr( $element_id ); ?>"><?php echo esc_html( $label ); ?></label>
             <select id="<?php echo esc_attr( $element_id ); ?>" name="clinic_id" required>
-                <option value="">انتخاب Clinic</option>
+                <option value="">انتخاب مطب</option>
                 <?php foreach ( $choices as $choice ) : ?>
                     <option value="<?php echo (int) $choice['clinic_id']; ?>" <?php selected( $selected_clinic_id, (int) $choice['clinic_id'] ); ?>><?php echo esc_html( (string) $choice['clinic_name'] ); ?></option>
                 <?php endforeach; ?>
             </select>
-            <button type="submit" class="button">اعمال Clinic</button>
-            <p class="description">انتخاب Clinic فقط زمینهٔ نمایش است؛ سرور عضویت فعال و مجوز Clinic-scoped را در هر درخواست دوباره بررسی می‌کند و هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p>
+            <button type="submit" class="button">اعمال مطب</button>
+            <p class="description">انتخاب مطب فقط زمینهٔ نمایش است؛ سرور عضویت فعال و مجوز مبتنی بر مطب را در هر درخواست دوباره بررسی می‌کند و هیچ مطب پیش‌فرضی حدس زده نمی‌شود.</p>
         </form>
         <?php
     }

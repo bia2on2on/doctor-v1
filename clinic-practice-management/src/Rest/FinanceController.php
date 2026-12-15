@@ -340,9 +340,9 @@ final class FinanceController extends RestBase
              */
             if (
                 $e->errorCode === 'CLINIC_SCOPE_REQUIRED'
-                && $message === 'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — Clinic از شیء هدف استخراج نمی‌شود.'
+                && $message === 'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — مطب از شیء هدف استخراج نمی‌شود.'
             ) {
-                $message = __('عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — Clinic از شیء هدف استخراج نمی‌شود.', 'cpms');
+                $message = __( 'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — مطب از شیء هدف استخراج نمی‌شود.', 'cpms' );
             }
 
             return $this->error($e->errorCode, $e->httpStatus, $message, $e->data);

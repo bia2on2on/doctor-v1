@@ -129,23 +129,23 @@ final class StaffManagementPage
         ?>
         <div class="wrap" dir="rtl">
             <h1>کاربران و دسترسی‌ها</h1>
-            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های CPMS در Clinic انتخاب‌شده. انتخاب Clinic باید صریح باشد؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و GRANT/DENY برای عضویت Clinic-local هستند، نه Organization یا Location. مدیر WordPress (administrator) از این‌جا قابل تغییر نیست و صرفاً administrator بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
+            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های CPMS در مطب انتخاب‌شده. انتخاب مطب باید صریح باشد؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و GRANT/DENY برای عضویت مبتنی بر مطب هستند، نه Organization یا Location. مدیر WordPress (administrator) از این‌جا قابل تغییر نیست و صرفاً administrator بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
 
             <?php if ( $clinic_choices !== [] ) : ?>
                 <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" class="cpms-autofocus">
                     <input type="hidden" name="page" value="<?php echo esc_attr(self::PAGE_SLUG); ?>">
-                    <label for="cpms_staff_clinic">Clinic هدف</label>
+                    <label for="cpms_staff_clinic">مطب هدف</label>
                     <select id="cpms_staff_clinic" name="clinic_id" required>
-                        <option value="">انتخاب Clinic</option>
+                        <option value="">انتخاب مطب</option>
                         <?php foreach ( $clinic_choices as $choice ) : ?>
                             <option value="<?php echo (int) $choice['clinic_id']; ?>" <?php selected( $clinic_id, (int) $choice['clinic_id'] ); ?>><?php echo esc_html( (string) $choice['clinic_name'] ); ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <button type="submit" class="button">اعمال Clinic</button>
+                    <button type="submit" class="button">اعمال مطب</button>
                     <p class="description">انتخاب فقط context است؛ سرور در هر write عضویت فعال و `cpms_config` را دوباره بررسی می‌کند.</p>
                 </form>
             <?php else : ?>
-                <div class="notice notice-error"><p>برای مدیریت پرسنل، عضویت فعال و مجوز Clinic-scoped در یک Clinic لازم است.</p></div>
+                <div class="notice notice-error"><p>برای مدیریت پرسنل، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است.</p></div>
             <?php endif; ?>
 
             <?php if (is_string($notice) && $notice !== '') : ?>
@@ -187,7 +187,7 @@ final class StaffManagementPage
                     </tbody>
                 </table>
             <?php elseif ( $clinic_id > 0 ) : ?>
-                <?php echo wp_kses_post( CpmsUi::emptyState( '👥', 'هنوز پرسنلی ثبت نشده', 'کاربران و عضویت‌های Clinic انتخاب‌شده را از فرم پایین اضافه کنید. administrator از این‌جا قابل تغییر نیست.', 'افزودن کاربر', admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . $clinic_id ) ) ); ?>
+                <?php echo wp_kses_post( CpmsUi::emptyState( '👥', 'هنوز پرسنلی ثبت نشده', 'کاربران و عضویت‌های مطب انتخاب‌شده را از فرم پایین اضافه کنید. administrator از این‌جا قابل تغییر نیست.', 'افزودن کاربر', admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . $clinic_id ) ) ); ?>
             <?php endif; ?>
 
             <?php if ( $clinic_id > 0 ) : ?>
@@ -218,7 +218,7 @@ final class StaffManagementPage
                                 <?php endforeach; ?>
                             </select>
                                 <?php if ( $edit !== null && '' !== (string) ( $edit['membership_role'] ?? '' ) && ! in_array( (string) $edit['membership_role'], array_keys( $roles ), true ) ) : ?>
-                                    <p class="description">این کارمند در این Clinic یک نقش سفارشی دارد. با گزینهٔ بالا فقط نام/ایمیل/رمز تغییر می‌کند؛ اگر یکی از نقش‌های CPMS را انتخاب کنید، انتساب سفارشی با همان نقش داخلی جایگزین می‌شود.</p>
+                                    <p class="description">این کارمند در این مطب یک نقش سفارشی دارد. با گزینهٔ بالا فقط نام/ایمیل/رمز تغییر می‌کند؛ اگر یکی از نقش‌های CPMS را انتخاب کنید، انتساب سفارشی با همان نقش داخلی جایگزین می‌شود.</p>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -237,8 +237,8 @@ final class StaffManagementPage
                 </form>
 
                 <?php if ( $clinic_id > 0 ) : ?>
-                    <h2>افزودن کاربر موجود به این Clinic</h2>
-                    <p class="description">شناسهٔ عددی WordPress حساب موجود را وارد کنید. این عملیات حساب WordPress یا پروفایل حرفه‌ای جدید نمی‌سازد؛ فقط عضویت همین کاربر را در Clinic انتخاب‌شده ایجاد می‌کند.</p>
+                    <h2>افزودن کاربر موجود به این مطب</h2>
+                    <p class="description">شناسهٔ عددی WordPress حساب موجود را وارد کنید. این عملیات حساب WordPress یا پروفایل حرفه‌ای جدید نمی‌سازد؛ فقط عضویت همین کاربر را در مطب انتخاب‌شده ایجاد می‌کند.</p>
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                         <?php wp_nonce_field( self::NONCE_ACTION ); ?>
                         <input type="hidden" name="action" value="cpms_staff_save">
@@ -251,14 +251,14 @@ final class StaffManagementPage
                                     <p class="description">شناسهٔ پایدار کاربر را از حساب موجود بردارید؛ جست‌وجوی موبایل یا merge خودکار انجام نمی‌شود.</p>
                                 </td>
                             </tr>
-                            <tr><th><label for="cpms_existing_role">نقش عضویت در این Clinic</label></th>
+                            <tr><th><label for="cpms_existing_role">نقش عضویت در این مطب</label></th>
                                 <td>
                                     <select id="cpms_existing_role" name="role" required>
                                         <?php foreach ( $staff_roles as $slug => $label ) : ?>
                                             <option value="<?php echo esc_attr( $slug ); ?>"><?php echo esc_html( $label ); ?></option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <p class="description">نقش این عضویت به‌صورت Clinic-scoped اعمال می‌شود؛ Membership با مجوز یکی نیست.</p>
+                                    <p class="description">نقش این عضویت به‌صورت مبتنی بر مطب اعمال می‌شود؛ Membership با مجوز یکی نیست.</p>
                                 </td>
                             </tr>
                         </table>
@@ -267,10 +267,10 @@ final class StaffManagementPage
                 <?php endif; ?>
 
                 <?php if ( [] !== $assignable['definitions'] && [] !== $assignable['members'] ) : ?>
-                    <h2 id="cpms-staff-role-assignment">انتساب نقش سفارشی Clinic</h2>
+                    <h2 id="cpms-staff-role-assignment">انتساب نقش سفارشی مطب</h2>
                     <p class="description">
-                        این انتساب فقط روی «عضویت همین Clinic» اثر می‌گذارد: نقش سراسری WordPress تغییر نمی‌کند، پروفایل حرفه‌ای (پزشک) دست‌نخورده
-                        می‌ماند و ردیف‌های GRANT/DENY عضویت جابه‌جا نمی‌شوند. فقط نقش‌های سفارشیِ <strong>فعالِ همین Clinic</strong> و فقط تا سقف
+                        این انتساب فقط روی «عضویت همین مطب» اثر می‌گذارد: نقش سراسری WordPress تغییر نمی‌کند، پروفایل حرفه‌ای (پزشک) دست‌نخورده
+                        می‌ماند و ردیف‌های GRANT/DENY عضویت جابه‌جا نمی‌شوند. فقط نقش‌های سفارشیِ <strong>فعالِ همین مطب</strong> و فقط تا سقف
                         اختیار مؤثر شما قابل انتساب‌اند. بازگردانی به نقش داخلی از همان فرم «ویرایش» این صفحه (انتخاب یکی از نقش‌های CPMS) انجام می‌شود.
                     </p>
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
@@ -285,7 +285,7 @@ final class StaffManagementPage
                                             <option value="<?php echo (int) $member['id']; ?>"><?php echo esc_html( (string) $member['label'] ); ?></option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <p class="description">فقط عضویت‌های فعال همین Clinic؛ این عمل هیچ عضویت، حساب WordPress یا پروفایل حرفه‌ای تازه‌ای نمی‌سازد.</p>
+                                    <p class="description">فقط عضویت‌های فعال همین مطب؛ این عمل هیچ عضویت، حساب WordPress یا پروفایل حرفه‌ای تازه‌ای نمی‌سازد.</p>
                                 </td>
                             </tr>
                             <tr><th><label for="cpms_assign_role">نقش سفارشی</label></th>
@@ -303,7 +303,7 @@ final class StaffManagementPage
                                             <option value="<?php echo esc_attr( (string) $definition['role_key'] ); ?>"><?php echo esc_html( $cpms_definition_label . ' — ' . $cpms_definition_effect ); ?></option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <p class="description">نقش‌هایی که مجوزی خارج از اختیار مؤثر شما در این Clinic دارند در این فهرست نمایش داده نمی‌شوند و انتساب آن‌ها رد می‌شود.</p>
+                                    <p class="description">نقش‌هایی که مجوزی خارج از اختیار مؤثر شما در این مطب دارند در این فهرست نمایش داده نمی‌شوند و انتساب آن‌ها رد می‌شود.</p>
                                 </td>
                             </tr>
                         </table>
@@ -312,7 +312,7 @@ final class StaffManagementPage
                 <?php endif; ?>
                 <?php self::render_suspended_reassignment( $clinic_id, $assignable ); ?>
             <?php else : ?>
-                <div class="notice notice-info"><p>برای ادامه، Clinic را صریحاً از فهرست بالا انتخاب کنید. فرم‌های افزودن و انتساب نقش تا انتخاب صریح غیرفعال می‌مانند.</p></div>
+                <div class="notice notice-info"><p>برای ادامه، مطب را صریحاً از فهرست بالا انتخاب کنید. فرم‌های افزودن و انتساب نقش تا انتخاب صریح غیرفعال می‌مانند.</p></div>
             <?php endif; ?>
         </div>
         <?php
@@ -326,7 +326,7 @@ final class StaffManagementPage
             return;
         }
         echo '<h2>' . esc_html__( 'تغییر نقش عضویت معلق (بدون فعال‌سازی)', 'cpms' ) . '</h2>';
-        echo '<p class="description">' . esc_html__( 'برای رفع ارجاع نقش پیش از بایگانی: فقط نقش عضویت همین Clinic عوض می‌شود؛ تعلیق، GRANT/DENY، اطلاعات بازگردانی، نقش WordPress، هویت حرفه‌ای و محل‌های تخصیص‌یافته حفظ می‌شوند.', 'cpms' ) . '</p>';
+        echo '<p class="description">' . esc_html__( 'برای رفع ارجاع نقش پیش از بایگانی: فقط نقش عضویت همین مطب عوض می‌شود؛ تعلیق، GRANT/DENY، اطلاعات بازگردانی، نقش WordPress، هویت حرفه‌ای و محل‌های تخصیص‌یافته حفظ می‌شوند.', 'cpms' ) . '</p>';
         echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
         wp_nonce_field( self::NONCE_REASSIGN_SUSPENDED );
         echo '<input type="hidden" name="action" value="cpms_staff_reassign_suspended_custom_role">';
@@ -761,7 +761,7 @@ final class StaffManagementPage
                         ]
                     );
                 }
-                return [ 'error' => 'عضویت کاربر در Clinic ایجاد نشد.', 'generated' => '', 'user_id' => 0 ];
+                return [ 'error' => 'عضویت کاربر در مطب ایجاد نشد.', 'generated' => '', 'user_id' => 0 ];
             }
             if ( $create_result !== null ) {
                 return $create_result;
@@ -951,7 +951,7 @@ final class StaffManagementPage
             // conflict; this action never silently reactivates or duplicates it.
             return ['error' => $e->getMessage(), 'generated' => '', 'user_id' => 0];
         } catch (\Throwable $e) {
-            return ['error' => 'عضویت کاربر در Clinic ایجاد نشد.', 'generated' => '', 'user_id' => 0];
+            return ['error' => 'عضویت کاربر در مطب ایجاد نشد.', 'generated' => '', 'user_id' => 0];
         }
 
         return [ 'error' => '', 'generated' => '', 'user_id' => $existing_user_id ];
@@ -978,7 +978,7 @@ final class StaffManagementPage
         }
         $target_membership = $authorization['target_membership'];
         if ( $target_membership === null ) {
-            return ['error' => 'عضویت هدف برای این Clinic یافت نشد.'];
+            return ['error' => 'عضویت هدف برای این مطب یافت نشد.'];
         }
 
         // جلوگیری از قفل‌کردن خود: عاملِ غیرفعال‌سازی نمی‌تواند حساب خودش را غیرفعال کند.
@@ -1217,7 +1217,7 @@ final class StaffManagementPage
                 ? $service->reassign_suspended( $updated_by, $clinic_id, $target_user_id, $role_key )
                 : $service->assign( $updated_by, $clinic_id, $target_user_id, $role_key );
         } catch ( ScopeRequiredException | AuthorizationException $e ) {
-            return ['error' => 'انتساب نقش سفارشی برای این Clinic مجاز نیست.', 'notice' => '', 'clinic_id' => 0];
+            return ['error' => 'انتساب نقش سفارشی برای این مطب مجاز نیست.', 'notice' => '', 'clinic_id' => 0];
         } catch ( CustomRoleAssignmentException $e ) {
             return ['error' => self::assignment_error_message( $e ), 'notice' => '', 'clinic_id' => 0];
         } catch ( \Throwable $e ) {
@@ -1233,7 +1233,7 @@ final class StaffManagementPage
             'notice'    => $suspended_only && $assigned['changed']
                 ? __( 'نقش عضویت معلق تغییر کرد؛ تعلیق و اطلاعات بازگردانی حفظ شدند و هیچ فعال‌سازی انجام نشد.', 'cpms' )
                 : ( $assigned['changed']
-                ? 'نقش سفارشی «' . $label . '» به عضویت این کارمند در همین Clinic منتسب شد؛ نقش WordPress تغییر نکرد.'
+                ? 'نقش سفارشی «' . $label . '» به عضویت این کارمند در همین مطب منتسب شد؛ نقش WordPress تغییر نکرد.'
                 : 'این کارمند از قبل همین نقش سفارشی را داشت؛ هیچ تغییری ثبت نشد.' ),
             'clinic_id' => (int) $assigned['clinic_id'],
         ];
@@ -1255,12 +1255,12 @@ final class StaffManagementPage
     /** پیام فارسیِ محدود برای کدهای دلیلِ انتساب (هرگز مقدار خامِ درخواست). */
     private static function assignment_error_message( CustomRoleAssignmentException $e ): string {
         return match ( $e->reason_code() ) {
-            CustomRoleAssignmentException::CODE_INVALID_ROLE_KEY => 'فقط نقش‌های سفارشیِ همین Clinic قابل انتساب‌اند (نقش داخلی/ناشناخته از این مسیر رد می‌شود).',
-            CustomRoleAssignmentException::CODE_TARGET_MEMBERSHIP_REQUIRED => 'عضویت کارمند در همین Clinic با وضعیت لازم برای این عملیات مطابقت ندارد.',
-            CustomRoleAssignmentException::CODE_DEFINITION_NOT_ACTIVE => 'این نقش سفارشی در این Clinic فعال نیست و قابل انتساب نیست.',
+            CustomRoleAssignmentException::CODE_INVALID_ROLE_KEY => 'فقط نقش‌های سفارشیِ همین مطب قابل انتساب‌اند (نقش داخلی/ناشناخته از این مسیر رد می‌شود).',
+            CustomRoleAssignmentException::CODE_TARGET_MEMBERSHIP_REQUIRED => 'عضویت کارمند در همین مطب با وضعیت لازم برای این عملیات مطابقت ندارد.',
+            CustomRoleAssignmentException::CODE_DEFINITION_NOT_ACTIVE => 'این نقش سفارشی در این مطب فعال نیست و قابل انتساب نیست.',
             CustomRoleAssignmentException::CODE_CAPABILITY_NOT_DELEGABLE => 'این نقش سفارشی مجوزی بیرون از اختیار مؤثر شما دارد و قابل انتساب نیست.',
             CustomRoleAssignmentException::CODE_MEMBERSHIP_UPDATE_FAILED => 'ثبت عضویت انجام نشد؛ هیچ انتساب نیمه‌کاری باقی نمانده است.',
-            default => 'نقش سفارشی موردنظر در این Clinic یافت نشد.',
+            default => 'نقش سفارشی موردنظر در این مطب یافت نشد.',
         };
     }
 
@@ -1325,7 +1325,7 @@ final class StaffManagementPage
     private static function authorize_staff_write( int $actor_user_id, ?int $requested_clinic_id, ?int $target_user_id = null ): array {
         if ( $actor_user_id <= 0 || $requested_clinic_id === null || $requested_clinic_id <= 0 ) {
             return [
-                'error'             => 'Clinic را برای مدیریت پرسنل و نقش‌ها صریحاً انتخاب کنید.',
+                'error'             => 'مطب را برای مدیریت پرسنل و نقش‌ها صریحاً انتخاب کنید.',
                 'clinic_id'         => 0,
                 'target_membership' => null,
             ];
@@ -1363,7 +1363,7 @@ final class StaffManagementPage
             ];
         } catch (ScopeRequiredException|AuthorizationException $e) {
             return [
-                'error' => 'دسترسی مدیریت پرسنل برای این Clinic مجاز نیست.',
+                'error'             => 'دسترسی مدیریت پرسنل برای این مطب مجاز نیست.',
                 'clinic_id' => 0,
                 'target_membership' => null,
             ];
@@ -1386,7 +1386,7 @@ final class StaffManagementPage
             }
             $choices[] = [
                 'clinic_id'   => $clinic_id,
-                'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'Clinic #' . $clinic_id ) ),
+                'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'مطب #' . $clinic_id ) ),
             ];
         }
 

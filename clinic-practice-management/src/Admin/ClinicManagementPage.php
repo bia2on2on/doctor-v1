@@ -160,7 +160,7 @@ final class ClinicManagementPage {
             echo '</td></tr>';
         }
         echo '</tbody></table>';
-        echo '<p><span data-cpms-clinic-lifecycle-hint="1">هر تغییر وضعیت در یک تراکنشِ قفل‌شده ثبت و زنجیرهٔ ممیزی آن نگهداری می‌شود؛ اجرای هم‌زمان امن است و تلاش تکراری با همان وضعیت بدون رویداد تکراری ممیزی انجام می‌شود.</span> مدیریت <strong>شعبه‌ها</strong> (ایجاد شعبهٔ دوم مطب/مرکز) جداگانه و Clinic-scoped است: <a href="' . esc_url( admin_url( 'admin.php?page=cpms-locations' ) ) . '">شعبه‌ها و محل‌ها</a> — در آن‌جا Clinic به‌صورت صریح و با مجوز Clinic انتخاب می‌شود.</p>';
+        echo '<p><span data-cpms-clinic-lifecycle-hint="1">هر تغییر وضعیت در یک تراکنشِ قفل‌شده ثبت و زنجیرهٔ ممیزی آن نگهداری می‌شود؛ اجرای هم‌زمان امن است و تلاش تکراری با همان وضعیت بدون رویداد تکراری ممیزی انجام می‌شود.</span> مدیریت <strong>شعبه‌ها</strong> (ایجاد شعبهٔ دوم مطب/مرکز) جداگانه و مبتنی بر مطب است: <a href="' . esc_url( admin_url( 'admin.php?page=cpms-locations' ) ) . '">شعبه‌ها و محل‌ها</a> — در آن‌جا مطب به‌صورت صریح و با مجوز مطب انتخاب می‌شود.</p>';
 
         if ( $selected_clinic_id > 0 ) {
             $clinic_row = null;

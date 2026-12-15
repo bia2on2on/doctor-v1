@@ -98,7 +98,7 @@ final class ScopeContextTest extends WP_UnitTestCase
         $wpdb->query('SET FOREIGN_KEY_CHECKS = 1'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
         $this->expectException(ScopeRequiredException::class);
-        $this->expectExceptionMessage('تعداد Clinicهای نصب: 0');
+        $this->expectExceptionMessage('تعداد مطب‌های نصب: 0');
         App::scope();
     }
 

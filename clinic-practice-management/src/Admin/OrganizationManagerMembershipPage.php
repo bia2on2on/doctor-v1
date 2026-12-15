@@ -44,7 +44,7 @@ final class OrganizationManagerMembershipPage {
         }
 
         echo '<div class="wrap cpms-org-manager" dir="rtl"><h1>مدیران سازمان</h1>';
-        echo '<p>اعطا و لغو فقط برای سازمانی انجام می‌شود که مجوز `cpms_org_membership_manage` مؤثر دارید. این عضویت، مجوز Clinic، بالینی، مالی یا پروندهٔ بیمار نمی‌دهد.</p>';
+        echo '<p>اعطا و لغو فقط برای سازمانی انجام می‌شود که مجوز `cpms_org_membership_manage` مؤثر دارید. این عضویت، مجوز مطب، بالینی، مالی یا پروندهٔ بیمار نمی‌دهد.</p>';
         if ( is_string( $notice ) && $notice !== '' ) {
             $error = str_starts_with( $notice, 'خطا:' );
             echo '<div class="notice ' . ( $error ? 'notice-error' : 'notice-success' ) . '"><p>' . esc_html( $notice ) . '</p></div>';

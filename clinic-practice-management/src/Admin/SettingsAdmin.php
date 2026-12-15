@@ -155,16 +155,16 @@ final class SettingsAdmin
 				</tr>
             </table>
 
-            <h2>تنظیمات درمانگاه‌محور (Clinic-local)</h2>
+            <h2>تنظیمات مخصوص هر مطب</h2>
             <p class="description">این بخش به‌ازای هر درمانگاه جداست؛ برای دیدنِ آن باید درمانگاه را صریحاً انتخاب کنید. انتخابِ درمانگاه فقط زمینهٔ نمایش است و مجوز نمی‌سازد.</p>
-            <?php AdminClinicSelector::render_selector( 'cpms-settings', 'cpms_settings_clinic', $clinic_choices, $selected_clinic_id, 'Clinic' ); ?>
+            <?php AdminClinicSelector::render_selector( 'cpms-settings', 'cpms_settings_clinic', $clinic_choices, $selected_clinic_id, 'مطب' ); ?>
             <?php if ( null === $settings ) : ?>
                 <?php if ( null !== $requested_clinic_id ) : ?>
-                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>Clinic درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم Clinic-specific نمایش داده نشد.</p></div>
+                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم مخصوص مطب نمایش داده نشد.</p></div>
                 <?php elseif ( [] === $clinic_choices ) : ?>
-                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای مشاهدهٔ تنظیمات Clinic-specific، عضویت فعال و مجوز CONFIG در یک Clinic لازم است. مدیر وردپرس به‌تنهایی مرجع Clinic نیست.</p></div>
+                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای مشاهدهٔ تنظیمات مخصوص مطب، عضویت فعال و مجوز CONFIG در یک مطب لازم است. مدیر وردپرس به‌تنهایی مرجع مطب نیست.</p></div>
                 <?php else : ?>
-                    <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای مشاهدهٔ تنظیمات Clinic-specific، Clinic را صریحاً از فهرست بالا انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p></div>
+                    <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای مشاهدهٔ تنظیمات مخصوص مطب، مطب را صریحاً از فهرست بالا انتخاب کنید؛ هیچ مطب‌ی به‌طور پیش‌فرض حدس زده نمی‌شود.</p></div>
                 <?php endif; ?>
             <?php else : ?>
             <table class="form-table" role="presentation" data-cpms-clinic-settings="<?php echo (int) $selected_clinic_id; ?>">

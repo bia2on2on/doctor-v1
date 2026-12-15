@@ -281,7 +281,7 @@ final class Phase4ExistingStaffOnboardingTest extends WP_UnitTestCase
             $unauthorizedId
         );
         self::assertSame(
-            'دسترسی مدیریت پرسنل برای این Clinic مجاز نیست.',
+            'دسترسی مدیریت پرسنل برای این مطب مجاز نیست.',
             (string) $unauthorizedNonexistent['error'],
             'authorization must fail before the nonexistent target is looked up'
         );

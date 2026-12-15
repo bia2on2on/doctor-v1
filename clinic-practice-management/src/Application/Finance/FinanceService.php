@@ -1250,7 +1250,7 @@ final class FinanceService
         if ($scope === null || (int) $scope->clinicId <= 0) {
             throw FinanceException::of(
                 'CLINIC_SCOPE_REQUIRED',
-                'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — Clinic از شیء هدف استخراج نمی‌شود.',
+                'عملیات حساس مالی بدون زمینهٔ کلینیک معتبر مجاز نیست — مطب از شیء هدف استخراج نمی‌شود.',
                 400
             );
         }
@@ -1351,9 +1351,9 @@ final class FinanceService
             $code = $e->getErrorCode();
             $http = $e->getCode() > 0 ? (int) $e->getCode() : 403;
             $message = match ($code) {
-                'AUTH_SUSPENDED' => 'عضویت شما در این Clinic معلق است.',
-                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این Clinic ندارید.',
-                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات مالی را در این Clinic ندارید.',
+                'AUTH_SUSPENDED' => 'عضویت شما در این مطب معلق است.',
+                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این مطب ندارید.',
+                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات مالی را در این مطب ندارید.',
                 default => 'دسترسی لازم را ندارید',
             };
 
@@ -1392,10 +1392,10 @@ final class FinanceService
             $code    = $e->getErrorCode();
             $http    = $e->getCode() > 0 ? (int) $e->getCode() : 403;
             $message = match ( $code ) {
-                'AUTH_SUSPENDED' => 'عضویت شما در این Clinic معلق است.',
-                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این Clinic ندارید.',
+                'AUTH_SUSPENDED' => 'عضویت شما در این مطب معلق است.',
+                'AUTH_NO_MEMBERSHIP' => 'عضویت فعال در این مطب ندارید.',
                 'AUTH_OWNERSHIP_REQUIRED' => 'این تراکنش به سرویس شما تعلق ندارد؛ عملیات حساس مالی فقط روی تراکنش‌های خودتان مجاز است.',
-                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات مالی را در این Clinic ندارید.',
+                'AUTH_DENIED' => 'دسترسی لازم برای این عملیات مالی را در این مطب ندارید.',
                 default => 'دسترسی لازم را ندارید',
             };
 
