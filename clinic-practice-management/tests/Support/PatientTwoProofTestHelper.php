@@ -63,7 +63,20 @@ final class PatientTwoProofTestHelper {
         int $patient_id,
         array $options = []
     ): array {
+        // WP's wp_validate_auth_cookie/wp_generate_auth_cookie read $_SERVER['REQUEST_METHOD']
+        // unconditionally; patient tests (or their tearDowns) may have unset it, so
+        // ensure a value for the lifetime of this helper and restore it afterwards.
+        $cpms_prior_request_method = array_key_exists( 'REQUEST_METHOD', $_SERVER ) ? (string) $_SERVER['REQUEST_METHOD'] : null;
+        if ( null === $cpms_prior_request_method ) {
+            $_SERVER['REQUEST_METHOD'] = 'GET';
+        }
+
         if ( $wp_user_id <= 0 || $clinic_id <= 0 || $patient_id <= 0 ) {
+            if ( null === $cpms_prior_request_method ) {
+                unset( $_SERVER['REQUEST_METHOD'] );
+            } else {
+                $_SERVER['REQUEST_METHOD'] = $cpms_prior_request_method;
+            }
             throw new \InvalidArgumentException( 'seed_patient_proof requires positive user, clinic, and patient IDs.' );
         }
 
@@ -217,6 +230,12 @@ final class PatientTwoProofTestHelper {
 
         if ( (bool) ( $options['set_current_user'] ?? true ) ) {
             self::acting_as( $wp_user_id );
+        }
+
+        if ( null === $cpms_prior_request_method ) {
+            unset( $_SERVER['REQUEST_METHOD'] );
+        } else {
+            $_SERVER['REQUEST_METHOD'] = $cpms_prior_request_method;
         }
 
         return [

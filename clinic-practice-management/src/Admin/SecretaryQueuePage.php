@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+use ClinicCore\Application\Authorization\AuthorizationException;
+use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Infrastructure\Repository\MembershipRepository;
 
 /**
  * داشبورد صف منشی (F4 — roadmap: امروز/Drawer/Walk-in/Keyboard).
@@ -56,26 +60,36 @@ final class SecretaryQueuePage
         return $list;
     }
 
-    private static function render_clinic_choice_notice(): void {
-        ?>
-<div class="wrap" dir="rtl">
-    <div class="notice notice-warning">
-        <p><?php echo esc_html( 'در این نصب بیش از یک مطب وجود دارد. برای دیدن صف، ابتدا باید مطب مشخص شود.' ); ?></p>
-    </div>
-</div>
-        <?php
-    }
-
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::QUEUE_READ)) {
             wp_die('دسترسی ندارید', 403);
         }
 
+        $uid                 = (int) get_current_user_id();
+        $requested_clinic_id = AdminClinicSelector::requested_clinic_id( isset( $_GET ) ? wp_unslash( $_GET ) : [] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; verified for this actor
+        $clinic_choices      = AdminClinicSelector::choices( $uid, RolesAndCapabilities::QUEUE_READ );
+        if ( null !== $requested_clinic_id ) {
+            $clinic_scope = AdminClinicSelector::establish( $uid, $requested_clinic_id, RolesAndCapabilities::QUEUE_READ );
+            if ( null === $clinic_scope ) {
+                self::render_clinic_choice_shell( $clinic_choices, 'denied' );
+                return;
+            }
+        } else {
+            $clinic_scope = self::resolve_unique_scope( $uid, RolesAndCapabilities::QUEUE_READ );
+            if ( null === $clinic_scope ) {
+                self::render_clinic_choice_shell( $clinic_choices, self::empty_scope_mode( $uid, $clinic_choices ) );
+                return;
+            }
+        }
+        App::replaceExplicitScope( $clinic_scope );
+        $active_clinic_id = (int) $clinic_scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+
         $config = [
             'rest_url' => esc_url_raw(rest_url('clinic/v1/')),
             'nonce' => wp_create_nonce('wp_rest'),
             'poll_ms' => 3000, // منشی 3s (ADR-0007)
+            'clinic_id'    => $active_clinic_id,
             'can_checkin' => current_user_can(RolesAndCapabilities::QUEUE_CHECKIN),
             'can_advance' => current_user_can(RolesAndCapabilities::QUEUE_ADVANCE),
             'can_checkout' => current_user_can(RolesAndCapabilities::QUEUE_CHECKOUT),
@@ -86,8 +100,8 @@ final class SecretaryQueuePage
         try {
             $clinicians = self::activeClinicians();
         } catch ( ScopeRequiredException $e ) {
-            // Multi-clinic install without an explicit clinic: show a notice only, no queue data.
-            self::render_clinic_choice_notice();
+            // Resolution already bound the actor's clinic above; this is a safety net only.
+            self::render_clinic_choice_shell( $clinic_choices, 'choose' );
             return;
         }
         ?>
@@ -269,6 +283,7 @@ window.CPMS_Q = <?php echo wp_json_encode($config); ?>;
 
     function api(method, path, body) {
         var opts = { method: method, headers: { 'X-WP-Nonce': CFG.nonce, 'Content-Type': 'application/json' } };
+        if (CFG.clinic_id > 0) { opts.headers['X-CPMS-Clinic-Id'] = String(CFG.clinic_id); }
         if (state.etag !== null && method === 'GET' && path.indexOf('/rt/queue') === 0) {
             opts.headers['If-None-Match'] = state.etag;
         }
@@ -761,6 +776,70 @@ window.CPMS_Q = <?php echo wp_json_encode($config); ?>;
     state.notifTimer = setInterval(pollNotif, 10000); // Badge سبک‌تر از صف (ADR-0007)
 })();
 </script>
+        <?php
+    }
+
+    /**
+     * The actor's unique active membership scope, or null when the membership
+     * is not unique (Clinic none/several — the caller must ask which one).
+     */
+    private static function resolve_unique_scope( int $actor_user_id, string $capability ): ?ClinicScope {
+        if ( $actor_user_id <= 0 ) {
+            return null;
+        }
+        try {
+            $scope = ( new TrustedClinicEstablisher( App::db(), new MembershipRepository( App::db() ) ) )
+                ->establish( $actor_user_id, null );
+            App::authorization_service()->authorize( $actor_user_id, (int) $scope->clinicId, $capability ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+
+            return $scope;
+        } catch ( ScopeRequiredException | AuthorizationException ) {
+            return null;
+        }
+    }
+
+    /**
+     * Distinguish «no active membership» from «membership exists but none
+     * grants this page»: choosers are built only from the capability, so the
+     * notice text must match reality.
+     *
+     * @param list<array{clinic_id:int, clinic_name:string}> $choices
+     */
+    private static function empty_scope_mode( int $uid, array $choices ): string {
+        if ( [] !== $choices ) {
+            return 'choose';
+        }
+
+        return [] === ( new MembershipRepository( App::db() ) )->active_clinic_ids_for_user( $uid ) ? 'none' : 'empty';
+    }
+
+    /**
+     * Plain-link chooser/refusal shell (R1): no clinic data renders until
+     * an authorized clinic is bound or none applies.
+     *
+     * @param list<array{clinic_id:int, clinic_name:string}> $choices
+     */
+    private static function render_clinic_choice_shell( array $choices, string $mode ): void {
+        ?>
+<div class="wrap" dir="rtl">
+    <h1>صف امروز</h1>
+        <?php if ( 'denied' === $mode ) : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز صف در آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>
+        <?php elseif ( 'choose' === $mode ) : ?>
+    <div class="notice notice-info" data-cpms-clinic-scope="required"><p>بیش از یک عضویت فعال دارید. مطب را صریحاً از مطب‌هایی که مجوز صف آن‌ها را دارید انتخاب کنید؛ هیچ داده‌ای پیش از انتخاب نمایش داده نمی‌شود.</p></div>
+        <?php elseif ( 'empty' === $mode ) : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="empty"><p>عضویت فعال دارید، اما هیچ مطبی با مجوز صف در آن‌ها ندارید؛ داده‌ای نمایش داده نمی‌شود.</p></div>
+        <?php else : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="none"><p>هیچ عضویت فعالی برای شما ثبت نشده است.</p></div>
+        <?php endif; ?>
+        <?php if ( [] !== $choices ) : ?>
+    <ul>
+            <?php foreach ( $choices as $choice ) : ?>
+        <li><a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-queue&clinic_id=' . (int) $choice['clinic_id'] ) ); ?>"><?php echo esc_html( (string) $choice['clinic_name'] ); ?></a></li>
+            <?php endforeach; ?>
+    </ul>
+        <?php endif; ?>
+</div>
         <?php
     }
 }

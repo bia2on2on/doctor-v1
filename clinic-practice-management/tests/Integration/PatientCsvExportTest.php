@@ -165,7 +165,7 @@ final class PatientCsvExportTest extends WP_UnitTestCase
         self::assertNotNull($missing_nonce);
     }
 
-    public function testPatientPageOffersExportAndShowsMissingScopeNotice(): void
+    public function testPatientPageOffersExportAndShowsResolvedClinicWithoutNotice(): void
     {
         wp_set_current_user($this->secretary_id);
         $old_method = $_SERVER['REQUEST_METHOD'] ?? null;
@@ -203,9 +203,16 @@ final class PatientCsvExportTest extends WP_UnitTestCase
             } finally {
                 ob_end_clean();
             }
-            self::assertStringContainsString('notice-warning', $missing_scope_html);
-            self::assertStringContainsString('برای دریافت خروجی بیماران، مطب مشخصی در دسترس نیست', $missing_scope_html);
+            // R1(c): two clinics exist but the secretary holds exactly one
+            // active membership, so the clinic binds automatically and no
+            // scope-missing notice may render; the resolved clinic rides in
+            // the hidden field (R2).
+            self::assertStringNotContainsString('notice-warning', $missing_scope_html);
+            self::assertStringNotContainsString('برای دریافت خروجی بیماران، مطب مشخصی در دسترس نیست', $missing_scope_html);
             self::assertStringContainsString('جستجوی بیمار', $missing_scope_html);
+            self::assertStringContainsString('cpms_patient_csv_export', $missing_scope_html);
+            self::assertStringContainsString('دریافت خروجی CSV بیماران', $missing_scope_html);
+            self::assertStringContainsString('name="clinic_id" value="1"', $missing_scope_html);
         } finally {
             if ($old_method === null) {
                 unset($_SERVER['REQUEST_METHOD']);

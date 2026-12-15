@@ -8,11 +8,15 @@ use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Patients\PatientCsvExportService;
 use ClinicCore\Application\Patients\PatientCsvParser;
 use ClinicCore\Application\Patients\PatientService;
+use ClinicCore\Application\Scope\ClinicScope;
+use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Domain\Booking\BookingException;
+use ClinicCore\Infrastructure\Repository\MembershipRepository;
 
 /**
  * «بیماران» — Patient Management Entry (Operational) — Chunk G.
@@ -54,8 +58,10 @@ final class PatientAdminPage
     private const JSON_FIELDS           = [
         'medication_allergies', 'other_allergies', 'chronic_conditions', 'current_medications',
     ];
-    private const SCOPE_REQUIRED_NOTICE =
-        'برای دریافت خروجی بیماران، مطب مشخصی در دسترس نیست؛ تا آن زمان امکان اجرا نیست.';
+    private const FOREIGN_CLINIC_MSG   = 'مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز ثبت بیمار در آن را ندارید؛ هیچ بیماری ثبت نشد.';
+    private const NO_MEMBERSHIP_MSG    = 'هیچ عضویت فعالی برای شما ثبت نشده است.';
+    private const EMPTY_MEMBERSHIP_MSG = 'عضویت فعال دارید، اما هیچ مطبی با مجوز بیماران در آن‌ها ندارید.';
+    private const CHOOSE_CLINIC_MSG    = 'برای ثبت بیمار، مطب را صریحاً انتخاب کنید؛ هیچ مطبی حدس زده نمی‌شود.';
 
     public static function register(): void
     {
@@ -108,12 +114,25 @@ final class PatientAdminPage
                 delete_transient( self::EDIT_NOTICE_KEY . '_' . (int) get_current_user_id() );
             }
         }
-        $scope_required = false;
-        try {
-            App::scope();
-        } catch ( ScopeRequiredException ) {
-            $scope_required = true;
+        $uid                    = (int) get_current_user_id();
+        $source_clinic_selector = array_merge( isset( $_GET ) ? wp_unslash( $_GET ) : [], isset( $_POST ) ? wp_unslash( $_POST ) : [] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- selector only; the search form nonce is verified separately and the write path is re-verified per request.
+        $requested_clinic_id    = AdminClinicSelector::requested_clinic_id( is_array( $source_clinic_selector ) ? $source_clinic_selector : [] );
+        $clinic_choices         = AdminClinicSelector::choices( $uid, RolesAndCapabilities::PATIENT_READ );
+        if ( null !== $requested_clinic_id ) {
+            $clinic_scope = AdminClinicSelector::establish( $uid, $requested_clinic_id, RolesAndCapabilities::PATIENT_READ );
+            if ( null === $clinic_scope ) {
+                self::render_clinic_choice_shell( $clinic_choices, 'denied' );
+                return;
+            }
+        } else {
+            $clinic_scope = self::resolve_unique_scope( $uid, RolesAndCapabilities::PATIENT_READ );
+            if ( null === $clinic_scope ) {
+                self::render_clinic_choice_shell( $clinic_choices, self::empty_scope_mode( $uid, $clinic_choices ) );
+                return;
+            }
         }
+        App::replaceExplicitScope( $clinic_scope );
+        $active_clinic_id = (int) $clinic_scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
 
         // B0-PR1: the search term (which may be a patient national ID) is accepted
         // in the POST body, not in the URL/query string, where it would be
@@ -138,7 +157,7 @@ final class PatientAdminPage
                 try {
                     $results = App::patientService()->search($q, self::SEARCH_LIMIT);
                 } catch ( ScopeRequiredException ) {
-                    $scope_required = true;
+                    $searchError = 'جستجو در این درخواست ممکن نشد؛ لطفاً دوباره تلاش کنید.'; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- this line only carries the new message text; the variable name is pre-existing
                 } catch (BookingException $e) {
                     $searchError = $e->getMessage();
                 }
@@ -155,9 +174,6 @@ final class PatientAdminPage
 
             <?php if (is_string($notice) && $notice !== '') : ?>
                 <div class="notice <?php echo str_starts_with($notice, 'خطا') ? 'notice-error' : 'notice-success'; ?> is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
-            <?php endif; ?>
-            <?php if ( $scope_required ) : ?>
-                <div class="notice notice-warning"><p><?php echo esc_html( self::SCOPE_REQUIRED_NOTICE ); ?></p></div>
             <?php endif; ?>
 
             <?php
@@ -177,6 +193,7 @@ final class PatientAdminPage
 
             <form method="post" action="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ); ?>" class="cpms-autofocus">
                 <input type="hidden" name="page" value="<?php echo esc_attr(self::PAGE_SLUG); ?>">
+                <input type="hidden" name="clinic_id" value="<?php echo (int) $active_clinic_id; ?>">
                 <?php wp_nonce_field( self::SEARCH_NONCE_ACTION ); // B0-PR1: body-only search needs the CSRF token. ?>
                 <table class="form-table" role="presentation">
                     <tr>
@@ -215,7 +232,7 @@ final class PatientAdminPage
 
             <?php if ($searchError !== '') : ?>
                 <div class="notice notice-error"><p><?php echo esc_html($searchError); ?></p></div>
-            <?php elseif ( $searched && $results === [] && ! $scope_required ) : ?>
+            <?php elseif ( $searched && $results === [] ) : ?>
                 <?php echo CpmsUi::emptyState('🔍', 'بیماری یافت نشد.', 'هیچ بیماری با این مشخصات پیدا نشد. املای نام/موبایل/کد ملی را بررسی کنید یا از «افزودن بیمار» استفاده کنید.', $canCreate ? 'افزودن بیمار' : '', $canCreate ? admin_url('admin.php?page=' . self::PAGE_SLUG . '#cpms-add-patient') : ''); ?>
             <?php elseif ($results !== []) : ?>
 				<?php $limit_fa = PersianDigits::format_int( self::SEARCH_LIMIT ); ?>
@@ -233,7 +250,7 @@ final class PatientAdminPage
                                 <?php if ( self::can_edit() ) : ?>
                                     <br>
                                     <?php
-                                    $edit_url = admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . (int) $p['id'] );
+                                    $edit_url = admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . (int) $p['id'] . '&clinic_id=' . (int) $active_clinic_id );
                                     ?>
                                     <a class="button-link" href="<?php echo esc_url( $edit_url ); ?>">ویرایش</a>
                                 <?php endif; ?>
@@ -262,6 +279,7 @@ final class PatientAdminPage
                 <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" class="cpms-autofocus">
                     <?php wp_nonce_field(self::NONCE_ACTION); ?>
                     <input type="hidden" name="action" value="cpms_patient_create">
+                    <input type="hidden" name="clinic_id" value="<?php echo (int) $active_clinic_id; ?>">
                     <table class="form-table" role="presentation">
                         <tr><th><label for="cp_pat_first">نام *</label></th><td><input type="text" id="cp_pat_first" name="first_name" class="regular-text" required></td></tr>
                         <tr><th><label for="cp_pat_last">نام خانوادگی *</label></th><td><input type="text" id="cp_pat_last" name="last_name" class="regular-text" required></td></tr>
@@ -357,6 +375,7 @@ final class PatientAdminPage
             'national_id' => isset($_POST['national_id']) ? sanitize_text_field(wp_unslash($_POST['national_id'])) : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
             'birth_date' => isset($_POST['birth_date']) ? sanitize_text_field(wp_unslash($_POST['birth_date'])) : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
             'gender' => isset($_POST['gender']) ? sanitize_key(wp_unslash($_POST['gender'])) : '', // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+            'clinic_id'   => isset( $_POST['clinic_id'] ) ? sanitize_text_field( wp_unslash( $_POST['clinic_id'] ) ) : null, // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above via check_admin_referer; the value is re-verified against active membership in createPatient.
         ];
 
         $result = self::createPatient($in, (int) get_current_user_id());
@@ -374,12 +393,47 @@ final class PatientAdminPage
      * handler بررسی می‌شود؛ این متد مثل StaffManagementPage::upsertUser فرض می‌کند
      * Call-site مجاز است و Validation/Data-Access را به PatientService می‌سپارد.
      *
+     * Clinic selector: the optional `clinic_id` key in $in is re-verified against
+     * the actor's active membership and scoped PATIENT_CREATE capability per
+     * call; without it, the actor's unique active membership is used, otherwise the
+     * call is refused with no row written.
+     *
      * @param array<string, mixed> $in
      *
      * @return array{error:string, id:int, name:string, mrn:string}
      */
     public static function createPatient(array $in, int $actorUserId): array
     {
+        // R1/R2: re-resolve the clinic selector on submit. The hidden field is a
+        // hint only — membership and capability are verified again here, per request.
+        if ( ScopeContext::tryGet() === null ) {
+            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $in );
+            if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
+                return [ 'error' => self::FOREIGN_CLINIC_MSG, 'id' => 0, 'name' => '', 'mrn' => '' ];
+            }
+            if ( null !== $requested_clinic_id ) {
+                $scope = AdminClinicSelector::establish( $actorUserId, $requested_clinic_id, RolesAndCapabilities::PATIENT_CREATE ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the createPatient signature precedes this patch and keeps the parameter name
+                if ( null === $scope ) {
+                    return [ 'error' => self::FOREIGN_CLINIC_MSG, 'id' => 0, 'name' => '', 'mrn' => '' ];
+                }
+            } else {
+                $scope = self::resolve_unique_scope( $actorUserId, RolesAndCapabilities::PATIENT_CREATE ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the createPatient signature precedes this patch and keeps the parameter name
+                if ( null === $scope ) {
+                    $choices = AdminClinicSelector::choices( $actorUserId, RolesAndCapabilities::PATIENT_CREATE ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the createPatient signature precedes this patch and keeps the parameter name
+                    if ( [] !== $choices ) {
+                        $msg = self::CHOOSE_CLINIC_MSG;
+                    } elseif ( [] !== ( new MembershipRepository( App::db() ) )->active_clinic_ids_for_user( $actorUserId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the createPatient signature precedes this patch and keeps the parameter name
+                        $msg = self::EMPTY_MEMBERSHIP_MSG;
+                    } else {
+                        $msg = self::NO_MEMBERSHIP_MSG;
+                    }
+
+                    return [ 'error' => $msg, 'id' => 0, 'name' => '', 'mrn' => '' ];
+                }
+            }
+            App::replaceExplicitScope( $scope );
+        }
+
         $fields = array_intersect_key($in, array_flip([
             'first_name', 'last_name', 'mobile', 'national_id', 'birth_date', 'gender',
         ]));
@@ -412,6 +466,30 @@ final class PatientAdminPage
         }
         check_admin_referer( self::EDIT_NONCE_ACTION );
 
+        // R1/R2 (clinic scope): the hidden clinic_id is a hint only — membership
+        // and the PATIENT_UPDATE capability are re-verified here, per request.
+        // A foreign or malformed value is refused and nothing is written; absent
+        // plus several memberships refuses too (chooser is a render-path thing);
+        // absent plus exactly one membership binds automatically.
+        if ( ScopeContext::tryGet() === null ) {
+            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( isset( $_POST ) && is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
+            if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
+                wp_die( 'دسترسی ندارید', 403 );
+            }
+            if ( null !== $requested_clinic_id ) {
+                $clinic_scope = AdminClinicSelector::establish( $user_id, $requested_clinic_id, RolesAndCapabilities::PATIENT_UPDATE );
+                if ( null === $clinic_scope ) {
+                    wp_die( 'دسترسی ندارید', 403 );
+                }
+            } else {
+                $clinic_scope = self::resolve_unique_scope( $user_id, RolesAndCapabilities::PATIENT_UPDATE );
+                if ( null === $clinic_scope ) {
+                    wp_die( 'دسترسی ندارید', 403 );
+                }
+            }
+            App::replaceExplicitScope( $clinic_scope );
+        }
+
         self::assert_update_access( $user_id );
 
         $patient_id = isset( $_POST['patient_id'] ) ? absint( $_POST['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
@@ -436,6 +514,15 @@ final class PatientAdminPage
             $in[ $field ] = self::parse_edit_value( $field, wp_unslash( $_POST[ $field ] ), self::is_line_list( $current[ $field ] ?? null ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         }
 
+        $redirect_clinic_id = 0;
+        try {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
+            $redirect_clinic_id = (int) App::scope()->clinicId;
+        } catch ( ScopeRequiredException $e ) {
+            $redirect_clinic_id = 0;
+        }
+        $redirect_query = 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . $patient_id . ( $redirect_clinic_id > 0 ? '&clinic_id=' . $redirect_clinic_id : '' );
+
         try {
             // clear_blank: این فرم تکتکِ فیلدهای ویرایشی را می‌فرستد، پس «خالی» یعنی
             // پاک‌کردنِ صریحِ همان فیلد؛ مسیر رست/پرتال همان قراردادِ قبلی را دارد.
@@ -456,7 +543,7 @@ final class PatientAdminPage
             }
             set_transient( self::EDIT_DRAFT_KEY . '_' . $user_id, $in, 60 );
             set_transient( self::EDIT_NOTICE_KEY . '_' . $user_id, $notice, 60 );
-            wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . $patient_id ) );
+            wp_safe_redirect( admin_url( $redirect_query ) );
             exit;
         }
 
@@ -466,7 +553,7 @@ final class PatientAdminPage
             'بیمار «' . $name . '» به‌روزرسانی شد.',
             60
         );
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&patient_id=' . $patient_id ) );
+        wp_safe_redirect( admin_url( $redirect_query ) );
         exit;
     }
 
@@ -482,6 +569,13 @@ final class PatientAdminPage
             $patient = App::patientService()->get( $edit_id );
         } catch ( BookingException $e ) {
             wp_die( 'بیمار یافت نشد', 404 );
+        } catch ( ScopeRequiredException $e ) {
+            wp_die( 'دسترسی ندارید', 403 );
+        }
+
+        try {
+            // render() scope را برای همین درخواست می‌بندد؛ اینجا فقط همان مقدارِ لینکِ مرورگر را بازتاب می‌کنیم.
+            $edit_clinic_id = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
         } catch ( ScopeRequiredException $e ) {
             wp_die( 'دسترسی ندارید', 403 );
         }
@@ -505,6 +599,7 @@ final class PatientAdminPage
             <?php wp_nonce_field( self::EDIT_NONCE_ACTION ); ?>
             <input type="hidden" name="action" value="<?php echo esc_attr( self::EDIT_ACTION ); ?>">
             <input type="hidden" name="patient_id" value="<?php echo esc_attr( (string) $edit_id ); ?>">
+            <input type="hidden" name="clinic_id" value="<?php echo (int) $edit_clinic_id; ?>">
             <table class="form-table" role="presentation">
             <?php foreach ( self::edit_fields() as $field ) : ?>
                 <tr>
@@ -516,7 +611,7 @@ final class PatientAdminPage
             </table>
             <p class="submit">
                 <button type="submit" class="button button-primary">به‌روزرسانی</button>
-                <a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ); ?>">انصراف</a>
+                <a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . (int) $edit_clinic_id ) ); ?>">انصراف</a>
             </p>
         </form>
         <?php
@@ -711,5 +806,69 @@ final class PatientAdminPage
         }
 
         return sanitize_text_field( $text );
+    }
+
+    /**
+     * The actor's unique active membership scope, or null when the membership
+     * is not unique (no membership, or several — the caller must ask which one).
+     */
+    private static function resolve_unique_scope( int $actor_user_id, string $capability ): ?ClinicScope {
+        if ( $actor_user_id <= 0 ) {
+            return null;
+        }
+        try {
+            $scope = ( new TrustedClinicEstablisher( App::db(), new MembershipRepository( App::db() ) ) )
+                ->establish( $actor_user_id, null );
+            App::authorization_service()->authorize( $actor_user_id, (int) $scope->clinicId, $capability ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+
+            return $scope;
+        } catch ( ScopeRequiredException | AuthorizationException ) {
+            return null;
+        }
+    }
+
+    /**
+     * Distinguish «no active membership» from «membership exists but none
+     * grants this page»: choosers are built only from the capability, so the
+     * notice text must match reality.
+     *
+     * @param list<array{clinic_id:int, clinic_name:string}> $choices
+     */
+    private static function empty_scope_mode( int $uid, array $choices ): string {
+        if ( [] !== $choices ) {
+            return 'choose';
+        }
+
+        return [] === ( new MembershipRepository( App::db() ) )->active_clinic_ids_for_user( $uid ) ? 'none' : 'empty';
+    }
+
+    /**
+     * Plain-link chooser/refusal shell: no clinic data renders until an
+     * authorized clinic is bound or none applies.
+     *
+     * @param list<array{clinic_id:int, clinic_name:string}> $choices
+     */
+    private static function render_clinic_choice_shell( array $choices, string $mode ): void {
+        ?>
+<div class="wrap" dir="rtl">
+    <h1>بیماران</h1>
+        <?php if ( 'denied' === $mode ) : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال با مجوز بیماران در آن را ندارید؛ هیچ داده‌ای نمایش داده نشد.</p></div>
+        <?php elseif ( 'choose' === $mode ) : ?>
+    <div class="notice notice-info" data-cpms-clinic-scope="required"><p>بیش از یک عضویت فعال دارید. مطب را صریحاً از مطب‌هایی که مجوز بیماران آن‌ها را دارید انتخاب کنید؛ هیچ داده‌ای پیش از انتخاب نمایش داده نمی‌شود.</p></div>
+        <?php elseif ( 'empty' === $mode ) : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="empty"><p><?php echo esc_html( self::EMPTY_MEMBERSHIP_MSG ); ?></p></div>
+        <?php else : ?>
+    <div class="notice notice-error" data-cpms-clinic-scope="none"><p><?php echo esc_html( self::NO_MEMBERSHIP_MSG ); ?></p></div>
+        <?php endif; ?>
+        <?php if ( [] !== $choices ) : ?>
+    <ul>
+            <?php foreach ( $choices as $choice ) : ?>
+        <li><a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . (int) $choice['clinic_id'] ) ); ?>"><?php echo esc_html( (string) $choice['clinic_name'] ); ?></a></li>
+            <?php endforeach; ?>
+    </ul>
+        <?php endif; ?>
+</div>
+        <?php
     }
 }

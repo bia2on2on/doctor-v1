@@ -62,7 +62,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
         $_POST = [];
         $_REQUEST = [];
         $_GET = [];
-        unset( $_SERVER['REQUEST_METHOD'] );
+        $_SERVER['REQUEST_METHOD'] = 'GET';
         wp_set_current_user( 0 );
         ScopeContext::clear();
         App::resetScope();
