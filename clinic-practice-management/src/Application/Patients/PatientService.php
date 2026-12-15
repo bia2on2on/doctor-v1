@@ -689,6 +689,7 @@ final class PatientService
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره موبایل نامعتبر است' );
         }
 
+        $identity_id    = isset( $current['identity_id'] ) ? (int) $current['identity_id'] : 0;
         $current_mobile = (string) ( $current['mobile'] ?? '' );
         if ( $mobile === $current_mobile ) {
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'شماره واردشده با شماره ثبت‌شده فعلی یکی است؛ هیچ تغییری ثبت نشد' );
@@ -700,20 +701,24 @@ final class PatientService
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این موبایل متعلق به بیمار دیگری است' );
         }
 
-        $login_repo   = new PatientLoginRepository( $this->db );
-        $table_exists = $login_repo->table_exists();
+        $skip_account_migration = false;
+        $login_repo             = new PatientLoginRepository( $this->db );
+        $table_exists           = $login_repo->table_exists();
         if ( $table_exists ) {
-            // کلید یکتای حساب (u_pl_mobile) ردیف‌های بسته را هم دربرمی‌گیرد؛
-            // برخورد با آن، مهاجرت را متوقف می‌کند.
+            // کلید یکتای حساب (u_pl_mobile) ردیف‌های بسته را هم دربرمی‌گیرد؛ حساب خودِ همین بیمار پذیرفته، حساب دیگری رد می‌شود.
             $collision = $login_repo->find_account_by_mobile( $mobile );
             if ( null !== $collision ) {
-                throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این شماره موبایل برای حساب دیگری در سامانه ثبت است؛ هیچ تغییری ثبت نشد' );
+                $own = $login_repo->account_belongs_to_patient( $clinic_id, $patient_id, $identity_id, (int) $collision['wp_user_id'] );
+                if ( ! $own ) {
+                    throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'این شماره موبایل برای حساب دیگری در سامانه ثبت است؛ هیچ تغییری ثبت نشد' );
+                }
+                $skip_account_migration = true;
             }
         }
 
         $affected_users = [];
         $this->db->transactional(
-            function () use ( $patient_id, $mobile, $current_mobile, $current, $actor_user_id, $clinic_id, $login_repo, $table_exists, &$affected_users ) {
+            function () use ( $patient_id, $mobile, $current_mobile, $actor_user_id, $clinic_id, $login_repo, $table_exists, $identity_id, $skip_account_migration, &$affected_users ) {
                 // این فیلد در whitelist مخزن نیست (ویرایش کارکنان عمداً موبایل را نمی‌گیرد)؛
                 // مرزِ همین اقدامِ سخت‌گیر مجوزِ نوشتنِ آن را دارد.
                 $this->db->query(
@@ -729,7 +734,6 @@ final class PatientService
                     throw new BookingException( 'CLINIC_INTERNAL_ERROR', 'ذخیره شماره موبایل انجام نشد', 500 );
                 }
 
-                $identity_id = isset( $current['identity_id'] ) ? (int) $current['identity_id'] : 0;
                 if ( $identity_id > 0 ) {
                     $this->db->query(
                         'UPDATE ' . $this->db->table( 'cpms_patient_identities' ) .
@@ -740,9 +744,13 @@ final class PatientService
 
                 $affected_users = [];
                 if ( $table_exists ) {
-                    $affected_users = $login_repo->migrate_live_account_mobile( $current_mobile, $mobile );
+                    $moved = [];
+                    if ( ! $skip_account_migration ) {
+                        $moved = $login_repo->migrate_live_account_mobile_for_patient( $current_mobile, $mobile, $clinic_id, $patient_id, $identity_id );
+                    }
                     $bound          = $login_repo->active_binding_user_ids_for_patient( $clinic_id, $patient_id );
-                    $affected_users = array_values( array_unique( array_merge( $affected_users, $bound ) ) );
+                    $bound          = array_values( array_filter( $bound, static fn ( int $wp_user_id ): bool => $login_repo->account_belongs_to_patient( $clinic_id, $patient_id, $identity_id, $wp_user_id ) ) );
+                    $affected_users = array_values( array_unique( array_merge( $moved, $bound ) ) );
                 }
                 if ( [] !== $affected_users ) {
                     // چالش‌های ماندهٔ شمارهٔ پیشین برای حساب‌های متصل بی‌ارزش می‌شوند.

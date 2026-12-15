@@ -575,43 +575,6 @@ final class PatientLoginRepository {
     }
 
     /**
-     * Re-keys live login account rows from one number to another inside the
-     * caller's boundary; only pending/active account rows move, closed rows
-     * keep the old number. wp_user_ids returned for post-commit session cleanup.
-     *
-     * @return list<int>
-     */
-    public function migrate_live_account_mobile( string $old_mobile, string $new_mobile ): array {
-        if ( '' === $old_mobile || '' === $new_mobile || $old_mobile === $new_mobile ) {
-            return [];
-        }
-        $was_strict = $this->db->is_strict();
-        $this->db->setStrict( true );
-        try {
-            $rows = $this->db->fetch_all_strict(
-                'SELECT id, wp_user_id FROM ' . $this->db->table( 'cpms_patient_logins' )
-                . ' WHERE kind = %s AND mobile = %s AND state IN (%s, %s) FOR UPDATE',
-                [ self::KIND_ACCOUNT, $old_mobile, self::STATE_PENDING, self::STATE_ACTIVE ]
-            );
-            if ( [] === $rows ) {
-                return [];
-            }
-            $now = $this->db->nowUtcSql();
-            foreach ( $rows as $row ) {
-                $this->db->execute(
-                    'UPDATE ' . $this->db->table( 'cpms_patient_logins' )
-                    . ' SET mobile = %s, updated_at = %s WHERE id = %d AND kind = %s',
-                    [ $new_mobile, $now, (int) $row['id'], self::KIND_ACCOUNT ]
-                );
-            }
-
-            return array_values( array_unique( array_map( 'intval', array_column( $rows, 'wp_user_id' ) ) ) );
-        } finally {
-            $this->db->setStrict( $was_strict );
-        }
-    }
-
-    /**
      * wp_user_ids holding an active two-factor binding to this record (used to
      * close sessions after a correction of the linked record's number).
      *
@@ -629,6 +592,72 @@ final class PatientLoginRepository {
         );
 
         return array_values( array_unique( array_map( 'intval', array_column( $rows, 'wp_user_id' ) ) ) );
+    }
+
+    /**
+     * Whether an account belongs to this patient: an active two-factor
+     * binding to this patient row and no other active two-factor binding
+     * to a patient row with a different identity. Same identity in two
+     * clinics = same person = allowed; no identity here: other bindings
+     * is foreign.
+     */
+    public function account_belongs_to_patient( int $clinic_id, int $patient_id, int $identity_id, int $wp_user_id ): bool {
+        if ( $clinic_id <= 0 || $patient_id <= 0 || $wp_user_id <= 0 ) {
+            return false;
+        }
+        if ( ! in_array( $wp_user_id, $this->active_binding_user_ids_for_patient( $clinic_id, $patient_id ), true ) ) {
+            return false;
+        }
+        $count = $this->db->fetchValue(
+            'SELECT COUNT(*) FROM ' . $this->db->table( 'cpms_patient_logins' ) . ' b'
+            . ' INNER JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = b.patient_id'
+            . ' WHERE b.kind = %s AND b.wp_user_id = %d AND b.state = %s AND b.verified_at IS NOT NULL AND b.verification_method = %s'
+            . ' AND ( ( %d > 0 AND p.identity_id <> %d ) OR ( %d = 0 AND p.id <> %d ) )',
+            [ self::KIND_BINDING, $wp_user_id, self::STATE_ACTIVE, self::METHOD_TWO_FACTOR, $identity_id, $identity_id, $identity_id, $patient_id ]
+        );
+
+        return (int) $count === 0;
+    }
+
+    /**
+     * Re-keys live account rows from old to new number, moving only rows
+     * whose account belongs to this patient (see account_belongs_to_patient);
+     * foreign rows, their pending one-time challenges and their sessions are
+     * left completely untouched.
+     *
+     * @return list<int> wp_user_ids for post-commit session cleanup
+     */
+    public function migrate_live_account_mobile_for_patient( string $old_mobile, string $new_mobile, int $clinic_id, int $patient_id, int $identity_id ): array {
+        if ( '' === $old_mobile || '' === $new_mobile || $old_mobile === $new_mobile ) {
+            return [];
+        }
+        $was_strict = $this->db->is_strict();
+        $this->db->setStrict( true );
+        try {
+            $rows  = $this->db->fetch_all_strict(
+                'SELECT id, wp_user_id FROM ' . $this->db->table( 'cpms_patient_logins' )
+                . ' WHERE kind = %s AND mobile = %s AND state IN (%s, %s) FOR UPDATE',
+                [ self::KIND_ACCOUNT, $old_mobile, self::STATE_PENDING, self::STATE_ACTIVE ]
+            );
+            $now   = $this->db->nowUtcSql();
+            $moved = [];
+            foreach ( $rows as $row ) {
+                $wp_user_id = (int) $row['wp_user_id'];
+                if ( ! $this->account_belongs_to_patient( $clinic_id, $patient_id, $identity_id, $wp_user_id ) ) {
+                    continue;
+                }
+                $this->db->execute(
+                    'UPDATE ' . $this->db->table( 'cpms_patient_logins' )
+                    . ' SET mobile = %s, updated_at = %s WHERE id = %d AND kind = %s',
+                    [ $new_mobile, $now, (int) $row['id'], self::KIND_ACCOUNT ]
+                );
+                $moved[] = $wp_user_id;
+            }
+
+            return array_values( array_unique( $moved ) );
+        } finally {
+            $this->db->setStrict( $was_strict );
+        }
     }
 
     public static function live_key( int $clinic_id, int $patient_id ): string {

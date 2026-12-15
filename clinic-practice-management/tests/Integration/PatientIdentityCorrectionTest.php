@@ -37,6 +37,9 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
     private int $managerId = 0;
     private int $foreignClinicId = 0;
     private int $foreignPatientId = 0;
+    private int $foreignOrgId = 0;
+    /** @var int[] */
+    private array $foreignIdentityIds = [];
     private RecordingSmsProvider $recording;
 
     protected function setUp(): void
@@ -83,6 +86,14 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
         App::resetScope();
 
         global $wpdb;
+        foreach ( $this->foreignIdentityIds as $identityId ) {
+            $wpdb->delete( $wpdb->prefix . 'cpms_patient_identities', [ 'id' => $identityId ] );
+        }
+        $this->foreignIdentityIds = [];
+        if ( $this->foreignOrgId > 0 ) {
+            $wpdb->delete( $wpdb->prefix . 'cpms_organizations', [ 'id' => $this->foreignOrgId ] );
+            $this->foreignOrgId = 0;
+        }
         if ( $this->foreignPatientId > 0 ) {
             $wpdb->delete( $wpdb->prefix . 'cpms_patients', [ 'id' => $this->foreignPatientId ] );
         }
@@ -351,6 +362,99 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
         self::assertStringNotContainsString( $new_mobile, $after );
         self::assertStringContainsString( '***' . substr( $old_mobile, -4 ), $before );
         self::assertStringContainsString( '***' . substr( $new_mobile, -4 ), $after );
+    }
+
+    public function testForeignPersonsPortalAccountStaysUntouched(): void
+    {
+        $old_mobile = '09121110140';
+        $new_mobile = '09121110141';
+        $patient_id = $this->seedPatient( 'کاوه', 'اول', $old_mobile );
+        $other_patient_id = $this->seedPatient( 'سارا', 'دو', '09121110142' );
+
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $suffix = wp_generate_password( 8, false, false );
+        $wpdb->insert(
+            $wpdb->prefix . 'cpms_organizations',
+            [ 'name' => 'PIC-IDFIX-' . $suffix, 'slug' => 'pic-idfix-' . strtolower( $suffix ), 'status' => 'active', 'created_at' => $now, 'updated_at' => $now ]
+        );
+        $this->foreignOrgId = (int) $wpdb->insert_id;
+
+        foreach ( [ $patient_id, $other_patient_id ] as $index => $pid ) {
+            $wpdb->insert(
+                $wpdb->prefix . 'cpms_patient_identities',
+                [ 'organization_id' => $this->foreignOrgId, 'internal_ref' => 'pic_ref_' . $index . '_' . $suffix, 'created_at' => $now, 'updated_at' => $now ]
+            );
+            $identity_id = (int) $wpdb->insert_id;
+            $this->foreignIdentityIds[] = $identity_id;
+            $wpdb->update( $wpdb->prefix . 'cpms_patients', [ 'identity_id' => $identity_id ], [ 'id' => $pid ] );
+        }
+
+        // شخص دیگر حسابی در شمارهٔ ثبت‌شدهٔ این رکورد دارد و به دو هویتِ متفاوت پیوند خورده است.
+        $foreign_uid = $this->makeUser( 'pic_foreign_', 'cpms_patient' );
+        $logins = new PatientLoginRepository( App::db() );
+        $account_id = $logins->insert_pending_account( $foreign_uid, $old_mobile, 'بیگانه', 'وصلت' );
+        $logins->activate_account_from_pending( (int) $account_id, $foreign_uid );
+        $logins->upsert_active_binding( $foreign_uid, 1, $patient_id, $now );
+        $logins->upsert_active_binding( $foreign_uid, 1, $other_patient_id, $now );
+
+        $this->seedPendingOtp( $old_mobile, 'login' );
+        $store = new \ClinicCore\Application\Auth\PatientSessionProofStore();
+        $token = $store->issue_non_persistent_auth_cookie( $foreign_uid );
+        $store->record_mobile_proof( $foreign_uid, $old_mobile, null, $token );
+
+        wp_set_current_user( $this->managerId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = $this->correctionPost( $patient_id, $new_mobile );
+        $_REQUEST = array_merge( $_REQUEST, $_POST );
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_correct_mobile() );
+
+        self::assertFalse( $result['died'] );
+        self::assertSame( $new_mobile, $this->readMobile( $patient_id ) );
+
+        $account = $logins->find_account_by_mobile( $old_mobile );
+        self::assertIsArray( $account, 'foreign person account must stay at the recorded number' );
+        self::assertSame( $foreign_uid, (int) $account['wp_user_id'] );
+        self::assertNull( $logins->find_account_by_mobile( $new_mobile ) );
+
+        self::assertCount( 1, WP_Session_Tokens::get_instance( $foreign_uid )->get_all(), 'foreign person session must stay untouched' );
+
+        $unconsumed = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_otp_tokens WHERE mobile = %s AND consumed_at IS NULL',
+                $old_mobile
+            )
+        );
+        self::assertSame( 1, $unconsumed, 'foreign person pending one-time challenges must stay unconsumed' );
+
+        self::assertSame( 1, $this->correctionAuditRows( $patient_id ) );
+    }
+
+    public function testOwnPortalAccountAtTheNewNumberIsAdmitted(): void
+    {
+        $old_mobile = '09121110143';
+        $new_mobile = '09121110144';
+        $patient_id = $this->seedPatient( 'کاوه', 'اول', $old_mobile );
+
+        // بیمار خودش از قبل با شمارهٔ درست حساب پرتال دارد و به همین رکورد پیوند خورده است.
+        [ $portal_user ] = $this->makeLinkedPortalAccount( $patient_id, $new_mobile );
+
+        wp_set_current_user( $this->managerId );
+        App::replaceExplicitScope( ClinicScope::forClinic( 1 ) );
+        $_POST = $this->correctionPost( $patient_id, $new_mobile );
+        $_REQUEST = array_merge( $_REQUEST, $_POST );
+
+        $result = $this->runHandler( static fn () => PatientAdminPage::handle_correct_mobile() );
+
+        self::assertFalse( $result['died'] );
+        self::assertStringContainsString( 'page=cpms-patients', $result['redirect'] );
+        self::assertSame( $new_mobile, $this->readMobile( $patient_id ) );
+
+        $account = ( new PatientLoginRepository( App::db() ) )->find_account_by_user_id( $portal_user );
+        self::assertIsArray( $account );
+        self::assertSame( $new_mobile, (string) $account['mobile'] );
+        self::assertSame( 1, $this->correctionAuditRows( $patient_id ) );
     }
 
     public function testPatientWithoutPortalAccountLeavesNothingToInvalidateAndAudits(): void
