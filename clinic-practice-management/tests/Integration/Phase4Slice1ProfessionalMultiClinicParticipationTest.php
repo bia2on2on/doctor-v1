@@ -267,6 +267,9 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
                 'location_id' => (int) $this->locations[$clinicA],
             ], $clinicA, $this->managerUserId);
             self::assertSame(200, $inA->get_status(), 'Clinic A baseline schedule is accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA));
+            self::assertSame(0, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
             $overlapInB = $this->dispatch('POST', self::NS . '/config/schedules', [
                 'clinician_id' => $this->clinicianId,
@@ -280,6 +283,9 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
             $overlapEnvelope = $this->errorEnvelope($overlapInB);
             self::assertSame('overlapping_shift_other_clinic', (string) ($overlapEnvelope['data']['errors']['start_time,end_time'] ?? ''));
             self::assertSame('این پزشک در این بازهٔ زمانی در مطب دیگری برنامه دارد.', (string) ($overlapEnvelope['message'] ?? ''));
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA));
+            self::assertSame(0, $this->countScheduleRows($this->clinicianId, $clinicB), 'rejected cross-clinic overlap wrote no row');
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
             $touchingInB = $this->dispatch('POST', self::NS . '/config/schedules', [
                 'clinician_id' => $this->clinicianId,
@@ -289,6 +295,9 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
                 'location_id' => (int) $this->locations[$clinicB],
             ], $clinicB, $this->managerUserId);
             self::assertSame(200, $touchingInB->get_status(), 'touching end/start boundaries are accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A row remains untouched');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
             $separateInB = $this->dispatch('POST', self::NS . '/config/schedules', [
                 'clinician_id' => $this->clinicianId,
@@ -298,6 +307,9 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
                 'location_id' => (int) $this->locations[$clinicB],
             ], $clinicB, $this->managerUserId);
             self::assertSame(200, $separateInB->get_status(), 'non-overlapping schedule in the other Clinic is accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A row remains untouched by Clinic B writes');
+            self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
             $ownClinicOverlap = $this->dispatch('POST', self::NS . '/config/schedules', [
                 'clinician_id' => $this->clinicianId,
@@ -308,6 +320,9 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
             ], $clinicA, $this->managerUserId);
             self::assertSame(400, $ownClinicOverlap->get_status(), 'existing same-Clinic overlap refusal remains in place');
             self::assertSame('overlapping_shift', (string) ($this->errorEnvelope($ownClinicOverlap)['data']['errors']['start_time,end_time'] ?? ''));
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'same-clinic rejection wrote no row');
+            self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
         } finally {
             if ( $this->clinicianId > 0 ) {
                 App::db()->execute(

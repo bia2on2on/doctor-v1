@@ -129,6 +129,7 @@ final class ScheduleRepository
         );
     }
 
+    // phpcs:disable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- naming and brace style follow the neighbouring methods of this class.
     /**
      * Active schedules in other Clinics for this exact shared clinician and weekday.
      * The professional id is the sanctioned cross-Clinic boundary; no tenant-wide scan.
@@ -143,6 +144,7 @@ final class ScheduleRepository
             [ $clinicianId, $dayOfWeek, $clinicId ]
         );
     }
+    // phpcs:enable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine
 
     /**
      * Phase 4 — Slice 1: خواندنِ برنامهٔ پزشک دامنه‌بندی‌شده به Clinic معتبر —

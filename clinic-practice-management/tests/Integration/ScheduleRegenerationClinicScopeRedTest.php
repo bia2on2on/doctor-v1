@@ -135,8 +135,8 @@ final class ScheduleRegenerationClinicScopeRedTest extends WP_UnitTestCase
             [
                 'clinician_id' => $this->sharedClinicianId,
                 'day_of_week' => $this->dowForDate(gmdate('Y-m-d', time() + 7 * 86400)),
-                'start_time' => '09:00',
-                'end_time' => '12:00',
+                'start_time' => '13:00',
+                'end_time' => '16:00',
                 'appointment_duration_min' => 30,
                 'slot_capacity' => 1,
                 'location_id' => $this->locB,

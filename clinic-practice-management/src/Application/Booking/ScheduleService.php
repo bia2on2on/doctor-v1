@@ -716,6 +716,7 @@ final class ScheduleService
             }
         }
 
+        // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- naming follows the neighbouring code in this class.
         if ( 1 === $isActive ) {
             $other_clinic_rows = $this->schedules->listActiveByClinicianDayOutsideClinicForUpdate( $clinicianId, $dayOfWeek, $clinicId );
             foreach ( $other_clinic_rows as $row ) {
@@ -732,6 +733,7 @@ final class ScheduleService
                 }
             }
         }
+        // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
     }
 
     /**
