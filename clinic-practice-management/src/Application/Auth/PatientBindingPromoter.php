@@ -357,6 +357,9 @@ final class PatientBindingPromoter {
         ?int $now = null,
         ?string $session_token = null
     ): array {
+        if ( 0 !== $this->db->tx_depth() ) {
+            throw $this->uniform_failure();
+        }
         $now_ts = $now ?? time();
         $token = $session_token ?? wp_get_session_token();
         if ( $wp_user_id <= 0 || $clinician_id <= 0 || $slot_id <= 0 || $location_id <= 0
@@ -488,9 +491,6 @@ final class PatientBindingPromoter {
                 }
             }
 
-            if ( 0 !== $this->db->tx_depth() ) {
-                throw $this->uniform_failure();
-            }
             /** @var array{patient_id: int, binding_id: int, verified_at: string} $result */
             $result = $this->db->transactional(
                 function () use ( $wp_user_id, $clinic_id, $clinician_id, $slot_id, $location_id, $slot_date, $slot_time, $mobile, $source, $source_ids, $marks, $now_ts, $token ): array {
@@ -525,24 +525,37 @@ final class PatientBindingPromoter {
                     }
                     $locked_source_rows = $this->db->fetchAllForUpdate(
                         'SELECT id, clinic_id, mobile, national_id, first_name, last_name, birth_date, status'
-                        . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id",
+                        . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id ASC",
                         $source_ids
                     );
-                    $locked_source = null;
-                    foreach ( $locked_source_rows as $row ) {
-                        if ( (int) $row['id'] === (int) $source['id'] ) {
-                            $locked_source = $row;
-                            break;
-                        }
-                    }
-                    $proved_locked_ids = $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token );
-                    if ( null === $locked_source || ! in_array( (int) $source['id'], $proved_locked_ids, true )
-                        || ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token )
-                        || 'active' !== (string) $locked_source['status']
-                        || MobileValidator::normalize( (string) $locked_source['mobile'] ) !== $mobile
-                        || NationalIdValidator::exact_ascii_digits( (string) $locked_source['national_id'] ) !== NationalIdValidator::exact_ascii_digits( (string) $source['national_id'] ) ) {
+                    $proved_locked_ids = array_map( 'intval', $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token ) );
+                    if ( ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token ) ) {
                         throw new RuntimeException( 'source_rejected' );
                     }
+                    $locked_candidates = [];
+                    foreach ( $locked_source_rows as $row ) {
+                        $locked_mobile = MobileValidator::normalize( (string) ( $row['mobile'] ?? '' ) );
+                        $locked_national_id = NationalIdValidator::exact_ascii_digits( (string) ( $row['national_id'] ?? '' ) );
+                        if ( ! in_array( (int) $row['id'], $proved_locked_ids, true )
+                            || (int) $row['clinic_id'] === $clinic_id || 'active' !== (string) $row['status']
+                            || $locked_mobile !== $mobile || null === $locked_national_id
+                            || ! NationalIdValidator::isValid( $locked_national_id ) ) {
+                            continue;
+                        }
+                        $locked_candidates[] = $row;
+                    }
+                    if ( [] === $locked_candidates ) {
+                        throw new RuntimeException( 'source_rejected' );
+                    }
+                    $locked_source = $locked_candidates[0];
+                    foreach ( array_slice( $locked_candidates, 1 ) as $candidate ) {
+                        foreach ( [ 'first_name', 'last_name', 'mobile', 'national_id', 'birth_date' ] as $field ) {
+                            if ( ( $candidate[ $field ] ?? null ) !== ( $locked_source[ $field ] ?? null ) ) {
+                                throw new RuntimeException( 'source_ambiguous' );
+                            }
+                        }
+                    }
+                    $source = $locked_source;
                     $persisted_slot = $this->db->fetchRowForUpdate(
                         'SELECT id, clinic_id, clinician_id, location_id, slot_date, slot_time, is_open, capacity, booked_count, held_count'
                         . ' FROM ' . $this->db->table( 'cpms_schedule_slots' ) . ' WHERE id = %d LIMIT 1',
