@@ -365,7 +365,7 @@ final class BackupService
      * @return array<string, mixed>
      */
     // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve existing named parameters and local identifiers.
-    public function restoreApply( string $backupId, bool $confirmed, bool $includeFiles = true ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve existing public API name.
+    public function restoreApply( string $backupId, bool $confirmed, bool $includeFiles = true, ?int $recoveryAdminId = null ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- Preserve existing public API name.
         if (!$confirmed) {
             throw BackupException::of('CLINIC_BACKUP_CONFIRM_REQUIRED', 'restore requires explicit confirmation');
         }
@@ -395,7 +395,7 @@ final class BackupService
         return $this->with_restore_fence(
             $fence,
             $directory,
-            function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory ): array {
+            function () use ( $backupId, $dir, $raw, $sourceLabel, $includeFiles, $attempt_id, $fence, $directory, $recoveryAdminId ): array {
                 $this->require_restore_host( $fence, $directory );
                 $lifecycle                   = new RestoreBarrierLifecycle(
                     new RestoreBarrierStore( $directory ),
@@ -433,7 +433,7 @@ final class BackupService
                         $raw,
                         $sourceLabel,
                         $includeFiles,
-                        get_current_user_id()
+                        $recoveryAdminId ?? get_current_user_id()
                     );
                     $verification = $this->restorePreflight( $backupId );
                     if ( ! $verification['restore_safe'] || ! $verification['integrity_ok'] ) {

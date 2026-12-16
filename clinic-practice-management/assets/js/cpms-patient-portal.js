@@ -170,6 +170,7 @@
 		if (!form || !config || typeof window.fetch !== 'function') { return; }
 
 		var mobileInput = form.querySelector('[data-role="patient-otp-mobile"]');
+		var clinicSelect = form.querySelector('[data-role="patient-otp-clinic"]');
 		var codeStep = form.querySelector('[data-role="patient-otp-code-step"]');
 		var codeInput = form.querySelector('[data-role="patient-otp-code"]');
 		var requestButton = form.querySelector('[data-role="patient-otp-request"]');
@@ -202,13 +203,21 @@
 				mobileInput.focus();
 				return;
 			}
+			var clinicId = clinicSelect ? Number(clinicSelect.value) : 0;
+			if (clinicSelect && (!Number.isInteger(clinicId) || clinicId <= 0)) {
+				setStatus('مطب خود را انتخاب کنید.', 'error');
+				clinicSelect.focus();
+				return;
+			}
+			var requestBody = { mobile: mobile, purpose: 'login' };
+			if (clinicSelect) { requestBody.clinic_id = clinicId; }
 			setOtpBusy(true);
 			setStatus('در حال ثبت درخواست کد…', 'busy');
 			requestJson(apiUrl(config.rest_root, config.otp_request_path), {
 				method: 'POST',
 				credentials: 'same-origin',
 				headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-				body: JSON.stringify({ mobile: mobile, purpose: 'login' })
+				body: JSON.stringify(requestBody)
 			}).then(function (result) {
 				setOtpBusy(false);
 				if (!result.ok || !result.body || !result.body.data || result.body.data.sms_sent !== true) {

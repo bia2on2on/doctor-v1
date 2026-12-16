@@ -10144,6 +10144,16 @@ The WooCommerce redirect result comes from code review and the registry decision
 - [O] Tests: `tests/Integration/PatientAdminEditTest.php` (9 tests) covers a successful update with its audit row, forbidden role, missing nonce, foreign-clinic 404, validation error keeping the typed values, duplicate national id, licence-blocked error rendering, escaping of markup in a name, and a doctor holding `PATIENT_UPDATE` seeing the link and saving.
 - [O] Local validation: no PHP runtime, PHPUnit or PHPCS in this environment; both files were syntax-checked with a JavaScript PHP parser (php-parser 3.7.0), which is not a substitute for CI. `git diff --check` was clean.
 
+### [2026-12-12 UTC] — Guest login clinic and report CSV (RELEASE-FIXES-2)
+
+- [O] Guest login selects a public active clinic on multi-clinic sites; OTP verification uses the clinic stored on the challenge.
+- [O] The REST download serves CSV bytes through a one-shot response hook and retains export auditing.
+- [O] Added route, frontend, JavaScript and export tests; PHP was not executed locally.
+
+- [O] Guest login fixtures use scoped cleanup before teardown.
+- [O] Login form assignment groups are aligned.
+- [O] The dashboard shares the staff capability gate used by the profile screen.
+
 ### [2026-12-16 UTC] — Multi-clinic schedule overlap guard (arena/96511054-doctor-v1)
 
 - **مبنای شروع:** `main` at `4be1c7e6b0ad25edfdf92faa1172f00dcface3a0`; tracked worktree clean. Untracked report artifacts were left untouched.

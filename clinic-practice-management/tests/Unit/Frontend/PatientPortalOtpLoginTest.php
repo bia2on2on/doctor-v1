@@ -21,9 +21,18 @@ final class PatientPortalOtpLoginTest extends TestCase {
 	public function testPatientLoginUsesOnlyTheExistingOtpRoutesAndLoginPurpose(): void {
 		self::assertStringContainsString( "parsed.otp_request_path !== '/otp/request'", $this->source );
 		self::assertStringContainsString( "parsed.otp_verify_path !== '/otp/verify'", $this->source );
-		self::assertStringContainsString( "body: JSON.stringify({ mobile: mobile, purpose: 'login' })", $this->source );
+		self::assertStringContainsString( "var requestBody = { mobile: mobile, purpose: 'login' };", $this->source );
+		self::assertStringContainsString( 'requestBody.clinic_id = clinicId;', $this->source );
 		self::assertStringContainsString( 'body: JSON.stringify({ mobile: mobile, code: code })', $this->source );
-		self::assertStringNotContainsString( 'clinic_id:', substr( $this->source, strpos( $this->source, 'function bindPatientOtpLogin()' ), 6500 ) );
+	}
+
+	public function testClinicSelectorUsesPublicListAndMultiClinicCount(): void {
+		$path = dirname( __DIR__, 3 ) . '/src/Frontend/PatientOtpLogin.php';
+		$source = (string) file_get_contents( $path );
+		self::assertStringContainsString( "SELECT COUNT(*) FROM ", $source );
+		self::assertStringContainsString( 'if ( $show_login_clinic )', $source );
+		self::assertStringContainsString( 'data-role="patient-otp-clinic"', $source );
+		self::assertStringContainsString( 'foreach ( $register_clinics as $clinic )', $source );
 	}
 
 	public function testSessionIsReusedOnlyAfterSuccessfulOtpVerifyAndPersianDigitsAreNormalized(): void {
