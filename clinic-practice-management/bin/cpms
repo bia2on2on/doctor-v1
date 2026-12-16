@@ -16,9 +16,10 @@
  *   bin/cpms backup list                   # فهرست بکاپ‌ها
  *   bin/cpms backup verify <id>            # تأیید تمامیت یک بکاپ
  *   bin/cpms backup prune                  # اعمال Retention
- *   bin/cpms restore apply <id> --yes --admin=<id> # بازیابی روی نصب خالی (بدون Safety Backup)
+ *   bin/cpms restore apply <id> --yes [--admin=<id>] # بازیابی روی نصب خالی (بدون Safety Backup)
+ *   Use --admin=<id> for an existing target administrator when staff memberships reference an administrator; without it the old behaviour applies.
  *   bin/cpms restore teardown             # پاک‌سازی امنِ تلاش بازیابی ناموفق
- *   bin/cpms backup restore <id> --yes     # نام قدیمیِ فرمان بازیابی
+ *   bin/cpms backup restore <id> --yes [--admin=<id>] # نام قدیمیِ فرمان بازیابی
  *   bin/cpms update check [--channel=X]   # بررسی به‌روزرسانی امضاشده (ADR-0029)
  *   bin/cpms health                        # Health (شامل Queue Stale detection)
  *   bin/cpms status                        # وضعیت کلی (شامل وضعیت مجوز)
@@ -74,6 +75,21 @@ if ($sub !== '' && is_numeric($sub) && in_array($cmd, ['audit', 'jobs'], true)) 
     } else {
         $verify = (int) $sub;
     }
+}
+
+function restore_admin_id( ?string $adminOption ): ?int {
+    if ( null === $adminOption ) {
+        return null;
+    }
+    $adminId = preg_match( '/^[0-9]+$/D', $adminOption )
+        ? filter_var( $adminOption, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] )
+        : false;
+    $admin = is_int( $adminId ) ? get_userdata( $adminId ) : false;
+    if ( ! $admin || ! in_array( 'administrator', (array) $admin->roles, true ) ) {
+        fwrite( STDERR, "Restore --admin=<id> must identify an existing administrator.\n" );
+        exit( 1 );
+    }
+    return $adminId;
 }
 
 App::boot();
@@ -242,18 +258,13 @@ switch ($cmd) {
                 break;
             }
             if ( 'apply' !== $sub || '' === $arg3 || ! in_array( '--yes', $argv, true ) ) {
-                fwrite( STDERR, "Usage: bin/cpms restore apply <backup_id> --yes --admin=<id> | bin/cpms restore teardown\n" );
+                fwrite( STDERR, "Usage: bin/cpms restore apply <backup_id> --yes [--admin=<id>] | bin/cpms restore teardown\n" );
                 exit( 1 );
             }
-            $adminId = is_string( $adminOption ) && preg_match( '/^[0-9]+$/D', $adminOption )
-                ? filter_var( $adminOption, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] )
-                : false;
-            $admin = is_int( $adminId ) ? get_userdata( $adminId ) : false;
-            if ( ! $admin || ! in_array( 'administrator', (array) $admin->roles, true ) ) {
-                fwrite( STDERR, "Restore requires --admin=<id> for an existing administrator.\n" );
-                exit( 1 );
-            }
-            $pre = App::backupService()->restoreApply( $arg3, true, true, $adminId );
+            $adminId = restore_admin_id( $adminOption );
+            $pre = null === $adminId
+                ? App::backupService()->restoreApply( $arg3, true )
+                : App::backupService()->restoreApply( $arg3, true, true, $adminId );
             echo "Restore applied (backup {$arg3}); no safety backup is created for a prepared empty target. preflight:\n";
             echo '  integrity_ok=' . ( $pre['integrity_ok'] ? 'yes' : 'no' ) . ' tables=' . (int) $pre['tables'] . " rows=" . (int) $pre['rows'] . "\n";
         } catch ( BackupException | StorageConfigurationException $error ) {
@@ -315,18 +326,21 @@ switch ($cmd) {
                     echo $removed === [] ? "Nothing to prune.\n" : 'Removed: ' . implode(', ', $removed) . "\n";
                     break;
                 case 'restore':
-                    // bin/cpms backup restore <backup_id> --yes  (تأیید صریح)
+                    // bin/cpms backup restore <backup_id> --yes [--admin=<id>]  (تأیید صریح)
                     $yes = in_array('--yes', $argv, true);
                     if ($arg3 === '' || !$yes) {
-                        fwrite(STDERR, "Usage: bin/cpms backup restore <backup_id> --yes  (همراه با تأیید صریح؛ بدون Safety Backup روی نصب خالی)\n");
+                        fwrite(STDERR, "Usage: bin/cpms backup restore <backup_id> --yes [--admin=<id>]  (همراه با تأیید صریح؛ بدون Safety Backup روی نصب خالی)\n");
                         exit(1);
                     }
-                    $pre = $backups->restoreApply($arg3, true);
+                    $adminId = restore_admin_id( $adminOption );
+                    $pre = null === $adminId
+                        ? $backups->restoreApply($arg3, true)
+                        : $backups->restoreApply($arg3, true, true, $adminId);
                     echo "Restore applied (backup {$arg3}); no safety backup is created for a prepared empty target. preflight:\n";
                     echo '  integrity_ok=' . ($pre['integrity_ok'] ? 'yes' : 'no') . ' tables=' . (int) $pre['tables'] . " rows=" . (int) $pre['rows'] . "\n";
                     break;
                 default:
-                    fwrite(STDERR, "Usage: bin/cpms backup [run|list|verify <id>|prune|restore <id> --yes]\n");
+                    fwrite(STDERR, "Usage: bin/cpms backup [run|list|verify <id>|prune|restore <id> --yes [--admin=<id>]]\n");
                     exit(1);
             }
         } catch ( BackupException | StorageConfigurationException $error ) {
