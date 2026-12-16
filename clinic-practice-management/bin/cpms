@@ -18,6 +18,7 @@
  *   bin/cpms backup prune                  # اعمال Retention
  *   bin/cpms restore apply <id> --yes [--admin=<id>] # بازیابی روی نصب خالی (بدون Safety Backup)
  *   Use --admin=<id> for an existing target administrator when staff memberships reference an administrator; without it the old behaviour applies.
+ *   The administrator ID is in the address of that administrator's edit page in wp-admin (user_id=...).
  *   bin/cpms restore teardown             # پاک‌سازی امنِ تلاش بازیابی ناموفق
  *   bin/cpms backup restore <id> --yes [--admin=<id>] # نام قدیمیِ فرمان بازیابی
  *   bin/cpms update check [--channel=X]   # بررسی به‌روزرسانی امضاشده (ADR-0029)
@@ -56,7 +57,9 @@ $status = 'failed';
 $jobId = null;
 $adminOption = null;
 for ($i = 2; $i < count($argv); $i++) {
-    if (str_starts_with($argv[$i], '--admin=')) {
+    if ($argv[$i] === '--admin') {
+        $adminOption = '';
+    } elseif ($adminOption !== '' && str_starts_with($argv[$i], '--admin=')) {
         $adminOption = substr($argv[$i], 8);
     }
     if (str_starts_with($argv[$i], '--limit=')) {
