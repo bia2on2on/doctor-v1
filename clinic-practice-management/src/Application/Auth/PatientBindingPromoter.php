@@ -361,7 +361,7 @@ final class PatientBindingPromoter {
             throw $this->uniform_failure();
         }
         $now_ts = $now ?? time();
-        $token = $session_token ?? wp_get_session_token();
+        $token  = $session_token ?? wp_get_session_token();
         if ( $wp_user_id <= 0 || $clinician_id <= 0 || $slot_id <= 0 || $location_id <= 0
             || 1 !== preg_match( '/^\d{4}-\d{2}-\d{2}$/', $slot_date )
             || 1 !== preg_match( '/^\d{2}:\d{2}$/', $slot_time )
@@ -389,7 +389,7 @@ final class PatientBindingPromoter {
                 throw $this->uniform_failure();
             }
             $clinic_id = (int) $slot['clinic_id'];
-            $clinic = $this->db->fetchRow(
+            $clinic    = $this->db->fetchRow(
                 'SELECT c.id, c.organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' c'
                 . ' INNER JOIN ' . $this->db->table( 'cpms_organizations' ) . ' o ON o.id = c.organization_id'
                 . " WHERE c.id = %d AND c.status = 'active' AND o.status = 'active' LIMIT 1",
@@ -399,7 +399,7 @@ final class PatientBindingPromoter {
                 'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d AND is_active = 1 LIMIT 1',
                 [ $clinician_id ]
             );
-            $location = $this->db->fetchRow(
+            $location  = $this->db->fetchRow(
                 'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d AND is_active = 1 LIMIT 1',
                 [ $location_id, $clinic_id ]
             );
@@ -411,7 +411,7 @@ final class PatientBindingPromoter {
             }
 
             $account = $this->logins->find_account_by_user_id( $wp_user_id );
-            $mobile = MobileValidator::normalize( (string) ( $account['mobile'] ?? '' ) );
+            $mobile  = MobileValidator::normalize( (string) ( $account['mobile'] ?? '' ) );
             if ( null === $account || PatientLoginRepository::STATE_ACTIVE !== (string) ( $account['state'] ?? '' )
                 || null === $mobile || ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token ) ) {
                 throw $this->uniform_failure();
@@ -437,16 +437,16 @@ final class PatientBindingPromoter {
             if ( [] === $source_ids ) {
                 throw $this->uniform_failure();
             }
-            $marks = implode( ',', array_fill( 0, count( $source_ids ), '%d' ) );
+            $marks       = implode( ',', array_fill( 0, count( $source_ids ), '%d' ) );
             $source_rows = $this->db->fetchAll(
                 'SELECT id, clinic_id, mobile, national_id, first_name, last_name, birth_date, status'
                 . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id",
                 $source_ids
             );
-            $candidates = [];
+            $candidates  = [];
             foreach ( $source_rows as $source_row ) {
                 $source_mobile = MobileValidator::normalize( (string) ( $source_row['mobile'] ?? '' ) );
-                $national_id = NationalIdValidator::exact_ascii_digits( (string) ( $source_row['national_id'] ?? '' ) );
+                $national_id   = NationalIdValidator::exact_ascii_digits( (string) ( $source_row['national_id'] ?? '' ) );
                 if ( (int) $source_row['clinic_id'] === $clinic_id || 'active' !== (string) $source_row['status']
                     || $source_mobile !== $mobile || null === $national_id || ! NationalIdValidator::isValid( $national_id ) ) {
                     continue;
@@ -456,7 +456,7 @@ final class PatientBindingPromoter {
             if ( [] === $candidates ) {
                 throw $this->uniform_failure();
             }
-            $source = $candidates[0];
+            $source        = $candidates[0];
             $copied_fields = [ 'first_name', 'last_name', 'mobile', 'national_id', 'birth_date' ];
             foreach ( array_slice( $candidates, 1 ) as $candidate ) {
                 foreach ( $copied_fields as $field ) {
@@ -474,11 +474,11 @@ final class PatientBindingPromoter {
                 && MobileValidator::normalize( (string) $retry_rows[0]['mobile'] ) === $mobile
                 && NationalIdValidator::exact_ascii_digits( (string) $retry_rows[0]['national_id'] ) === NationalIdValidator::exact_ascii_digits( (string) $source['national_id'] ) ) {
                 $retry_patient_id = (int) $retry_rows[0]['id'];
-                $retry_owners = $this->db->fetchAll(
+                $retry_owners     = $this->db->fetchAll(
                     'SELECT wp_user_id FROM ' . $this->db->table( 'cpms_patient_user_links' ) . ' WHERE clinic_id = %d AND patient_id = %d',
                     [ $clinic_id, $retry_patient_id ]
                 );
-                $owner_match = true;
+                $owner_match      = true;
                 foreach ( $retry_owners as $retry_owner ) {
                     if ( $wp_user_id !== (int) $retry_owner['wp_user_id'] ) {
                         $owner_match = false;
@@ -504,7 +504,7 @@ final class PatientBindingPromoter {
                     $clinic_rows = $this->db->fetchAllForUpdate(
                         'SELECT c.id, c.organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' c'
                         . ' INNER JOIN ' . $this->db->table( 'cpms_organizations' ) . ' o ON o.id = c.organization_id'
-                        . " WHERE c.id IN (" . implode( ',', array_fill( 0, count( $clinic_ids ), '%d' ) ) . ") AND c.status = 'active' AND o.status = 'active' ORDER BY c.id",
+                        . ' WHERE c.id IN (' . implode( ',', array_fill( 0, count( $clinic_ids ), '%d' ) ) . ") AND c.status = 'active' AND o.status = 'active' ORDER BY c.id",
                         $clinic_ids
                     );
                     if ( count( $clinic_rows ) !== count( $clinic_ids ) ) {
@@ -514,7 +514,7 @@ final class PatientBindingPromoter {
                         'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d AND is_active = 1 LIMIT 1',
                         [ $clinician_id ]
                     );
-                    $locked_location = $this->db->fetchRowForUpdate(
+                    $locked_location  = $this->db->fetchRowForUpdate(
                         'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d AND is_active = 1 LIMIT 1',
                         [ $location_id, $clinic_id ]
                     );
@@ -528,13 +528,13 @@ final class PatientBindingPromoter {
                         . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id ASC",
                         $source_ids
                     );
-                    $proved_locked_ids = array_map( 'intval', $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token ) );
+                    $proved_locked_ids  = array_map( 'intval', $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token ) );
                     if ( ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token ) ) {
                         throw new RuntimeException( 'source_rejected' );
                     }
                     $locked_candidates = [];
                     foreach ( $locked_source_rows as $row ) {
-                        $locked_mobile = MobileValidator::normalize( (string) ( $row['mobile'] ?? '' ) );
+                        $locked_mobile      = MobileValidator::normalize( (string) ( $row['mobile'] ?? '' ) );
                         $locked_national_id = NationalIdValidator::exact_ascii_digits( (string) ( $row['national_id'] ?? '' ) );
                         if ( ! in_array( (int) $row['id'], $proved_locked_ids, true )
                             || (int) $row['clinic_id'] === $clinic_id || 'active' !== (string) $row['status']
@@ -555,7 +555,7 @@ final class PatientBindingPromoter {
                             }
                         }
                     }
-                    $source = $locked_source;
+                    $source         = $locked_source;
                     $persisted_slot = $this->db->fetchRowForUpdate(
                         'SELECT id, clinic_id, clinician_id, location_id, slot_date, slot_time, is_open, capacity, booked_count, held_count'
                         . ' FROM ' . $this->db->table( 'cpms_schedule_slots' ) . ' WHERE id = %d LIMIT 1',
@@ -600,7 +600,7 @@ final class PatientBindingPromoter {
                         if ( ! $license_decision->allowed || ( new DemoLimits( $this->db ) )->patientCapReached() ) {
                             throw DemoLimits::refusal();
                         }
-                        $now_sql = $this->db->nowUtcSql();
+                        $now_sql  = $this->db->nowUtcSql();
                         $inserted = $this->db->insert(
                             'cpms_patients',
                             [
@@ -621,7 +621,7 @@ final class PatientBindingPromoter {
                         }
                         $patient_id = $this->db->wpdb_last_insert_id();
                     }
-                    $identity_id = $this->identity_activator->activate_for_new_patient( $clinic_id, $patient_id, $mobile, $wp_user_id );
+                    $identity_id     = $this->identity_activator->activate_for_new_patient( $clinic_id, $patient_id, $mobile, $wp_user_id );
                     $organization_id = 0;
                     foreach ( $clinic_rows as $clinic_row ) {
                         if ( $clinic_id === (int) $clinic_row['id'] ) {
@@ -644,7 +644,7 @@ final class PatientBindingPromoter {
                         throw new RuntimeException( 'closed_binding' );
                     }
                     $verified_at = $this->db->nowUtcSql();
-                    $binding = $this->logins->upsert_active_binding( $wp_user_id, $clinic_id, $patient_id, $verified_at );
+                    $binding     = $this->logins->upsert_active_binding( $wp_user_id, $clinic_id, $patient_id, $verified_at );
                     if ( (int) ( $binding['id'] ?? 0 ) <= 0 || '' === (string) ( $binding['verified_at'] ?? '' ) ) {
                         throw new RuntimeException( 'binding_failed' );
                     }
@@ -690,7 +690,7 @@ final class PatientBindingPromoter {
     }
 
     private function stamp_prepared_clinic( int $wp_user_id, int $clinic_id, int $patient_id, int $binding_id, string $verified_at, int $now_ts, string $token ): bool {
-        $manager = \\WP_Session_Tokens::get_instance( $wp_user_id );
+        $manager = \WP_Session_Tokens::get_instance( $wp_user_id );
         $session = $manager->get( $token );
         if ( ! is_array( $session ) || ! $this->proofs->record_binding_proof( $wp_user_id, $clinic_id, $patient_id, $binding_id, $verified_at, $now_ts, $token ) ) {
             return false;
