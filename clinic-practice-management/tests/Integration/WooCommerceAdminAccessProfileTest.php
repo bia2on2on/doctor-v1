@@ -309,6 +309,8 @@ final class WooCommerceAdminAccessProfileTest extends WP_UnitTestCase
     {
         $doctor = self::factory()->user->create(['role' => RolesAndCapabilities::ROLE_DOCTOR]);
         wp_set_current_user($doctor);
+        $this->serveAdminRequest('index.php');
+        $this->assertFalse($this->verdict());
 
         foreach (
             [
@@ -317,7 +319,6 @@ final class WooCommerceAdminAccessProfileTest extends WP_UnitTestCase
                 'async-upload.php',
                 'options-general.php',
                 'options-writing.php',
-                'index.php',
                 'edit.php',
                 'plugins.php',
                 'tools.php',

@@ -16,7 +16,7 @@
  *   bin/cpms backup list                   # فهرست بکاپ‌ها
  *   bin/cpms backup verify <id>            # تأیید تمامیت یک بکاپ
  *   bin/cpms backup prune                  # اعمال Retention
- *   bin/cpms restore apply <id> --yes      # بازیابی روی نصب خالی (بدون Safety Backup)
+ *   bin/cpms restore apply <id> --yes --admin=<id> # بازیابی روی نصب خالی (بدون Safety Backup)
  *   bin/cpms restore teardown             # پاک‌سازی امنِ تلاش بازیابی ناموفق
  *   bin/cpms backup restore <id> --yes     # نام قدیمیِ فرمان بازیابی
  *   bin/cpms update check [--channel=X]   # بررسی به‌روزرسانی امضاشده (ADR-0029)
@@ -53,7 +53,11 @@ $verify = 10_000;
 $days = 30;
 $status = 'failed';
 $jobId = null;
+$adminOption = null;
 for ($i = 2; $i < count($argv); $i++) {
+    if (str_starts_with($argv[$i], '--admin=')) {
+        $adminOption = substr($argv[$i], 8);
+    }
     if (str_starts_with($argv[$i], '--limit=')) {
         $limit = (int) substr($argv[$i], 8);
     }
@@ -238,10 +242,18 @@ switch ($cmd) {
                 break;
             }
             if ( 'apply' !== $sub || '' === $arg3 || ! in_array( '--yes', $argv, true ) ) {
-                fwrite( STDERR, "Usage: bin/cpms restore apply <backup_id> --yes | bin/cpms restore teardown\n" );
+                fwrite( STDERR, "Usage: bin/cpms restore apply <backup_id> --yes --admin=<id> | bin/cpms restore teardown\n" );
                 exit( 1 );
             }
-            $pre = App::backupService()->restoreApply( $arg3, true );
+            $adminId = is_string( $adminOption ) && preg_match( '/^[0-9]+$/D', $adminOption )
+                ? filter_var( $adminOption, FILTER_VALIDATE_INT, [ 'options' => [ 'min_range' => 1 ] ] )
+                : false;
+            $admin = is_int( $adminId ) ? get_userdata( $adminId ) : false;
+            if ( ! $admin || ! in_array( 'administrator', (array) $admin->roles, true ) ) {
+                fwrite( STDERR, "Restore requires --admin=<id> for an existing administrator.\n" );
+                exit( 1 );
+            }
+            $pre = App::backupService()->restoreApply( $arg3, true, true, $adminId );
             echo "Restore applied (backup {$arg3}); no safety backup is created for a prepared empty target. preflight:\n";
             echo '  integrity_ok=' . ( $pre['integrity_ok'] ? 'yes' : 'no' ) . ' tables=' . (int) $pre['tables'] . " rows=" . (int) $pre['rows'] . "\n";
         } catch ( BackupException | StorageConfigurationException $error ) {
