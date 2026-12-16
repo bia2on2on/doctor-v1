@@ -579,36 +579,72 @@ final class ReportsExportClinicAuthorizationTest extends WP_UnitTestCase
 
     public function testDownloadServesRawCsvAndKeepsExportAudit(): void
     {
-        $orgId = $this->createOrganization('raw-csv');
-        $clinicId = $this->createClinic($orgId, 'raw-csv');
-        $actorId = $this->makeUser('rep_raw_csv', 'cpms_accountant');
-        App::membership_service()->create_membership($clinicId, $actorId, 'cpms_accountant');
-        $notifId = $this->createAuthorizedExport($clinicId, $actorId);
-        self::assertGreaterThan(0, $notifId);
-        $auditBefore = (int) App::db()->fetchValue(
-            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
-            ['EXPORT']
-        );
-        global $wp_filter;
+        global $wpdb, $wp_filter;
+        $currentUser = get_current_user_id();
         $before = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
-        $response = $this->dispatchGet(self::NS . '/reports/exports/' . $notifId . '/download', $clinicId, $actorId);
-        self::assertSame(200, $response->get_status());
-        $auditAfter = (int) App::db()->fetchValue(
-            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
-            ['EXPORT']
-        );
-        self::assertSame($auditBefore + 1, $auditAfter);
-        $after = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
-        $added = array_diff_key($after, $before);
-        self::assertCount(1, $added);
-        $listener = reset($added);
-        ob_start();
-        $served = call_user_func($listener['function'], false, $response, new WP_REST_Request('GET'), rest_get_server());
-        $body = (string) ob_get_clean();
-        self::assertTrue($served);
-        self::assertSame((string) $response->get_data(), $body);
-        self::assertStringStartsWith("\xEF\xBB\xBF", $body);
-        self::assertNotSame((string) wp_json_encode($response->get_data()), $body);
+        $clinicId = 0;
+        $bufferLevel = ob_get_level();
+        $wpdb->query('SAVEPOINT pr104_export_fixture');
+        try {
+            $orgId = $this->createOrganization('raw-csv');
+            $clinicId = $this->createClinic($orgId, 'raw-csv');
+            $actorId = $this->makeUser('rep_raw_csv', 'cpms_accountant');
+            App::membership_service()->create_membership($clinicId, $actorId, 'cpms_accountant');
+            $notifId = $this->createAuthorizedExport($clinicId, $actorId);
+            self::assertGreaterThan(0, $notifId);
+            $auditBefore = (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
+                ['EXPORT']
+            );
+            $response = $this->dispatchGet(self::NS . '/reports/exports/' . $notifId . '/download', $clinicId, $actorId);
+            self::assertSame(200, $response->get_status());
+            $auditAfter = (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
+                ['EXPORT']
+            );
+            self::assertSame($auditBefore + 1, $auditAfter);
+            $after = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
+            $added = array_diff_key($after, $before);
+            self::assertCount(1, $added);
+            $listener = reset($added);
+            ob_start();
+            $served = call_user_func($listener['function'], false, $response, new WP_REST_Request('GET'), rest_get_server());
+            $body = (string) ob_get_clean();
+            self::assertTrue($served);
+            self::assertSame((string) $response->get_data(), $body);
+            self::assertStringStartsWith("\xEF\xBB\xBF", $body);
+            self::assertNotSame((string) wp_json_encode($response->get_data()), $body);
+        } finally {
+            while (ob_get_level() > $bufferLevel) {
+                ob_end_clean();
+            }
+            $after = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
+            foreach (array_diff_key($after, $before) as $entry) {
+                remove_filter('rest_pre_serve_request', $entry['function'], PHP_INT_MAX);
+            }
+            try {
+                if ($clinicId > 0) {
+                    $rows = App::db()->fetchAll(
+                        'SELECT payload_json FROM ' . App::db()->table('cpms_notifications') . ' WHERE clinic_id = %d AND template = %s',
+                        [$clinicId, NotificationEvents::REPORT_EXPORT_READY]
+                    );
+                    $configured = trim((string) App::settingsFactory()->forClinic($clinicId)->get('files.storage_path', ''));
+                    $storage = new LocalFileStorage($configured !== '' ? $configured : LocalFileStorage::defaultBasePath());
+                    foreach ($rows as $row) {
+                        $payload = json_decode((string) $row['payload_json'], true);
+                        $path = $payload['export']['file_path'] ?? null;
+                        if (is_string($path) && $path !== '') {
+                            $storage->delete($path);
+                        }
+                    }
+                }
+            } finally {
+                $wpdb->query('ROLLBACK TO SAVEPOINT pr104_export_fixture');
+                $wpdb->query('RELEASE SAVEPOINT pr104_export_fixture');
+                wp_set_current_user($currentUser);
+                App::resetScope();
+            }
+        }
     }
 
     public function testAllowClinicWideExportWhenSelectedLocationIsInactive(): void

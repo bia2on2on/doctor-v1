@@ -10149,3 +10149,7 @@ The WooCommerce redirect result comes from code review and the registry decision
 - [O] Guest login selects a public active clinic on multi-clinic sites; OTP verification uses the clinic stored on the challenge.
 - [O] The REST download serves CSV bytes through a one-shot response hook and retains export auditing.
 - [O] Added route, frontend, JavaScript and export tests; PHP was not executed locally.
+
+- [O] Guest login fixtures use scoped cleanup before teardown.
+- [O] Login form assignment groups are aligned.
+- [O] The dashboard shares the staff capability gate used by the profile screen.

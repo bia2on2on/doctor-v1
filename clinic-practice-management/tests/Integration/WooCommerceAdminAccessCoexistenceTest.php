@@ -392,6 +392,8 @@ final class WooCommerceAdminAccessCoexistenceTest extends WP_UnitTestCase
     {
         $staff = self::factory()->user->create(['role' => $staffRole]);
         wp_set_current_user($staff);
+        $this->serve_admin_request('index.php', null);
+        $this->assertFalse($this->verdict());
 
         foreach ([
             'wc-admin', 'wc-settings', 'wc-status', 'wc-addons', 'woocommerce',
@@ -402,7 +404,7 @@ final class WooCommerceAdminAccessCoexistenceTest extends WP_UnitTestCase
             $this->assertTrue($this->verdict(), "WooCommerce/unrelated admin page {$page} must stay under the policy");
         }
 
-        foreach (['index.php', 'edit.php', 'tools.php', 'options-general.php', 'async-upload.php'] as $screen) {
+        foreach (['edit.php', 'tools.php', 'options-general.php', 'async-upload.php'] as $screen) {
             $this->serve_admin_request($screen, 'cpms-doctor', true);
             $this->assertTrue($this->verdict(), "a CPMS slug on {$screen} must not become an admin-access grant");
         }

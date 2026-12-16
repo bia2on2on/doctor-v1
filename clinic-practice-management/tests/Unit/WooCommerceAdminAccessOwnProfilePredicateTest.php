@@ -148,7 +148,6 @@ final class WooCommerceAdminAccessOwnProfilePredicateTest extends TestCase
                 'options-general.php',
                 'options-writing.php',
                 'admin.php',
-                'index.php',
                 'edit.php',
                 'plugins.php',
                 'tools.php',
@@ -168,6 +167,23 @@ final class WooCommerceAdminAccessOwnProfilePredicateTest extends TestCase
                 "{$screen} must keep WooCommerce's verdict"
             );
         }
+    }
+
+    public function testDashboardRequiresCpmsCapability(): void
+    {
+        $this->granted = [ RolesAndCapabilities::QUEUE_READ ];
+        self::assertFalse( WooCommerceAdminAccess::decide_own_profile(
+            true, 'index.php', null, 7, RolesAndCapabilities::ALL_CAPS, $this->granted( [] )
+        ) );
+        self::assertTrue( WooCommerceAdminAccess::decide_own_profile(
+            true, 'index.php', null, 7, RolesAndCapabilities::ALL_CAPS, static fn ( string $capability ): bool => false
+        ) );
+        self::assertTrue( WooCommerceAdminAccess::decide_own_profile(
+            true, 'edit.php', null, 7, RolesAndCapabilities::ALL_CAPS, $this->granted( [] )
+        ) );
+        self::assertTrue( WooCommerceAdminAccess::decide_own_profile(
+            true, 'index.php', null, 0, RolesAndCapabilities::ALL_CAPS, $this->granted( [] )
+        ) );
     }
 
     public function testLoggedOutRequestIsNeverRelaxed(): void

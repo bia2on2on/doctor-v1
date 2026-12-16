@@ -31,19 +31,19 @@ final class PatientOtpLogin {
 		$reg_id           = function_exists( 'wp_unique_id' ) ? wp_unique_id( 'cpms-patient-reg-' ) : 'cpms-patient-reg-' . wp_rand( 1000, 999999 );
 		$register_clinics = self::register_clinics();
 		try {
-			$db = App::db();
+			$db                = App::db();
 			$show_login_clinic = (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $db->table( 'cpms_clinics' ) ) > 1;
 		} catch ( Throwable ) {
 			$show_login_clinic = true;
 		}
-		$config           = array(
+		$config = array(
 			'rest_root'        => rtrim( rest_url( self::REST_NAMESPACE ), '/' ),
 			'otp_request_path' => self::OTP_REQUEST_PATH,
 			'otp_verify_path'  => self::OTP_VERIFY_PATH,
 			'register_path'    => self::REGISTER_PATH,
 			'register_clinics' => $register_clinics,
 		);
-		$json             = wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+		$json   = wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
 		if ( ! is_string( $json ) ) {
 			$json = '{}';
 		}
