@@ -209,7 +209,7 @@ final class OtpController extends RestBase
         $has_selection = self::hasValue( $clinician_id ) || self::hasValue( $slot_id )
             || self::hasValue( $slot_date ) || self::hasValue( $slot_time );
         if ( ! $has_selection ) {
-            if ( OtpService::PURPOSE_VERIFY_MOBILE === (string) $request->get_param( 'purpose' ) ) {
+            if ( in_array( (string) $request->get_param( 'purpose' ), [ OtpService::PURPOSE_VERIFY_MOBILE, OtpService::PURPOSE_LOGIN ], true ) ) {
                 $raw_clinic_param = $request->get_param( 'clinic_id' );
                 if ( self::hasValue( $raw_clinic_param ) ) {
                     $raw_clinic_id = (int) $raw_clinic_param;

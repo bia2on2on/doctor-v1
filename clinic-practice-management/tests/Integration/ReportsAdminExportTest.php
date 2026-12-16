@@ -110,6 +110,7 @@ final class ReportsAdminExportTest extends WP_UnitTestCase {
                 [ 'date' => '2026-03-17', 'net' => 0, 'balance' => 0, 'payments' => 0, 'reason' => '-1+2' ],
                 [ 'date' => '2026-03-18', 'net' => 0, 'balance' => 0, 'payments' => 0, 'reason' => '-1,2' ],
                 [ 'date' => '2026-03-19', 'net' => 0, 'balance' => 0, 'payments' => 0, 'reason' => "\t=SUM(1)" ],
+                [ 'date' => '2026-03-20', 'net' => 0, 'balance' => 0, 'payments' => 0, 'reason' => "\n=SUM(1)" ],
             ],
             'summary' => [ 'gross' => 2000, 'net' => -1234 ],
         ];
@@ -126,6 +127,7 @@ final class ReportsAdminExportTest extends WP_UnitTestCase {
         $this->assertStringContainsString( ",'-1+2", $csv );
         $this->assertStringContainsString( "\"'-1,2\"", $csv, 'کاما عدد نیست — سلولِ -1,2 متنی می‌ماند' );
         $this->assertStringContainsString( "'\t=SUM(1)", $csv, 'سلولِ شروع‌شده با Tab پیشوند می‌گیرد' );
+        $this->assertStringContainsString( "\"'\n=SUM(1)\"", $csv );
     }
 
     public function test_export_refuses_missing_capability(): void {

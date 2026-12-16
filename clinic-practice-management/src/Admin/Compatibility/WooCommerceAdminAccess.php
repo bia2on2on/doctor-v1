@@ -280,15 +280,15 @@ final class WooCommerceAdminAccess {
             return $prevent_access;
         }
 
-        // Only the own-profile screen — everything else in wp-admin stays untouched.
-        if ( $admin_screen !== self::PROFILE_SCREEN ) {
+        // The profile and dashboard share the CPMS capability gate.
+        if ( $admin_screen !== self::PROFILE_SCREEN && $admin_screen !== 'index.php' ) {
             return $prevent_access;
         }
 
         // Own profile only: absent selector, or strict positive decimal digits equal
         // to the current user's id. Fail closed for any other id, arrays, whitespace,
         // floats, leading zeros, or malformed selectors.
-        if ( $requested_user_id !== null ) {
+        if ( $admin_screen === self::PROFILE_SCREEN && $requested_user_id !== null ) {
             if ( is_int( $requested_user_id ) ) {
                 if ( $requested_user_id !== $current_user_id ) {
                     return $prevent_access;

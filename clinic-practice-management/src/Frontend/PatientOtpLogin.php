@@ -30,14 +30,20 @@ final class PatientOtpLogin {
 		$id               = function_exists( 'wp_unique_id' ) ? wp_unique_id( 'cpms-patient-otp-' ) : 'cpms-patient-otp-' . wp_rand( 1000, 999999 );
 		$reg_id           = function_exists( 'wp_unique_id' ) ? wp_unique_id( 'cpms-patient-reg-' ) : 'cpms-patient-reg-' . wp_rand( 1000, 999999 );
 		$register_clinics = self::register_clinics();
-		$config           = array(
+		try {
+			$db                = App::db();
+			$show_login_clinic = (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $db->table( 'cpms_clinics' ) ) > 1;
+		} catch ( Throwable ) {
+			$show_login_clinic = true;
+		}
+		$config = array(
 			'rest_root'        => rtrim( rest_url( self::REST_NAMESPACE ), '/' ),
 			'otp_request_path' => self::OTP_REQUEST_PATH,
 			'otp_verify_path'  => self::OTP_VERIFY_PATH,
 			'register_path'    => self::REGISTER_PATH,
 			'register_clinics' => $register_clinics,
 		);
-		$json             = wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+		$json   = wp_json_encode( $config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
 		if ( ! is_string( $json ) ) {
 			$json = '{}';
 		}
@@ -46,6 +52,17 @@ final class PatientOtpLogin {
 			<h2>ورود به پورتال بیمار</h2>
 			<p>شمارهٔ موبایل تأییدشدهٔ خود را وارد کنید تا کد یک‌بارمصرف را دریافت کنید.</p>
 			<form class="cpms-pp-login__form" data-role="patient-otp-login" novalidate>
+				<?php if ( $show_login_clinic ) : ?>
+				<div class="cpms-pp-login__field">
+					<label for="<?php echo esc_attr( $id ); ?>-clinic">مطب خود را انتخاب کنید</label>
+					<select id="<?php echo esc_attr( $id ); ?>-clinic" data-role="patient-otp-clinic" required>
+						<option value="">انتخاب مطب…</option>
+						<?php foreach ( $register_clinics as $clinic ) : ?>
+							<option value="<?php echo esc_attr( (string) $clinic['id'] ); ?>"><?php echo esc_html( (string) $clinic['name'] ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</div>
+				<?php endif; ?>
 				<div class="cpms-pp-login__field">
 					<label for="<?php echo esc_attr( $id ); ?>-mobile">شمارهٔ موبایل</label>
 					<input id="<?php echo esc_attr( $id ); ?>-mobile" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" data-role="patient-otp-mobile" required>

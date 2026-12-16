@@ -356,6 +356,25 @@ final class ReportsController extends RestBase
             return $this->error('CLINIC_INTERNAL_ERROR', 500, 'خطای داخلی سرور — لطفاً دوباره تلاش کنید');
         }
 
+        // The REST server sends headers before this one-shot body hook.
+        // phpcs:disable Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- closure matches the print route.
+        $one_shot = static function ( $handled, $result, $request, $server ) use ( $file, &$one_shot ): bool {
+            unset( $result, $request, $server );
+            remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
+            if ( true === $handled ) {
+                return true;
+            }
+            echo $file['content']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CSV bytes from the export service.
+            return true;
+        };
+        // phpcs:enable
+        add_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX, 4 );
+        register_shutdown_function(
+            static function () use ( &$one_shot ): void {
+                remove_filter( 'rest_pre_serve_request', $one_shot, PHP_INT_MAX );
+            }
+        );
+
         $response = new WP_REST_Response($file['content'], 200);
         $response->header('Content-Type', 'text/csv; charset=utf-8');
         $response->header('Content-Disposition', 'attachment; filename="' . rawurlencode($file['file_name']) . '"');
