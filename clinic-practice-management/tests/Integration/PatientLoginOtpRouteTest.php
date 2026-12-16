@@ -224,6 +224,64 @@ final class PatientLoginOtpRouteTest extends WP_UnitTestCase
         self::assertArrayNotHasKey('national_id', $routes['/clinic/v1/otp/verify'][0]['args'] ?? []);
     }
 
+    public function testGuestLoginClinicSelectionAndVerify(): void
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        self::assertSame(1, (int) $wpdb->get_var('SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics'));
+        ob_start();
+        \ClinicCore\Frontend\PatientOtpLogin::render();
+        $singleMarkup = (string) ob_get_clean();
+        self::assertStringNotContainsString('data-role="patient-otp-clinic"', $singleMarkup);
+        $org = (int) $wpdb->get_var('SELECT organization_id FROM ' . $wpdb->prefix . 'cpms_clinics LIMIT 1');
+        self::assertGreaterThan(0, $org);
+        $tag = bin2hex(random_bytes(5));
+        $inserted = $wpdb->insert($wpdb->prefix . 'cpms_clinics', [
+            'organization_id' => $org,
+            'name' => 'Login ' . $tag,
+            'slug' => 'login-' . $tag,
+            'timezone' => 'Asia/Tehran',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        self::assertSame(1, $inserted);
+        $clinic = (int) $wpdb->insert_id;
+        App::settingsFactory()->forClinic($clinic)->set('public.listing_opt_in', true);
+        ob_start();
+        \ClinicCore\Frontend\PatientOtpLogin::render();
+        $multiMarkup = (string) ob_get_clean();
+        self::assertStringContainsString('data-role="patient-otp-clinic"', $multiMarkup);
+        self::assertStringContainsString('مطب خود را انتخاب کنید', $multiMarkup);
+        self::assertStringContainsString('Login ' . $tag, $multiMarkup);
+        App::settingsFactory()->forClinic($clinic)->set('sms.provider', RecordingSmsProvider::ID);
+        Settings::flushCache();
+        App::resetScope();
+        ScopeContext::clear();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+
+        $missing = $this->requestCodeResponse();
+        self::assertSame(400, $missing->get_status());
+        self::assertSame('CLINIC_SCOPE_REQUIRED', (string) ($missing->get_data()['code'] ?? ''));
+        $bad = $this->requestCodeResponse(['clinic_id' => 2147483647]);
+        self::assertSame(404, $bad->get_status());
+        App::settingsFactory()->forClinic($clinic)->set('public.listing_opt_in', false);
+        Settings::flushCache();
+        $private = $this->requestCodeResponse(['clinic_id' => $clinic]);
+        self::assertSame(404, $private->get_status());
+        App::settingsFactory()->forClinic($clinic)->set('public.listing_opt_in', true);
+        Settings::flushCache();
+        $ok = $this->requestCodeResponse(['clinic_id' => $clinic]);
+        self::assertSame(200, $ok->get_status(), $this->statusMessage($ok));
+        self::assertSame($clinic, (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT clinic_id FROM ' . $wpdb->prefix . 'cpms_otp_tokens WHERE mobile = %s ORDER BY id DESC LIMIT 1',
+            $this->mobile
+        )));
+        $verified = $this->verifyCode($this->recordedCode());
+        self::assertSame(200, $verified->get_status(), $this->statusMessage($verified));
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+    }
+
     private function requestCode(): string
     {
         $response = $this->requestCodeResponse();

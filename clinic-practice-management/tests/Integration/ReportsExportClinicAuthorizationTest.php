@@ -577,6 +577,40 @@ final class ReportsExportClinicAuthorizationTest extends WP_UnitTestCase
         self::assertStringContainsString('revenue', $csv);
     }
 
+    public function testDownloadServesRawCsvAndKeepsExportAudit(): void
+    {
+        $orgId = $this->createOrganization('raw-csv');
+        $clinicId = $this->createClinic($orgId, 'raw-csv');
+        $actorId = $this->makeUser('rep_raw_csv', 'cpms_accountant');
+        App::membership_service()->create_membership($clinicId, $actorId, 'cpms_accountant');
+        $notifId = $this->createAuthorizedExport($clinicId, $actorId);
+        self::assertGreaterThan(0, $notifId);
+        $auditBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
+            ['EXPORT']
+        );
+        global $wp_filter;
+        $before = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
+        $response = $this->dispatchGet(self::NS . '/reports/exports/' . $notifId . '/download', $clinicId, $actorId);
+        self::assertSame(200, $response->get_status());
+        $auditAfter = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s',
+            ['EXPORT']
+        );
+        self::assertSame($auditBefore + 1, $auditAfter);
+        $after = $wp_filter['rest_pre_serve_request']->callbacks[PHP_INT_MAX] ?? [];
+        $added = array_diff_key($after, $before);
+        self::assertCount(1, $added);
+        $listener = reset($added);
+        ob_start();
+        $served = call_user_func($listener['function'], false, $response, new WP_REST_Request('GET'), rest_get_server());
+        $body = (string) ob_get_clean();
+        self::assertTrue($served);
+        self::assertSame((string) $response->get_data(), $body);
+        self::assertStringStartsWith("\xEF\xBB\xBF", $body);
+        self::assertNotSame((string) wp_json_encode($response->get_data()), $body);
+    }
+
     public function testAllowClinicWideExportWhenSelectedLocationIsInactive(): void
     {
         $orgId = $this->createOrganization('inactive-location-export');

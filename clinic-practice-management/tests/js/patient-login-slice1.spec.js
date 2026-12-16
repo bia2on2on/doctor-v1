@@ -280,6 +280,26 @@ function flushPromises() {
     'session_issued=true must reload portal'
   );
 
+  var multiForm = makeNode('DIV', { 'data-role': 'patient-otp-login' });
+  var multiMobile = makeNode('INPUT', { 'data-role': 'patient-otp-mobile', value: '09123456789' });
+  var multiClinic = makeNode('SELECT', { 'data-role': 'patient-otp-clinic' });
+  var multiRequest = makeNode('BUTTON', { 'data-role': 'patient-otp-request' });
+  multiForm.children.push(multiMobile, multiClinic,
+    makeNode('DIV', { 'data-role': 'patient-otp-code-step' }),
+    makeNode('INPUT', { 'data-role': 'patient-otp-code' }), multiRequest,
+    makeNode('BUTTON', { 'data-role': 'patient-otp-verify' }),
+    makeNode('DIV', { 'data-role': 'patient-otp-status' }));
+  var multi = runPortalWithDom({ nodes: [authCfgScript, multiForm], fetchImpl: function () {
+    return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ data: { sms_sent: true } }); } });
+  } });
+  multiRequest.dispatchEvent({ type: 'click' });
+  assert('otp_clinic_required', multi.fetchCalls.length === 0 && multiClinic.focused, 'selection required');
+  multiClinic.value = '7';
+  multiRequest.dispatchEvent({ type: 'click' });
+  await flushPromises();
+  assert('otp_clinic_sent', multi.fetchCalls.length === 1 && JSON.parse(multi.fetchCalls[0].init.body).clinic_id === 7, 'selected clinic sent');
+  assert('otp_single_clinic_body_unchanged', !Object.prototype.hasOwnProperty.call(JSON.parse(t2.fetchCalls[0].init.body), 'clinic_id'), 'no selector leaves body unchanged');
+
   // ---- Test 3 (P6): bindLinkRecord() validation, JSON POST, no query NID, reload ----
   var portalCfg = makeNode('SCRIPT', { class: 'cpms-patient-portal__config' });
   portalCfg.textContent = JSON.stringify({
