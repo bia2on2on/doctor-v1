@@ -4,11 +4,17 @@ declare( strict_types=1 );
 
 namespace ClinicCore\Application\Auth;
 
+use ClinicCore\Application\Clinic\PublicClinicDirectory;
+use ClinicCore\Application\Licensing\DemoLimits;
 use ClinicCore\Application\Patients\PatientIdentityActivator;
 use ClinicCore\Application\Patients\PatientIdentityService;
+use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
+use ClinicCore\Domain\Licensing\LicenseGate;
 use ClinicCore\Domain\Validators\MobileValidator;
+use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
+use ClinicCore\Infrastructure\Repository\MembershipRepository;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Repository\PatientIdentityRepository;
@@ -335,6 +341,357 @@ final class PatientBindingPromoter {
             $this->log_failure( 'rate_limit_key_failed', $wp_user_id, 0 );
             throw $this->uniform_failure();
         }
+    }
+
+    /**
+     * @return array{prepared: bool}
+     * @throws BookingException Refuses with the shared proof failure response.
+     */
+    public function prepare_booking_clinic(
+        int $wp_user_id,
+        int $clinician_id,
+        string $slot_date,
+        string $slot_time,
+        int $slot_id,
+        int $location_id,
+        ?int $now = null,
+        ?string $session_token = null
+    ): array {
+        $now_ts = $now ?? time();
+        $token = $session_token ?? wp_get_session_token();
+        if ( $wp_user_id <= 0 || $clinician_id <= 0 || $slot_id <= 0 || $location_id <= 0
+            || 1 !== preg_match( '/^\d{4}-\d{2}-\d{2}$/', $slot_date )
+            || 1 !== preg_match( '/^\d{2}:\d{2}$/', $slot_time )
+            || '' === $token
+            || ! $this->access->is_pure_patient_actor( $wp_user_id ) ) {
+            throw $this->uniform_failure();
+        }
+
+        try {
+            $slot = $this->db->fetchRow(
+                'SELECT id, clinic_id, clinician_id, location_id, slot_date, slot_time, is_open, capacity, booked_count, held_count'
+                . ' FROM ' . $this->db->table( 'cpms_schedule_slots' ) . ' WHERE id = %d LIMIT 1',
+                [ $slot_id ]
+            );
+            if ( null === $slot || (int) $slot['clinician_id'] !== $clinician_id
+                || (int) $slot['location_id'] !== $location_id
+                || (string) $slot['slot_date'] !== $slot_date
+                || substr( (string) $slot['slot_time'], 0, 5 ) !== $slot_time
+                || 1 !== (int) $slot['is_open']
+                || (int) $slot['capacity'] <= (int) $slot['booked_count'] + (int) $slot['held_count'] ) {
+                throw $this->uniform_failure();
+            }
+            $availability = App::bookingService()->quote( $clinician_id, $slot_date, $slot_time, $slot_id, $location_id );
+            if ( true !== ( $availability['available'] ?? false ) ) {
+                throw $this->uniform_failure();
+            }
+            $clinic_id = (int) $slot['clinic_id'];
+            $clinic = $this->db->fetchRow(
+                'SELECT c.id, c.organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' c'
+                . ' INNER JOIN ' . $this->db->table( 'cpms_organizations' ) . ' o ON o.id = c.organization_id'
+                . " WHERE c.id = %d AND c.status = 'active' AND o.status = 'active' LIMIT 1",
+                [ $clinic_id ]
+            );
+            $clinician = $this->db->fetchRow(
+                'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d AND is_active = 1 LIMIT 1',
+                [ $clinician_id ]
+            );
+            $location = $this->db->fetchRow(
+                'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d AND is_active = 1 LIMIT 1',
+                [ $location_id, $clinic_id ]
+            );
+            if ( null === $clinic || null === $clinician || null === $location
+                || ! ( new MembershipRepository( $this->db ) )->clinician_participates_in( $clinician_id, $clinic_id )
+                || ! ( new PublicClinicDirectory() )->is_listed( $clinic_id )
+                || ! ( new PublicClinicDirectory() )->may_see_clinic( $clinic_id, null, true ) ) {
+                throw $this->uniform_failure();
+            }
+
+            $account = $this->logins->find_account_by_user_id( $wp_user_id );
+            $mobile = MobileValidator::normalize( (string) ( $account['mobile'] ?? '' ) );
+            if ( null === $account || PatientLoginRepository::STATE_ACTIVE !== (string) ( $account['state'] ?? '' )
+                || null === $mobile || ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token ) ) {
+                throw $this->uniform_failure();
+            }
+
+            $target_ids = $this->access->proved_patient_ids( $wp_user_id, $clinic_id, $now_ts, $token );
+            foreach ( $target_ids as $target_id ) {
+                $target = $this->db->fetchRow(
+                    'SELECT id, mobile, status FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+                    [ (int) $target_id, $clinic_id ]
+                );
+                if ( null !== $target && 'active' === (string) $target['status']
+                    && MobileValidator::normalize( (string) $target['mobile'] ) === $mobile ) {
+                    $binding = $this->logins->find_binding( $wp_user_id, $clinic_id, (int) $target['id'], true );
+                    if ( null !== $binding && $this->stamp_prepared_clinic( $wp_user_id, $clinic_id, (int) $target['id'], (int) $binding['id'], (string) $binding['verified_at'], $now_ts, $token ) ) {
+                        return [ 'prepared' => true ];
+                    }
+                }
+            }
+
+            $source_ids = $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token );
+            $source_ids = array_values( array_unique( array_filter( array_map( 'intval', $source_ids ), static fn ( int $id ): bool => $id > 0 ) ) );
+            if ( [] === $source_ids ) {
+                throw $this->uniform_failure();
+            }
+            $marks = implode( ',', array_fill( 0, count( $source_ids ), '%d' ) );
+            $source_rows = $this->db->fetchAll(
+                'SELECT id, clinic_id, mobile, national_id, first_name, last_name, birth_date, status'
+                . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id",
+                $source_ids
+            );
+            $candidates = [];
+            foreach ( $source_rows as $source_row ) {
+                $source_mobile = MobileValidator::normalize( (string) ( $source_row['mobile'] ?? '' ) );
+                $national_id = NationalIdValidator::exact_ascii_digits( (string) ( $source_row['national_id'] ?? '' ) );
+                if ( (int) $source_row['clinic_id'] === $clinic_id || 'active' !== (string) $source_row['status']
+                    || $source_mobile !== $mobile || null === $national_id || ! NationalIdValidator::isValid( $national_id ) ) {
+                    continue;
+                }
+                $candidates[] = $source_row;
+            }
+            if ( [] === $candidates ) {
+                throw $this->uniform_failure();
+            }
+            $source = $candidates[0];
+            $copied_fields = [ 'first_name', 'last_name', 'mobile', 'national_id', 'birth_date' ];
+            foreach ( array_slice( $candidates, 1 ) as $candidate ) {
+                foreach ( $copied_fields as $field ) {
+                    if ( ( $candidate[ $field ] ?? null ) !== ( $source[ $field ] ?? null ) ) {
+                        throw $this->uniform_failure();
+                    }
+                }
+            }
+            $retry_rows = $this->db->fetchAll(
+                'SELECT id, mobile, national_id, status FROM ' . $this->db->table( 'cpms_patients' )
+                . ' WHERE clinic_id = %d AND (mobile = %s OR national_id = %s) ORDER BY id',
+                [ $clinic_id, $mobile, (string) $source['national_id'] ]
+            );
+            if ( 1 === count( $retry_rows ) && 'active' === (string) $retry_rows[0]['status']
+                && MobileValidator::normalize( (string) $retry_rows[0]['mobile'] ) === $mobile
+                && NationalIdValidator::exact_ascii_digits( (string) $retry_rows[0]['national_id'] ) === NationalIdValidator::exact_ascii_digits( (string) $source['national_id'] ) ) {
+                $retry_patient_id = (int) $retry_rows[0]['id'];
+                $retry_owners = $this->db->fetchAll(
+                    'SELECT wp_user_id FROM ' . $this->db->table( 'cpms_patient_user_links' ) . ' WHERE clinic_id = %d AND patient_id = %d',
+                    [ $clinic_id, $retry_patient_id ]
+                );
+                $owner_match = true;
+                foreach ( $retry_owners as $retry_owner ) {
+                    if ( $wp_user_id !== (int) $retry_owner['wp_user_id'] ) {
+                        $owner_match = false;
+                    }
+                }
+                $retry_binding = $this->logins->find_binding( $wp_user_id, $clinic_id, $retry_patient_id, true );
+                if ( $owner_match && null !== $retry_binding
+                    && $this->stamp_prepared_clinic( $wp_user_id, $clinic_id, $retry_patient_id, (int) $retry_binding['id'], (string) $retry_binding['verified_at'], $now_ts, $token ) ) {
+                    return [ 'prepared' => true ];
+                }
+            }
+
+            if ( 0 !== $this->db->tx_depth() ) {
+                throw $this->uniform_failure();
+            }
+            /** @var array{patient_id: int, binding_id: int, verified_at: string} $result */
+            $result = $this->db->transactional(
+                function () use ( $wp_user_id, $clinic_id, $clinician_id, $slot_id, $location_id, $slot_date, $slot_time, $mobile, $source, $source_ids, $marks, $now_ts, $token ): array {
+                    $account = $this->logins->find_account_by_user_id( $wp_user_id, true );
+                    if ( null === $account || PatientLoginRepository::STATE_ACTIVE !== (string) $account['state']
+                        || MobileValidator::normalize( (string) $account['mobile'] ) !== $mobile ) {
+                        throw new RuntimeException( 'account_rejected' );
+                    }
+                    $clinic_ids = array_values( array_unique( [ $clinic_id, (int) $source['clinic_id'] ] ) );
+                    sort( $clinic_ids, SORT_NUMERIC );
+                    $clinic_rows = $this->db->fetchAllForUpdate(
+                        'SELECT c.id, c.organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' c'
+                        . ' INNER JOIN ' . $this->db->table( 'cpms_organizations' ) . ' o ON o.id = c.organization_id'
+                        . " WHERE c.id IN (" . implode( ',', array_fill( 0, count( $clinic_ids ), '%d' ) ) . ") AND c.status = 'active' AND o.status = 'active' ORDER BY c.id",
+                        $clinic_ids
+                    );
+                    if ( count( $clinic_rows ) !== count( $clinic_ids ) ) {
+                        throw new RuntimeException( 'clinic_rejected' );
+                    }
+                    $locked_clinician = $this->db->fetchRowForUpdate(
+                        'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d AND is_active = 1 LIMIT 1',
+                        [ $clinician_id ]
+                    );
+                    $locked_location = $this->db->fetchRowForUpdate(
+                        'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d AND is_active = 1 LIMIT 1',
+                        [ $location_id, $clinic_id ]
+                    );
+                    if ( null === $locked_clinician || null === $locked_location
+                        || ! ( new MembershipRepository( $this->db ) )->clinician_participates_in( $clinician_id, $clinic_id )
+                        || ! ( new PublicClinicDirectory() )->is_listed( $clinic_id ) ) {
+                        throw new RuntimeException( 'target_lifecycle_rejected' );
+                    }
+                    $locked_source_rows = $this->db->fetchAllForUpdate(
+                        'SELECT id, clinic_id, mobile, national_id, first_name, last_name, birth_date, status'
+                        . ' FROM ' . $this->db->table( 'cpms_patients' ) . " WHERE id IN ({$marks}) ORDER BY id",
+                        $source_ids
+                    );
+                    $locked_source = null;
+                    foreach ( $locked_source_rows as $row ) {
+                        if ( (int) $row['id'] === (int) $source['id'] ) {
+                            $locked_source = $row;
+                            break;
+                        }
+                    }
+                    $proved_locked_ids = $this->access->proved_patient_ids( $wp_user_id, null, $now_ts, $token );
+                    if ( null === $locked_source || ! in_array( (int) $source['id'], $proved_locked_ids, true )
+                        || ! $this->proofs->has_valid_mobile_proof( $wp_user_id, $mobile, $now_ts, $token )
+                        || 'active' !== (string) $locked_source['status']
+                        || MobileValidator::normalize( (string) $locked_source['mobile'] ) !== $mobile
+                        || NationalIdValidator::exact_ascii_digits( (string) $locked_source['national_id'] ) !== NationalIdValidator::exact_ascii_digits( (string) $source['national_id'] ) ) {
+                        throw new RuntimeException( 'source_rejected' );
+                    }
+                    $persisted_slot = $this->db->fetchRowForUpdate(
+                        'SELECT id, clinic_id, clinician_id, location_id, slot_date, slot_time, is_open, capacity, booked_count, held_count'
+                        . ' FROM ' . $this->db->table( 'cpms_schedule_slots' ) . ' WHERE id = %d LIMIT 1',
+                        [ $slot_id ]
+                    );
+                    if ( null === $persisted_slot || (int) $persisted_slot['clinic_id'] !== $clinic_id
+                        || (int) $persisted_slot['clinician_id'] !== $clinician_id || (int) $persisted_slot['location_id'] !== $location_id
+                        || (string) $persisted_slot['slot_date'] !== $slot_date || substr( (string) $persisted_slot['slot_time'], 0, 5 ) !== $slot_time
+                        || 1 !== (int) $persisted_slot['is_open']
+                        || (int) $persisted_slot['capacity'] <= (int) $persisted_slot['booked_count'] + (int) $persisted_slot['held_count'] ) {
+                        throw new RuntimeException( 'slot_rejected' );
+                    }
+                    $target_rows = $this->db->fetchAllForUpdate(
+                        'SELECT id, clinic_id, mobile, national_id, first_name, last_name, birth_date, status, identity_id'
+                        . ' FROM ' . $this->db->table( 'cpms_patients' )
+                        . ' WHERE clinic_id = %d AND (mobile = %s OR national_id = %s) ORDER BY id',
+                        [ $clinic_id, $mobile, (string) $source['national_id'] ]
+                    );
+                    if ( count( $target_rows ) > 1 ) {
+                        throw new RuntimeException( 'target_ambiguous' );
+                    }
+                    $patient_id = 0;
+                    if ( [] !== $target_rows ) {
+                        $patient = $target_rows[0];
+                        if ( 'active' !== (string) $patient['status']
+                            || MobileValidator::normalize( (string) $patient['mobile'] ) !== $mobile
+                            || NationalIdValidator::exact_ascii_digits( (string) $patient['national_id'] ) !== NationalIdValidator::exact_ascii_digits( (string) $source['national_id'] ) ) {
+                            throw new RuntimeException( 'target_conflict' );
+                        }
+                        $owners = $this->db->fetchAllForUpdate(
+                            'SELECT wp_user_id FROM ' . $this->db->table( 'cpms_patient_user_links' ) . ' WHERE clinic_id = %d AND patient_id = %d ORDER BY wp_user_id',
+                            [ $clinic_id, (int) $patient['id'] ]
+                        );
+                        foreach ( $owners as $owner ) {
+                            if ( (int) $owner['wp_user_id'] !== $wp_user_id ) {
+                                throw new RuntimeException( 'owner_conflict' );
+                            }
+                        }
+                        $patient_id = (int) $patient['id'];
+                    } else {
+                        $license_decision = App::licenseGate()->assert( LicenseGate::OP_PATIENT_CREATE, [ 'clinic_id' => $clinic_id ] );
+                        if ( ! $license_decision->allowed || ( new DemoLimits( $this->db ) )->patientCapReached() ) {
+                            throw DemoLimits::refusal();
+                        }
+                        $now_sql = $this->db->nowUtcSql();
+                        $inserted = $this->db->insert(
+                            'cpms_patients',
+                            [
+                                'clinic_id'   => $clinic_id,
+                                'mrn'         => $this->prepare_clinic_mrn( $clinic_id ),
+                                'first_name'  => $source['first_name'],
+                                'last_name'   => $source['last_name'],
+                                'mobile'      => $mobile,
+                                'national_id' => $source['national_id'],
+                                'birth_date'  => $source['birth_date'],
+                                'status'      => 'active',
+                                'created_at'  => $now_sql,
+                                'updated_at'  => $now_sql,
+                            ]
+                        );
+                        if ( ! $inserted || $this->db->wpdb_last_insert_id() <= 0 ) {
+                            throw new RuntimeException( 'patient_insert_failed' );
+                        }
+                        $patient_id = $this->db->wpdb_last_insert_id();
+                    }
+                    $identity_id = $this->identity_activator->activate_for_new_patient( $clinic_id, $patient_id, $mobile, $wp_user_id );
+                    $organization_id = 0;
+                    foreach ( $clinic_rows as $clinic_row ) {
+                        if ( $clinic_id === (int) $clinic_row['id'] ) {
+                            $organization_id = (int) $clinic_row['organization_id'];
+                            break;
+                        }
+                    }
+                    if ( $organization_id <= 0 ) {
+                        throw new RuntimeException( 'organization_rejected' );
+                    }
+                    if ( ! $this->identity_repo->user_link_exists( $identity_id, $wp_user_id ) ) {
+                        $this->identity_service->link_user( $organization_id, $identity_id, $wp_user_id, $mobile );
+                    }
+                    if ( ! $this->identity_repo->user_link_exists( $identity_id, $wp_user_id ) ) {
+                        throw new RuntimeException( 'identity_link_failed' );
+                    }
+                    $this->ensure_patient_user_link( $clinic_id, $patient_id, $wp_user_id, $mobile );
+                    $existing_binding = $this->logins->find_binding( $wp_user_id, $clinic_id, $patient_id, false, true );
+                    if ( null !== $existing_binding && PatientLoginRepository::STATE_CLOSED === (string) $existing_binding['state'] ) {
+                        throw new RuntimeException( 'closed_binding' );
+                    }
+                    $verified_at = $this->db->nowUtcSql();
+                    $binding = $this->logins->upsert_active_binding( $wp_user_id, $clinic_id, $patient_id, $verified_at );
+                    if ( (int) ( $binding['id'] ?? 0 ) <= 0 || '' === (string) ( $binding['verified_at'] ?? '' ) ) {
+                        throw new RuntimeException( 'binding_failed' );
+                    }
+                    $audit_id = $this->audit->log(
+                        'PATIENT_BINDING_PROMOTED',
+                        [ 'wp_user_id' => $wp_user_id, 'role' => 'patient' ],
+                        'patient_login_binding',
+                        (int) $binding['id'],
+                        $patient_id,
+                        null,
+                        [ 'source' => 'prepare_booking_clinic', 'state' => PatientLoginRepository::STATE_ACTIVE ],
+                        [ 'clinic_id' => $clinic_id, 'source_clinic_id' => (int) $source['clinic_id'] ],
+                        $clinic_id
+                    );
+                    if ( $audit_id <= 0 ) {
+                        throw new RuntimeException( 'audit_failed' );
+                    }
+
+                    return [ 'patient_id' => $patient_id, 'binding_id' => (int) $binding['id'], 'verified_at' => (string) $binding['verified_at'] ];
+                }
+            );
+            if ( ! $this->stamp_prepared_clinic( $wp_user_id, $clinic_id, $result['patient_id'], $result['binding_id'], $result['verified_at'], $now_ts, $token ) ) {
+                throw $this->uniform_failure();
+            }
+
+            return [ 'prepared' => true ];
+        } catch ( Throwable ) {
+            throw $this->uniform_failure();
+        }
+    }
+
+    private function prepare_clinic_mrn( int $clinic_id ): string {
+        for ( $attempt = 0; $attempt < 5; $attempt++ ) {
+            $mrn = 'MR-' . gmdate( 'ymd' ) . '-' . strtoupper( substr( bin2hex( random_bytes( 4 ) ), 0, 5 ) );
+            if ( 0 === (int) $this->db->fetchValue(
+                'SELECT COUNT(*) FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE clinic_id = %d AND mrn = %s',
+                [ $clinic_id, $mrn ]
+            ) ) {
+                return $mrn;
+            }
+        }
+        throw $this->uniform_failure();
+    }
+
+    private function stamp_prepared_clinic( int $wp_user_id, int $clinic_id, int $patient_id, int $binding_id, string $verified_at, int $now_ts, string $token ): bool {
+        $manager = \\WP_Session_Tokens::get_instance( $wp_user_id );
+        $session = $manager->get( $token );
+        if ( ! is_array( $session ) || ! $this->proofs->record_binding_proof( $wp_user_id, $clinic_id, $patient_id, $binding_id, $verified_at, $now_ts, $token ) ) {
+            return false;
+        }
+        $session = $manager->get( $token );
+        if ( ! is_array( $session ) ) {
+            return false;
+        }
+        $merged = array_merge( $session, App::patient_session_scope()->session_marker_for( $wp_user_id, $clinic_id ) );
+        $manager->update( $token, $merged );
+        $stored = $manager->get( $token );
+
+        return is_array( $stored )
+            && (int) ( $stored[ PatientSessionScope::SESSION_CLINIC_KEY ] ?? 0 ) === $clinic_id;
     }
 
     private function ensure_patient_user_link( int $clinic_id, int $patient_id, int $wp_user_id, string $mobile ): void {
