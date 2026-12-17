@@ -184,7 +184,7 @@ final class PublicBookingJsSendGateTest extends TestCase
         self::assertStringNotContainsString('clearStoredSelection()', $quoteGate, 'quote-gate failure keeps the selection');
         self::assertStringNotContainsString('clearStoredSelection()', $beginGate, 'beginHold-gate failure keeps the selection');
         self::assertStringContainsString('if (prepareClinicInFlight) {', $this->js, 'the in-flight guard stops a second prepare on the same action');
-        self::assertSame(3, substr_count($this->js, 'prepareClinicSession('), 'prepare must appear once as definition and once per mismatch gate');
+        self::assertSame(4, substr_count($this->js, 'prepareClinicSession('), 'prepare appears as the definition, at each of the two mismatch gates, and after identity success');
     }
 
     public function testEqualClinicsDoNotCallPrepare(): void
