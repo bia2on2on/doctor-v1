@@ -434,6 +434,7 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
     nonce: 'nonce-123',
     hold_path: '/booking/hold',
     confirm_path: '/booking/confirm',
+    prepare_clinic_path: '/booking/prepare-clinic',
     session_clinic_id: 3,
     otp_request_path: '/otp/request',
     otp_verify_path: '/otp/verify',
@@ -452,6 +453,10 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
     if (url.indexOf('/booking/quote') !== -1) {
       var loc = url && sb.calls[sb.calls.length - 1].opts.body.indexOf('902') !== -1 ? 201 : 101;
       return { status: 200, body: { ok: true, data: { available: true, location_id: loc, capacity_left: 1 } } };
+    }
+    if (url.indexOf('/booking/prepare-clinic') !== -1) {
+      // Fail closed: the mock serves nothing usable, so the failure branch applies.
+      return { status: 403, body: { code: 'CLINIC_PERMISSION_DENIED', message: 'آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.' } };
     }
     if (url.indexOf('/booking/hold') !== -1) {
       return { status: 200, body: { ok: true, data: { hold_token: 'ht-3', expires_at: '2099-01-01 00:00:00' } } };
@@ -472,7 +477,9 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
   await tick(); await tick(); await tick();
 
   var holdCalls = sb.calls.filter(function (c) { return c.url.indexOf('/booking/hold') !== -1; });
+  var prepareCallsOnMatching = sb.calls.filter(function (c) { return c.url.indexOf('/booking/prepare-clinic') !== -1; });
   check('matching sessionClinicId=3 invokes /booking/hold', holdCalls.length, 1);
+  check('matching sessionClinicId=3 never calls /booking/prepare-clinic', prepareCallsOnMatching.length, 0);
   check('confirm button visible after Clinic 3 hold', discRoot.querySelector('[data-role="confirm-btn"]').hidden, false);
 
   // Switch to Clinic 5 (session_clinic_id=3 != 5).
@@ -494,6 +501,30 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
 
   var holdCallsAfter = sb.calls.filter(function (c) { return c.url.indexOf('/booking/hold') !== -1; });
   check('mismatched Clinic 5 does NOT call /booking/hold before OTP', holdCallsAfter.length, 1);
+  var prepareCalls = sb.calls.filter(function (c) { return c.url.indexOf('/booking/prepare-clinic') !== -1; });
+  check('mismatched Clinic 5 calls /booking/prepare-clinic exactly once', prepareCalls.length, 1);
+  if (prepareCalls.length === 1) {
+    var prepareBody = {};
+    try { prepareBody = JSON.parse(prepareCalls[0].opts.body); } catch (e) { prepareBody = {}; }
+    check(
+      'prepare body holds exactly the five selection fields',
+      Object.keys(prepareBody).sort().join(','),
+      ['clinician_id', 'location_id', 'slot_date', 'slot_id', 'slot_time'].join(',')
+    );
+    check('prepare body carries no clinic_id', Object.prototype.hasOwnProperty.call(prepareBody, 'clinic_id'), false);
+    check('prepare body carries no patient_id', Object.prototype.hasOwnProperty.call(prepareBody, 'patient_id'), false);
+    check(
+      'prepare body carries no personal data',
+      ['mobile', 'national_id', 'first_name', 'last_name', 'birth_date'].filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(prepareBody, k);
+      }).length,
+      0
+    );
+    check('prepare sends the nonce from config', prepareCalls[0].opts.headers['X-WP-Nonce'], 'nonce-123');
+  }
+  var failStatus = discRoot.querySelector('[data-role="auth-status"]');
+  check('prepare failure shows the uniform Persian message', failStatus.textContent, 'آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.');
+  check('prepare failure keeps the stored selection', sb.win.sessionStorage.getItem('cpms-public-booking:selection:v1') !== null, true);
   check('OTP step stays visible for Clinic 5 slot continuation', otpStep.hidden, false);
 
   // 2. Server fallback: if /booking/hold returns CLINIC_SCOPE_REQUIRED (e.g. rotated cookie in another tab),
@@ -536,6 +567,79 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
   check('CLINIC_SCOPE_REQUIRED fallback reveals OTP step', fbOtp.hidden, false);
   check('CLINIC_SCOPE_REQUIRED fallback displays server message', fbMsg.textContent, 'برای ادامه در این مرکز، احراز هویت با کد یک‌بارمصرف الزامی است');
   check('CLINIC_SCOPE_REQUIRED fallback preserves stored selection', sb2.win.sessionStorage.getItem('cpms-public-booking:selection:v1') !== null, true);
+
+  // 3. Differing session Clinic + prepare success: one prepare POST, five fields
+  //    only, nonce header, then continue into /booking/hold exactly once.
+  var okRoot = buildM5Surface({
+    surface_id: 'pb-m6-ok',
+    mode: 'discovery',
+    clinic_id: 0,
+    rest_root: 'https://clinic.test/wp-json/clinic/v1',
+    availability_path: '/availability',
+    quote_path: '/booking/quote',
+    nonce: 'nonce-m6',
+    hold_path: '/booking/hold',
+    confirm_path: '/booking/confirm',
+    prepare_clinic_path: '/booking/prepare-clinic',
+    session_clinic_id: 3,
+    otp_request_path: '/otp/request',
+    otp_verify_path: '/otp/verify',
+    locations_by_clinic: {
+      '3': [{ id: 101, name: 'شعبه ۳', address: '' }],
+      '5': [{ id: 201, name: 'شعبه ۵', address: '' }]
+    }
+  });
+  var sb3 = bootSandbox(okRoot, function (url) {
+    if (url.indexOf('/availability') !== -1 && url.indexOf('clinic_id=5') !== -1) {
+      return { status: 200, body: { ok: true, data: { days: [{ date: '2026-11-11', jalali: '1405/08/20', slots: [{ slot_id: 905, location_id: 201, time: '12:00', duration_min: 20, capacity_left: 1 }] }] } } };
+    }
+    if (url.indexOf('/booking/quote') !== -1) {
+      return { status: 200, body: { ok: true, data: { available: true, location_id: 201, capacity_left: 1 } } };
+    }
+    if (url.indexOf('/booking/prepare-clinic') !== -1) {
+      return { status: 200, body: { prepared: true } };
+    }
+    if (url.indexOf('/booking/hold') !== -1) {
+      return { status: 200, body: { ok: true, data: { hold_token: 'ht-m6', expires_at: '2099-01-01 00:00:00' } } };
+    }
+    return { status: 404, body: { ok: false } };
+  });
+  await tick();
+  var sel2 = okRoot.querySelector('[data-role="clinic-select"]');
+  sel2.value = '5';
+  sel2.selectedIndex = 1;
+  sel2.dispatch('change');
+  await tick();
+  okRoot.querySelector('[data-clinician-id="22"]').dispatch('click');
+  await tick(); await tick();
+  okRoot.querySelector('.cpms-public-booking__slot').dispatch('click');
+  await tick(); await tick(); await tick(); await tick(); await tick(); await tick();
+
+  var okPrepareCalls = sb3.calls.filter(function (c) { return c.url.indexOf('/booking/prepare-clinic') !== -1; });
+  check('differ+success calls /booking/prepare-clinic exactly once', okPrepareCalls.length, 1);
+  if (okPrepareCalls.length === 1) {
+    var okBody = {};
+    try { okBody = JSON.parse(okPrepareCalls[0].opts.body); } catch (e) { okBody = {}; }
+    check(
+      'differ+success prepare body holds exactly the five selection fields',
+      Object.keys(okBody).sort().join(','),
+      ['clinician_id', 'location_id', 'slot_date', 'slot_id', 'slot_time'].sort().join(',')
+    );
+    check('differ+success prepare body carries no clinic_id', Object.prototype.hasOwnProperty.call(okBody, 'clinic_id'), false);
+    check('differ+success prepare body carries no patient_id', Object.prototype.hasOwnProperty.call(okBody, 'patient_id'), false);
+    check(
+      'differ+success prepare body carries no personal data',
+      ['mobile', 'national_id', 'first_name', 'last_name', 'birth_date'].filter(function (k) {
+        return Object.prototype.hasOwnProperty.call(okBody, k);
+      }).length,
+      0
+    );
+    check('differ+success prepare uses the published path', okPrepareCalls[0].url, 'https://clinic.test/wp-json/clinic/v1/booking/prepare-clinic');
+    check('differ+success prepare sends the nonce from config', okPrepareCalls[0].opts.headers['X-WP-Nonce'], 'nonce-m6');
+  }
+  var okHoldCalls = sb3.calls.filter(function (c) { return c.url.indexOf('/booking/hold') !== -1; });
+  check('differ+success continues into /booking/hold exactly once', okHoldCalls.length, 1);
+  check('confirm button visible after prepare success and hold', okRoot.querySelector('[data-role="confirm-btn"]').hidden, false);
 
   // ===================== Result =====================
 

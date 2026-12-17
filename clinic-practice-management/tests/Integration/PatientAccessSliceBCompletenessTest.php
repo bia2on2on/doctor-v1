@@ -23,10 +23,10 @@ use WP_UnitTestCase;
 /**
  * Full REST completeness proof for PR13-SLICE-B:
  *  - verifies against the live booted WP_REST_Server that NO non-allowlisted
- *    patient-reachable route exists outside the 22 gated (METHOD, route) pairs;
+ *    patient-reachable route exists outside the gated (METHOD, route) pairs;
  *  - registers all 5 patient-reachable controllers inside a fresh WP_REST_Server
  *    via `do_action( 'rest_api_init', $server )` (restored in tearDown) and
- *    proves all 22 pairs invoke `PatientAccess` and deny before handler dispatch;
+ *    proves every gated pair invokes `PatientAccess` and denies before handler dispatch;
  *  - proves non-vacuity via a synthetic ungated patient-route witness.
  */
 final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
@@ -52,8 +52,9 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
         'POST /clinic/v1/patient/me',
         'PUT /clinic/v1/patient/me',
         'PATCH /clinic/v1/patient/me',
-        // Slice B — BookingController (7 definitions -> 7 pairs).
+        // Slice B — BookingController (8 definitions -> 8 pairs).
         'POST /clinic/v1/booking/hold',
+        'POST /clinic/v1/booking/prepare-clinic',
         'POST /clinic/v1/booking/confirm',
         'GET /clinic/v1/booking/resume',
         'GET /clinic/v1/appointments/mine',
@@ -160,9 +161,9 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
         $routes        = rest_get_server()->get_routes();
         $enumerated    = $this->enumerateRouteMethods( $routes );
         $knownPatient  = array_flip( array_merge( self::ALLOWLISTED_PUBLIC_ENDPOINTS, self::GATED_PATIENT_ENDPOINTS ) );
-        $nonPublic23   = array_flip( self::GATED_PATIENT_ENDPOINTS );
+        $nonPublic     = array_flip( self::GATED_PATIENT_ENDPOINTS );
 
-        // Verify all 23 gated + 5 public endpoints exist on the live server.
+        // Verify every gated + public endpoint exists on the live server.
         foreach ( array_merge( self::ALLOWLISTED_PUBLIC_ENDPOINTS, self::GATED_PATIENT_ENDPOINTS ) as $expected ) {
             self::assertContains( $expected, $enumerated, 'Expected route missing from live WP_REST_Server: ' . $expected );
         }
@@ -193,7 +194,7 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
                 );
             }
         }
-        self::assertCount( 24, $nonPublic23 );
+        self::assertCount( 25, $nonPublic );
     }
 
     /**
@@ -274,7 +275,7 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
         return 'test';
     }
 
-    public function testAll22PatientReachableRoutesPassThroughPatientAccessGate(): void {
+    public function testEveryPatientReachableRoutePassesThroughPatientAccessGate(): void {
         $gateEvents = [];
         $gate       = new PatientAccess(
             App::db(),
@@ -397,7 +398,7 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
     private function assertSingleEndpointListExecutesGate( WP_REST_Server $server, array $pairs, array &$gateEvents ): void {
         // The three booking write routes opt in to the uniform role 403
         // (UNIFORM403-1 item 2); the remaining routes keep the proof code.
-        $roleDenialRoutes = [ 'POST /clinic/v1/booking/hold', 'POST /clinic/v1/booking/confirm', 'GET /clinic/v1/booking/resume' ];
+        $roleDenialRoutes = [ 'POST /clinic/v1/booking/hold', 'POST /clinic/v1/booking/prepare-clinic', 'POST /clinic/v1/booking/confirm', 'GET /clinic/v1/booking/resume' ];
         foreach ( $pairs as $pair ) {
             [$method, $pattern] = explode( ' ', $pair, 2 );
             $concreteRoute      = $this->instantiateRoutePattern( $pattern );
@@ -442,6 +443,10 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
             $request->set_param( 'first_name', 'S' );
             $request->set_param( 'last_name', 'B' );
             $request->set_param( 'mobile', '09123334455' );
+        } elseif ( str_contains( $pattern, '/booking/prepare-clinic' ) ) {
+            $request->set_param( 'clinician_id', 1 );
+            $request->set_param( 'slot_date', gmdate( 'Y-m-d', time() + 3 * 86400 ) );
+            $request->set_param( 'slot_time', '10:00:00' );
         } elseif ( str_contains( $pattern, '/booking/hold' ) ) {
             $request->set_param( 'clinician_id', 1 );
             $request->set_param( 'slot_date', gmdate( 'Y-m-d', time() + 3 * 86400 ) );

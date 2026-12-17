@@ -487,6 +487,8 @@
 		var sessionClinicId = Object.prototype.hasOwnProperty.call(config, 'session_clinic_id')
 			? toInt(config.session_clinic_id)
 			: (!hasOtpPaths ? toInt(config.clinic_id) : 0);
+		/* پیامِ یکنواختِ سرور برای آماده‌سازیِ مطبِ انتخاب‌شده — بدون نامِ مطب و بدون علت فنی. */
+		var PREPARE_CLINIC_FAILED_MESSAGE = 'آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.';
 
 		var otpStep = root.querySelector('[data-role="otp-step"]') || root.querySelector('.cpms-public-booking__auth');
 		var continueBox = root.querySelector('[data-role="booking-continue"]');
@@ -499,6 +501,67 @@
 		function currentSessionMatchesClinic() {
 			var targetClinicId = currentClinicId() > 0 ? currentClinicId() : toInt(config.clinic_id);
 			return sessionMatchesClinic(sessionClinicId, targetClinicId);
+		}
+
+		var prepareClinicInFlight = false;
+
+		/**
+		 *
+		 * درخواستِ آماده‌سازیِ نشست برای Clinicِ اسلات — فقط وقتی Clinicِ نشست با
+		 * Clinicِ انتخاب‌شده یکی نیست. بدنه دقیقاً همان پنج فیلدِ انتخاب (هیچ شناسهٔ
+		 * مطب از سمت مرورگر نمی‌آید)؛ nonce با config. مطابق الگوی fetch موجود است.
+		 * حداکثر یک فراخوانی در هر اکشن؛ حلقه ممنوع است.
+		 */
+		function prepareClinicSession(selection, onPrepared, onFailed) {
+			if (prepareClinicInFlight) {
+				return;
+			}
+			if (!selection || !isNonEmptyString(config.prepare_clinic_path) || !isNonEmptyString(config.nonce)) {
+				onFailed();
+				return;
+			}
+			var body = {
+				clinician_id: toInt(selection.clinician_id),
+				slot_date: selection.slot_date,
+				slot_time: selection.slot_time
+			};
+			if (toInt(selection.slot_id) > 0) {
+				body.slot_id = toInt(selection.slot_id);
+			}
+			body.location_id = toInt(selection.location_id);
+
+			prepareClinicInFlight = true;
+			requestJson(config.rest_root + config.prepare_clinic_path, {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce },
+				body: JSON.stringify(body)
+			}).then(function (result) {
+				prepareClinicInFlight = false;
+				var payload = result.body && typeof result.body === 'object' ? result.body : null;
+				if (!result.ok || !payload || payload.prepared !== true) {
+					onFailed();
+					return;
+				}
+				// سرور فقط {"prepared":true} برمی‌گرداند؛ نشست اکنون همین Clinicِ انتخاب‌شده است.
+				sessionClinicId = toInt(currentClinicId() > 0 ? currentClinicId() : toInt(config.clinic_id));
+				var afterSync = function () {
+					if (currentSessionMatchesClinic()) {
+						onPrepared();
+						return;
+					}
+					onFailed();
+				};
+				var maybePromise = syncClinicSessionState();
+				if (maybePromise && typeof maybePromise.then === 'function') {
+					maybePromise.then(afterSync, onFailed);
+					return;
+				}
+				afterSync();
+			}, function () {
+				prepareClinicInFlight = false;
+				onFailed();
+			});
 		}
 
 		function resetOtpStepUi(message) {
@@ -1314,7 +1377,11 @@
 							// بیمارِ واردشده در همان Clinicِ نشست: ادامه با B1 موجود — Hold فقط اینجاست.
 							beginHold(lastSelection);
 						} else {
-							promptClinicOtp('');
+							prepareClinicSession(lastSelection, function () {
+								beginHold(lastSelection);
+							}, function () {
+								promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);
+							});
 						}
 					}
 				}
@@ -1885,7 +1952,11 @@
 				return;
 			}
 			if (!currentSessionMatchesClinic()) {
-				promptClinicOtp('');
+				prepareClinicSession(selection, function () {
+					beginHold(selection);
+				}, function () {
+					promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);
+				});
 				return;
 			}
 			continueBox.hidden = false;

@@ -141,6 +141,92 @@ final class PublicBookingJsSendGateTest extends TestCase
         self::assertStringContainsString('result.body.data.sms_sent === true', $this->js);
     }
 
+    /**
+     * Extracts the source segment of the prepareClinicSession function.
+     */
+    private function prepareClinicSegment(): string
+    {
+        $start = strpos($this->js, 'function prepareClinicSession');
+        $end   = strpos($this->js, "\n\t\tfunction resetOtpStepUi", $start === false ? 0 : $start);
+        self::assertNotFalse($start, 'prepareClinicSession must exist');
+        self::assertNotFalse($end, 'prepareClinicSession must be followed by resetOtpStepUi');
+        $segment = substr($this->js, (int) $start, $end === false ? null : (int) $end - (int) $start);
+        self::assertNotSame('', $segment);
+
+        return $segment;
+    }
+
+    public function testDifferQuotePathCallsPrepareOnceAndContinuesHold(): void
+    {
+        // Quote-success gate (applyVerdict): clinics differ -> prepare once, then
+        // syncClinicSessionState, then beginHold exactly once; failure -> uniform message.
+        self::assertStringContainsString('function prepareClinicSession(', $this->js, 'prepare helper must exist');
+        self::assertStringContainsString('if (prepareClinicInFlight) {', $this->js, 'prepare must be limited to one in-flight call per action');
+        self::assertStringContainsString('prepareClinicSession(lastSelection, function () {', $this->js, 'quote-success gate must route a differing session Clinic through prepare');
+        self::assertStringContainsString('prepareClinicSession(selection, function () {', $this->js, 'beginHold gate must route a differing session Clinic through prepare');
+        self::assertStringContainsString('beginHold(lastSelection);', $this->js, 'quote gate must continue the original action after prepare');
+        self::assertStringContainsString('beginHold(selection);', $this->js, 'beginHold gate must continue the original action after prepare');
+        self::assertStringContainsString('var maybePromise = syncClinicSessionState();', $this->prepareClinicSegment(), 'prepare must synchronise clinic session state after success');
+        self::assertStringContainsString('if (currentSessionMatchesClinic()) {', $this->prepareClinicSegment(), 'after success the original action must only run when clinics match again');
+        self::assertStringContainsString('onFailed();', $this->prepareClinicSegment(), 'mismatch after success must fall into the failure branch');
+    }
+
+    public function testPrepareFailureShowsUniformPersianMessageAndStops(): void
+    {
+        // Failure: the exact uniform Persian message reaches the same OTP prompt area,
+        // the selection is kept (no clearStoredSelection in either failure callback),
+        // and no second prepare call is made on the same user action.
+        self::assertStringContainsString('آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.', $this->js, 'the uniform Persian prepare message must be shown');
+        self::assertStringContainsString('promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);', $this->js, 'prepare failure must surface in the OTP prompt area');
+        self::assertSame(2, substr_count($this->js, 'promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);'), 'both mismatch gates must pass the same message to the OTP prompt');
+        $quoteGate  = substr($this->js, (int) strpos($this->js, 'prepareClinicSession(lastSelection'), 400);
+        $beginGate  = substr($this->js, (int) strpos($this->js, 'prepareClinicSession(selection'), 400);
+        self::assertStringNotContainsString('clearStoredSelection()', $quoteGate, 'quote-gate failure keeps the selection');
+        self::assertStringNotContainsString('clearStoredSelection()', $beginGate, 'beginHold-gate failure keeps the selection');
+        self::assertStringContainsString('if (prepareClinicInFlight) {', $this->js, 'the in-flight guard stops a second prepare on the same action');
+        self::assertSame(3, substr_count($this->js, 'prepareClinicSession('), 'prepare must appear once as definition and once per mismatch gate');
+    }
+
+    public function testEqualClinicsDoNotCallPrepare(): void
+    {
+        // Equal clinics: the original behaviour — straight into beginHold, no prepare.
+        self::assertMatchesRegularExpression(
+            '#if \(currentSessionMatchesClinic\(\)\) \{\s*//[^\n]*\n\s*beginHold\(lastSelection\);#',
+            $this->js,
+            'quote-success gate must keep the direct beginHold branch for the same clinic'
+        );
+        self::assertMatchesRegularExpression(
+            '#if \(!currentSessionMatchesClinic\(\)\) \{\s*prepareClinicSession\(selection,#',
+            $this->js,
+            'beginHold must only prepare when the session clinic differs'
+        );
+    }
+
+    public function testPrepareBodyHoldsOnlyTheFiveSelectionFields(): void
+    {
+        $segment = $this->prepareClinicSegment();
+        $bodyStart = strpos($segment, 'var body = {');
+        $bodyEnd   = strpos($segment, '};', (int) $bodyStart);
+        self::assertNotFalse($bodyStart, 'prepare builds a body literal');
+        self::assertNotFalse($bodyEnd, 'prepare body literal closes');
+        $bodyLiteral = substr($segment, (int) $bodyStart, (int) $bodyEnd - (int) $bodyStart);
+        self::assertStringContainsString('clinician_id: toInt(selection.clinician_id),', $bodyLiteral, 'prepare body carries the clinician');
+        self::assertStringContainsString('slot_date: selection.slot_date,', $bodyLiteral, 'prepare body carries the date');
+        self::assertStringContainsString('slot_time: selection.slot_time', $bodyLiteral, 'prepare body carries the time');
+        self::assertStringContainsString('body.slot_id = toInt(selection.slot_id);', $segment, 'prepare body carries the slot id');
+        self::assertStringContainsString('body.location_id = toInt(selection.location_id);', $segment, 'prepare body carries the location id');
+        self::assertStringNotContainsString('clinic_id', $bodyLiteral, 'prepare body must not carry a clinic id');
+        self::assertStringNotContainsString('patient_id', $bodyLiteral, 'prepare body must not carry a patient id');
+        self::assertStringNotContainsString('mobile', $bodyLiteral, 'prepare body must not carry a mobile');
+        self::assertStringNotContainsString('national_id', $bodyLiteral, 'prepare body must not carry a national id');
+        self::assertStringNotContainsString('first_name', $bodyLiteral, 'prepare body must not carry a first name');
+        self::assertStringNotContainsString('last_name', $bodyLiteral, 'prepare body must not carry a last name');
+        self::assertStringNotContainsString('X-CPMS-Clinic-Id', $segment, 'prepare must not select a clinic');
+        self::assertStringContainsString("'X-WP-Nonce': config.nonce", $segment, 'prepare must send the nonce from config');
+        self::assertStringContainsString("credentials: 'same-origin'", $segment, 'prepare rides the same session as B1');
+        self::assertStringContainsString('prepare_clinic_path', $this->js, 'the publish path prepare_clinic_path must be used');
+    }
+
     public function testClinicSessionGatePreventsCrossClinicHoldAndResetsStateOnClinicSwitch(): void
     {
         self::assertStringContainsString('function sessionMatchesClinic(', $this->js, 'pure clinic-session matcher must exist');

@@ -152,6 +152,7 @@ final class PublicBookingShortcode
     private const OTP_VERIFY_PATH = '/otp/verify';
     private const HOLD_PATH = '/booking/hold';
     private const CONFIRM_PATH = '/booking/confirm';
+    private const PREPARE_CLINIC_PATH = '/booking/prepare-clinic';
 
     private const REGISTER_PATH = '/patient/register';
 
@@ -2061,6 +2062,7 @@ final class PublicBookingShortcode
             $config['nonce']        = wp_create_nonce( 'wp_rest' );
             $config['hold_path']    = self::HOLD_PATH;
             $config['confirm_path'] = self::CONFIRM_PATH;
+            $config['prepare_clinic_path'] = self::PREPARE_CLINIC_PATH;
             if ( $patient_portal ) {
                 $config['private_reads'] = true;
             }
