@@ -26,7 +26,7 @@ use WP_UnitTestCase;
  *    patient-reachable route exists outside the gated (METHOD, route) pairs;
  *  - registers all 5 patient-reachable controllers inside a fresh WP_REST_Server
  *    via `do_action( 'rest_api_init', $server )` (restored in tearDown) and
- *    proves every gated pair invokes `PatientAccess` and denies before handler dispatch;
+ *    proves each gated pair invokes `PatientAccess` and denies before handler dispatch;
  *  - proves non-vacuity via a synthetic ungated patient-route witness.
  */
 final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
@@ -163,7 +163,7 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
         $knownPatient  = array_flip( array_merge( self::ALLOWLISTED_PUBLIC_ENDPOINTS, self::GATED_PATIENT_ENDPOINTS ) );
         $nonPublic     = array_flip( self::GATED_PATIENT_ENDPOINTS );
 
-        // Verify every gated + public endpoint exists on the live server.
+        // Verify the gated and public endpoints exist on the live server.
         foreach ( array_merge( self::ALLOWLISTED_PUBLIC_ENDPOINTS, self::GATED_PATIENT_ENDPOINTS ) as $expected ) {
             self::assertContains( $expected, $enumerated, 'Expected route missing from live WP_REST_Server: ' . $expected );
         }

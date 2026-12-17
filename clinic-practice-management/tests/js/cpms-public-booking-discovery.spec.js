@@ -479,7 +479,7 @@ function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
   var holdCalls = sb.calls.filter(function (c) { return c.url.indexOf('/booking/hold') !== -1; });
   var prepareCallsOnMatching = sb.calls.filter(function (c) { return c.url.indexOf('/booking/prepare-clinic') !== -1; });
   check('matching sessionClinicId=3 invokes /booking/hold', holdCalls.length, 1);
-  check('matching sessionClinicId=3 never calls /booking/prepare-clinic', prepareCallsOnMatching.length, 0);
+  check('matching sessionClinicId=3 skips /booking/prepare-clinic', prepareCallsOnMatching.length, 0);
   check('confirm button visible after Clinic 3 hold', discRoot.querySelector('[data-role="confirm-btn"]').hidden, false);
 
   // Switch to Clinic 5 (session_clinic_id=3 != 5).

@@ -2059,9 +2059,9 @@ final class PublicBookingShortcode
             $config['otp_verify_path']  = self::OTP_VERIFY_PATH;
         } elseif ( self::CONTINUATION_PATIENT === $continuation ) {
             // فقط برای بیمارِ واردشده — CSRF با wp_rest nonce (همان مرزِ B1/B2).
-            $config['nonce']        = wp_create_nonce( 'wp_rest' );
-            $config['hold_path']    = self::HOLD_PATH;
-            $config['confirm_path'] = self::CONFIRM_PATH;
+            $config['nonce']               = wp_create_nonce( 'wp_rest' );
+            $config['hold_path']           = self::HOLD_PATH;
+            $config['confirm_path']        = self::CONFIRM_PATH;
             $config['prepare_clinic_path'] = self::PREPARE_CLINIC_PATH;
             if ( $patient_portal ) {
                 $config['private_reads'] = true;

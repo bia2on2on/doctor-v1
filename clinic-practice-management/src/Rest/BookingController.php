@@ -113,28 +113,32 @@ final class BookingController extends RestBase
             ],
         ]);
 
-        register_rest_route(self::NS, '/booking/prepare-clinic', [
+        register_rest_route(
+            self::NS,
+            '/booking/prepare-clinic',
             [
-                'methods' => WP_REST_Server::CREATABLE,
-                'callback' => fn (WP_REST_Request $request) => $this->prepare_clinic($request),
-                'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
-                    $request,
-                    [
-                        'mode'                => PatientAccess::MODE_RECORDS_LIST,
-                        'clinic_id'           => null,
-                        'link_id'             => null,
-                        'uniform_role_denial' => true,
-                    ]
-                ),
-                'args' => [
-                    'clinician_id' => ['required' => true, 'type' => 'integer'],
-                    'slot_date' => ['required' => true, 'type' => 'string'],
-                    'slot_time' => ['required' => true, 'type' => 'string'],
-                    'slot_id' => ['required' => false, 'type' => 'integer'],
-                    'location_id'  => ['required' => false, 'type' => 'integer'],
+                [
+                    'methods'             => WP_REST_Server::CREATABLE,
+                    'callback'            => fn ( WP_REST_Request $request ) => $this->prepare_clinic( $request ),
+                    'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
+                        $request,
+                        [
+                            'mode'                => PatientAccess::MODE_RECORDS_LIST,
+                            'clinic_id'           => null,
+                            'link_id'             => null,
+                            'uniform_role_denial' => true,
+                        ]
+                    ),
+                    'args'                => [
+                        'clinician_id' => [ 'required' => true, 'type' => 'integer' ],
+                        'slot_date'    => [ 'required' => true, 'type' => 'string' ],
+                        'slot_time'    => [ 'required' => true, 'type' => 'string' ],
+                        'slot_id'      => [ 'required' => false, 'type' => 'integer' ],
+                        'location_id'  => [ 'required' => false, 'type' => 'integer' ],
+                    ],
                 ],
-            ],
-        ]);
+            ]
+        );
 
         register_rest_route(self::NS, '/booking/confirm', [
             [
@@ -346,8 +350,7 @@ final class BookingController extends RestBase
         ));
     }
 
-    private function prepare_clinic( WP_REST_Request $request ): WP_REST_Response|WP_Error
-    {
+    private function prepare_clinic( WP_REST_Request $request ): WP_REST_Response|WP_Error {
         $user = wp_get_current_user();
         $rate = $this->rateLimit( $request, 'booking-prepare-' . (int) $user->ID, 10, 3600 );
         if ( $rate instanceof WP_Error ) {
@@ -388,8 +391,7 @@ final class BookingController extends RestBase
     /**
      * پاسخ یکنواختِ آماده‌سازی — بدون نام مطب، بدون علت فنی؛ همان ساختار ۴۰۳ مسیرهای هم‌خانواده.
      */
-    private function prepare_clinic_failure(): WP_Error
-    {
+    private function prepare_clinic_failure(): WP_Error {
         return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.' );
     }
 
