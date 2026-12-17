@@ -113,6 +113,33 @@ final class BookingController extends RestBase
             ],
         ]);
 
+        register_rest_route(
+            self::NS,
+            '/booking/prepare-clinic',
+            [
+                [
+                    'methods'             => WP_REST_Server::CREATABLE,
+                    'callback'            => fn ( WP_REST_Request $request ) => $this->prepare_clinic( $request ),
+                    'permission_callback' => fn ( WP_REST_Request $request ) => $this->require_patient_access(
+                        $request,
+                        [
+                            'mode'                => PatientAccess::MODE_RECORDS_LIST,
+                            'clinic_id'           => null,
+                            'link_id'             => null,
+                            'uniform_role_denial' => true,
+                        ]
+                    ),
+                    'args'                => [
+                        'clinician_id' => [ 'required' => true, 'type' => 'integer' ],
+                        'slot_date'    => [ 'required' => true, 'type' => 'string' ],
+                        'slot_time'    => [ 'required' => true, 'type' => 'string' ],
+                        'slot_id'      => [ 'required' => false, 'type' => 'integer' ],
+                        'location_id'  => [ 'required' => false, 'type' => 'integer' ],
+                    ],
+                ],
+            ]
+        );
+
         register_rest_route(self::NS, '/booking/confirm', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
@@ -321,6 +348,51 @@ final class BookingController extends RestBase
             $patientId !== null && $patientId !== '' ? (int) $patientId : null,
             $location_id !== null && $location_id !== '' ? (int) $location_id : null
         ));
+    }
+
+    private function prepare_clinic( WP_REST_Request $request ): WP_REST_Response|WP_Error {
+        $user = wp_get_current_user();
+        $rate = $this->rateLimit( $request, 'booking-prepare-' . (int) $user->ID, 10, 3600 );
+        if ( $rate instanceof WP_Error ) {
+            return $this->prepare_clinic_failure();
+        }
+
+        $clinician_id = $request->get_param( 'clinician_id' );
+        $slot_date    = $request->get_param( 'slot_date' );
+        $slot_time    = $request->get_param( 'slot_time' );
+        $slot_id      = $request->get_param( 'slot_id' );
+        $location_id  = $request->get_param( 'location_id' );
+
+        $slot_time = is_string( $slot_time ) ? trim( $slot_time ) : '';
+        if ( 1 === preg_match( '/^([0-9]{2}:[0-9]{2}):[0-9]{2}$/', $slot_time, $matches ) ) {
+            $slot_time = $matches[1];
+        }
+
+        try {
+            $result = App::patient_binding_promoter()->prepare_booking_clinic(
+                (int) $user->ID,
+                is_numeric( $clinician_id ) ? (int) $clinician_id : 0,
+                is_string( $slot_date ) ? trim( $slot_date ) : '',
+                $slot_time,
+                is_numeric( $slot_id ) ? (int) $slot_id : 0,
+                is_numeric( $location_id ) ? (int) $location_id : 0
+            );
+        } catch ( \Throwable $exception ) {
+            return $this->prepare_clinic_failure();
+        }
+
+        if ( ! is_array( $result ) || true !== ( $result['prepared'] ?? false ) ) {
+            return $this->prepare_clinic_failure();
+        }
+
+        return new WP_REST_Response( array( 'prepared' => true ), 200 );
+    }
+
+    /**
+     * پاسخ یکنواختِ آماده‌سازی — بدون نام مطب، بدون علت فنی؛ همان ساختار ۴۰۳ مسیرهای هم‌خانواده.
+     */
+    private function prepare_clinic_failure(): WP_Error {
+        return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'آماده‌سازی مطب انتخاب‌شده انجام نشد. لطفاً دوباره با کد پیامکی وارد شوید.' );
     }
 
     private function confirm(WP_REST_Request $request): WP_REST_Response|WP_Error

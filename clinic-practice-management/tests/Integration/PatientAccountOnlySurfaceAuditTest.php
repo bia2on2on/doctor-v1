@@ -278,6 +278,7 @@ final class PatientAccountOnlySurfaceAuditTest extends WP_UnitTestCase {
             [ 'GET', '/clinic/v1/patient/my-records', [], [] ],
             [ 'POST', '/clinic/v1/patient/enroll', [ 'clinic_id' => $this->clinicPublic ], [] ],
             [ 'POST', '/clinic/v1/booking/hold', [ 'clinician_id' => $this->clinicianPublic, 'slot_date' => '2026-12-01', 'slot_time' => '10:00:00' ], [] ],
+            [ 'POST', '/clinic/v1/booking/prepare-clinic', [ 'clinician_id' => $this->clinicianPublic, 'slot_date' => '2026-12-01', 'slot_time' => '10:00:00' ], [] ],
             [ 'POST', '/clinic/v1/booking/confirm', [ 'hold_token' => 'tok-audit' ], [] ],
             [ 'GET', '/clinic/v1/booking/resume', [], [ 'hold_token' => 'tok-audit' ] ],
             [ 'GET', '/clinic/v1/appointments/mine', [], [] ],

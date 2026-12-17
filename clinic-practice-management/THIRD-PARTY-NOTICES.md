@@ -8,9 +8,9 @@ Versions below correspond to the repository's committed Composer lock.
 | --- | --- | --- | --- |
 | aws/aws-crt-php | v1.2.7 | Apache-2.0 | vendor/aws/aws-crt-php/LICENSE |
 | aws/aws-sdk-php | 3.399.0 | Apache-2.0 | vendor/aws/aws-sdk-php/LICENSE |
-| guzzlehttp/guzzle | 8.6.5 | MIT | vendor/guzzlehttp/guzzle/LICENSE |
+| guzzlehttp/guzzle | 8.8.1 | MIT | vendor/guzzlehttp/guzzle/LICENSE |
 | guzzlehttp/promises | 3.2.0 | MIT | vendor/guzzlehttp/promises/LICENSE |
-| guzzlehttp/psr7 | 3.6.1 | MIT | vendor/guzzlehttp/psr7/LICENSE |
+| guzzlehttp/psr7 | 3.7.0 | MIT | vendor/guzzlehttp/psr7/LICENSE |
 | mtdowling/jmespath.php | 2.9.2 | MIT | vendor/mtdowling/jmespath.php/LICENSE |
 | psr/http-client | 1.0.3 | MIT | vendor/psr/http-client/LICENSE |
 | psr/http-factory | 1.1.0 | MIT | vendor/psr/http-factory/LICENSE |

@@ -10153,3 +10153,10 @@ The WooCommerce redirect result comes from code review and the registry decision
 - [O] Guest login fixtures use scoped cleanup before teardown.
 - [O] Login form assignment groups are aligned.
 - [O] The dashboard shares the staff capability gate used by the profile screen.
+
+### [2026-12-16 UTC] — Multi-clinic schedule overlap guard (arena/96511054-doctor-v1)
+
+- **مبنای شروع:** `main` at `4be1c7e6b0ad25edfdf92faa1172f00dcface3a0`; tracked worktree clean. Untracked report artifacts were left untouched.
+- **دامنه و تغییرات:** Added a clinician-and-weekday-bounded read of active schedules in other clinics and a generic Persian refusal for intersecting time ranges. Added integration coverage for overlap refusal, touching boundaries, separated times, and the existing same-clinic rule. Part A is SKIP-A: `PatientRegistrationService.php:258-267` gates Step 2 on a pending account with no prior active binding/link; the current session clinic resolution in `PatientSessionScope.php:292-316` also treats the stamp as clinic-specific. Enabling booking-time enrollment would require a broader authenticated enrollment/session transition than the permitted narrow change. No migration or login chooser changes.
+- **اعتبارسنجی:** No PHP or Composer runtime available; tests NOT RUN locally. Schedule schema has no valid-from/valid-to columns; overlap follows its existing active weekly-schedule semantics. Tenant Tripwire pattern review and `git diff --check` are recorded in the PR checks.
+- **تحویل و موارد باز:** Draft PR will be created from `arena/96511054-doctor-v1`; PR number and CI outcome pending. Part A remains deferred. Portal-login behavior for a clinic-A-only binding was not verified.

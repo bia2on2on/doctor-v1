@@ -227,6 +227,22 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertArrayHasKey( 'code', $holdDeniedData );
         self::assertSame( PatientAccess::PROOF_FAILED_CODE, $holdDeniedData['code'] );
 
+        $prepareDenied = $this->dispatchRestWithNonce(
+            'POST',
+            '/clinic/v1/booking/prepare-clinic',
+            [
+                'clinician_id' => $this->clinicianListed,
+                'slot_date'    => gmdate( 'Y-m-d', time() + 3 * 86400 ),
+                'slot_time'    => '10:00:00',
+            ],
+            $step1['rest_nonce']
+        );
+        self::assertSame( 403, $prepareDenied->get_status() );
+        $prepareDeniedData = $prepareDenied->get_data();
+        self::assertIsArray( $prepareDeniedData );
+        self::assertArrayHasKey( 'code', $prepareDeniedData );
+        self::assertSame( PatientAccess::PROOF_FAILED_CODE, $prepareDeniedData['code'] );
+
         // Step 2: submit profile + National ID WITHOUT OTP code.
         $auditBefore = (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_audit_logs' ) );
         $resp        = $this->dispatchRestWithNonce(
@@ -820,6 +836,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertStringContainsString( '#complete-registration', $bookingHtml );
         self::assertStringNotContainsString( 'hold_path', $bookingHtml );
         self::assertStringNotContainsString( 'confirm_path', $bookingHtml );
+        self::assertStringNotContainsString( 'prepare_clinic_path', $bookingHtml );
 
         // Trying to hold a booking while incomplete fails closed at the gate.
         $holdBlocked = $this->dispatchRestWithNonce(
@@ -869,6 +886,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         $bookingUnlockedHtml = do_shortcode( '[cpms_public_booking clinic_id="' . $this->clinicListed . '"]' );
         self::assertStringNotContainsString( 'data-role="complete-registration-redirect"', $bookingUnlockedHtml );
         self::assertStringContainsString( 'hold_path', $bookingUnlockedHtml );
+        self::assertStringContainsString( 'prepare_clinic_path', $bookingUnlockedHtml );
 
         ob_start();
         PatientPortalPage::render();

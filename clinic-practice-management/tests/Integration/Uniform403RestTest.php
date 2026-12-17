@@ -32,6 +32,7 @@ final class Uniform403RestTest extends WP_UnitTestCase {
     private const HOLD        = self::NS . '/booking/hold';
     private const CONFIRM     = self::NS . '/booking/confirm';
     private const RESUME      = self::NS . '/booking/resume';
+    private const PREPARE     = self::NS . '/booking/prepare-clinic';
     private const UNIFORM_MSG = 'دسترسی ندارید';
 
     private int $org = 0;
@@ -133,6 +134,7 @@ final class Uniform403RestTest extends WP_UnitTestCase {
         $headers = $this->iv1_headers( $this->clinic );
         $writeRoutes = array(
             array( 'POST', self::HOLD, array( 'clinician_id' => $this->clinician, 'slot_date' => $slot, 'slot_time' => '10:00:00' ) ),
+            array( 'POST', self::PREPARE, array( 'clinician_id' => $this->clinician, 'slot_date' => $slot, 'slot_time' => '10:00:00' ) ),
             array( 'POST', self::CONFIRM, array( 'hold_token' => 'absent-token' ) ),
             array( 'GET', self::RESUME, array( 'hold_token' => 'absent-token' ) ),
         );
@@ -162,6 +164,20 @@ final class Uniform403RestTest extends WP_UnitTestCase {
         self::assertSame( 403, $proof->get_status(), 'item 2 allowed actor class — status' );
         self::assertSame( PatientAccess::PROOF_FAILED_CODE, (string) ( $proofBody['code'] ?? '' ), 'item 2 allowed actor class — code' );
         self::assertNotSame( self::UNIFORM_MSG, (string) ( $proofBody['message'] ?? '' ), 'item 2 allowed actor class — message' );
+
+        $prepareProof = $this->iv1_dispatch(
+            'POST',
+            self::PREPARE,
+            array( 'clinician_id' => $this->clinician, 'slot_date' => $slot, 'slot_time' => '10:00:00' ),
+            $this->iv1_headers( $this->clinic )
+        );
+
+        // Same proof gate for the prepare route: the patient-role marking stays
+        // out of this envelope. Fails without: the proof gate firing on POST /booking/prepare-clinic.
+        $prepareProofBody = is_array( $prepareProof->get_data() ) ? $prepareProof->get_data() : array();
+        self::assertSame( 403, $prepareProof->get_status(), 'item 2 prepare allowed actor class — status' );
+        self::assertSame( PatientAccess::PROOF_FAILED_CODE, (string) ( $prepareProofBody['code'] ?? '' ), 'item 2 prepare allowed actor class — code' );
+        self::assertNotSame( self::UNIFORM_MSG, (string) ( $prepareProofBody['message'] ?? '' ), 'item 2 prepare allowed actor class — message' );
     }
 
     public function testItem4ForeignAndAbsentObjectsStayNotFound(): void

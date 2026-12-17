@@ -251,82 +251,88 @@ final class Phase4Slice1ProfessionalMultiClinicParticipationTest extends WP_Unit
      * rejection (`overlapping_shift`); exact start_time duplicates still keep
      * `duplicate_schedule_day`.
      */
-    public function testSameProfessionalMayHoldTheSameWeekdayInAnotherClinic(): void
+    public function testSameProfessionalOverlappingWeekdaySchedulesAcrossClinicsAreRefused(): void
     {
         $clinicA = $this->clinics['A'];
         $clinicB = $this->clinics['B'];
-        $this->seedProfessional([$clinicA, $clinicB]);
-        $this->seedManager([$clinicA, $clinicB]);
+        try {
+            $this->seedProfessional([$clinicA, $clinicB]);
+            $this->seedManager([$clinicA, $clinicB]);
 
-        $inA = $this->dispatch('POST', self::NS . '/config/schedules', [
-            'clinician_id' => $this->clinicianId,
-            'day_of_week' => 3,
-            'start_time' => '09:00',
-            'end_time' => '12:00',
-            'location_id' => (int) $this->locations[$clinicA],
-        ], $clinicA, $this->managerUserId);
-        self::assertSame(200, $inA->get_status(), 'CONTROL: Clinic A weekday row created');
+            $inA = $this->dispatch('POST', self::NS . '/config/schedules', [
+                'clinician_id' => $this->clinicianId,
+                'day_of_week' => 3,
+                'start_time' => '09:00',
+                'end_time' => '12:00',
+                'location_id' => (int) $this->locations[$clinicA],
+            ], $clinicA, $this->managerUserId);
+            self::assertSame(200, $inA->get_status(), 'Clinic A baseline schedule is accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA));
+            self::assertSame(0, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
-        $inB = $this->dispatch('POST', self::NS . '/config/schedules', [
-            'clinician_id' => $this->clinicianId,
-            'day_of_week' => 3,
-            'start_time' => '09:00',
-            'end_time' => '12:00',
-            'location_id' => (int) $this->locations[$clinicB],
-        ], $clinicB, $this->managerUserId);
-        $this->assertOwnershipRejectionIsTheOnlyPreFixFailure($inB, 'Clinic B same-weekday create');
-        self::assertSame(
-            200,
-            $inB->get_status(),
-            'CONTRACT: the same professional must be schedulable on the same weekday in another Clinic '
-                . 'where durable ACTIVE membership exists (error=' . $this->errorCode($inB) . ')'
-        );
+            $overlapInB = $this->dispatch('POST', self::NS . '/config/schedules', [
+                'clinician_id' => $this->clinicianId,
+                'day_of_week' => 3,
+                'start_time' => '10:00',
+                'end_time' => '11:00',
+                'location_id' => (int) $this->locations[$clinicB],
+            ], $clinicB, $this->managerUserId);
+            self::assertSame(400, $overlapInB->get_status(), 'overlap with the other Clinic is refused');
+            self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($overlapInB));
+            $overlapEnvelope = $this->errorEnvelope($overlapInB);
+            self::assertSame('overlapping_shift_other_clinic', (string) ($overlapEnvelope['data']['errors']['start_time,end_time'] ?? ''));
+            self::assertSame('این پزشک در این بازهٔ زمانی در مطب دیگری برنامه دارد.', (string) ($overlapEnvelope['message'] ?? ''));
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA));
+            self::assertSame(0, $this->countScheduleRows($this->clinicianId, $clinicB), 'rejected cross-clinic overlap wrote no row');
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
-        self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A keeps exactly one row for that weekday');
-        self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicB), 'Clinic B holds its own row for the same weekday');
-        self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId), 'still ONE professional identity');
+            $touchingInB = $this->dispatch('POST', self::NS . '/config/schedules', [
+                'clinician_id' => $this->clinicianId,
+                'day_of_week' => 3,
+                'start_time' => '12:00',
+                'end_time' => '14:00',
+                'location_id' => (int) $this->locations[$clinicB],
+            ], $clinicB, $this->managerUserId);
+            self::assertSame(200, $touchingInB->get_status(), 'touching end/start boundaries are accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A row remains untouched');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
-        // Phase 6 Slice 4 (multi-shift): a NON-overlapping second shift on the same
-        // weekday WITHIN the same Clinic is now allowed (the obsolete
-        // single-row-per-(Clinic, Location, weekday) product contract is
-        // replaced); the Clinic-scoped tenant skeleton of this test is unchanged.
-        $secondInB = $this->dispatch('POST', self::NS . '/config/schedules', [
-            'clinician_id' => $this->clinicianId,
-            'day_of_week' => 3,
-            'start_time' => '16:00',
-            'end_time' => '20:00',
-            'location_id' => (int) $this->locations[$clinicB],
-        ], $clinicB, $this->managerUserId);
-        self::assertSame(
-            200,
-            $secondInB->get_status(),
-            'non-overlapping second shift WITHIN the same Clinic must now be allowed (error=' . $this->errorCode($secondInB) . ')'
-        );
-        self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB), 'Clinic B holds both shifts for the same weekday');
-        self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId), 'still ONE professional identity');
-        self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A row untouched by the Clinic B multi-shift');
+            $separateInB = $this->dispatch('POST', self::NS . '/config/schedules', [
+                'clinician_id' => $this->clinicianId,
+                'day_of_week' => 3,
+                'start_time' => '15:00',
+                'end_time' => '17:00',
+                'location_id' => (int) $this->locations[$clinicB],
+            ], $clinicB, $this->managerUserId);
+            self::assertSame(200, $separateInB->get_status(), 'non-overlapping schedule in the other Clinic is accepted');
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'Clinic A row remains untouched by Clinic B writes');
+            self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
 
-        // An OVERLAPPING shift within the same Clinic is still rejected, with
-        // the distinct overlap reason (no row written).
-        $overlapInB = $this->dispatch('POST', self::NS . '/config/schedules', [
-            'clinician_id' => $this->clinicianId,
-            'day_of_week' => 3,
-            'start_time' => '10:00',
-            'end_time' => '11:00',
-            'location_id' => (int) $this->locations[$clinicB],
-        ], $clinicB, $this->managerUserId);
-        self::assertSame(400, $overlapInB->get_status(), 'overlapping weekday WITHIN the same Clinic must still be rejected');
-        self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($overlapInB), 'overlap rejection keeps the stable code');
-        // Envelope shape of a WP_Error serialized by the REST server:
-        // ['code' => …, 'message' => …, 'data' => ['errors' => …, 'status' => …]]
-        // (same accessor contract as RestScheduleTest::assertClinicError's data.status).
-        $envelope = $this->errorEnvelope($overlapInB);
-        self::assertSame(
-            'overlapping_shift',
-            (string) ($envelope['data']['errors']['start_time,end_time'] ?? ''),
-            'overlap rejection carries the distinct machine-readable reason; envelope=' . wp_json_encode($envelope)
-        );
-        self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB), 'rejected overlap created no row');
+            $ownClinicOverlap = $this->dispatch('POST', self::NS . '/config/schedules', [
+                'clinician_id' => $this->clinicianId,
+                'day_of_week' => 3,
+                'start_time' => '10:00',
+                'end_time' => '11:00',
+                'location_id' => (int) $this->locations[$clinicA],
+            ], $clinicA, $this->managerUserId);
+            self::assertSame(400, $ownClinicOverlap->get_status(), 'existing same-Clinic overlap refusal remains in place');
+            self::assertSame('overlapping_shift', (string) ($this->errorEnvelope($ownClinicOverlap)['data']['errors']['start_time,end_time'] ?? ''));
+            self::assertSame(1, $this->countScheduleRows($this->clinicianId, $clinicA), 'same-clinic rejection wrote no row');
+            self::assertSame(2, $this->countScheduleRows($this->clinicianId, $clinicB));
+            self::assertSame(1, $this->countClinicianRowsForUser($this->professionalUserId));
+        } finally {
+            if ( $this->clinicianId > 0 ) {
+                App::db()->execute(
+                    'DELETE FROM ' . App::db()->table('cpms_schedule') . ' WHERE clinician_id = %d',
+                    [ $this->clinicianId ]
+                );
+            }
+            $this->purgeRows();
+            $this->orgId = 0;
+        }
     }
 
     // ==================================================================

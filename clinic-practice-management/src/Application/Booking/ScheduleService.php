@@ -715,6 +715,25 @@ final class ScheduleService
                 throw BookingException::of('CLINIC_VALIDATION_FAILED', 'این شیفت با شیفت فعال دیگری در همین روز و محل همپوشانی دارد', 400, ['errors' => ['start_time,end_time' => 'overlapping_shift']]);
             }
         }
+
+        // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- naming follows the neighbouring code in this class.
+        if ( 1 === $isActive ) {
+            $other_clinic_rows = $this->schedules->listActiveByClinicianDayOutsideClinicForUpdate( $clinicianId, $dayOfWeek, $clinicId );
+            foreach ( $other_clinic_rows as $row ) {
+                if (
+                    $newStart < self::shiftToSeconds( substr( (string) $row['end_time'], 0, 8 ) )
+                    && self::shiftToSeconds( substr( (string) $row['start_time'], 0, 8 ) ) < $newEnd
+                ) {
+                    throw BookingException::of(
+                        'CLINIC_VALIDATION_FAILED',
+                        'این پزشک در این بازهٔ زمانی در مطب دیگری برنامه دارد.',
+                        400,
+                        [ 'errors' => [ 'start_time,end_time' => 'overlapping_shift_other_clinic' ] ]
+                    );
+                }
+            }
+        }
+        // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
     }
 
     /**

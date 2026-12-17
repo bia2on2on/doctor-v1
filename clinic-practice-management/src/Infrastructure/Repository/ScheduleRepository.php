@@ -129,6 +129,23 @@ final class ScheduleRepository
         );
     }
 
+    // phpcs:disable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine -- naming and brace style follow the neighbouring methods of this class.
+    /**
+     * Active schedules in other Clinics for this exact shared clinician and weekday.
+     * The professional id is the sanctioned cross-Clinic boundary; no tenant-wide scan.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listActiveByClinicianDayOutsideClinicForUpdate( int $clinicianId, int $dayOfWeek, int $clinicId ): array
+    {
+        return $this->db->fetchAllForUpdate(
+            'SELECT id, clinic_id, start_time, end_time, is_active FROM ' . $this->db->table( 'cpms_schedule' )
+            . ' WHERE clinician_id = %d AND day_of_week = %d AND clinic_id <> %d AND is_active = 1 ORDER BY clinic_id, start_time, id',
+            [ $clinicianId, $dayOfWeek, $clinicId ]
+        );
+    }
+    // phpcs:enable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine
+
     /**
      * Phase 4 — Slice 1: خواندنِ برنامهٔ پزشک دامنه‌بندی‌شده به Clinic معتبر —
      * ردیف‌های Clinic دیگر (حتی برای همان پزشکِ چند‌عضویتی) افشا نمی‌شوند.
