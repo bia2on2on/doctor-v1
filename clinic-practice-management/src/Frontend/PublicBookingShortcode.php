@@ -2063,6 +2063,10 @@ final class PublicBookingShortcode
             $config['hold_path']           = self::HOLD_PATH;
             $config['confirm_path']        = self::CONFIRM_PATH;
             $config['prepare_clinic_path'] = self::PREPARE_CLINIC_PATH;
+            $config['link_record_path']    = '/patient/link-record';
+            $config['public_clinic_ids']   = $discovery !== null
+                ? array_values( array_filter( array_map( static fn ( array $row ): int => (int) ( $row['id'] ?? 0 ), $discovery['clinics'] ?? [] ) ) )
+                : ( $clinic_id > 0 ? [ $clinic_id ] : [] );
             if ( $patient_portal ) {
                 $config['private_reads'] = true;
             }
