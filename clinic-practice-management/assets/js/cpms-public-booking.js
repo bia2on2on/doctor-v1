@@ -540,7 +540,7 @@
 				prepareClinicInFlight = false;
 				var payload = result.body && typeof result.body === 'object' ? result.body : null;
 				if (!result.ok || !payload || payload.prepared !== true) {
-					onFailed();
+					onFailed(result);
 					return;
 				}
 				// سرور فقط {"prepared":true} برمی‌گرداند؛ نشست اکنون همین Clinicِ انتخاب‌شده است.
@@ -594,6 +594,126 @@
 			}
 			otpStep.hidden = false;
 			resetOtpStepUi(message);
+		}
+
+		var identityStep = null;
+		var identityInput = null;
+		var identityMessage = null;
+		var identityBusy = false;
+		var registrationCompletedInSession = false;
+		try {
+			registrationCompletedInSession = window.sessionStorage.getItem('cpms-public-booking:registration-complete') === '1';
+			window.sessionStorage.removeItem('cpms-public-booking:registration-complete');
+		} catch (e) { registrationCompletedInSession = false; }
+
+		function showIdentityStep(message) {
+			if (authMode !== 'patient' || registrationCompletedInSession || !isNonEmptyString(config.link_record_path)) { return false; }
+			if (!identityStep) {
+				identityStep = document.createElement('section');
+				identityStep.setAttribute('data-role', 'identity-step');
+				identityStep.hidden = true;
+				var title = document.createElement('h3');
+				title.textContent = 'تأیید هویت برای ادامهٔ رزرو';
+				var description = document.createElement('p');
+				description.textContent = 'برای حفظ حریم خصوصی، پس از کد پیامکی یک بار هم کد ملی را وارد کنید.';
+				var label = document.createElement('label');
+				label.textContent = 'کد ملی';
+				identityInput = document.createElement('input');
+				identityInput.type = 'text';
+				identityInput.inputMode = 'numeric';
+				identityInput.autocomplete = 'off';
+				label.appendChild(identityInput);
+				var button = document.createElement('button');
+				button.type = 'button';
+				button.textContent = 'تأیید و ادامهٔ رزرو';
+				identityMessage = document.createElement('p');
+				identityMessage.setAttribute('role', 'status');
+				identityStep.appendChild(title);
+				identityStep.appendChild(description);
+				identityStep.appendChild(label);
+				identityStep.appendChild(button);
+				identityStep.appendChild(identityMessage);
+				root.appendChild(identityStep);
+				button.addEventListener('click', submitIdentityStep);
+			}
+			if (otpStep) { otpStep.hidden = true; }
+			identityStep.hidden = false;
+			identityMessage.textContent = message || '';
+			identityInput.focus();
+			return true;
+		}
+
+		function isIdentityRateLimit(result) {
+			var code = result && result.body && isNonEmptyString(result.body.code) ? result.body.code : '';
+			return !!result && (result.status === 429 || /RATE_LIMIT|TOO_MANY/i.test(code));
+		}
+
+		function submitIdentityStep() {
+			if (identityBusy || !identityInput) { return; }
+			var nationalId = otpDigits(identityInput.value);
+			identityInput.value = '';
+			if (!/^\d{10}$/.test(nationalId)) {
+				identityMessage.textContent = 'کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.';
+				identityInput.focus();
+				return;
+			}
+			var selection = lastSelection;
+			var targetClinicId = selection && toInt(selection.clinic_id) > 0
+				? toInt(selection.clinic_id)
+				: (currentClinicId() > 0 ? currentClinicId() : toInt(config.clinic_id));
+			if (!selection || targetClinicId <= 0) {
+				identityMessage.textContent = 'کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.';
+				return;
+			}
+			storeSelection(selection);
+			var clinicIds = Array.isArray(config.public_clinic_ids) ? config.public_clinic_ids.map(toInt) : [];
+			var attempts = [targetClinicId];
+			for (var c = 0; c < clinicIds.length; c++) {
+				if (clinicIds[c] > 0 && clinicIds[c] !== targetClinicId && attempts.indexOf(clinicIds[c]) === -1) {
+					attempts.push(clinicIds[c]);
+				}
+			}
+			identityBusy = true;
+			identityMessage.textContent = '';
+			function tryClinic(index) {
+				if (index >= attempts.length) {
+					identityBusy = false;
+					identityMessage.textContent = 'کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.';
+					identityInput.focus();
+					return;
+				}
+				requestJson(config.rest_root + config.link_record_path, {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-WP-Nonce': config.nonce },
+					body: JSON.stringify({ clinic_id: attempts[index], national_id: nationalId })
+				}).then(function (result) {
+					if (isIdentityRateLimit(result)) {
+						identityBusy = false;
+						identityMessage.textContent = 'تعداد تلاش‌ها زیاد بود. کمی بعد دوباره امتحان کنید.';
+						identityInput.focus();
+						return;
+					}
+					if (result.ok) {
+						identityBusy = false;
+						identityStep.hidden = true;
+						if (currentSessionMatchesClinic()) {
+							beginHold(selection);
+						} else {
+							prepareClinicSession(selection, function () { beginHold(selection); }, function () {
+								showIdentityStep('کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.');
+							});
+						}
+						return;
+					}
+					tryClinic(index + 1);
+				}, function () {
+					identityBusy = false;
+					identityMessage.textContent = 'کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.';
+					identityInput.focus();
+				});
+			}
+			tryClinic(0);
 		}
 
 		/* ---------- Phase 8 Slice 3 — patient chooser (N>1) ---------- */
@@ -1379,8 +1499,10 @@
 						} else {
 							prepareClinicSession(lastSelection, function () {
 								beginHold(lastSelection);
-							}, function () {
-								promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);
+							}, function (result) {
+								if (result && result.body && result.body.code === 'CLINIC_PATIENT_PROOF_FAILED') {
+									if (!showIdentityStep('')) { setContinueMessage(serverMessage(result)); }
+								} else { promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE); }
 							});
 						}
 					}
@@ -1835,6 +1957,7 @@
 				var payload = result.body && result.body.data ? result.body.data : null;
 				if (result.ok && payload && payload.registered === true && payload.session_issued === true) {
 					nidInput.value = '';
+					try { window.sessionStorage.setItem('cpms-public-booking:registration-complete', '1'); } catch (e) {}
 					if (lastSelection) {
 						storeSelection(lastSelection);
 					}
@@ -1954,8 +2077,10 @@
 			if (!currentSessionMatchesClinic()) {
 				prepareClinicSession(selection, function () {
 					beginHold(selection);
-				}, function () {
-					promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE);
+				}, function (result) {
+					if (result && result.body && result.body.code === 'CLINIC_PATIENT_PROOF_FAILED') {
+					if (!showIdentityStep('')) { setContinueMessage(serverMessage(result)); }
+				} else { promptClinicOtp(PREPARE_CLINIC_FAILED_MESSAGE); }
 				});
 				return;
 			}
@@ -2019,6 +2144,11 @@
 
 		function handleBookingFailure(result) {
 			var code = result.body && isNonEmptyString(result.body.code) ? result.body.code : '';
+			if (code === 'CLINIC_PATIENT_PROOF_FAILED' && authMode === 'patient') {
+				if (lastSelection) { storeSelection(lastSelection); }
+				if (!showIdentityStep('')) { setContinueMessage(serverMessage(result)); }
+				return;
+			}
 			if (code === 'CLINIC_SCOPE_REQUIRED' && hasOtpPaths) {
 				holdToken = '';
 				stopCountdown();
