@@ -650,7 +650,7 @@
 
 		function submitIdentityStep() {
 			if (identityBusy || !identityInput) { return; }
-			var nationalId = otpDigits(identityInput.value);
+			var nationalId = digitsOnly(identityInput.value);
 			identityInput.value = '';
 			if (!/^\d{10}$/.test(nationalId)) {
 				identityMessage.textContent = 'کد ملی با این شمارهٔ موبایل تأیید نشد. دوباره تلاش کنید.';

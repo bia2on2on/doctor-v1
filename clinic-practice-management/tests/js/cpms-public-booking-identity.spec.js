@@ -16,4 +16,10 @@ assert.match(source, /public_clinic_ids/);
 assert.match(source, /identityInput\.value = ''/);
 assert.match(source, /registrationCompletedInSession/);
 assert.doesNotMatch(source, /console\.(log|info|debug)\([^\n]*nationalId/);
+
+const identitySubmit = source.match(/function submitIdentityStep\(\) \{([\s\S]*?)\n\t\t\}/);
+assert.ok(identitySubmit, 'identity handler exists');
+assert.match(source, /function digitsOnly\(value\)/);
+assert.match(identitySubmit[1], /var nationalId = digitsOnly\(identityInput\.value\);/);
+assert.doesNotMatch(identitySubmit[1], /otpDigits/);
 console.log('PASS public booking identity-step source assertions');
