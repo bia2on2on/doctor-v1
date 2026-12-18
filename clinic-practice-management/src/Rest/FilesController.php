@@ -151,13 +151,13 @@ final class FilesController extends RestBase
         // JSON-encode this string after the headers (and the raw Content-Length)
         // were already sent, so the client received an escaped, truncated body.
         $bytes    = (string) $file['content'];
-        $response = new WP_REST_Response($bytes, 200);
-        $response->header('Content-Type', $file['mime_type']);
-        $response->header('Content-Length', (string) strlen($bytes));
-        $response->header('Content-Disposition', 'attachment; filename="' . rawurlencode($file['original_filename']) . '"');
-        $response->header('Cache-Control', 'private, max-age=0, no-cache');
-        $response->header('X-Content-Type-Options', 'nosniff');
-        RawDownload::arm($response, $bytes);
+        $response = new WP_REST_Response( $bytes, 200 );
+        $response->header( 'Content-Type', $file['mime_type'] );
+        $response->header( 'Content-Length', (string) strlen( $bytes ) );
+        $response->header( 'Content-Disposition', 'attachment; filename="' . rawurlencode( $file['original_filename'] ) . '"' );
+        $response->header( 'Cache-Control', 'private, max-age=0, no-cache' );
+        $response->header( 'X-Content-Type-Options', 'nosniff' );
+        RawDownload::arm( $response, $bytes );
 
         return $response;
     }

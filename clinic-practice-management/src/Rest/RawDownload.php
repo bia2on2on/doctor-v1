@@ -22,14 +22,12 @@ use WP_REST_Response;
  * not left behind for a later request in the same PHP process. Error responses
  * keep the normal REST path: the helper is armed only for a 2xx string body.
  */
-final class RawDownload
-{
+final class RawDownload {
     /**
      * @param WP_REST_Response $response The response object created for this download.
      * @param string           $bytes    The stored file bytes that the response carries.
      */
-    public static function arm( WP_REST_Response $response, string $bytes ): void
-    {
+    public static function arm( WP_REST_Response $response, string $bytes ): void {
         $filter = static function ( $served, $result, $request ) use ( &$filter, $response, $bytes ): bool {
             remove_filter( 'rest_pre_serve_request', $filter );
 

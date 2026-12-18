@@ -15,6 +15,20 @@ use WP_UnitTestCase;
  * WP_REST_Server::serve_request() (the path a browser takes), not only against
  * WP_REST_Response::get_data(), so a body that core JSON-encodes after the
  * headers were sent is visible here.
+ *
+ * Why each test owns a fresh REST server (CI form, one process, all classes):
+ * WP_REST_Server::dispatch() pushes the request on a stack and pops it only on
+ * its normal return path (wp-includes/rest-api/class-wp-rest-server.php, the
+ * three array_pop() calls). A route callback that throws leaves that entry
+ * behind, and serve_request() then returns false on its first guard
+ * ("Refuse to start a fresh top-level REST cycle while another dispatch is
+ * already in flight") without echoing anything. Earlier classes in the same
+ * PHP process do exactly that — a callback exception is caught by the test —
+ * so a serve routed through the shared `$wp_rest_server` produced an EMPTY
+ * body here and this class failed as a whole while every other class passed.
+ * setUp() therefore installs a fresh Spy_REST_Server (the WordPress test-library
+ * convention, WP_Test_REST_Controller_TestCase) and re-fires `rest_api_init`,
+ * so the body measured below is the body of THIS request only.
  */
 final class RawDownloadStreamTest extends WP_UnitTestCase
 {
@@ -31,9 +45,22 @@ final class RawDownloadStreamTest extends WP_UnitTestCase
     /** @var array<string, mixed> */
     private array $serverBackup = [];
 
+    /** @var object|null Server that was global before setUp() (restored in tearDown()). */
+    private $previousRestServer = null;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        // A fresh REST server for this test: no dispatch stack, no headers and no
+        // leftover filters from earlier classes in the same PHP process (see the
+        // class docblock). Re-firing rest_api_init registers the plugin routes on
+        // this instance — register_rest_route() writes to the global server.
+        global $wp_rest_server;
+        $this->previousRestServer = $wp_rest_server ?? null;
+        $wp_rest_server           = new \Spy_REST_Server();
+        do_action('rest_api_init', $wp_rest_server);
+
         App::migrations()->migrate();
         \ClinicCore\Settings\Settings::flushCache();
 
@@ -105,6 +132,9 @@ final class RawDownloadStreamTest extends WP_UnitTestCase
 
     protected function tearDown(): void
     {
+        global $wp_rest_server;
+        $wp_rest_server = $this->previousRestServer;
+
         $_SERVER = (array) ($this->serverBackup['server'] ?? []);
         $_GET    = (array) ($this->serverBackup['get'] ?? []);
         $_POST   = (array) ($this->serverBackup['post'] ?? []);
@@ -207,6 +237,49 @@ final class RawDownloadStreamTest extends WP_UnitTestCase
         self::assertSame(hash('sha256', $stored), hash('sha256', $second['body']), 'second serve delivers the stored bytes');
     }
 
+    // ================= The CI failure mode =================
+
+    /**
+     * A server left mid-dispatch refuses a new serve; the stream route is immune.
+     *
+     * This is the exact shape of the CI failure: another class's route callback
+     * threw out of WP_REST_Server::dispatch(), core never popped the request it
+     * had pushed, and every later serve_request() on that instance returned false
+     * with an empty body. The guard is core's, so it is asserted here directly
+     * (on a throw-away instance — the shared server is never poisoned by this
+     * test), and the stream route is asserted to deliver through its own server.
+     */
+    public function testServeIsUnaffectedByAStaleDispatchOnAnotherServer(): void
+    {
+        $poisoned = new \WP_REST_Server();
+        $thrower  = static function ( $result ) {
+            // A callback that throws leaves dispatching_requests unbalanced in core.
+            throw new \RuntimeException('callback exploded mid-dispatch');
+        };
+        add_filter('rest_pre_dispatch', $thrower, 10, 1);
+        try {
+            $poisoned->dispatch(new \WP_REST_Request('GET', '/clinic/v1/health'));
+        } catch (\RuntimeException $e) {
+            // expected: the exception escapes dispatch() exactly as in the failing class
+        } finally {
+            remove_filter('rest_pre_dispatch', $thrower, 10);
+        }
+
+        ob_start();
+        $refused = $poisoned->serve_request(sprintf(self::SHARED_STREAM, 2147483647));
+        $refusedBody = (string) ob_get_clean();
+        self::assertFalse($refused, 'a server with a request still in flight refuses to serve (core guard)');
+        self::assertSame('', $refusedBody, 'the refused serve echoes nothing — the empty body the CI run saw');
+
+        // The real route, on the server this test owns, still delivers the bytes.
+        $fileId = $this->uploadFile('rawdl-stale-dispatch.pdf', $this->binaryContent(), null);
+        $stored = $this->storedBytes($fileId);
+        $result = $this->serveStream(sprintf(self::SHARED_STREAM, $fileId));
+
+        self::assertSame(200, $result['response']->get_status());
+        self::assertSame(hash('sha256', $stored), hash('sha256', $result['body']), 'the stream body is unaffected by another server mid-dispatch');
+    }
+
     // ================= Helpers =================
 
     /**
@@ -236,15 +309,17 @@ final class RawDownloadStreamTest extends WP_UnitTestCase
         };
         add_filter('rest_post_dispatch', $capture);
 
-        // The WordPress test library installs Spy_REST_Server, whose own
-        // serve_request() captures the echoed body into ->sent_body (its
-        // ob_start/ob_get_clean pair). Read that capture; fall back to the local
-        // buffer when a plain WP_REST_Server answers the call.
+        // Spy_REST_Server::serve_request() captures the echoed body into
+        // ->sent_body (its ob_start/ob_get_clean pair); read that capture and
+        // fall back to the local buffer when a plain WP_REST_Server answers.
         $server = rest_get_server();
         ob_start();
-        $server->serve_request($route);
+        $served = $server->serve_request($route);
         $localBuffer = (string) ob_get_clean();
         $body = property_exists($server, 'sent_body') ? (string) $server->sent_body : $localBuffer;
+        // serve_request() returns false when it refuses to start a cycle (another
+        // dispatch still in flight): nothing is dispatched and nothing is echoed.
+        self::assertNotFalse($served, 'serve_request() started a REST cycle for this request');
         self::assertNotSame('', $body, 'the request produced a body');
         remove_filter('rest_post_dispatch', $capture);
         self::assertInstanceOf(WP_REST_Response::class, $captured, 'serve_request dispatched through the REST server');

@@ -525,8 +525,8 @@ final class ScheduleService
         // pinned to. A UTC calendar date is a different day near midnight for a
         // Location east or west of UTC, which made a blocking of the local today
         // look like a past date there.
-        if ($date < $this->localTodayForException($location_id, $clinic_id)) {
-            throw BookingException::of('CLINIC_VALIDATION_FAILED', 'این تاریخ گذشته است؛ فقط امروز (به وقت این مکان) یا روزهای بعد را می‌توان بلاک کرد.', 400, ['errors' => ['date' => 'past_date']]);
+        if ( $date < $this->local_today_for_exception( $location_id, $clinic_id ) ) {
+            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'این تاریخ گذشته است؛ فقط امروز (به وقت این مکان) یا روزهای بعد را می‌توان بلاک کرد.', 400, ['errors' => ['date' => 'past_date']] );
         }
 
         $type = (string) ($fields['type'] ?? '');
@@ -879,28 +879,26 @@ final class ScheduleService
      * Migration 0015 contract), so the primary active Location of the Clinic
      * supplies the calendar there; without one the UTC calendar is used.
      */
-    private function localTodayForException(?int $locationId, int $clinicId): string
-    {
-        $timezone = $locationId !== null ? $this->resolveLocationTimezoneSoft($locationId, $clinicId) : null;
-        if (!$timezone instanceof DateTimeZone) {
-            $timezone = $this->clinicDefaultTimezone($clinicId);
+    private function local_today_for_exception( ?int $location_id, int $clinic_id ): string {
+        $timezone = $location_id !== null ? $this->resolveLocationTimezoneSoft( $location_id, $clinic_id ) : null;
+        if ( ! $timezone instanceof DateTimeZone ) {
+            $timezone = $this->clinic_default_timezone( $clinic_id );
         }
 
-        return (new DateTimeImmutable('now', $timezone ?? new DateTimeZone('UTC')))->format('Y-m-d');
+        return ( new DateTimeImmutable( 'now', $timezone ?? new DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d' );
     }
 
     /** Timezone of the Clinic's primary active Location, when that row exists. */
-    private function clinicDefaultTimezone(int $clinicId): ?DateTimeZone
-    {
+    private function clinic_default_timezone( int $clinic_id ): ?DateTimeZone {
         $row = $this->db->fetchRow(
-            'SELECT id FROM ' . $this->db->table('cpms_locations') . ' WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, id ASC LIMIT 1',
-            [$clinicId]
+            'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, id ASC LIMIT 1',
+            [ $clinic_id ]
         );
-        if ($row === null) {
+        if ( $row === null ) {
             return null;
         }
 
-        return $this->resolveLocationTimezoneSoft((int) $row['id'], $clinicId);
+        return $this->resolveLocationTimezoneSoft( (int) $row['id'], $clinic_id );
     }
 
     private function resolveLocationTimezoneSoft(int $locationId, int $clinicId): ?DateTimeZone

@@ -159,6 +159,52 @@ final class ClinicianFormLocationsTest extends WP_UnitTestCase
         self::assertContains('Dr Form Locations', $this->eligibleNames($this->locA2), 'reception keeps offering the doctor at the kept Location');
     }
 
+    /**
+     * R1 — a Location-only edit must report success.
+     *
+     * The profile UPDATE stamps `updated_at` with the current UTC second, so a
+     * save that lands inside the same second as the previous write changes ZERO
+     * rows in `cpms_clinicians` (MySQL/MariaDB count CHANGED rows). The link set
+     * in `cpms_clinician_locations` is replaced in that same boundary, so the
+     * edit did write: reporting "به‌روزرسانی پزشک انجام نشد." after the commit is
+     * false. The loop re-stamps the row and retries because the second may roll
+     * over between the stamp and the UPDATE; at least one attempt therefore runs
+     * against the zero-row profile UPDATE, and the assertion runs there.
+     */
+    public function testLocationOnlyEditReportsSuccessWhenTheProfileRowIsUnchanged(): void
+    {
+        $doctorUserId = $this->makeDoctorUser();
+        $clinicianId  = $this->createThroughForm([$this->locA1], $doctorUserId);
+
+        $exercised = 0;
+        for ($attempt = 0; $attempt < 5 && $exercised === 0; $attempt++) {
+            $stamp = App::db()->nowUtcSql();
+            App::db()->update('cpms_clinicians', ['updated_at' => $stamp], ['id' => $clinicianId]);
+            $target = $attempt % 2 === 0 ? [$this->locA1, $this->locA2] : [$this->locA2];
+
+            $notice = $this->submitForm($clinicianId, $target, $doctorUserId);
+
+            $after = (string) App::db()->fetchValue(
+                'SELECT updated_at FROM ' . App::db()->table('cpms_clinicians') . ' WHERE id = %d',
+                [$clinicianId]
+            );
+            if ($after !== $stamp) {
+                // The second rolled over: the profile row WAS touched, so this
+                // attempt does not reach the zero-row path. Try again.
+                continue;
+            }
+
+            $exercised = 1;
+            self::assertStringContainsString('پروفایل پزشک ذخیره شد.', $notice, 'a Location-only edit reports the success notice');
+            self::assertStringNotContainsString('به‌روزرسانی پزشک انجام نشد.', $notice, 'the committed edit is not reported as a failure');
+            $expected = $target;
+            sort($expected);
+            self::assertSame($expected, $this->sortedLocations($clinicianId), 'the link set really was replaced by the zero-row profile save');
+        }
+
+        self::assertSame(1, $exercised, 'one attempt ran with an unchanged profile row (zero affected rows)');
+    }
+
     public function testEditWithForeignLocationWritesNothing(): void
     {
         $clinicianId = $this->createThroughForm([$this->locA1]);
