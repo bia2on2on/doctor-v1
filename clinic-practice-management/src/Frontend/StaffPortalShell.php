@@ -125,6 +125,16 @@ final class StaffPortalShell {
 		RolesAndCapabilities::CONSULT_COMPLETE,
 	);
 
+    /**
+     * B1 — staff entry to the pricing module: the Invoice read/write pair.
+     *
+     * @var list<string>
+     */
+    public const PRICING_STAFF_CAPS = array(
+        RolesAndCapabilities::INVOICE_READ,
+        RolesAndCapabilities::INVOICE_CREATE,
+    );
+
 	/** Plugin-owned Reports module template (embed mode). */
 	public const REPORTS_TEMPLATE_REL = 'templates/staff-reports-avg-waiting.php';
 
@@ -672,40 +682,82 @@ final class StaffPortalShell {
 		return false;
 	}
 
-	/**
-	 * Pricing module VISIBILITY (Iran V1). A durable active clinician profile
-	 * participating in an ACTIVE Clinic is required in addition to ALL module
-	 * capabilities in that SAME Clinic; the REST service re-derives ownership.
-	 */
-	public static function pricing_module_eligible( int $user_id ): bool {
-		if ( $user_id <= 0 ) {
-			return false;
-		}
-		$user = get_userdata( $user_id );
-		if ( false === $user || ! $user->exists() ) {
-			return false;
-		}
-		$clinicians = new \ClinicCore\Infrastructure\Repository\ClinicianRepository( App::db() );
-		$clinician  = $clinicians->find_by_wp_user( $user_id );
-		if ( null === $clinician || 1 !== (int) ( $clinician['is_active'] ?? 0 ) ) {
-			return false;
-		}
-		$memberships = new \ClinicCore\Infrastructure\Repository\MembershipRepository( App::db() );
-		$auth        = App::authorization_service();
-		foreach ( App::membership_service()->active_clinic_ids_for_user( $user_id ) as $clinic_id ) {
-			$clinic_id = (int) $clinic_id;
-			if ( ! self::clinic_is_operational( $clinic_id ) ) {
-				continue;
-			}
-			if ( ! $memberships->clinician_participates_in( (int) $clinician['id'], $clinic_id ) ) {
-				continue;
-			}
-			if ( self::clinic_grants_all( $auth, $user_id, $clinic_id, self::PRICING_MODULE_CAPS ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
+    /**
+     * Pricing module VISIBILITY (Iran V1). A doctor needs a durable active
+     * clinician profile participating in an ACTIVE Clinic plus the module
+     * capabilities in that SAME Clinic; the REST service re-derives ownership.
+     *
+     * B1 — a staff actor (no clinician profile) qualifies with the Invoice
+     * read/write pair in an ACTIVE Clinic where at least one clinician is
+     * assigned at a Location his own membership may use. Visibility only: the
+     * service re-checks the same pair on each call.
+     */
+    public static function pricing_module_eligible( int $user_id ): bool {
+        if ( $user_id <= 0 ) {
+            return false;
+        }
+        $user = get_userdata( $user_id );
+        if ( false === $user || ! $user->exists() ) {
+            return false;
+        }
+        $clinicians  = new \ClinicCore\Infrastructure\Repository\ClinicianRepository( App::db() );
+        $clinician   = $clinicians->find_by_wp_user( $user_id );
+        $own_clinic  = null !== $clinician && 1 === (int) ( $clinician['is_active'] ?? 0 );
+        $memberships = new \ClinicCore\Infrastructure\Repository\MembershipRepository( App::db() );
+        $auth        = App::authorization_service();
+        foreach ( App::membership_service()->active_clinic_ids_for_user( $user_id ) as $clinic_id ) {
+            $clinic_id = (int) $clinic_id;
+            if ( ! self::clinic_is_operational( $clinic_id ) ) {
+                continue;
+            }
+            if ( $own_clinic ) {
+                if ( ! $memberships->clinician_participates_in( (int) $clinician['id'], $clinic_id ) ) {
+                    continue;
+                }
+                if ( self::clinic_grants_all( $auth, $user_id, $clinic_id, self::PRICING_MODULE_CAPS ) ) {
+                    return true;
+                }
+                continue;
+            }
+            if ( ! self::clinic_grants_all( $auth, $user_id, $clinic_id, self::PRICING_STAFF_CAPS ) ) {
+                continue;
+            }
+            if ( self::pricing_staff_has_assignment( $memberships, $clinic_id, $user_id ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * B1 — does this staff actor see a clinician assigned at an ACTIVE Location
+     * of the Clinic that his own membership may use?
+     */
+    private static function pricing_staff_has_assignment( $memberships, int $clinic_id, int $user_id ): bool {
+        $membership = $memberships->find_active( $clinic_id, $user_id );
+        if ( null === $membership ) {
+            return false;
+        }
+        $granted = null;
+        if ( 'location' === (string) ( $membership['scope_mode'] ?? 'clinic' ) ) {
+            $granted = array_map( 'intval', $memberships->location_ids_for( (int) $membership['id'] ) );
+        }
+        $locations = new \ClinicCore\Infrastructure\Repository\LocationRepository( App::db() );
+        foreach ( $locations->listForClinic( $clinic_id ) as $row ) {
+            $location_id = (int) ( $row['id'] ?? 0 );
+            if ( $location_id <= 0 || 1 !== (int) ( $row['is_active'] ?? 0 ) ) {
+                continue;
+            }
+            if ( null !== $granted && ! in_array( $location_id, $granted, true ) ) {
+                continue;
+            }
+            if ( array() !== $memberships->clinicians_at_location( $clinic_id, $location_id, null, 1 ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
 	/**
 	 * Doctor clinical module VISIBILITY. Mirrors the delivered Doctor Portal

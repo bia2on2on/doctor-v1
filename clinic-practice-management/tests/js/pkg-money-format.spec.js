@@ -242,6 +242,23 @@ check('display-only: the money REST contract strings are untouched', function ()
   });
 });
 
+check('per-visit override is shown as the current fee in both billing templates', function () {
+  ['templates/staff-pricing.php', 'templates/staff-finance-board.php'].forEach(function (rel) {
+    var src = read(rel);
+    assert.ok(/data\.snapshot_fee === null && typeof data\.override_fee === 'number'/.test(src), rel);
+    assert.ok(/مبلغ فعلی ویزیت: /.test(src), rel);
+    assert.ok(/rial\(data\.override_fee\)/.test(src), rel);
+  });
+});
+
+check('pricing success notices are set after refresh promises resolve', function () {
+  var pricing = read('templates/staff-pricing.php');
+  assert.ok(/loadBilling\(\)\.then\(function \(\) \{ setStatus\(successMessage/.test(pricing));
+  assert.ok(/connect\(\)\.then\(function \(\) \{ setStatus\('تعرفه ذخیره شد\.'/ .test(pricing));
+  var board = read('templates/staff-finance-board.php');
+  assert.ok(/refreshAll\(\)\.then\(function \(\) \{ return loadBilling\(state\.billingVisitId\); \}\)\.then\(function \(\) \{\s*setStatus\('فاکتور بر اساس تعرفه پزشک و خدمات ویزیت صادر شد\.'/ .test(board));
+});
+
 console.log((failures === 0 ? 'OK: pkg-money-format spec (' : 'FAILED: pkg-money-format spec (') +
   failures + ' failures, ' + checks + ' checks)');
 if (failures > 0) {

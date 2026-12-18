@@ -23,10 +23,10 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
  * Cells dispatch through rest_do_request and read the stored rows behind them.
  * They are not wire-byte HTTP tests.
  *
- * The secretary and accountant rows of the 3 x 7 grid are not asserted here.
- * VisitPricingService::require_doctor() refuses an actor without a clinician
- * identity inside the handler, so those two actors answer with a service
- * envelope instead of the uniform 403 body this file asserts.
+ * The secretary and accountant rows of the 3 x 7 grid are not asserted here:
+ * B1 authorizes a staff writer per (clinician, Location) assignment, and this
+ * world holds no assignment, so those cells carry no positive expectation.
+ * Their allowed and denied cells live in VisitPricingStaffFeeTest.
  *
  * The patient rows of the two finance routes are also left out: those routes
  * read the trusted scope (:1578-1581) before the capability loop (:1583-1587)
@@ -825,7 +825,7 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
 
     /**
      * Reached guard: allowed path — cpms_invoice_read passes (VisitPricingController.php:28 via
-     * RestBase.php:247-250) and VisitPricingService::require_doctor() resolves the clinician (:685-694).
+     * RestBase.php:247-250) and VisitPricingService::own_clinician() resolves the clinician row.
      * Fails without: the cpms_invoice_read element of READ_CAPS (:28) or the active clinician row;
      * either removal turns this 200 into a denial.
      */
@@ -1041,7 +1041,7 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
 
     /**
      * Reached guard: allowed path — WRITE_CAPS passes (VisitPricingController.php:29) and
-     * VisitPricingService::update_charge() writes the row after require_doctor() and the ownership/draft checks (:331-338, :721-748).
+     * VisitPricingService::update_charge() writes the row after own_clinician() and the ownership/draft checks.
      * Fails without: the unit_amount persistence at :348-357 or the cpms_invoice_create element of WRITE_CAPS.
      */
     public function test_put_pricing_charge_doctor_allowed(): void

@@ -105,11 +105,12 @@ final class Uniform403RestTest extends WP_UnitTestCase {
             array( 'amount' => 125000, 'location_id' => $this->location )
         );
 
-        // Reached guard: VisitPricingService::require_doctor throws the
-        // doctor-only CLINIC_PERMISSION_DENIED with reason 'doctor_required',
-        // and VisitPricingController re-marks it for the uniform envelope.
-        // Fails without: the 'reason' tag in VisitPricingService::require_doctor
-        // plus the re-marking branch in VisitPricingController::run.
+        // Reached guard: the secretary holds the Invoice caps, so this cell
+        // reaches VisitPricingService. This world has no (clinician, Location)
+        // assignment, so the service answers CLINIC_PERMISSION_DENIED with
+        // reason 'doctor_required' and VisitPricingController re-marks it.
+        // Fails without: the 'reason' tag on the service denial plus the
+        // re-marking branch in VisitPricingController::run.
         $this->assertUniformDenial( $denied, 'item 1 forbidden' );
 
         wp_set_current_user( $this->doctor );
@@ -121,7 +122,7 @@ final class Uniform403RestTest extends WP_UnitTestCase {
             array( 'amount' => 130000, 'location_id' => $this->location )
         );
 
-        // Reached guard: the same require_doctor passes for the visit clinician.
+        // Reached guard: the doctor is his own clinician, so the call passes.
         // Fails without: nothing — the positive control that the role marking
         // leaves the legitimate doctor write open.
         self::assertSame( 200, $allowed->get_status(), 'item 1 allowed — ' . $this->iv1_code( $allowed ) );

@@ -105,17 +105,19 @@ final class VisitPricingService {
      *
      * @return array<string, mixed>
      */
-    public function context( int $actor_user_id, ?int $location_id = null ): array {
-        $ctx       = $this->context_for( $actor_user_id, false );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
-        $target    = $location_id === null ? 0 : $location_id;
+    public function context( int $actor_user_id, ?int $location_id = null, ?int $clinician_id = null ): array {
+        $ctx    = $this->context_for( $actor_user_id, false );
+        $pick   = $this->pricing_target( $ctx, $actor_user_id, $clinician_id );
+        $target = $location_id === null ? 0 : $location_id;
         $this->assert_location_allowed( $ctx, $actor_user_id, $target );
-        $fee = $this->pricing->default_fee( $ctx['clinic_id'], (int) $clinician['id'], $target );
+        $fee = $pick['clinician'] === null
+            ? null
+            : $this->pricing->default_fee( $ctx['clinic_id'], (int) $pick['clinician']['id'], $target );
 
-        return [
+        $answer = [
             'clinic_id'      => $ctx['clinic_id'],
-            'clinician_id'   => (int) $clinician['id'],
-            'clinician_name' => (string) $clinician['full_name'],
+            'clinician_id'   => $pick['clinician'] !== null ? (int) $pick['clinician']['id'] : null,
+            'clinician_name' => $pick['clinician'] !== null ? (string) ( $pick['clinician']['full_name'] ?? '' ) : null,
             'location_id'    => $target,
             'default_fee'    => $fee !== null ? (int) $fee['fee'] : null,
             'locations'      => $this->pricing_locations( (int) $ctx['clinic_id'], $actor_user_id ),
@@ -126,36 +128,53 @@ final class VisitPricingService {
             'max_amount'     => MoneyInput::MAX_AMOUNT,
             'max_quantity'   => MoneyInput::MAX_QUANTITY,
         ];
+        if ( ! $pick['doctor'] ) {
+            // Staff pick the clinician explicitly; the list is sent to staff only.
+            $answer['clinicians'] = $pick['clinicians'];
+        }
+
+        return $answer;
     }
 
     /**
-     * Today's visits of the CURRENT doctor (server-derived clinician identity).
+     * Today's visits of the current doctor, or of the staff-selected clinician
+     * (server-derived: a doctor is his own clinician).
      *
      * @return array<string, mixed>
      */
-    public function visits( int $actor_user_id ): array {
-        $ctx       = $this->context_for( $actor_user_id, false );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
-        $date      = $this->operational_date( $ctx['clinic_id'] );
-        $rows      = $this->pricing->visits_for_doctor(
-            $ctx['clinic_id'],
-            (int) $clinician['id'],
-            $date,
-            $this->allowed_locations( $ctx['clinic_id'], $actor_user_id ),
-            100
-        );
-        $visits    = [];
-        foreach ( $rows as $row ) {
-            $visits[] = [
-                'visit_id'     => (int) $row['id'],
-                'patient_name' => trim( (string) $row['patient_first_name'] . ' ' . (string) $row['patient_last_name'] ),
-                'status'       => (string) $row['status'],
-                'visit_date'   => (string) $row['visit_date'],
-                'location_id'  => (int) $row['location_id'],
-            ];
+    public function visits( int $actor_user_id, ?int $clinician_id = null ): array {
+        $ctx     = $this->context_for( $actor_user_id, false );
+        $pick    = $this->pricing_target( $ctx, $actor_user_id, $clinician_id );
+        $date    = $this->operational_date( $ctx['clinic_id'] );
+        $allowed = $this->allowed_locations( $ctx['clinic_id'], $actor_user_id );
+        $sources = $pick['clinician'] !== null ? [ $pick['clinician'] ] : $pick['clinicians'];
+        $visits  = [];
+        foreach ( $sources as $source ) {
+            $rows = $this->pricing->visits_for_doctor( $ctx['clinic_id'], (int) $source['id'], $date, $allowed, 100 );
+            foreach ( $rows as $row ) {
+                $item = [
+                    'visit_id'     => (int) $row['id'],
+                    'patient_name' => trim( (string) $row['patient_first_name'] . ' ' . (string) $row['patient_last_name'] ),
+                    'status'       => (string) $row['status'],
+                    'visit_date'   => (string) $row['visit_date'],
+                    'location_id'  => (int) $row['location_id'],
+                ];
+                if ( ! $pick['doctor'] ) {
+                    $item['clinician_id']   = (int) $source['id'];
+                    $item['clinician_name'] = (string) ( $source['name'] ?? $source['full_name'] ?? '' );
+                }
+                $visits[] = $item;
+            }
+        }
+        if ( ! $pick['doctor'] ) {
+            usort( $visits, static fn ( array $a, array $b ): int => (int) $b['visit_id'] <=> (int) $a['visit_id'] );
         }
 
-        return ['date' => $date, 'clinician_id' => (int) $clinician['id'], 'visits' => $visits];
+        return [
+            'date'         => $date,
+            'clinician_id' => $pick['clinician'] !== null ? (int) $pick['clinician']['id'] : null,
+            'visits'       => $visits,
+        ];
     }
 
     /**
@@ -191,21 +210,28 @@ final class VisitPricingService {
     /**
      * @return array<string, mixed>
      */
-    public function set_default_fee( int $actor_user_id, ?int $location_id, mixed $amount ): array {
+    public function set_default_fee( int $actor_user_id, ?int $location_id, mixed $amount, ?int $clinician_id = null ): array {
         $this->assert_settings_writable();
-        $ctx       = $this->context_for( $actor_user_id, true );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
-        $target    = $location_id === null ? 0 : $location_id;
+        $ctx    = $this->context_for( $actor_user_id, true );
+        $pick   = $this->pricing_target( $ctx, $actor_user_id, $clinician_id, true );
+        $target = $location_id === null ? 0 : $location_id;
+        if ( $pick['clinician'] === null ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'پزشک مورد نظر را انتخاب کنید', 422 );
+        }
+        $clinician = $pick['clinician'];
         $this->assert_default_fee_target( $ctx, $actor_user_id, $target );
+        if ( ! $pick['doctor'] && $target > 0 ) {
+            $this->assert_staff_clinician_at_location( $ctx, (int) $clinician['id'], $target );
+        }
         $fee = $this->amount( $amount );
 
         $change = $this->db->transactional(
-            function () use ( $ctx, $actor_user_id, $clinician, $target, $fee ): array {
+            function () use ( $ctx, $actor_user_id, $clinician, $clinician_id, $target, $fee ): array {
                 // Re-check identity and permission after entering the write transaction.
-                $fresh_ctx       = $this->context_for( $actor_user_id, true );
-                $fresh_clinician = $this->require_doctor( $fresh_ctx, $actor_user_id );
+                $fresh_ctx = $this->context_for( $actor_user_id, true );
+                $fresh     = $this->pricing_target( $fresh_ctx, $actor_user_id, $clinician_id );
                 if ( $fresh_ctx['clinic_id'] !== $ctx['clinic_id']
-                    || (int) $fresh_clinician['id'] !== (int) $clinician['id']
+                    || (int) ( $fresh['clinician']['id'] ?? 0 ) !== (int) $clinician['id']
                 ) {
                     throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی پزشک هنگام تغییر تعرفه تغییر کرده است', 403 );
                 }
@@ -246,18 +272,17 @@ final class VisitPricingService {
      * @return array<string, mixed>
      */
     public function set_visit_consultation_fee( int $actor_user_id, int $visit_id, mixed $amount ): array {
-        $ctx       = $this->context_for( $actor_user_id, true );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
-        $fee       = $this->amount( $amount );
+        $ctx = $this->context_for( $actor_user_id, true );
+        $fee = $this->amount( $amount );
 
         $this->db->transactional(
-            function () use ( $ctx, $actor_user_id, $clinician, $visit_id, $fee ): void {
+            function () use ( $ctx, $actor_user_id, $visit_id, $fee ): void {
                 // Finance writers and invoice issuance acquire locks in this
                 // order: Visit first, then finance rows, then the audit row.
-                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id, $clinician );
+                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id );
                 $this->assert_visit_writable( $visit );
                 $before = $this->pricing->visit_fee_row( $visit_id );
-                $this->pricing->set_visit_override( $visit_id, $ctx['clinic_id'], (int) $clinician['id'], $fee, $actor_user_id );
+                $this->pricing->set_visit_override( $visit_id, $ctx['clinic_id'], (int) $visit['clinician_id'], $fee, $actor_user_id );
                 $this->audit->log(
                     'INVOICE_ADJUST',
                     $this->actor( $actor_user_id ),
@@ -266,7 +291,7 @@ final class VisitPricingService {
                     null,
                     ['fee' => $before !== null ? (int) $before['fee'] : null, 'currency' => self::CURRENCY],
                     ['fee' => $fee, 'currency' => self::CURRENCY],
-                    ['op' => 'visit_consultation_fee_override', 'clinician_id' => (int) $clinician['id']]
+                    ['op' => 'visit_consultation_fee_override', 'clinician_id' => (int) $visit['clinician_id']]
                 );
                 unset( $visit );
             }
@@ -280,19 +305,18 @@ final class VisitPricingService {
      * @return array<string, mixed>
      */
     public function add_charge( int $actor_user_id, int $visit_id, array $input ): array {
-        $ctx       = $this->context_for( $actor_user_id, true );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
-        $fields    = $this->charge_input( $input );
+        $ctx    = $this->context_for( $actor_user_id, true );
+        $fields = $this->charge_input( $input );
 
         $charge_id = $this->db->transactional(
-            function () use ( $ctx, $actor_user_id, $clinician, $visit_id, $fields ): int {
-                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id, $clinician );
+            function () use ( $ctx, $actor_user_id, $visit_id, $fields ): int {
+                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id );
                 $this->assert_visit_writable( $visit );
                 $id = $this->pricing->insert_charge(
                     [
                         'clinic_id'             => $ctx['clinic_id'],
                         'visit_id'              => $visit_id,
-                        'clinician_id'          => (int) $clinician['id'],
+                        'clinician_id'          => (int) $visit['clinician_id'],
                         'description'           => $fields['description'],
                         'unit_amount'           => $fields['amount'],
                         'quantity'              => $fields['quantity'],
@@ -329,12 +353,11 @@ final class VisitPricingService {
      * @return array<string, mixed>
      */
     public function update_charge( int $actor_user_id, int $visit_id, int $charge_id, array $input ): array {
-        $ctx       = $this->context_for( $actor_user_id, true );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
+        $ctx = $this->context_for( $actor_user_id, true );
 
         $this->db->transactional(
-            function () use ( $ctx, $actor_user_id, $clinician, $visit_id, $charge_id, $input ): void {
-                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id, $clinician );
+            function () use ( $ctx, $actor_user_id, $visit_id, $charge_id, $input ): void {
+                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id );
                 $this->assert_visit_writable( $visit );
                 $charge = $this->require_charge( $ctx, $visit_id, $charge_id );
                 $fields = $this->charge_input(
@@ -389,12 +412,11 @@ final class VisitPricingService {
      * @return array<string, mixed>
      */
     public function remove_charge( int $actor_user_id, int $visit_id, int $charge_id ): array {
-        $ctx       = $this->context_for( $actor_user_id, true );
-        $clinician = $this->require_doctor( $ctx, $actor_user_id );
+        $ctx = $this->context_for( $actor_user_id, true );
 
         $this->db->transactional(
-            function () use ( $ctx, $actor_user_id, $clinician, $visit_id, $charge_id ): void {
-                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id, $clinician );
+            function () use ( $ctx, $actor_user_id, $visit_id, $charge_id ): void {
+                $visit = $this->locked_visit_for_write( $ctx, $actor_user_id, $visit_id );
                 $this->assert_visit_writable( $visit );
                 $charge = $this->require_charge( $ctx, $visit_id, $charge_id );
                 $this->pricing->update_charge(
@@ -679,10 +701,14 @@ final class VisitPricingService {
     }
 
     /**
+     * The actor's OWN clinician row in this Clinic, when he is a doctor there.
+     * A staff actor (no clinician profile) answers null and is authorized by
+     * the location-assignment rule instead.
+     *
      * @param array{clinic_id: int, organization_id: int|null} $ctx
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    private function require_doctor( array $ctx, int $actor_user_id ): array {
+    private function own_clinician( array $ctx, int $actor_user_id ): ?array {
         $clinician = $this->clinicians->find_by_wp_user( $actor_user_id );
         if (
             $clinician === null
@@ -690,10 +716,18 @@ final class VisitPricingService {
             || ! $this->memberships->clinician_participates_in( (int) $clinician['id'], $ctx['clinic_id'] )
             || ! App::authorization_service()->can( $actor_user_id, $ctx['clinic_id'], self::DOCTOR_CAP )
         ) {
-            throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'تنظیم تعرفه فقط برای پزشک همان ویزیت مجاز است', 403, [ 'reason' => 'doctor_required' ] );
+            return null;
         }
 
         return $clinician;
+    }
+
+    /**
+     * The single pricing denial shape: it carries the `doctor_required` reason
+     * that the REST controller re-marks as the uniform role 403.
+     */
+    private function target_denied(): FinanceException {
+        return FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'تنظیم تعرفه فقط برای پزشک همان ویزیت مجاز است', 403, [ 'reason' => 'doctor_required' ] );
     }
 
     /**
@@ -715,16 +749,12 @@ final class VisitPricingService {
      * Caller must already be inside CpmsDb::transactional().
      *
      * @param array{clinic_id: int, organization_id: int|null} $ctx
-     * @param array<string, mixed> $clinician
      * @return array<string, mixed>
      */
-    private function locked_visit_for_write( array $ctx, int $actor_user_id, int $visit_id, array $clinician ): array {
+    private function locked_visit_for_write( array $ctx, int $actor_user_id, int $visit_id ): array {
         $visit = $this->visits->findForUpdate( $visit_id );
         if ( $visit === null || (int) $visit['clinic_id'] !== $ctx['clinic_id'] ) {
             throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
-        }
-        if ( (int) $visit['clinician_id'] !== (int) $clinician['id'] ) {
-            throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'این ویزیت به پزشک جاری تعلق ندارد', 403 );
         }
         // Membership/role/scope may have changed while the request waited for
         // the row lock: re-authorize against the trusted clinic now.
@@ -732,10 +762,7 @@ final class VisitPricingService {
         if ( $fresh_ctx['clinic_id'] !== $ctx['clinic_id'] ) {
             throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
         }
-        $fresh_clinician = $this->require_doctor( $ctx, $actor_user_id );
-        if ( (int) $fresh_clinician['id'] !== (int) $clinician['id'] ) {
-            throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'مالکیت پزشک ویزیت تغییر کرده است', 403 );
-        }
+        $this->authorize_visit_writer( $fresh_ctx, $actor_user_id, $visit );
         $this->assert_location_allowed( $ctx, $actor_user_id, (int) ( $visit['location_id'] ?? 0 ), true );
         $this->assert_draft( $ctx, $visit );
         if ( $this->pricing->visit_fee_row( $visit_id ) === null
@@ -806,7 +833,7 @@ final class VisitPricingService {
         $clinician_id = (int) $visit['clinician_id'];
         $location_id  = (int) ( $visit['location_id'] ?? 0 );
         $can_edit     = $this->draft_editable( $ctx, $visit )
-            && $this->doctor_owns_visit( $actor_user_id, $clinic_id, $visit )
+            && $this->can_price_visit( $ctx, $actor_user_id, $visit )
             && App::authorization_service()->can( $actor_user_id, $clinic_id, self::WRITE_CAP );
         // Snapshot creation is performed only by a Visit-locked transaction
         // in billing_for_visit(), pricing writes, check-in, or invoice issue.
@@ -905,8 +932,7 @@ final class VisitPricingService {
             'remaining_balance'    => $balance,
             'payment_status'       => $status,
             'payment_status_label' => $this->status_label( $status ),
-            'can_edit_pricing'     => $can_edit && $this->doctor_owns_visit( $actor_user_id, $clinic_id, $visit )
-                && App::authorization_service()->can( $actor_user_id, $clinic_id, self::WRITE_CAP ),
+            'can_edit_pricing'     => $can_edit,
         ];
     }
 
@@ -924,14 +950,21 @@ final class VisitPricingService {
         return true;
     }
 
-    private function doctor_owns_visit( int $actor_user_id, int $clinic_id, array $visit ): bool {
-        $clinician = $this->clinicians->find_by_wp_user( $actor_user_id );
-        if ( $clinician === null || (int) $clinician['id'] !== (int) $visit['clinician_id'] ) {
-            return false;
+    /**
+     * B1 — may this actor price THIS stored Visit? A doctor keeps the today
+     * rule (his own clinician owns the Visit); a staff actor is allowed when
+     * the Visit clinician is one he may price at the Visit Location.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @param array<string, mixed> $visit
+     */
+    private function can_price_visit( array $ctx, int $actor_user_id, array $visit ): bool {
+        $own = $this->own_clinician( $ctx, $actor_user_id );
+        if ( $own !== null ) {
+            return (int) $own['id'] === (int) $visit['clinician_id'];
         }
 
-        return $this->memberships->clinician_participates_in( (int) $clinician['id'], $clinic_id )
-            && App::authorization_service()->can( $actor_user_id, $clinic_id, self::DOCTOR_CAP );
+        return $this->staff_can_price_visit( $ctx, $actor_user_id, $visit );
     }
 
     private function status_label( string $status ): string {
@@ -1068,6 +1101,148 @@ final class VisitPricingService {
         $allowed = $this->allowed_locations( $ctx['clinic_id'], $actor_user_id, $for_update );
         if ( $allowed !== null && ! in_array( $location_id, $allowed, true ) ) {
             throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی به این موقعیت عملیاتی ندارید', 403 );
+        }
+    }
+
+    /**
+     * B1 — resolve the clinician a pricing request works with.
+     *
+     * A doctor stays bound to his own clinician row: the request does not pick
+     * another one. A staff actor (no clinician profile) may pick a
+     * clinician that is eligible for him at an assigned Location of this Clinic.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @return array{doctor: bool, clinician: array<string, mixed>|null, clinicians: list<array{id: int, name: string}>}
+     */
+    private function pricing_target( array $ctx, int $actor_user_id, ?int $clinician_id = null, bool $for_write = false ): array {
+        $own = $this->own_clinician( $ctx, $actor_user_id );
+        if ( $own !== null ) {
+            return [ 'doctor' => true, 'clinician' => $own, 'clinicians' => [] ];
+        }
+        $eligible = $this->staff_clinicians( $ctx, $actor_user_id );
+        if ( count( $eligible ) === 0 ) {
+            // Fail closed: no clinician is eligible for this actor, so no
+            // pricing target exists for him to read or write.
+            throw $this->target_denied();
+        }
+        if ( $clinician_id === null || $clinician_id <= 0 ) {
+            if ( count( $eligible ) === 1 ) {
+                return [ 'doctor' => false, 'clinician' => $this->staff_clinician_row( $eligible[0] ), 'clinicians' => $eligible ];
+            }
+            if ( $for_write ) {
+                throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'پزشک مورد نظر را انتخاب کنید', 422 );
+            }
+
+            // A read with no selection answers per eligible clinician.
+            return [ 'doctor' => false, 'clinician' => null, 'clinicians' => $eligible ];
+        }
+        foreach ( $eligible as $row ) {
+            if ( (int) $row['id'] === $clinician_id ) {
+                return [ 'doctor' => false, 'clinician' => $this->staff_clinician_row( $row ), 'clinicians' => $eligible ];
+            }
+        }
+
+        throw $this->target_denied();
+    }
+
+    /**
+     * @param array{id: int, name: string} $row
+     * @return array<string, mixed>
+     */
+    private function staff_clinician_row( array $row ): array {
+        return [ 'id' => (int) $row['id'], 'full_name' => (string) $row['name'], 'name' => (string) $row['name'] ];
+    }
+
+    /**
+     * Clinicians this staff actor may price: eligible at an active Location he
+     * may use, one row per clinician.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @return list<array{id: int, name: string}>
+     */
+    private function staff_clinicians( array $ctx, int $actor_user_id ): array {
+        $out = [];
+        foreach ( $this->pricing_locations( (int) $ctx['clinic_id'], $actor_user_id ) as $location ) {
+            foreach ( $this->memberships->clinicians_at_location( (int) $ctx['clinic_id'], (int) $location['id'] ) as $row ) {
+                $id = (int) $row['id'];
+                if ( $id <= 0 || isset( $out[ $id ] ) ) {
+                    continue;
+                }
+                $out[ $id ] = [ 'id' => $id, 'name' => (string) $row['name'] ];
+            }
+        }
+        ksort( $out );
+
+        return array_values( $out );
+    }
+
+    /**
+     * One (clinician, Location) pair for a staff write: the pair must both be
+     * in this Clinic's active set and inside the actor's Location grant.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     */
+    private function assert_staff_clinician_at_location( array $ctx, int $clinician_id, int $location_id ): void {
+        if ( $clinician_id <= 0 || $location_id <= 0 ) {
+            throw $this->target_denied();
+        }
+        foreach ( $this->memberships->clinicians_at_location( (int) $ctx['clinic_id'], $location_id, $clinician_id, 1 ) as $row ) {
+            if ( (int) $row['id'] === $clinician_id ) {
+                return;
+            }
+        }
+
+        throw $this->target_denied();
+    }
+
+    /**
+     * Store-side authorization for one stored Visit: the clinician and the
+     * Location are read from the row, so a request body does not widen them.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @param array<string, mixed> $visit
+     */
+    private function staff_can_price_visit( array $ctx, int $actor_user_id, array $visit ): bool {
+        $clinician_id = (int) ( $visit['clinician_id'] ?? 0 );
+        $location_id  = (int) ( $visit['location_id'] ?? 0 );
+        if ( $clinician_id <= 0 ) {
+            return false;
+        }
+        if ( $location_id > 0 ) {
+            $allowed = $this->allowed_locations( (int) $ctx['clinic_id'], $actor_user_id );
+            if ( $allowed !== null && ! in_array( $location_id, $allowed, true ) ) {
+                return false;
+            }
+            foreach ( $this->memberships->clinicians_at_location( (int) $ctx['clinic_id'], $location_id, $clinician_id, 1 ) as $row ) {
+                return (int) $row['id'] === $clinician_id;
+            }
+
+            return false;
+        }
+        foreach ( $this->staff_clinicians( $ctx, $actor_user_id ) as $row ) {
+            if ( (int) $row['id'] === $clinician_id ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @param array<string, mixed> $visit
+     */
+    private function authorize_visit_writer( array $ctx, int $actor_user_id, array $visit ): void {
+        $own = $this->own_clinician( $ctx, $actor_user_id );
+        if ( $own !== null ) {
+            if ( (int) $visit['clinician_id'] !== (int) $own['id'] ) {
+                throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'این ویزیت به پزشک جاری تعلق ندارد', 403 );
+            }
+
+            return;
+        }
+        if ( ! $this->staff_can_price_visit( $ctx, $actor_user_id, $visit ) ) {
+            throw $this->target_denied();
         }
     }
 

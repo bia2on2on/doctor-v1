@@ -173,6 +173,7 @@ final class StaffManagementTest extends WP_UnitTestCase
         $this->assertSame('', $r['error']);
         $uid = (int) get_user_by('login', 'upd_user')->ID;
 
+        $before_password = (string) get_userdata( $uid )->user_pass;
         $r2 = StaffManagementPage::upsertUser([
             'clinic_id' => $this->clinicId,
             'mode' => 'update',
@@ -184,7 +185,9 @@ final class StaffManagementTest extends WP_UnitTestCase
         ], $adminId);
 
         $this->assertSame('', $r2['error']);
+        $this->assertSame('', $r2['generated']);
         $u = get_userdata($uid);
+        $this->assertSame($before_password, (string) $u->user_pass);
         $this->assertSame('کاربر ویرایش جدید', (string) $u->display_name);
         $this->assertSame('upd2@test.local', (string) $u->user_email);
         $this->assertContains(RolesAndCapabilities::ROLE_SECRETARY, (array) $u->roles);
