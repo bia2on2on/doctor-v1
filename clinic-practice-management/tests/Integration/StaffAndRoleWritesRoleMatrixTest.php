@@ -521,14 +521,27 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
     // Operation 7 — clinician (doctor profile) save (cpms_clinician_save).
     // ------------------------------------------------------------------
 
+    private function primaryLocationId(): int
+    {
+        global $wpdb;
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT id FROM ' . $wpdb->prefix . 'cpms_locations WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, id ASC LIMIT 1', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $this->clinicId
+        ));
+    }
+
     private function attemptClinicianSave(string $actor): void
     {
         $name  = 'ماتریس پزشک ' . strtolower($actor) . ' ' . bin2hex(random_bytes(3));
         $before = $this->clinicianNames();
 
         $this->postAs($actor, 'cpms_clinician_save', [
-            'clinic_id' => (string) $this->clinicId,
-            'full_name' => $name,
+            'clinic_id'    => (string) $this->clinicId,
+            'full_name'    => $name,
+            // FIX 2: the clinician form now requires a Location tick (the
+            // migration seeds a primary Location per Clinic).
+            'location_ids' => [(string) $this->primaryLocationId()],
         ]);
         $result = $this->runHandler(static function (): void {
             ClinicianAdminPage::saveClinician();

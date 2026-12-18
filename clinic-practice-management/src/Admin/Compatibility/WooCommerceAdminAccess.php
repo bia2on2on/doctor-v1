@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace ClinicCore\Admin\Compatibility;
 
 use ClinicCore\Admin\CpmsAdminMenu;
+use ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService;
 use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Bootstrap\App;
 
 /**
  * Coexistence integration with a third-party WordPress-admin lock-down policy.
@@ -101,9 +103,34 @@ final class WooCommerceAdminAccess {
         'cpms-patient-csv-import' => RolesAndCapabilities::PATIENT_CREATE,
     ];
 
+    /**
+     * M13 — the shared menu landing page. It is registered as the top-level menu
+     * entry with the container capability, so WordPress serves it on admin.php to
+     * each logged-in user; its own body stays gated by the page capability.
+     */
+    public const LANDING_SLUG = 'cpms-dashboard';
+
+    /**
+     * M13 — Organization/Clinic-scoped screens and the read-only authority probe
+     * each one is relaxed against. The keys name probes over durable membership,
+     * not roles, and the class adds no capability.
+     *
+     * @var array<string,string>
+     */
+    public const SCOPED_PAGES = [
+        'cpms-finance-delegation'    => 'clinic_config',
+        'cpms-organizations'         => 'organization_create',
+        'cpms-clinic-management'     => 'organization_management',
+        'cpms-organization-managers' => 'organization_membership',
+        'cpms-facility-setup'        => 'organization_facility',
+        'cpms-custom-roles'          => 'custom_roles',
+    ];
+
     public static function register(): void {
         add_filter( self::FILTER, [self::class, 'allow_authorized_cpms_page'], 10, 1 );
         add_filter( self::FILTER, [self::class, 'allow_own_profile_for_cpms_staff'], 10, 1 );
+        add_filter( self::FILTER, [self::class, 'allow_menu_landing'], 10, 1 );
+        add_filter( self::FILTER, [self::class, 'allow_scoped_page'], 10, 1 );
     }
 
     /**
@@ -308,6 +335,263 @@ final class WooCommerceAdminAccess {
         }
 
         return $prevent_access;
+    }
+
+    /**
+     * M13 — WooCommerce-facing callback for the shared menu landing page.
+     *
+     * The landing page is a real CPMS screen served on admin.php to a logged-in
+     * user; WooCommerce's lock-down would send a CPMS staff account to My Account
+     * before it renders. Relaxation is bounded by the same rule the landing page
+     * itself uses to decide whether it has something to show.
+     *
+     * @param bool $prevent_access WooCommerce's own verdict for this request.
+     */
+    public static function allow_menu_landing( bool $prevent_access ): bool {
+        global $pagenow;
+
+        if ( is_network_admin() || is_user_admin() ) {
+            return $prevent_access;
+        }
+
+        return self::decide_landing(
+            $prevent_access,
+            is_string( $pagenow ) ? $pagenow : '',
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only selector; authority is the capability probe and the registration probe below.
+            $_GET['page'] ?? null,
+            is_user_logged_in(),
+            current_user_can( RolesAndCapabilities::CONFIG ),
+            self::holds_gated_menu_capability(),
+            self::is_registered_page( self::LANDING_SLUG, CpmsAdminMenu::CONTAINER_CAPABILITY )
+        );
+    }
+
+    /**
+     * M13 — WooCommerce-facing callback for the Organization/Clinic-scoped screens.
+     *
+     * @param bool $prevent_access WooCommerce's own verdict for this request.
+     */
+    public static function allow_scoped_page( bool $prevent_access ): bool {
+        global $pagenow;
+
+        if ( is_network_admin() || is_user_admin() ) {
+            return $prevent_access;
+        }
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only selector; the slug must be in the closed registry below, the page must be registered for this request, and durable membership decides.
+        $requested_slug = $_GET['page'] ?? null;
+        $slug           = is_string( $requested_slug ) ? $requested_slug : '';
+        $is_known_slug  = array_key_exists( $slug, self::SCOPED_PAGES );
+
+        return self::decide_scoped(
+            $prevent_access,
+            is_string( $pagenow ) ? $pagenow : '',
+            $requested_slug,
+            is_user_logged_in(),
+            $is_known_slug && self::is_registered_page( $slug, CpmsAdminMenu::CONTAINER_CAPABILITY ),
+            $is_known_slug && self::scoped_authority( $slug, get_current_user_id() )
+        );
+    }
+
+    /**
+     * M13 — pure decision for the landing page. No WordPress globals or functions,
+     * so each branch is directly testable.
+     *
+     * Relaxation requires: the third party still prevents, a logged-in user, the
+     * admin.php screen, the landing slug, a user WITHOUT the page capability (that
+     * case is the allowlist's), at least one capability that gates a menu page in
+     * the registry, and the top-level row really registered for this request.
+     *
+     * @param bool  $prevent_access          Third party's own verdict.
+     * @param string $admin_screen           Basename of the wp-admin screen being served.
+     * @param mixed  $requested_page         Raw `page` selector (validated, not trusted).
+     * @param bool  $is_authenticated        Whether a user is logged in.
+     * @param bool  $holds_page_capability   Whether the user holds the landing page capability.
+     * @param bool  $has_gated_menu_page     Whether the user holds a capability that gates a menu page.
+     * @param bool  $landing_registered      Whether the top-level landing row is registered for this request.
+     *
+     * @return bool The verdict to hand back to the third-party policy.
+     */
+    public static function decide_landing(
+        bool $prevent_access,
+        string $admin_screen,
+        mixed $requested_page,
+        bool $is_authenticated,
+        bool $holds_page_capability,
+        bool $has_gated_menu_page,
+        bool $landing_registered
+    ): bool {
+        if ( false === $prevent_access ) {
+            return false;
+        }
+
+        if ( false === $is_authenticated ) {
+            return $prevent_access;
+        }
+
+        if ( self::CPMS_ADMIN_SCREEN !== $admin_screen ) {
+            return $prevent_access;
+        }
+
+        if ( ! is_string( $requested_page ) || self::LANDING_SLUG !== $requested_page ) {
+            return $prevent_access;
+        }
+
+        // The allowlist branch owns the case where the user holds the page capability.
+        if ( true === $holds_page_capability ) {
+            return $prevent_access;
+        }
+
+        if ( true !== $has_gated_menu_page ) {
+            return $prevent_access;
+        }
+
+        if ( true !== $landing_registered ) {
+            return $prevent_access;
+        }
+
+        return false;
+    }
+
+    /**
+     * M13 — pure decision for the scoped screens. No WordPress globals or functions.
+     *
+     * Relaxation requires: the third party still prevents, a logged-in user, the
+     * admin.php screen, a slug from the closed registry, the page row registered for
+     * this request, and a read-only durable-membership probe that says yes.
+     *
+     * @param bool  $prevent_access Third party's own verdict.
+     * @param string $admin_screen  Basename of the wp-admin screen being served.
+     * @param mixed  $requested_page Raw `page` selector (validated, not trusted).
+     * @param bool  $is_authenticated Whether a user is logged in.
+     * @param bool  $page_registered  Whether the page row is registered for this request.
+     * @param bool  $scoped_authority Whether the membership probe authorized this screen.
+     *
+     * @return bool The verdict to hand back to the third-party policy.
+     */
+    public static function decide_scoped(
+        bool $prevent_access,
+        string $admin_screen,
+        mixed $requested_page,
+        bool $is_authenticated,
+        bool $page_registered,
+        bool $scoped_authority
+    ): bool {
+        if ( false === $prevent_access ) {
+            return false;
+        }
+
+        if ( false === $is_authenticated ) {
+            return $prevent_access;
+        }
+
+        if ( self::CPMS_ADMIN_SCREEN !== $admin_screen ) {
+            return $prevent_access;
+        }
+
+        if ( ! is_string( $requested_page ) || ! array_key_exists( $requested_page, self::SCOPED_PAGES ) ) {
+            return $prevent_access;
+        }
+
+        if ( true !== $page_registered ) {
+            return $prevent_access;
+        }
+
+        if ( true !== $scoped_authority ) {
+            return $prevent_access;
+        }
+
+        return false;
+    }
+
+    /**
+     * M13 — does the current user hold a capability that gates one menu page?
+     *
+     * Same rule the landing page applies when it decides whether it has a page to
+     * list: a registry entry whose capability differs from the container capability
+     * and which the user holds. A user with the container capability only (a shop
+     * customer) gets false.
+     */
+    public static function holds_gated_menu_capability(): bool {
+        foreach ( CpmsAdminMenu::PAGES as $page ) {
+            $capability = (string) ( $page[2] ?? '' );
+            if ( '' === $capability || CpmsAdminMenu::CONTAINER_CAPABILITY === $capability ) {
+                continue;
+            }
+            if ( current_user_can( $capability ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * M13 — read-only durable-membership probe for one scoped screen.
+     *
+     * Each branch calls the service accessor the page itself builds its list with.
+     * Nothing is written, no audit row is added, and no identifier is logged. A
+     * throw or an empty result keeps the verdict.
+     */
+    public static function scoped_authority( string $slug, int $user_id ): bool {
+        if ( $user_id <= 0 || ! array_key_exists( $slug, self::SCOPED_PAGES ) ) {
+            return false;
+        }
+
+        try {
+            switch ( self::SCOPED_PAGES[ $slug ] ) {
+                case 'organization_create':
+                    return [] !== App::organization_clinic_provisioning_service()->organizations_for_manager( $user_id, OrganizationClinicProvisioningService::CAPABILITY );
+                case 'organization_management':
+                    return [] !== App::organization_clinic_provisioning_service()->management_organizations( $user_id );
+                case 'organization_membership':
+                    return [] !== App::organization_clinic_provisioning_service()->organizations_for_manager( $user_id, OrganizationClinicProvisioningService::MEMBERSHIP_CAPABILITY );
+                case 'organization_facility':
+                    return [] !== App::organization_clinic_provisioning_service()->organizations_for_manager( $user_id, OrganizationClinicProvisioningService::CAPABILITY );
+                case 'clinic_config':
+                    return self::has_clinic_config_membership( $user_id );
+                case 'custom_roles':
+                    return self::has_custom_role_scope( $user_id );
+            }
+        } catch ( \Throwable $error ) {
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * M13 — active Clinic membership whose effective preset carries the page capability.
+     *
+     * Mirrors the Clinic-scoped listing of the finance-delegation screen.
+     */
+    private static function has_clinic_config_membership( int $user_id ): bool {
+        foreach ( App::membership_service()->active_memberships_for_user( $user_id ) as $membership ) {
+            $clinic_id = (int) ( $membership['clinic_id'] ?? 0 );
+            if ( $clinic_id > 0 && App::authorization_service()->can( $user_id, $clinic_id, RolesAndCapabilities::CONFIG ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * M13 — active Clinic membership whose custom-role service says this actor may manage it.
+     *
+     * Mirrors the Clinic-scoped listing of the custom-roles screen.
+     */
+    private static function has_custom_role_scope( int $user_id ): bool {
+        $service = App::custom_role_management_service();
+
+        foreach ( App::membership_service()->active_memberships_for_user( $user_id ) as $membership ) {
+            $clinic_id = (int) ( $membership['clinic_id'] ?? 0 );
+            if ( $clinic_id > 0 && $service->can_manage( $user_id, $clinic_id ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

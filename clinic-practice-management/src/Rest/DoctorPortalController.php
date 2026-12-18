@@ -1237,13 +1237,17 @@ final class DoctorPortalController extends RestBase {
 
 			return $this->error( 'CLINIC_INTERNAL_ERROR', 500, 'خطای داخلی سرور — لطفاً دوباره تلاش کنید' );
 		}
-		// Same protected delivery contract as the established shared stream.
-		$response = new WP_REST_Response( $payload['content'], 200 );
+		// Same protected delivery contract as the established shared stream: the
+		// stored bytes are served as they are, so core does not JSON-encode them
+		// after the headers (and the raw Content-Length) were already sent.
+		$bytes    = (string) $payload['content'];
+		$response = new WP_REST_Response( $bytes, 200 );
 		$response->header( 'Content-Type', $payload['mime_type'] );
-		$response->header( 'Content-Length', (string) $payload['size'] );
+		$response->header( 'Content-Length', (string) strlen( $bytes ) );
 		$response->header( 'Content-Disposition', 'attachment; filename="' . rawurlencode( $payload['original_filename'] ) . '"' );
 		$response->header( 'Cache-Control', 'private, max-age=0, no-cache' );
 		$response->header( 'X-Content-Type-Options', 'nosniff' );
+		RawDownload::arm( $response, $bytes );
 
 		return $response;
 	}
