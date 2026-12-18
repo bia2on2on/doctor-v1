@@ -128,6 +128,13 @@ final class VisitPricingService {
             'max_amount'     => MoneyInput::MAX_AMOUNT,
             'max_quantity'   => MoneyInput::MAX_QUANTITY,
         ];
+        // F2: the fee row above may be the clinic-wide fallback for a positive
+        // Location (VisitPricingRepository::default_fee() reads location_id IN
+        // (0, target)). This flag says whether the number is the target
+        // Location's own row, so the screen can label the number truthfully.
+        // Additive only: no existing key is renamed or removed.
+        $answer['default_fee_is_location_own'] = $fee !== null && $target > 0
+            && (int) ( $fee['location_id'] ?? 0 ) === $target;
         if ( ! $pick['doctor'] ) {
             // Staff pick the clinician explicitly; the list is sent to staff only.
             $answer['clinicians'] = $pick['clinicians'];
@@ -150,7 +157,13 @@ final class VisitPricingService {
         $sources = $pick['clinician'] !== null ? [ $pick['clinician'] ] : $pick['clinicians'];
         $visits  = [];
         foreach ( $sources as $source ) {
-            $rows = $this->pricing->visits_for_doctor( $ctx['clinic_id'], (int) $source['id'], $date, $allowed, 100 );
+            // F1: a staff list is limited to the (clinician, Location) pairs the
+            // write path already requires (staff_can_price_visit /
+            // assert_staff_clinician_at_location), so a clinician's Visit at a
+            // Location he is not assigned to does not reach a staff screen. The
+            // doctor branch keeps the plain grant list untouched.
+            $scope = $pick['doctor'] ? $allowed : $this->staff_clinician_locations( $ctx, $actor_user_id, (int) $source['id'] );
+            $rows  = $this->pricing->visits_for_doctor( $ctx['clinic_id'], (int) $source['id'], $date, $scope, 100 );
             foreach ( $rows as $row ) {
                 $item = [
                     'visit_id'     => (int) $row['id'],
@@ -1174,6 +1187,35 @@ final class VisitPricingService {
         ksort( $out );
 
         return array_values( $out );
+    }
+
+    /**
+     * Locations where a staff-priced clinician may be LISTED: the Locations the
+     * actor may target, intersected with the Locations holding a
+     * (clinician, Location) assignment row for that clinician. It is the same
+     * pair rule assert_staff_clinician_at_location() applies to writes, reusing
+     * membership helpers only — no new SQL statement.
+     *
+     * @param array{clinic_id: int, organization_id: int|null} $ctx
+     * @return list<int>
+     */
+    private function staff_clinician_locations( array $ctx, int $actor_user_id, int $clinician_id ): array {
+        if ( $clinician_id <= 0 ) {
+            return [];
+        }
+        $out = [];
+        foreach ( $this->pricing_locations( (int) $ctx['clinic_id'], $actor_user_id ) as $location ) {
+            $location_id = (int) $location['id'];
+            foreach ( $this->memberships->clinicians_at_location( (int) $ctx['clinic_id'], $location_id, $clinician_id, 1 ) as $row ) {
+                if ( (int) $row['id'] === $clinician_id ) {
+                    $out[] = $location_id;
+
+                    break;
+                }
+            }
+        }
+
+        return $out;
     }
 
     /**
