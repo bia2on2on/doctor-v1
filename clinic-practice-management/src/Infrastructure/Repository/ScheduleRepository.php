@@ -147,6 +147,34 @@ final class ScheduleRepository
     // phpcs:enable WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,Generic.Functions.OpeningFunctionBraceKernighanRitchie.BraceOnNewLine
 
     /**
+     * Package E — active schedules of the same professional on the same weekday
+     * in the same Clinic at a different Location. It reads with the row lock the
+     * neighbouring query uses, so the decision and the write share one
+     * transaction.
+     *
+     * @param int $clinician_id Professional whose week is being written.
+     * @param int $day_of_week  Weekday being written (0-6).
+     * @param int $clinic_id    Clinic that owns the rows.
+     * @param int $location_id  Location of the row being written.
+     * @return array<int, array<string, mixed>> Rows at the other Locations.
+     */
+    public function list_active_by_clinician_day_in_clinic_other_location_for_update(
+        int $clinician_id,
+        int $day_of_week,
+        int $clinic_id,
+        int $location_id
+    ): array {
+        $sql  = 'SELECT id, location_id, start_time, end_time, is_active FROM ' .
+            $this->db->table( 'cpms_schedule' ) .
+            ' WHERE clinician_id = %d AND day_of_week = %d AND clinic_id = %d' .
+            ' AND location_id <> %d AND is_active = 1' .
+            ' ORDER BY location_id, start_time, id';
+        $args = [ $clinician_id, $day_of_week, $clinic_id, $location_id ];
+
+        return $this->db->fetchAllForUpdate( $sql, $args );
+    }
+
+    /**
      * Phase 4 — Slice 1: خواندنِ برنامهٔ پزشک دامنه‌بندی‌شده به Clinic معتبر —
      * ردیف‌های Clinic دیگر (حتی برای همان پزشکِ چند‌عضویتی) افشا نمی‌شوند.
      *

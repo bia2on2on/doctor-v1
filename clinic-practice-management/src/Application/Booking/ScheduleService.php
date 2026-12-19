@@ -761,6 +761,26 @@ final class ScheduleService
                 }
             }
         }
+        // Package E — the same Clinic, another Location of it. The two checks
+        // above keep their answers; this one covers the pair they leave open.
+        // It reuses the locals this method already computed, inside the same
+        // naming region, so the decision is made once from one pair of bounds.
+        if ( 1 === $isActive ) {
+            $other_location_rows = $this->schedules->list_active_by_clinician_day_in_clinic_other_location_for_update( $clinicianId, $dayOfWeek, $clinicId, $locationId );
+            foreach ( $other_location_rows as $row ) {
+                if (
+                    $newStart < self::shiftToSeconds( substr( (string) $row['end_time'], 0, 8 ) )
+                    && self::shiftToSeconds( substr( (string) $row['start_time'], 0, 8 ) ) < $newEnd
+                ) {
+                    throw BookingException::of(
+                        'CLINIC_VALIDATION_FAILED',
+                        'این پزشک در این بازهٔ زمانی در مکان دیگری برنامه دارد.',
+                        400,
+                        [ 'errors' => [ 'start_time,end_time' => 'overlapping_shift_other_location' ] ]
+                    );
+                }
+            }
+        }
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
     }
 
