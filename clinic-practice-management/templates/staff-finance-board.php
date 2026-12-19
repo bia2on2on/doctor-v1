@@ -785,7 +785,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         billingVisitNode.textContent = '— ' + (data.patient_name || '') + ' (ویزیت ' + Number(data.visit_id) + ')';
         billingStatsNode.innerHTML = [
             billingStat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : rial(data.default_fee)),
-            billingStat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee)),
+            billingStat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + rial(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee))),
             billingStat('تعرفه اختصاصی ویزیت', data.override_fee === null ? 'بدون تغییر' : rial(data.override_fee)),
             billingStat('تعرفه ویزیت اعمالشده', rial(data.effective_fee === null ? 0 : data.effective_fee)),
             billingStat('منبع تعرفه', feeSourceLabel(data.fee_source)),
@@ -1090,8 +1090,9 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         billingAutoNode.disabled = true;
         request('/staff/portal/finance/visits/' + state.billingVisitId + '/invoice/auto', 'POST', {}).then(function (result) {
             if (!result.ok) { setStatus(showError(result, 'صدور فاکتور ناموفق بود.'), 'error'); return null; }
-            setStatus('فاکتور بر اساس تعرفه پزشک و خدمات ویزیت صادر شد.', '');
-            return refreshAll().then(function () { return loadBilling(state.billingVisitId); });
+            return refreshAll().then(function () { return loadBilling(state.billingVisitId); }).then(function () {
+                setStatus('فاکتور بر اساس تعرفه پزشک و خدمات ویزیت صادر شد.', '');
+            });
         }).catch(function () {
             setStatus('ارتباط با سرویس مالی برقرار نشد.', 'error');
         }).then(function () {

@@ -651,6 +651,9 @@ final class VisitPricingBillingTest extends WP_UnitTestCase
 
         wp_set_current_user((int) $world['secretary']);
         $service = App::visit_pricing_service();
+        // B1: this receptionist holds the Invoice caps, so each denial below
+        // comes from the missing (clinician, Location) assignment in this
+        // world. The staff cells that pass live in VisitPricingStaffFeeTest.
         $this->assertFinanceDenied(
             fn () => $this->iv1_scope((int) $world['clinic'], fn (): array => $service->set_default_fee((int) $world['secretary'], 0, 300000)),
             'CLINIC_PERMISSION_DENIED', 403

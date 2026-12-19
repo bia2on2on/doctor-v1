@@ -139,7 +139,8 @@ async function sourceAndStubOptions() {
   // have a different prototype, so deepStrictEqual would fail spuriously.
   assert.strictEqual(JSON.stringify(calls.shift()), JSON.stringify(
     ['/staff/portal/pricing/visits/42/charges/8', 'PUT',
-      { description: 'الف', amount: 2500, quantity: 3, note: 'یادداشت' }]));
+      { description: 'الف', amount: 2500, quantity: 3, note: 'یادداشت' },
+      'خدمت به‌روز شد.']));
 
   for (const sequence of [[null], ['الف', null], ['الف', '2500', null]]) {
     values = sequence.slice();
@@ -238,7 +239,8 @@ async function endToEndEditCharge() {
   assert.strictEqual(calls.length, 1, 'exactly one PUT after three filled answers');
   assert.strictEqual(JSON.stringify(calls[0]), JSON.stringify(
     ['/staff/portal/pricing/visits/42/charges/8', 'PUT',
-      { description: 'خدمت', amount: 2500, quantity: 3, note: 'یادداشت' }]));
+      { description: 'خدمت', amount: 2500, quantity: 3, note: 'یادداشت' },
+      'خدمت به‌روز شد.']));
   console.log('ok - empty answer cannot be confirmed in the real edit flow');
 }
 

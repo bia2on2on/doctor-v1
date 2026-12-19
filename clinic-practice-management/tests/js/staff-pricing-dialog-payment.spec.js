@@ -34,7 +34,7 @@ async function main() {
   }, prompt: (message, options) => { prompts.push([message, options.value]); return Promise.resolve(values.shift()); } };
   await ctx.removeCharge(charge); assert.strictEqual(calls.length, 0);
   confirmResult = true; await ctx.removeCharge(charge);
-  assert.deepStrictEqual(calls.shift(), ['/staff/portal/pricing/visits/42/charges/8', 'DELETE']);
+  assert.deepStrictEqual(calls.shift(), ['/staff/portal/pricing/visits/42/charges/8', 'DELETE', null, 'خدمت حذف شد.']);
   let values;
   for (const sequence of [[null], ['الف', null], ['الف', '2500', null]]) {
     values = sequence.slice(); prompts.length = 0;
@@ -45,7 +45,7 @@ async function main() {
   await ctx.editCharge(charge);
   assert.deepStrictEqual(prompts, [['شرح خدمت', 'خدمت'], ['مبلغ واحد (ریال)', '1200'], ['تعداد', '2']]);
   assert.strictEqual(JSON.stringify(calls.shift()), JSON.stringify(['/staff/portal/pricing/visits/42/charges/8', 'PUT',
-    {description:'الف', amount:2500, quantity:3, note:'یادداشت'}]));
+    {description:'الف', amount:2500, quantity:3, note:'یادداشت'}, 'خدمت به‌روز شد.']));
   const money = require(path.join(root, 'assets/js/cpms-money.js'));
   async function payment(helper) {
     let posted, status;

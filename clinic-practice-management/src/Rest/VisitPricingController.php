@@ -40,9 +40,10 @@ final class VisitPricingController extends RestBase {
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->context( $r ),
 					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::READ_CAPS ),
-					'args'                => [
-						'location_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
-					],
+                    'args'                => [
+                        'location_id'  => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
+                        'clinician_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
+                    ],
 				],
 			]
         );
@@ -55,10 +56,11 @@ final class VisitPricingController extends RestBase {
 					'methods'             => WP_REST_Server::CREATABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->default_fee( $r ),
 					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::WRITE_CAPS ),
-					'args'                => [
-						'amount'      => ['required' => true, 'type' => ['integer', 'string']],
-						'location_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
-					],
+                    'args'                => [
+                        'amount'       => ['required' => true, 'type' => ['integer', 'string']],
+                        'location_id'  => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
+                        'clinician_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
+                    ],
 				],
 			]
         );
@@ -71,6 +73,9 @@ final class VisitPricingController extends RestBase {
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->visits( $r ),
 					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::READ_CAPS ),
+                    'args'                => [
+                        'clinician_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
+                    ],
 				],
 			]
         );
@@ -139,9 +144,10 @@ final class VisitPricingController extends RestBase {
     }
 
     private function context( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-        $location = isset( $request['location_id'] ) ? (int) $request['location_id'] : null;
+        $location  = isset( $request['location_id'] ) ? (int) $request['location_id'] : null;
+        $clinician = isset( $request['clinician_id'] ) ? (int) $request['clinician_id'] : null;
 
-        return $this->run( fn (): array => $this->pricing->context( $this->user_id(), $location ) );
+        return $this->run( fn (): array => $this->pricing->context( $this->user_id(), $location, $clinician ) );
     }
 
     private function default_fee( WP_REST_Request $request ): WP_REST_Response|WP_Error {
@@ -149,16 +155,17 @@ final class VisitPricingController extends RestBase {
         if ( $limited instanceof WP_Error ) {
             return $limited;
         }
-        $params   = $this->body( $request );
-        $location = isset( $params['location_id'] ) ? (int) $params['location_id'] : null;
+        $params    = $this->body( $request );
+        $location  = isset( $params['location_id'] ) ? (int) $params['location_id'] : null;
+        $clinician = isset( $params['clinician_id'] ) ? (int) $params['clinician_id'] : null;
 
-        return $this->run( fn (): array => $this->pricing->set_default_fee( $this->user_id(), $location, $params['amount'] ?? null ) );
+        return $this->run( fn (): array => $this->pricing->set_default_fee( $this->user_id(), $location, $params['amount'] ?? null, $clinician ) );
     }
 
     private function visits( WP_REST_Request $request ): WP_REST_Response|WP_Error {
-        unset( $request );
+        $clinician = isset( $request['clinician_id'] ) ? (int) $request['clinician_id'] : null;
 
-        return $this->run( fn (): array => $this->pricing->visits( $this->user_id() ) );
+        return $this->run( fn (): array => $this->pricing->visits( $this->user_id(), $clinician ) );
     }
 
     private function billing( WP_REST_Request $request ): WP_REST_Response|WP_Error {

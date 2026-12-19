@@ -214,6 +214,26 @@ check('the pricing Location control is a select fed by data.locations, same data
   assert.ok(/<option value="0"/.test(pricing), 'clinic-wide (0) stays an explicit option');
 });
 
+check('the pricing context request carries the selected Location target', function () {
+  var pricing = read('templates/staff-pricing.php');
+  var start = pricing.indexOf('function contextPath(');
+  assert.ok(start !== -1, 'the context request must be built by contextPath()');
+  var body = pricing.slice(start, pricing.indexOf('\n    }', start));
+  assert.ok(/\/staff\/portal\/pricing\/context/.test(body), 'contextPath must target the context route');
+  assert.ok(/location_id=/.test(body), 'the context request must carry location_id');
+  assert.ok(/var askedLocation = selectedLocationId\(\)/.test(pricing),
+    'the asked target must be the Location picker value');
+  assert.ok(/request\(contextPath\(askedLocation\)\)/.test(pricing),
+    'loadContext must read the context for that target');
+  assert.ok(/locationSelect\.addEventListener\('change'/.test(pricing),
+    'changing the Location must re-read the context');
+  assert.ok(/default_fee_is_location_own/.test(pricing),
+    'the label must be able to say the number is the clinic-wide fallback');
+  var service = read('src/Application/Finance/VisitPricingService.php');
+  assert.ok(/'default_fee_is_location_own'/.test(service),
+    'the service must publish the fallback flag');
+});
+
 check('SecretaryFinancePage and SmsSettingsPage use the helper instead of a locale API', function () {
   var fin = read('src/Admin/SecretaryFinancePage.php');
   assert.ok(/window\.CpmsMoney \|\| null/.test(fin), 'finance page must bind window.CpmsMoney');
@@ -240,6 +260,23 @@ check('display-only: the money REST contract strings are untouched', function ()
     assert.strictEqual(/data-remaining="' \+ esc\([^)]*money/.test(src), false,
       rel + ': machine data-* attributes must keep the raw server value');
   });
+});
+
+check('per-visit override is shown as the current fee in both billing templates', function () {
+  ['templates/staff-pricing.php', 'templates/staff-finance-board.php'].forEach(function (rel) {
+    var src = read(rel);
+    assert.ok(/data\.snapshot_fee === null && typeof data\.override_fee === 'number'/.test(src), rel);
+    assert.ok(/مبلغ فعلی ویزیت: /.test(src), rel);
+    assert.ok(/rial\(data\.override_fee\)/.test(src), rel);
+  });
+});
+
+check('pricing success notices are set after refresh promises resolve', function () {
+  var pricing = read('templates/staff-pricing.php');
+  assert.ok(/loadBilling\(\)\.then\(function \(\) \{ setStatus\(successMessage/.test(pricing));
+  assert.ok(/connect\(\)\.then\(function \(\) \{ setStatus\('تعرفه ذخیره شد\.'/ .test(pricing));
+  var board = read('templates/staff-finance-board.php');
+  assert.ok(/refreshAll\(\)\.then\(function \(\) \{ return loadBilling\(state\.billingVisitId\); \}\)\.then\(function \(\) \{\s*setStatus\('فاکتور بر اساس تعرفه پزشک و خدمات ویزیت صادر شد\.'/ .test(board));
 });
 
 console.log((failures === 0 ? 'OK: pkg-money-format spec (' : 'FAILED: pkg-money-format spec (') +

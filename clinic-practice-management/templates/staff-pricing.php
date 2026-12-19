@@ -100,6 +100,9 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
             <label class="cpms-pricing__field">مطب
                 <select class="cpms-pricing__select" data-role="pricing-clinic" aria-label="انتخاب مطب"></select>
             </label>
+            <label class="cpms-pricing__field" data-role="pricing-clinician-field" hidden>پزشک
+                <select class="cpms-pricing__select" data-role="pricing-clinician" aria-label="انتخاب پزشک"></select>
+            </label>
             <label class="cpms-pricing__field">تعرفه پیشفرض (ریال)
                 <input class="cpms-pricing__input" type="number" min="0" step="1" inputmode="numeric" data-role="pricing-default-amount" aria-label="تعرفه پیشفرض به ریال">
             </label>
@@ -184,7 +187,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     var config;
     try { config = JSON.parse(configNode.textContent); } catch (error) { return; }
     var root = String(config.rest_root || '').replace(/\/$/, '');
-    var state = { clinicId: 0, visitId: 0, billing: null, busy: false };
+    var state = { clinicId: 0, clinicianId: 0, clinicianPicked: false, visitId: 0, billing: null, busy: false };
     var statusNode = document.querySelector('[data-role="pricing-status"]');
     var clinicSelect = document.querySelector('[data-role="pricing-clinic"]');
     var visitsNode = document.querySelector('[data-role="pricing-visits"]');
@@ -194,6 +197,8 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     var billingNode = document.querySelector('[data-role="pricing-billing"]');
     var contextLabel = document.querySelector('[data-role="pricing-context-label"]');
     var locationSelect = document.querySelector('[data-role="pricing-default-location"]');
+    var clinicianSelect = document.querySelector('[data-role="pricing-clinician"]');
+    var clinicianField = document.querySelector('[data-role="pricing-clinician-field"]');
     // Shared deterministic money formatter (assets/js/cpms-money.js). Absent
     // only if the asset did not load; then the pre-existing Latin form is kept
     // so the screen still works instead of throwing.
@@ -215,6 +220,56 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     function rial(value) {
         if (money) return money.rial(value);
         return String(value === null || value === undefined ? '—' : value) + ' ریال';
+    }
+    // B1 clinician picker: a doctor is bound to his own clinician row, so the
+    // service sends no list for him and this field stays hidden. A staff actor
+    // picks the clinician he prices; the choice is sent as `clinician_id` on
+    // the read routes and on the default-fee write, and the service re-checks
+    // it against the (clinician, Location) assignment on each call.
+    function renderClinicians(list, selectedId) {
+        var rows = Array.isArray(list) ? list : [];
+        var keep = String(selectedId || state.clinicianId || '');
+        clinicianField.hidden = rows.length === 0;
+        while (clinicianSelect.options.length) clinicianSelect.remove(0);
+        rows.forEach(function (row) {
+            var option = node('option', '', row.name || ('پزشک ' + row.id));
+            option.value = String(row.id);
+            clinicianSelect.appendChild(option);
+        });
+        if (!rows.length) { state.clinicianId = 0; return; }
+        clinicianSelect.value = keep;
+        if (!clinicianSelect.value) clinicianSelect.value = String(rows[0].id);
+        state.clinicianId = Number(clinicianSelect.value) || 0;
+    }
+    function pricingPath(path) {
+        if (!state.clinicianId) return path;
+        return path + (path.indexOf('?') === -1 ? '?' : '&') + 'clinician_id=' + encodeURIComponent(String(state.clinicianId));
+    }
+    // The Location target the screen is about to save to (0 = clinic-wide).
+    function selectedLocationId() {
+        return Number(locationSelect.value || 0) || 0;
+    }
+    // B3 — the context is read for that same target, so the fee shown is the
+    // fee of the Location that will be written, not the clinic-wide one by default.
+    function contextPath(locationId) {
+        var path = pricingPath('/staff/portal/pricing/context');
+        return path + (path.indexOf('?') === -1 ? '?' : '&') + 'location_id=' + encodeURIComponent(String(locationId));
+    }
+    // Truthful label: a positive target with no own fee row shows the
+    // clinic-wide number, and the label says exactly that.
+    function contextLabelText(data) {
+        var head = 'پزشک: ' + (data.clinician_name || '') + ' — ';
+        var fee;
+        if (data.default_fee === null || data.default_fee === undefined) {
+            fee = 'تعرفه پیشفرض فعلی: تنظیم نشده';
+        } else if (!Number(data.location_id)) {
+            fee = 'تعرفه پیشفرض فعلی (کلی مطب): ' + rial(data.default_fee);
+        } else if (data.default_fee_is_location_own) {
+            fee = 'تعرفهٔ این محل: ' + rial(data.default_fee);
+        } else {
+            fee = 'تعرفهٔ کلی مطب؛ برای این محل تعرفهٔ جدا ثبت نشده است: ' + rial(data.default_fee);
+        }
+        return head + fee + ' — سیاست: ' + (data.fee_policy || 'تعرفه هر ویزیت هنگام پذیرش ثبت میشود');
     }
     // Location picker: option 0 is the clinic-wide fee target (a policy target,
     // not a Location); the rest come from the permitted Locations the service
@@ -286,25 +341,42 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         clinicSelect.hidden = clinics.length < 2;
     }
     function loadContext() {
-        return request('/staff/portal/pricing/context').then(function (data) {
+        var askedLocation = selectedLocationId();
+        return request(contextPath(askedLocation)).then(function (data) {
             state.clinicId = Number(data.clinic_id) || state.clinicId;
             clinicSelect.value = String(state.clinicId);
-            contextLabel.textContent = 'پزشک: ' + (data.clinician_name || '') + ' — تعرفه پیشفرض فعلی: '
-                + (data.default_fee === null ? 'تنظیم نشده' : rial(data.default_fee))
-                + ' — سیاست: ' + (data.fee_policy || 'تعرفه هر ویزیت هنگام پذیرش ثبت میشود');
-            document.querySelector('[data-role="pricing-default-amount"]').value = data.default_fee === null ? '' : String(data.default_fee);
             renderLocations(data.locations);
+            renderClinicians(data.clinicians, data.clinician_id);
+            if (Array.isArray(data.clinicians) && data.clinician_id === null && state.clinicianId && !state.clinicianPicked) {
+                // First load for a staff actor with several eligible clinicians:
+                // the picker is filled now, so read the context once more with
+                // the chosen one to show its default fee.
+                state.clinicianPicked = true;
+                return loadContext();
+            }
+            if (selectedLocationId() !== askedLocation) {
+                // The picker dropped a target it no longer offers, so the number
+                // that just arrived belongs to a Location the screen is not on.
+                // Read once more for the target that is really selected; the
+                // second pass compares equal and stops.
+                return loadContext();
+            }
+            contextLabel.textContent = contextLabelText(data);
+            document.querySelector('[data-role="pricing-default-amount"]').value = data.default_fee === null ? '' : String(data.default_fee);
             if (!data.can_edit) setStatus('دسترسی ویرایش تعرفه برای این حساب فعال نیست.', 'error');
         });
     }
     function loadVisits() {
-        return request('/staff/portal/pricing/visits').then(function (data) {
+        return request(pricingPath('/staff/portal/pricing/visits')).then(function (data) {
             visitsNode.textContent = '';
             var visits = Array.isArray(data.visits) ? data.visits : [];
             if (!visits.length) { visitsNode.appendChild(node('li', 'cpms-pricing__hint', 'ویزیتی برای امروز ثبت نشده است.')); return; }
             visits.forEach(function (visit) {
                 var li = document.createElement('li');
-                var button = node('button', 'cpms-pricing__visit', visit.patient_name + ' — ویزیت ' + visit.visit_id);
+                var visitLabel = visit.clinician_name
+                    ? visit.clinician_name + ' — ' + visit.patient_name + ' — ویزیت ' + visit.visit_id
+                    : visit.patient_name + ' — ویزیت ' + visit.visit_id;
+                var button = node('button', 'cpms-pricing__visit', visitLabel);
                 button.type = 'button';
                 if (Number(visit.visit_id) === state.visitId) button.setAttribute('aria-current', 'true');
                 button.addEventListener('click', function () { state.visitId = Number(visit.visit_id); loadBilling().then(loadVisits); });
@@ -337,7 +409,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         document.querySelector('[data-role="pricing-visit-title"]').textContent = 'صورتحساب ویزیت ' + data.visit_id + ' — ' + (data.patient_name || '');
         statsNode.textContent = '';
         stat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : rial(data.default_fee));
-        stat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee));
+        stat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + rial(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee)));
         stat('تعرفه اختصاصی این ویزیت', data.override_fee === null ? 'بدون تغییر' : rial(data.override_fee));
         stat('تعرفه اعمالشده ویزیت', rial(data.effective_fee === null ? 0 : data.effective_fee));
         stat('جمع خدمات اضافی', rial(data.charges_total));
@@ -419,7 +491,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         var visitId = state.visitId;
         return window.CpmsDialog.confirm('این خدمت حذف شود؟', { confirmLabel: 'حذف خدمت' }).then(function (confirmed) {
             if (confirmed !== true || state.visitId !== visitId) return;
-            mutate('/staff/portal/pricing/visits/' + visitId + '/charges/' + charge.id, 'DELETE');
+            mutate('/staff/portal/pricing/visits/' + visitId + '/charges/' + charge.id, 'DELETE', null, 'خدمت حذف شد.');
         });
     }
     function editCharge(charge) {
@@ -454,19 +526,18 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             if (quantity === null || state.visitId !== visitId) return;
             mutate('/staff/portal/pricing/visits/' + visitId + '/charges/' + charge.id, 'PUT', {
                 description: description, amount: Number(amount), quantity: Number(quantity), note: charge.note || ''
-            });
+            }, 'خدمت به‌روز شد.');
         });
     }
     function loadBilling() {
         if (!state.visitId) return Promise.resolve();
         return request('/staff/portal/pricing/visits/' + state.visitId + '/billing').then(renderBilling);
     }
-    function mutate(path, method, body) {
+    function mutate(path, method, body, successMessage) {
         if (state.busy) return;
         state.busy = true;
         request(path, method, body).then(function () {
-            setStatus('تغییرات ذخیره شد.', '');
-            return loadBilling();
+            return loadBilling().then(function () { setStatus(successMessage || 'تغییرات ذخیره شد.', ''); });
         }).catch(function (error) {
             setStatus(error.message || 'ذخیره تغییرات ناموفق بود.', 'error');
         }).then(function () { state.busy = false; });
@@ -479,11 +550,26 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         state.visitId = 0; state.billing = null; billingNode.hidden = true;
         connect().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });
     });
+    clinicianSelect.addEventListener('change', function () {
+        state.clinicianId = Number(clinicianSelect.value || 0);
+        state.clinicianPicked = true;
+        state.visitId = 0; state.billing = null; billingNode.hidden = true;
+        connect().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });
+    });
+
+    // B3 — a Location change re-reads the context for the newly selected
+    // target, so the number on screen and its label describe the target the
+    // save button will write (0 = clinic-wide).
+    locationSelect.addEventListener('change', function () {
+        loadContext().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });
+    });
     document.querySelector('[data-role="pricing-save-default"]').addEventListener('click', function () {
         var amount = Number(document.querySelector('[data-role="pricing-default-amount"]').value);
         var locationId = Number(document.querySelector('[data-role="pricing-default-location"]').value || 0);
-        request('/staff/portal/pricing/default-fee', 'POST', { amount: amount, location_id: locationId })
-            .then(function () { setStatus('تعرفه پیشفرض ذخیره شد.', ''); return connect(); })
+        var payload = { amount: amount, location_id: locationId };
+        if (state.clinicianId) payload.clinician_id = state.clinicianId;
+        request('/staff/portal/pricing/default-fee', 'POST', payload)
+            .then(function () { return connect().then(function () { setStatus('تعرفه ذخیره شد.', ''); }); })
             .catch(function (error) { setStatus(error.message || 'ذخیره تعرفه ناموفق بود.', 'error'); });
     });
     document.querySelector('[data-role="pricing-charge-form"]').addEventListener('submit', function (event) {
@@ -494,7 +580,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             amount: Number(document.querySelector('[data-role="pricing-charge-amount"]').value),
             quantity: Number(document.querySelector('[data-role="pricing-charge-quantity"]').value || 1),
             note: document.querySelector('[data-role="pricing-charge-note"]').value
-        });
+        }, 'خدمت اضافه شد.');
         document.querySelector('[data-role="pricing-charge-form"]').reset();
     });
     document.querySelector('[data-role="pricing-override-form"]').addEventListener('submit', function (event) {
@@ -502,7 +588,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (!state.visitId) { setStatus('ابتدا یک ویزیت انتخاب کنید.', 'error'); return; }
         mutate('/staff/portal/pricing/visits/' + state.visitId + '/consultation-fee', 'POST', {
             amount: Number(document.querySelector('[data-role="pricing-override-amount"]').value)
-        });
+        }, 'تعرفه ویزیت ثبت شد.');
     });
     renderClinics();
     connect().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });

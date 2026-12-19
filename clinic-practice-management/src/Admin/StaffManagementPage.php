@@ -681,9 +681,9 @@ final class StaffManagementPage
 
         // رمز: WP `user_pass` را خودش hash می‌کند؛ بنابراین plaintext (تعیین‌شده یا تولیدی) را
         // می‌دهیم و هرگز آن را در DB به‌صورت رمز در دسترس ذخیره نمی‌کنیم.
-        if ($password === '') {
+        if ( $mode === 'create' && $password === '' ) {
             $generated = self::generatePassword();
-        } elseif (!self::validatePassword($password)) {
+        } elseif ( $password !== '' && ! self::validatePassword( $password ) ) {
             return ['error' => 'رمز عبور باید حداقل ۱۰ کاراکتر شامل حرف و عدد باشد.', 'generated' => '', 'user_id' => 0];
         }
         $plain_password = $password !== '' ? $password : $generated;
