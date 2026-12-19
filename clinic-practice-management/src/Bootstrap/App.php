@@ -38,6 +38,7 @@ use ClinicCore\Application\Auth\PatientSessionScope;
 use ClinicCore\Application\Backup\BackupService;
 use ClinicCore\Application\Booking\BookingService;
 use ClinicCore\Application\Booking\ScheduleService;
+use ClinicCore\Application\Booking\SlotOpenStateService;
 use ClinicCore\Application\Clinic\ClinicProfileService;
 use ClinicCore\Application\Clinical\ClinicalService;
 use ClinicCore\Application\Clinical\MedicalFileService;
@@ -1527,6 +1528,21 @@ final class App
         }
 
         return $schedule;
+    }
+
+    /**
+     * C1/C2 — وضعیت باز/بستهٔ ساعت‌های یک روز (پورتال پزشک و پذیرش).
+     */
+    public static function slot_open_state_service(): SlotOpenStateService {
+        $db = self::db();
+
+        return new SlotOpenStateService(
+            $db,
+            new SlotRepository( $db ),
+            new ScheduleRepository( $db ),
+            self::location_repository(),
+            self::audit()
+        );
     }
 
     /**

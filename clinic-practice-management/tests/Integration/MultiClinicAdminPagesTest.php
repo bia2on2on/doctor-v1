@@ -343,7 +343,7 @@ final class MultiClinicAdminPagesTest extends WP_UnitTestCase
     public function testClinicianCreateIsBoundToTheVerifiedSelectedClinic(): void
     {
         $name = 'Dr MCA Created ' . bin2hex(random_bytes(3));
-        $result = $this->dispatchClinicianAction($this->multiManagerId, 'cpms_clinician_save', ['full_name' => $name, 'clinic_id' => (string) $this->clinicB], [ClinicianAdminPage::class, 'saveClinician']);
+        $result = $this->dispatchClinicianAction($this->multiManagerId, 'cpms_clinician_save', ['full_name' => $name, 'clinic_id' => (string) $this->clinicB, 'location_ids' => [(string) $this->locB1]], [ClinicianAdminPage::class, 'saveClinician']);
         self::assertSame([$this->clinicB], $this->clinicIdsOfClinicianNamed($name), 'created only in the explicitly selected Clinic');
         self::assertStringContainsString('clinic_id=' . $this->clinicB, $result['location'], 'redirect keeps the explicit Clinic context');
     }
@@ -430,7 +430,7 @@ final class MultiClinicAdminPagesTest extends WP_UnitTestCase
 
     public function testParticipantProfileIsHomeOnlyAndSuspendedParticipationFailsClosed(): void
     {
-        $profile = $this->dispatchClinicianAction($this->multiManagerId, 'cpms_clinician_save', ['clinician_id' => (string) $this->sharedClinician, 'full_name' => 'Renamed From B', 'clinic_id' => (string) $this->clinicB], [ClinicianAdminPage::class, 'saveClinician']);
+        $profile = $this->dispatchClinicianAction($this->multiManagerId, 'cpms_clinician_save', ['clinician_id' => (string) $this->sharedClinician, 'full_name' => 'Renamed From B', 'clinic_id' => (string) $this->clinicB, 'location_ids' => [(string) $this->locB1]], [ClinicianAdminPage::class, 'saveClinician']);
         self::assertStringStartsWith('خطا', $profile['notice'], 'participating Clinic cannot edit the home profile');
         self::assertSame([$this->clinicA], $this->clinicIdsOfClinicianNamed($this->sharedName), 'profile unchanged');
 

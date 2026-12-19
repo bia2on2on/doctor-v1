@@ -335,6 +335,20 @@ final class ClinicianAdminPage
                 </select>
                 <p class="description">یا یک پزشک موجود را انتخاب کنید. فقط اتصال ۱:۱ به «امروز پزشک» و صف خودش دسترسی می‌دهد.</p>
             </td></tr>
+            <tr><th>مکان‌ها *</th><td>
+                <?php $new_clinician_locations = self::clinic_active_locations( (int) self::$active_clinic_id ); ?>
+                <?php if ( $new_clinician_locations === [] ) : ?>
+                    <span class="description">این مطب Location فعال ندارد.</span>
+                <?php else : ?>
+                    <?php foreach ( $new_clinician_locations as $new_location_id => $new_location_name ) : ?>
+                        <label style="display:block">
+                            <input type="checkbox" name="location_ids[]" value="<?php echo (int) $new_location_id; ?>" <?php checked( count( $new_clinician_locations ) === 1 ); ?>>
+                            <?php echo esc_html( $new_location_name ); ?>
+                        </label>
+                    <?php endforeach; ?>
+                    <p class="description">هر پزشک فقط در Locationهای تیک‌خورده برای پذیرش و نوبت‌دهی در دسترس است.</p>
+                <?php endif; ?>
+            </td></tr>
         </table>
         <p><button type="submit" class="button button-primary">ثبت پزشک</button></p>
     </form>
@@ -418,6 +432,20 @@ final class ClinicianAdminPage
                         <option value="<?php echo (int) $u['id']; ?>" <?php selected((int) ($clinician['wp_user_id'] ?? 0), (int) $u['id']); ?>><?php echo esc_html($u['label']); ?></option>
                     <?php endforeach; ?>
                 </select>
+            </td></tr>
+            <tr><th>مکان‌ها *</th><td>
+                <?php $linked_locations = App::membership_service()->clinician_location_ids( $cid ); ?>
+                <?php if ( $selectableLocations === [] ) : // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing template variable of this screen; renamed only in new code. ?>
+                    <span class="description">این مطب Location فعال ندارد.</span>
+                <?php else : ?>
+                    <?php foreach ( $selectableLocations as $location_id => $location_name ) : // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing template variable of this screen; renamed only in new code. ?>
+                        <label style="display:block">
+                            <input type="checkbox" name="location_ids[]" value="<?php echo (int) $location_id; ?>" <?php checked( in_array( (int) $location_id, $linked_locations, true ) ); ?>>
+                            <?php echo esc_html( $location_name ); ?>
+                        </label>
+                    <?php endforeach; ?>
+                    <p class="description">ذخیرهٔ این فرم مجموعهٔ Locationهای پزشک را با همین تیک‌ها جایگزین می‌کند.</p>
+                <?php endif; ?>
             </td></tr>
         </table>
         <p>
@@ -568,6 +596,80 @@ final class ClinicianAdminPage
 
     // ================= Handlers =================
 
+    /**
+     * Active Locations of the trusted Clinic, keyed by Location id — the value
+     * set the clinician form may post.
+     *
+     * @return array<int, string>
+     */
+    private static function clinic_active_locations( int $clinic_id ): array {
+        $spots = [];
+        foreach ( App::location_repository()->listForClinic( $clinic_id ) as $row ) {
+            if ( (int) ( $row['is_active'] ?? 0 ) === 1 ) {
+                $spots[ (int) $row['id'] ] = (string) $row['name'];
+            }
+        }
+
+        return $spots;
+    }
+
+    /**
+     * Ticked Locations of the submitted form (ids only, de-duplicated).
+     *
+     * @return list<int>
+     */
+    private static function submitted_location_ids(): array {
+        $raw = $_POST['location_ids'] ?? []; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce + clinic scope verified in authorizeAdminWrite() before this helper runs.
+        if ( ! is_array( $raw ) ) {
+            return [];
+        }
+        $ids = [];
+        foreach ( $raw as $value ) {
+            if ( ! is_scalar( $value ) ) {
+                continue;
+            }
+            $location_id = absint( wp_unslash( (string) $value ) );
+            if ( $location_id > 0 && ! in_array( $location_id, $ids, true ) ) {
+                $ids[] = $location_id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Persist the Location links of one clinician profile.
+     *
+     * MembershipService::assign_clinician_locations() replaces the set inside its
+     * own transaction and re-validates each Location against the clinician's
+     * durable Clinic membership. A profile without a linked WordPress account has
+     * no membership row, so the repository replace is used there; both paths run
+     * inside the caller's transaction.
+     *
+     * @param list<int> $location_ids
+     * @return bool Whether the stored set differs from the submitted one.
+     */
+    private static function sync_clinician_locations( int $clinician_id, array $location_ids ): bool {
+        $memberships = new MembershipRepository( App::db() );
+        $current     = $memberships->clinician_location_ids( $clinician_id );
+        sort( $current );
+        $submitted = $location_ids;
+        sort( $submitted );
+        if ( $current === $submitted ) {
+            return false;
+        }
+
+        $wp_user_id = $memberships->clinician_wp_user_id( $clinician_id );
+        if ( $wp_user_id !== null && $wp_user_id > 0 && $location_ids !== [] ) {
+            App::membership_service()->assign_clinician_locations( $clinician_id, $location_ids, null );
+
+            return true;
+        }
+        $memberships->replace_clinician_locations( $clinician_id, $location_ids, null );
+
+        return true;
+    }
+
     public static function saveClinician(): void
     {
         $scope = self::authorizeAdminWrite( 'cpms_clinician_save' );
@@ -582,6 +684,24 @@ final class ClinicianAdminPage
         $fields = self::clinicianFields();
         $id = isset($_POST['clinician_id']) ? absint($_POST['clinician_id']) : 0;
         $generated = '';
+        /*
+         * FIX 2 — the doctor-to-Location link. A clinician profile is only usable
+         * for reception and booking at the Locations it is linked to, so the form
+         * posts a checklist of the ACTIVE Locations of this Clinic and the server
+         * validates it before the first write: an id of another Clinic or of an
+         * inactive Location is a rejected request, and a Clinic that has active
+         * Locations needs at least one tick.
+         */
+        $active_locations = self::clinic_active_locations( $clinic_id );
+        $location_ids     = self::submitted_location_ids();
+        foreach ( $location_ids as $location_id ) {
+            if ( ! isset( $active_locations[ $location_id ] ) ) {
+                self::backWithError( $id, 'مکان انتخاب‌شده معتبر نیست.' );
+            }
+        }
+        if ( $active_locations !== [] && $location_ids === [] ) {
+            self::backWithError( $id, 'حداقل یک مکان برای پزشک انتخاب کنید.' );
+        }
         // قاعدهٔ واحدِ نامِ خوانا (همانِ مسیرهای بیمار): دو مسیرِ create/update از
         // همین‌جا رد می‌شوند — نامِ فقط-نامرئی یا بلندتر از سقفِ ستون (VARCHAR 190)
         // بدونِ کوتاه‌سازیِ بی‌صدا برمی‌گردد؛ «خطای» همیشه بدونِ نوشتن است.
@@ -625,11 +745,17 @@ final class ClinicianAdminPage
                 // (fail closed). A zero-row change keeps the legacy behavior: no
                 // audit event and the same operator-facing error.
                 $affected_rows = App::db()->transactional(
-                    function () use ( $id, $clinic_id, $fields, $repo ): int {
-                        $rows = $repo->updateForClinic( $id, $clinic_id, $fields );
-                        if ( $rows < 1 ) {
+                    function () use ( $id, $clinic_id, $fields, $repo, $location_ids ): int {
+                        $rows          = $repo->updateForClinic( $id, $clinic_id, $fields, true );
+                        $links_changed = self::sync_clinician_locations( $id, $location_ids );
+                        if ( $rows < 1 && ! $links_changed ) {
                             return 0;
                         }
+                        // R1 — a Location-only edit changes rows in the link table, not
+                        // in the profile row: `$rows` alone would report the committed
+                        // edit as a failure (the operator saw the error notice after the
+                        // link set had already been replaced). The boundary reports the
+                        // write that happened; 0 stays reserved for "nothing changed".
                         App::audit()->log(
                             'CLINICIAN_UPDATED',
                             [ 'wp_user_id' => get_current_user_id(), 'role' => 'clinic_admin' ],
@@ -642,7 +768,7 @@ final class ClinicianAdminPage
                             $clinic_id
                         );
 
-                        return $rows;
+                        return max( $rows, $links_changed ? 1 : 0 );
                     }
                 );
                 if ( $affected_rows < 1 ) {
@@ -669,7 +795,7 @@ final class ClinicianAdminPage
             }
 
             $created         = App::db()->transactional(
-                function () use ( $fields, $generated, $clinic_id, $repo, &$provisioned ) {
+                function () use ( $fields, $generated, $clinic_id, $repo, $location_ids, &$provisioned ) {
                     $account_created = self::maybeCreateDoctorAccount( $fields, $generated, $clinic_id );
                     if ( ( $account_created['error'] ?? '' ) !== '' ) {
                         // upsertUser() already rolled its own boundary back;
@@ -695,6 +821,7 @@ final class ClinicianAdminPage
                         );
                     }
                     $new_id = $repo->create( $clinic_id, $fields );
+                    self::sync_clinician_locations( $new_id, $location_ids );
                     App::audit()->log(
                         'CLINICIAN_CREATED',
                         [ 'wp_user_id' => get_current_user_id(), 'role' => 'clinic_admin' ],

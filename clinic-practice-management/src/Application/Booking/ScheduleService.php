@@ -13,6 +13,7 @@ use ClinicCore\Infrastructure\Queue\JobQueue;
 use ClinicCore\Infrastructure\Repository\LocationRepository;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
 use ClinicCore\Infrastructure\Repository\ScheduleRepository;
+use ClinicCore\Infrastructure\Repository\SlotRepository;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -521,8 +522,12 @@ final class ScheduleService
         $location_id = $this->optionalLocationIdForTrustedClinic( $fields, $clinic_id );
 
         $date = $this->parseYmd((string) ($fields['date'] ?? ''), 'date');
-        if ($date < gmdate('Y-m-d')) {
-            throw BookingException::of('CLINIC_VALIDATION_FAILED', 'تاریخ استثنا باید امروز یا آینده باشد', 400, ['errors' => ['date' => 'past_date']]);
+        // The floor is the CURRENT calendar date of the Location the exception is
+        // pinned to. A UTC calendar date is a different day near midnight for a
+        // Location east or west of UTC, which made a blocking of the local today
+        // look like a past date there.
+        if ( $date < $this->local_today_for_exception( $location_id, $clinic_id ) ) {
+            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'این تاریخ گذشته است؛ فقط امروز (به وقت این مکان) یا روزهای بعد را می‌توان بلاک کرد.', 400, ['errors' => ['date' => 'past_date']] );
         }
 
         $type = (string) ($fields['type'] ?? '');
@@ -589,6 +594,29 @@ final class ScheduleService
                 // D6 audit atomicity: exception row + mandatory audit in one boundary.
                 $view = $this->exceptionView( (array) $this->schedules->findException( $id ) );
                 $this->audit( 'SCHEDULE_EXCEPTION_CREATED', $actor_user_id, 'schedule_exception', $id, null, null, $view, $clinic_id );
+
+                // C1 (B3): استثنای امروزِ محلیِ Location — تعطیلی/مرخصی کل روز و
+                // blocked بازه‌اش — ردیف‌های خالیِ همان روز را که بعد از ساعتِ محلی
+                // شروع می‌شوند می‌بندد، در همین تراکنش (ردیف + Audit + بستن یکجا).
+                // open_override و هر تاریخِ دیگری چیزی نمی‌بندند.
+                if ( in_array( $type, [ 'holiday', 'leave', 'blocked' ], true )
+                    && $date === $this->local_today_for_exception( $location_id, $clinic_id )
+                ) {
+                    ( new SlotOpenStateService(
+                        $this->db,
+                        new SlotRepository( $this->db ),
+                        $this->schedules,
+                        $this->locations,
+                        $this->audit
+                    ) )->close_empty_rows_for_exception(
+                        $clinic_id,
+                        $location_id,
+                        $clinician_id,
+                        $date,
+                        $start_time,
+                        $end_time
+                    );
+                }
 
                 return $view;
             }
@@ -733,6 +761,26 @@ final class ScheduleService
                 }
             }
         }
+        // Package E — the same Clinic, another Location of it. The two checks
+        // above keep their answers; this one covers the pair they leave open.
+        // It reuses the locals this method already computed, inside the same
+        // naming region, so the decision is made once from one pair of bounds.
+        if ( 1 === $isActive ) {
+            $other_location_rows = $this->schedules->list_active_by_clinician_day_in_clinic_other_location_for_update( $clinicianId, $dayOfWeek, $clinicId, $locationId );
+            foreach ( $other_location_rows as $row ) {
+                if (
+                    $newStart < self::shiftToSeconds( substr( (string) $row['end_time'], 0, 8 ) )
+                    && self::shiftToSeconds( substr( (string) $row['start_time'], 0, 8 ) ) < $newEnd
+                ) {
+                    throw BookingException::of(
+                        'CLINIC_VALIDATION_FAILED',
+                        'این پزشک در این بازهٔ زمانی در مکان دیگری برنامه دارد.',
+                        400,
+                        [ 'errors' => [ 'start_time,end_time' => 'overlapping_shift_other_location' ] ]
+                    );
+                }
+            }
+        }
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
     }
 
@@ -869,6 +917,34 @@ final class ScheduleService
      * (impact/regenerate) باید cohort نامعتبر را «دست‌نخورده» رها کنند تا
      * هیچ تصمیم زمانی بر مبنای حدس گرفته نشود.
      */
+    /**
+     * Phase 6 — the exception date floor in the calendar of the Location the
+     * exception belongs to. A NULL location covers the Clinic as a whole (the
+     * Migration 0015 contract), so the primary active Location of the Clinic
+     * supplies the calendar there; without one the UTC calendar is used.
+     */
+    private function local_today_for_exception( ?int $location_id, int $clinic_id ): string {
+        $timezone = $location_id !== null ? $this->resolveLocationTimezoneSoft( $location_id, $clinic_id ) : null;
+        if ( ! $timezone instanceof DateTimeZone ) {
+            $timezone = $this->clinic_default_timezone( $clinic_id );
+        }
+
+        return ( new DateTimeImmutable( 'now', $timezone ?? new DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d' );
+    }
+
+    /** Timezone of the Clinic's primary active Location, when that row exists. */
+    private function clinic_default_timezone( int $clinic_id ): ?DateTimeZone {
+        $row = $this->db->fetchRow(
+            'SELECT id FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, id ASC LIMIT 1',
+            [ $clinic_id ]
+        );
+        if ( $row === null ) {
+            return null;
+        }
+
+        return $this->resolveLocationTimezoneSoft( (int) $row['id'], $clinic_id );
+    }
+
     private function resolveLocationTimezoneSoft(int $locationId, int $clinicId): ?DateTimeZone
     {
         if ($locationId <= 0) {

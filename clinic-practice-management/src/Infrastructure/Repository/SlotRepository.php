@@ -287,6 +287,189 @@ final class SlotRepository
         return $this->guarded_counter_write( $prepared, 'slot booking release failed' );
     }
 
+    // ================= C1 — open/closed state of one day =================
+
+    /**
+     * C1 — ردیف‌های یک روزِ یک Location از یک Clinic برای یک پزشک، به ترتیب زمان.
+     *
+     * @param int    $clinic_id     Clinicِ معتبر.
+     * @param int    $location_id   Locationِ معتبر.
+     * @param int    $clinician_id  پزشکِ همان Location.
+     * @param string $date          روزِ محلیِ Location، Y-m-d.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function list_day_rows( int $clinic_id, int $location_id, int $clinician_id, string $date ): array {
+        if ( $clinic_id <= 0 || $location_id <= 0 || $clinician_id <= 0 ) {
+            return [];
+        }
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAll(
+            'SELECT id, clinic_id, location_id, clinician_id, slot_date, slot_time, duration_min, capacity,'
+                . ' booked_count, held_count, is_open'
+                . ' FROM ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' WHERE clinic_id = %d AND location_id = %d AND clinician_id = %d AND slot_date = %s'
+                . ' ORDER BY slot_time ASC, id ASC',
+            [ $clinic_id, $location_id, $clinician_id, $date ]
+        );
+
+        return is_array( $rows ) ? $rows : [];
+    }
+
+    /**
+     * C1 — Locationهایی که برای این Clinic/پزشک در این روز ردیفِ Slot دارند.
+     *
+     * کاربرد: استثنای بدون Location (یعنی «هر Location این Clinic») برای
+     * بستنِ ردیف‌های همان روز، بدون حدس زدنِ فهرست Locationها.
+     *
+     * @return list<int>
+     */
+    public function distinct_location_ids_for_day( int $clinic_id, int $clinician_id, string $date ): array {
+        if ( $clinic_id <= 0 || $clinician_id <= 0 ) {
+            return [];
+        }
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return [];
+        }
+
+        $rows = $this->db->fetchAll(
+            'SELECT DISTINCT location_id FROM ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' WHERE clinic_id = %d AND clinician_id = %d AND slot_date = %s AND location_id IS NOT NULL',
+            [ $clinic_id, $clinician_id, $date ]
+        );
+
+        return is_array( $rows ) ? array_map( 'intval', array_column( $rows, 'location_id' ) ) : [];
+    }
+
+    /**
+     * C1 — یک ردیف با قفل، محدود به tenant سه‌گانهٔ (Clinic، Location، پزشک).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function find_scoped_for_update( int $slot_id, int $clinic_id, int $location_id, int $clinician_id ): ?array {
+        if ( $slot_id <= 0 || $clinic_id <= 0 || $location_id <= 0 || $clinician_id <= 0 ) {
+            return null;
+        }
+
+        return $this->db->fetchRowForUpdate(
+            'SELECT id, clinic_id, location_id, clinician_id, slot_date, slot_time, duration_min,'
+                . ' booked_count, held_count, is_open'
+                . ' FROM ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' WHERE id = %d AND clinic_id = %d AND location_id = %d AND clinician_id = %d LIMIT 1',
+            [ $slot_id, $clinic_id, $location_id, $clinician_id ]
+        );
+    }
+
+    /**
+     * C1 — همان خواندن، بدون قفل: فقط برای نام‌گذاریِ دلیلِ یک UPDATE با ۰ ردیف.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function find_scoped( int $slot_id, int $clinic_id, int $location_id, int $clinician_id ): ?array {
+        if ( $slot_id <= 0 || $clinic_id <= 0 || $location_id <= 0 || $clinician_id <= 0 ) {
+            return null;
+        }
+
+        return $this->db->fetchRow(
+            'SELECT id, booked_count, held_count, is_open FROM ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' WHERE id = %d AND clinic_id = %d AND location_id = %d AND clinician_id = %d LIMIT 1',
+            [ $slot_id, $clinic_id, $location_id, $clinician_id ]
+        );
+    }
+
+    /**
+     * C1 — بستنِ یک ردیف، شرطی: تنها ردیفِ بازِ بدون رزرو و بدون Hold.
+     *
+     * تصمیمِ نهایی همین UPDATE است؛ خواندنِ قبلی فقط برای پیام/دلیل است، نه
+     * برای تصمیم. صفر یعنی «شرط برقرار نبود» و Exception نیست.
+     *
+     * @return int شمارهٔ ردیف‌های اثرگرفته (۰ یا ۱)
+     */
+    public function close_if_empty( int $slot_id, int $clinic_id, int $location_id, int $clinician_id ): int {
+        $sql = $this->db->prepare(
+            'UPDATE ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' SET is_open = 0, updated_at = %s'
+                . ' WHERE id = %d AND clinic_id = %d AND location_id = %d AND clinician_id = %d'
+                . ' AND is_open = 1 AND booked_count = 0 AND held_count = 0',
+            [ $this->nowSql(), $slot_id, $clinic_id, $location_id, $clinician_id ]
+        );
+
+        return $this->guarded_counter_write( $sql, 'close_if_empty' );
+    }
+
+    /**
+     * C1 — بازکردنِ یک ردیف، شرطی: تنها ردیفِ بسته.
+     *
+     * @return int شمارهٔ ردیف‌های اثرگرفته (۰ یا ۱)
+     */
+    public function reopen_if_closed( int $slot_id, int $clinic_id, int $location_id, int $clinician_id ): int {
+        $sql = $this->db->prepare(
+            'UPDATE ' . $this->db->table( 'cpms_schedule_slots' )
+                . ' SET is_open = 1, updated_at = %s'
+                . ' WHERE id = %d AND clinic_id = %d AND location_id = %d AND clinician_id = %d'
+                . ' AND is_open = 0',
+            [ $this->nowSql(), $slot_id, $clinic_id, $location_id, $clinician_id ]
+        );
+
+        return $this->guarded_counter_write( $sql, 'reopen_if_closed' );
+    }
+
+    /**
+     * C1 — بستنِ ردیف‌های خالیِ یک روز در یک بازه، تنها ردیف‌های بعد از ساعتِ
+     * محلیِ Location.
+     *
+     * هم‌پوشانی با بازه همان تعریفِ `SlotGenerator` است: یک ردیف با بازه
+     * هم‌پوشانی دارد وقتی شروعش پیش از پایانِ بازه و پایانش
+     * (`slot_time + duration_min`) بعد از شروعِ بازه باشد. بازهٔ تهی
+     * (`$from_time` و `$to_time` هر دو null) یعنی کل روز.
+     *
+     * @param string      $local_now_time ساعتِ محلیِ همین Location، H:i:s
+     * @param string|null $from_time      شروعِ بازه (شامل)، H:i یا H:i:s
+     * @param string|null $to_time        پایانِ بازه (غیرشامل)، H:i یا H:i:s
+     *
+     * @return int شمارهٔ ردیف‌های اثرگرفته
+     */
+    public function close_empty_in_window(
+        int $clinic_id,
+        int $location_id,
+        int $clinician_id,
+        string $date,
+        ?string $from_time,
+        ?string $to_time,
+        string $local_now_time
+    ): int {
+        if ( $clinic_id <= 0 || $location_id <= 0 || $clinician_id <= 0 ) {
+            return 0;
+        }
+        if ( ! preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date ) ) {
+            return 0;
+        }
+
+        $sql    = 'UPDATE ' . $this->db->table( 'cpms_schedule_slots' )
+            . ' SET is_open = 0, updated_at = %s'
+            . ' WHERE clinic_id = %d AND location_id = %d AND clinician_id = %d AND slot_date = %s'
+            . ' AND is_open = 1 AND booked_count = 0 AND held_count = 0'
+            . ' AND slot_time > %s';
+        $params = [ $this->nowSql(), $clinic_id, $location_id, $clinician_id, $date, $local_now_time ];
+
+        if ( $from_time !== null ) {
+            $sql     .= ' AND ADDTIME(slot_time, SEC_TO_TIME(duration_min * 60)) > %s';
+            $params[] = $from_time;
+        }
+        if ( $to_time !== null ) {
+            $sql     .= ' AND slot_time < %s';
+            $params[] = $to_time;
+        }
+
+        return $this->guarded_counter_write(
+            $this->db->prepare( $sql, $params ),
+            'close_empty_in_window'
+        );
+    }
+
     /**
      * نوشتنِ محافظت‌شدهٔ شمارندهٔ اسلات: شمارهٔ ردیف‌های اثرگرفته را برمی‌گرداند،
      * بدون آنکه «خطای واقعی DB» را با «صفر ردیفِ اثرگرفته» اشتباه بگیرد.
@@ -317,8 +500,8 @@ final class SlotRepository
         return $result;
     }
 
-    private function nowSql(): string
-    {
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- pre-existing legacy helper name: renaming it is a cross-file change outside this task.
+    private function nowSql(): string {
         return $this->db->nowUtcSql();
     }
 }

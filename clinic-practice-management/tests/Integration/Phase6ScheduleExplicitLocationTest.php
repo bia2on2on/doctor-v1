@@ -288,8 +288,8 @@ final class Phase6ScheduleExplicitLocationTest extends WP_UnitTestCase
         $atA2 = $this->dispatch('POST', self::NS . '/config/schedules', [
             'clinician_id' => $this->clinicianId,
             'day_of_week' => 1,
-            'start_time' => '09:00',
-            'end_time' => '12:00',
+            'start_time' => '13:00',
+            'end_time' => '16:00',
             'location_id' => $this->locA2,
         ], $this->clinicA, $this->managerAId);
         self::assertSame(
