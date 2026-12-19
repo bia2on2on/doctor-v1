@@ -746,7 +746,7 @@ final class ClinicianAdminPage
                 // audit event and the same operator-facing error.
                 $affected_rows = App::db()->transactional(
                     function () use ( $id, $clinic_id, $fields, $repo, $location_ids ): int {
-                        $rows          = $repo->updateForClinic( $id, $clinic_id, $fields );
+                        $rows          = $repo->updateForClinic( $id, $clinic_id, $fields, true );
                         $links_changed = self::sync_clinician_locations( $id, $location_ids );
                         if ( $rows < 1 && ! $links_changed ) {
                             return 0;
