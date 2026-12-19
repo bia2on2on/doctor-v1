@@ -52,6 +52,7 @@ use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\CustomRolePolicy;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Clinical\MedicalSpecialtyCatalog;
 use ClinicCore\Domain\Geography\IranProvinceCityCatalog;
 use ClinicCore\Domain\Membership\MembershipException;
@@ -111,6 +112,13 @@ final class ManagementPortalService {
 	 * data is produced here.
 	 */
 	public const CLINIC_REPORT_CAPABILITY = RolesAndCapabilities::REPORT_READ;
+
+	/**
+	 * Package E — the authorized-manager copy for a shift that overlaps the same
+	 * doctor at another Location of the same Clinic. A fixed string: the answer
+	 * carries no Location label, id or count.
+	 */
+	private const SCHEDULE_OTHER_LOCATION_REFUSAL = 'این پزشک در این بازهٔ زمانی در مکان دیگری برنامه دارد.';
 
 	public function __construct(
 		private readonly OrganizationClinicProvisioningService $organizations,
@@ -1658,6 +1666,20 @@ final class ManagementPortalService {
 					ScopeContext::set( $previous );
 				}
 			}
+		} catch ( BookingException $e ) {
+			// Package E — the same Clinic, another Location of it. Recognised by
+			// its structured reason key, not by its text; the fixed copy below
+			// names no Location, so nothing about the other site is disclosed.
+			if ( 'CLINIC_VALIDATION_FAILED' === $e->errorCode // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes $errorCode.
+				&& 'overlapping_shift_other_location' === ( $e->data['errors']['start_time,end_time'] ?? null ) ) {
+				return array(
+					'ok'      => false,
+					'message' => self::SCHEDULE_OTHER_LOCATION_REFUSAL,
+					'notice'  => 'denied',
+				);
+			}
+
+			return self::failure();
 		} catch ( \Throwable $e ) {
 			return self::failure();
 		}
