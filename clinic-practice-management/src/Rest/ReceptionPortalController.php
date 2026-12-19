@@ -79,6 +79,7 @@ declare(strict_types=1);
 namespace ClinicCore\Rest;
 
 use ClinicCore\Application\Auth\PatientAccess;
+use ClinicCore\Application\Booking\SlotOpenStateService;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Booking\BookingException;
@@ -274,6 +275,75 @@ final class ReceptionPortalController extends RestBase {
 						'date'         => [
 							'required' => false,
 							'type'     => 'string',
+						],
+					],
+				],
+			]
+		);
+
+		// C2 — free-slot open state in the Reception portal. The tenant comes
+		// from the trusted bound scope and the clinician_id selector is
+		// validated against the eligible clinicians of the bound Location, like
+		// the slots route above. The three routes need the create AND the cancel
+		// capability.
+		register_rest_route(
+			self::NS,
+			'/staff/portal/reception/slots/day',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->reception_slots_day( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_reception( $r, [ RolesAndCapabilities::APPT_CREATE, RolesAndCapabilities::APPT_CANCEL ] ),
+					'args'                => [
+						'clinician_id' => [
+							'required' => true,
+							'type'     => 'integer',
+						],
+						'date'         => [
+							'required' => true,
+							'type'     => 'string',
+						],
+					],
+				],
+			]
+		);
+
+		register_rest_route(
+			self::NS,
+			'/staff/portal/reception/slots/close',
+			[
+				[
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->reception_slots_close( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_reception( $r, [ RolesAndCapabilities::APPT_CREATE, RolesAndCapabilities::APPT_CANCEL ] ),
+					'args'                => [
+						'clinician_id' => [
+							'required' => true,
+							'type'     => 'integer',
+						],
+						'slot_ids'     => [
+							'required' => true,
+						],
+					],
+				],
+			]
+		);
+
+		register_rest_route(
+			self::NS,
+			'/staff/portal/reception/slots/reopen',
+			[
+				[
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->reception_slots_reopen( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_reception( $r, [ RolesAndCapabilities::APPT_CREATE, RolesAndCapabilities::APPT_CANCEL ] ),
+					'args'                => [
+						'clinician_id' => [
+							'required' => true,
+							'type'     => 'integer',
+						],
+						'slot_ids'     => [
+							'required' => true,
 						],
 					],
 				],
@@ -1335,6 +1405,201 @@ final class ReceptionPortalController extends RestBase {
 	 * transaction). No Visit / queue / check-in / walk-in / payment, no
 	 * reschedule, no cancel, no slot generation.
 	 */
+	// ==================================================================
+	// C2 — free-slot open state (close / reopen) in the Reception portal.
+	// ==================================================================
+
+	/**
+	 * C2 — trusted tenant of a slot-state call: the bound Clinic and Location
+	 * plus the selected clinician validated against the eligible clinicians of
+	 * that Location (the same boundary the slots route above uses).
+	 *
+	 * @return array{clinic_id: int, location_id: int, clinician_id: int}|WP_Error
+	 */
+	private function reception_slot_state_tenant( WP_REST_Request $r ): array|WP_Error {
+		$user_id      = (int) get_current_user_id();
+		$clinician_id = (int) ( $r['clinician_id'] ?? 0 );
+		if ( $clinician_id <= 0 ) {
+			return $this->error( 'CLINIC_VALIDATION_FAILED', 422, 'شناسهٔ پزشک نامعتبر است' );
+		}
+
+		$resolved = $this->resolve_reception_location( $user_id );
+		if ( $resolved instanceof WP_Error ) {
+			return $resolved;
+		}
+		if ( null === $resolved['location_id'] ) {
+			return $this->error( 'CLINIC_SCOPE_REQUIRED', 400, 'محدودهٔ موقعیت عملیاتی لازم است.', [ 'field' => 'location_id', 'reason' => 'location_required' ] );
+		}
+
+		$clinic_id   = (int) $resolved['clinic_id'];
+		$location_id = (int) $resolved['location_id'];
+		if ( [] === $this->eligible_clinicians( $clinic_id, $location_id, $clinician_id ) ) {
+			return $this->error( 'CLINIC_NOT_FOUND', 404, 'پزشک یافت نشد' );
+		}
+
+		return [
+			'clinic_id'    => $clinic_id,
+			'location_id'  => $location_id,
+			'clinician_id' => $clinician_id,
+		];
+	}
+
+	/**
+	 * C2 — one day of the selected clinician in the bound Location.
+	 */
+	private function reception_slots_day( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		$tenant = $this->reception_slot_state_tenant( $r );
+		if ( $tenant instanceof WP_Error ) {
+			return $tenant;
+		}
+
+		$date = trim( (string) ( $r['date'] ?? '' ) );
+
+		return $this->reception_slot_state_wrap(
+			fn(): array => [
+				'date'  => $date,
+				'slots' => App::slot_open_state_service()->list_day(
+					$tenant['clinic_id'],
+					$tenant['location_id'],
+					$tenant['clinician_id'],
+					$date
+				),
+			]
+		);
+	}
+
+	/**
+	 * C2 — close the selected rows of the selected clinician day.
+	 */
+	private function reception_slots_close( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->reception_slot_state_change( $r, 'close' );
+	}
+
+	/**
+	 * C2 — reopen the selected rows of the selected clinician day.
+	 */
+	private function reception_slots_reopen( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->reception_slot_state_change( $r, 'reopen' );
+	}
+
+	/**
+	 * C2 — one close/reopen call. A row the service refuses is an ordinary
+	 * answer, not an HTTP error: the envelope carries the applied ids and the
+	 * refused ones with their code and their bounded Persian answer.
+	 */
+	private function reception_slot_state_change( WP_REST_Request $r, string $action ): WP_REST_Response|WP_Error {
+		$tenant = $this->reception_slot_state_tenant( $r );
+		if ( $tenant instanceof WP_Error ) {
+			return $tenant;
+		}
+
+		$actor_user_id = (int) get_current_user_id();
+		$slot_ids      = $this->reception_slot_state_ids( $r );
+
+		return $this->reception_slot_state_wrap(
+			function () use ( $tenant, $actor_user_id, $slot_ids, $action ): array {
+				$service = App::slot_open_state_service();
+				if ( 'close' === $action ) {
+					$result = $service->close(
+						$tenant['clinic_id'],
+						$tenant['location_id'],
+						$tenant['clinician_id'],
+						$actor_user_id,
+						$slot_ids
+					);
+
+					return [
+						'closed'  => $result['closed'],
+						'refused' => $this->reception_slot_state_refused( $result['refused'] ),
+					];
+				}
+
+				$result = $service->reopen(
+					$tenant['clinic_id'],
+					$tenant['location_id'],
+					$tenant['clinician_id'],
+					$actor_user_id,
+					$slot_ids
+				);
+
+				return [
+					'reopened' => $result['reopened'],
+					'refused'  => $this->reception_slot_state_refused( $result['refused'] ),
+				];
+			}
+		);
+	}
+
+	/**
+	 * @return array<int, mixed> The raw selector list; the service validates it.
+	 */
+	private function reception_slot_state_ids( WP_REST_Request $r ): array {
+		$body = $r->get_json_params();
+		if ( ! is_array( $body ) ) {
+			$body = $r->get_params();
+		}
+		$ids = is_array( $body ) ? ( $body['slot_ids'] ?? null ) : null;
+		if ( null === $ids ) {
+			$ids = $r['slot_ids'] ?? null;
+		}
+
+		return is_array( $ids ) ? array_values( $ids ) : [];
+	}
+
+	/**
+	 * @param array<int|string, string> $refused Slot id => refusal code.
+	 *
+	 * @return list<array{slot_id: int, code: string, message: string}>
+	 */
+	private function reception_slot_state_refused( array $refused ): array {
+		$messages = $this->reception_slot_state_messages();
+		$mapped   = [];
+		foreach ( $refused as $slot_id => $code ) {
+			$mapped[] = [
+				'slot_id' => (int) $slot_id,
+				'code'    => (string) $code,
+				'message' => (string) ( $messages[ (string) $code ] ?? 'وضعیت این ساعت تغییر نکرد' ),
+			];
+		}
+
+		return $mapped;
+	}
+
+	/**
+	 * @return array<string, string> The fixed Persian answer of each refusal code.
+	 */
+	private function reception_slot_state_messages(): array {
+		return [
+			SlotOpenStateService::REFUSED_HAS_BOOKING     => 'این ساعت نوبت دارد؛ ابتدا نوبت را لغو کنید',
+			SlotOpenStateService::REFUSED_HAS_HOLD        => 'این ساعت در حال رزرو است؛ چند دقیقه بعد دوباره تلاش کنید',
+			SlotOpenStateService::REFUSED_PAST            => 'این ساعت گذشته است',
+			SlotOpenStateService::REFUSED_NOT_FOUND       => 'این ساعت پیدا نشد',
+			SlotOpenStateService::REFUSED_ALREADY_CLOSED  => 'این ساعت از قبل بسته است',
+			SlotOpenStateService::REFUSED_ALREADY_OPEN    => 'این ساعت از قبل باز است',
+			SlotOpenStateService::REFUSED_NOT_IN_SCHEDULE => 'این ساعت دیگر در برنامهٔ هفتگی نیست و باز نمی‌شود',
+		];
+	}
+
+	/**
+	 * C2 envelope: a malformed selector list or date is a bounded 422 and
+	 * changes nothing; a different failure keeps the portal convention.
+	 *
+	 * @template T
+	 *
+	 * @param callable(): T $callback
+	 */
+	private function reception_slot_state_wrap( callable $callback ): WP_REST_Response|WP_Error {
+		try {
+			return $this->success( $callback() );
+		} catch ( \InvalidArgumentException $e ) {
+			unset( $e );
+			return $this->error( 'CLINIC_VALIDATION_FAILED', 422, 'درخواست نامعتبر است' );
+		} catch ( \Throwable $e ) {
+			error_log( '[CPMS][ReceptionPortalController] slot state: ' . get_class( $e ) . ': ' . NationalIdValidator::redact_digits( $e->getMessage() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- established controller convention
+			return $this->error( 'CLINIC_INTERNAL_ERROR', 500, 'خطای داخلی سرور — لطفاً دوباره تلاش کنید' );
+		}
+	}
+
 	private function reception_appointment_create( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		$user_id      = (int) get_current_user_id();
 		$patient_id   = (int) ( $r['patient_id'] ?? 0 );
