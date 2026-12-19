@@ -1655,3 +1655,17 @@ body.cpms-doctor-portal-shell-body {
 		padding: 8px;
 	}
 }
+
+/* ================= C3 — the day's slots ================= */
+
+.cpms-doc-slots-tools {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	padding: 8px 14px;
+}
+
+.cpms-doc-slot-label {
+	color: var(--cpms-muted);
+	font-size: 13px;
+}

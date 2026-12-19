@@ -193,6 +193,14 @@ final class ScheduleSlotOpenStateC1RedTest extends WP_UnitTestCase
         // decision to close it was taken and before the UPDATE.
         $this->setSlotCounters($slotId, 1, 0);
 
+        // The repository write is conditional on the counters it read: with
+        // booked_count = 1 the UPDATE matches no row and answers 0.
+        $repository = new SlotRepository(App::db());
+        $affected = $repository->close_if_empty($slotId, $this->clinicA, $this->locA1, $this->clinicianId);
+
+        self::assertSame(0, $affected, 'T3: close_if_empty answers 0 when booked_count became 1 after the open row was read');
+        self::assertSame(1, (int) ($this->slotRow($slotId)['is_open'] ?? -1), 'T3: the conditional UPDATE leaves is_open = 1');
+
         $result = $this->service()->close($this->clinicA, $this->locA1, $this->clinicianId, $this->managerAId, [$slotId]);
 
         self::assertSame([], $result['closed'], 'T3: the row is not reported closed');
