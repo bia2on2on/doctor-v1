@@ -13,6 +13,7 @@ use ClinicCore\Infrastructure\Queue\JobQueue;
 use ClinicCore\Infrastructure\Repository\LocationRepository;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
 use ClinicCore\Infrastructure\Repository\ScheduleRepository;
+use ClinicCore\Infrastructure\Repository\SlotRepository;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -593,6 +594,29 @@ final class ScheduleService
                 // D6 audit atomicity: exception row + mandatory audit in one boundary.
                 $view = $this->exceptionView( (array) $this->schedules->findException( $id ) );
                 $this->audit( 'SCHEDULE_EXCEPTION_CREATED', $actor_user_id, 'schedule_exception', $id, null, null, $view, $clinic_id );
+
+                // C1 (B3): استثنای امروزِ محلیِ Location — تعطیلی/مرخصی کل روز و
+                // blocked بازه‌اش — ردیف‌های خالیِ همان روز را که بعد از ساعتِ محلی
+                // شروع می‌شوند می‌بندد، در همین تراکنش (ردیف + Audit + بستن یکجا).
+                // open_override و هر تاریخِ دیگری چیزی نمی‌بندند.
+                if ( in_array( $type, [ 'holiday', 'leave', 'blocked' ], true )
+                    && $date === $this->local_today_for_exception( $location_id, $clinic_id )
+                ) {
+                    ( new SlotOpenStateService(
+                        $this->db,
+                        new SlotRepository( $this->db ),
+                        $this->schedules,
+                        $this->locations,
+                        $this->audit
+                    ) )->close_empty_rows_for_exception(
+                        $clinic_id,
+                        $location_id,
+                        $clinician_id,
+                        $date,
+                        $start_time,
+                        $end_time
+                    );
+                }
 
                 return $view;
             }
