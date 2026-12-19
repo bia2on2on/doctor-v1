@@ -514,4 +514,62 @@ final class AppointmentRepository
             $params
         );
     }
+
+    /**
+     * D1 — هم‌پوشانی بازهٔ زمانی برای یک یا چند Patient (نیم‌بازه [start, end)).
+     *
+     * بازهٔ هر نوبتِ موجود از snapshot خودش (slot_time) و duration_min همان
+     * Slot خوانده می‌شود؛ بازه‌های چسبیده هم‌پوشانی نیستند. فیلترها اختیاری‌اند:
+     * exclude_appointment_id برای Reschedule و exclude_clinic_id برای رد کردن
+     * تطابق درون‌کلینیکی (مسیر حسابِ بیمار).
+     *
+     * @param list<int>    $patient_ids
+     * @param list<string> $active_statuses
+     * @return array<string, mixed>|null
+     */
+    public function find_active_overlap_for_patients(
+        array $patient_ids,
+        string $slot_date,
+        int $start_seconds,
+        int $end_seconds,
+        array $active_statuses,
+        ?int $exclude_appointment_id = null,
+        ?int $exclude_clinic_id = null
+    ): ?array {
+        $clean_ids = array_values(
+            array_unique(
+                array_filter(
+                    array_map( 'intval', $patient_ids ),
+                    static fn ( int $id ): bool => $id > 0
+                )
+            )
+        );
+        if ( [] === $clean_ids || [] === $active_statuses || $end_seconds <= $start_seconds ) {
+            return null;
+        }
+        $id_placeholders     = implode( ',', array_fill( 0, count( $clean_ids ), '%d' ) );
+        $status_placeholders = implode( ',', array_fill( 0, count( $active_statuses ), '%s' ) );
+        $params              = array_merge( $clean_ids, $active_statuses, [ $slot_date ] );
+        $sql                 = 'SELECT a.* FROM ' . $this->db->table( 'cpms_appointments' ) . ' a'
+            . ' INNER JOIN ' . $this->db->table( 'cpms_schedule_slots' ) . ' s ON s.id = a.slot_id'
+            . ' WHERE a.patient_id IN (' . $id_placeholders . ')'
+            . ' AND a.status IN (' . $status_placeholders . ')'
+            . ' AND a.rescheduled_to IS NULL'
+            . ' AND a.slot_date = %s';
+        if ( null !== $exclude_appointment_id && $exclude_appointment_id > 0 ) {
+            $sql     .= ' AND a.id <> %d';
+            $params[] = $exclude_appointment_id;
+        }
+        if ( null !== $exclude_clinic_id && $exclude_clinic_id > 0 ) {
+            $sql     .= ' AND a.clinic_id <> %d';
+            $params[] = $exclude_clinic_id;
+        }
+        $sql     .= ' AND TIME_TO_SEC(a.slot_time) < %d'
+            . ' AND %d < TIME_TO_SEC(a.slot_time) + s.duration_min * 60'
+            . ' LIMIT 1';
+        $params[] = $end_seconds;
+        $params[] = $start_seconds;
+
+        return $this->db->fetchRow( $sql, $params );
+    }
 }

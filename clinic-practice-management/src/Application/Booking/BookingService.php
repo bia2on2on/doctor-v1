@@ -1106,10 +1106,23 @@ final class BookingService
                     $patient_id = (int) $patient['id'];
                     $this->assert_patient_profile_complete_for_booking( $patient_id );
 
-                    $dup = $this->appointments->findActiveForPatientSlot( $patient_id, $slot_id, self::ACTIVE_STATUSES );
-                    if ( $dup !== null ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'شما قبلاً در این ساعت نوبت دارید', 409 );
-                    }
+                    // D1 — یک بیمار در یک بازهٔ هم‌پوشان دو نوبت فعال نمی‌گیرد.
+                    $this->assert_no_patient_overlap(
+                        $patient_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        null,
+                        'شما قبلاً در این ساعت نوبت دارید'
+                    );
+                    // D1-R2 — همان شخص در کلینیک دیگر نیز نباید هم‌پوشان داشته باشد.
+                    $this->assert_no_account_overlap(
+                        $wp_user_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        $hold_clinic_id
+                    );
                     if ( ! $this->slots->atomicClaim( $slot_id ) ) {
                         // FR-4.6: پیام اختصاصی همین سایتِ atomicClaim دست‌نخورده —
                         // فقط nearby_slots الحاقی، از ردیفِ persisted که همین مسیر
@@ -1831,9 +1844,26 @@ final class BookingService
                         $this->assert_patient_profile_complete_for_booking( (int) $appt['patient_id'] );
                     }
 
-                    $dup = $this->appointments->findActiveForPatientSlot( (int) $appt['patient_id'], $new_slot_id, self::ACTIVE_STATUSES );
-                    if ( $dup !== null && (int) $dup['id'] !== $appointment_id ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'در اسلات مقصد نوبت Active دارید', 409 );
+                    // D1 — جابه‌جایی روی بازهٔ هم‌پوشانِ نوبت دیگری رد می‌شود؛
+                    // خودِ نوبتِ در حال جابه‌جایی از مقایسه کنار می‌رود.
+                    $this->assert_no_patient_overlap(
+                        (int) $appt['patient_id'],
+                        (string) $new_slot['slot_date'],
+                        (string) $new_slot['slot_time'],
+                        (int) $new_slot['duration_min'],
+                        $appointment_id,
+                        'در اسلات مقصد نوبت Active دارید'
+                    );
+                    if ( 'patient' === $actor ) {
+                        // D1-R2 — همان مسیرِ حسابِ بیمار، کلینیک‌های دیگر را هم می‌بیند.
+                        $this->assert_no_account_overlap(
+                            $actor_user_id,
+                            (string) $new_slot['slot_date'],
+                            (string) $new_slot['slot_time'],
+                            (int) $new_slot['duration_min'],
+                            $new_clinic_id,
+                            $appointment_id
+                        );
                     }
                     if ( (int) $new_slot['capacity'] - (int) $new_slot['booked_count'] - (int) $new_slot['held_count'] <= 0 ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'اسلات مقصد پر شد — اسلات دیگری انتخاب کنید', 409 );
@@ -2056,10 +2086,17 @@ final class BookingService
                     );
                     $slot_id = (int) $slot['id'];
 
-                    $duplicate = $this->appointments->findActiveForPatientSlot( $patient_id, $slot_id, self::ACTIVE_STATUSES );
-                    if ( $duplicate !== null ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'بیمار در این ساعت نوبت Active دارد', 409 );
-                    }
+                    // D1 — ردیف Patient پیش از بررسی هم‌پوشانی قفل می‌شود تا دو
+                    // ثبت هم‌زمان کارکنان نتوانند هر دو از این بررسی بگذرند.
+                    $this->lock_patient_row_for_overlap( $patient_id, $trusted_clinic_id );
+                    $this->assert_no_patient_overlap(
+                        $patient_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        null,
+                        'بیمار در این ساعت نوبت Active دارد'
+                    );
                     if ( (int) $slot['capacity'] - (int) $slot['booked_count'] <= 0 ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'ظرفیت این اسلات تکمیل است', 409 );
                     }
@@ -3258,6 +3295,117 @@ final class BookingService
      * across all active proved bindings of the account inside the booking
      * transaction, locking the account row outermost (`FOR UPDATE`).
      */
+    /**
+     * D1 — قفل ردیف Patient در همین کلینیک (همان fetchRowForUpdate مسیرهای دیگر).
+     */
+    private function lock_patient_row_for_overlap( int $patient_id, int $clinic_id ): void {
+        $this->db->fetchRowForUpdate(
+            'SELECT id FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+            [ $patient_id, $clinic_id ]
+        );
+        $this->assert_read_succeeded(
+            'patient_overlap_lock',
+            [
+                'patient_id' => $patient_id,
+                'clinic_id'  => $clinic_id,
+            ]
+        );
+    }
+
+    /**
+     * D1 — نیم‌بازهٔ [start, end) با duration_min همان Slot؛ چسبیده مجاز است.
+     */
+    private function assert_no_patient_overlap(
+        int $patient_id,
+        string $slot_date,
+        string $slot_time,
+        int $duration_min,
+        ?int $exclude_appointment_id,
+        string $message
+    ): void {
+        $start = $this->overlap_seconds( $slot_time );
+        $end   = $start + ( $duration_min * 60 );
+        $dup   = $this->appointments->find_active_overlap_for_patients(
+            [ $patient_id ],
+            $slot_date,
+            $start,
+            $end,
+            self::ACTIVE_STATUSES,
+            $exclude_appointment_id
+        );
+        if ( $dup !== null ) {
+            throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', $message, 409 );
+        }
+    }
+
+    /**
+     * D1-R2 — هم‌پوشانی برای همان شخص در کلینیک دیگر (بدون نام بردن از آن).
+     */
+    private function assert_no_account_overlap(
+        int $wp_user_id,
+        string $slot_date,
+        string $slot_time,
+        int $duration_min,
+        int $booking_clinic_id,
+        ?int $exclude_appointment_id = null
+    ): void {
+        if ( $wp_user_id <= 0 ) {
+            return;
+        }
+        $logins = new PatientLoginRepository( $this->db );
+        if ( ! $logins->table_exists() ) {
+            return;
+        }
+        $bindings = $logins->find_active_bindings_for_user( $wp_user_id, null );
+        if ( [] === $bindings ) {
+            return;
+        }
+        $patient_ids = array_values(
+            array_unique(
+                array_filter(
+                    array_map(
+                        static fn ( array $binding ): int => (int) ( $binding['patient_id'] ?? 0 ),
+                        $bindings
+                    ),
+                    static fn ( int $id ): bool => $id > 0
+                )
+            )
+        );
+        if ( [] === $patient_ids ) {
+            return;
+        }
+        $start = $this->overlap_seconds( $slot_time );
+        $end   = $start + ( $duration_min * 60 );
+        $dup   = $this->appointments->find_active_overlap_for_patients(
+            $patient_ids,
+            $slot_date,
+            $start,
+            $end,
+            self::ACTIVE_STATUSES,
+            $exclude_appointment_id,
+            $booking_clinic_id
+        );
+        if ( $dup !== null ) {
+            throw BookingException::of(
+                'CLINIC_DUPLICATE_APPOINTMENT',
+                'در این بازهٔ زمانی نوبت دیگری برای شما ثبت شده است.',
+                409
+            );
+        }
+    }
+
+    /**
+     * D1 — ثانیه‌های یک TIME ('HH:MM:SS') برای مقایسهٔ نیم‌بازه‌ای.
+     */
+    private function overlap_seconds( string $slot_time ): int {
+        $parts = explode( ':', $slot_time );
+        $hour  = (int) ( $parts[0] ?? 0 );
+        $min   = (int) ( $parts[1] ?? 0 );
+        $sec   = (int) ( $parts[2] ?? 0 );
+
+        return ( $hour * 3600 ) + ( $min * 60 ) + $sec;
+    }
+
     private function enforce_account_pending_appointment_cap(
         int $wp_user_id,
         ?int $exclude_appointment_id = null,

@@ -684,7 +684,9 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$db = App::db();
 		++$this->sequence;
 		$date = gmdate( 'Y-m-d', time() + 5 * DAY_IN_SECONDS );
-		$time = sprintf( '%02d:%02d:00', 8 + intdiv( $this->sequence, 12 ), ( $this->sequence % 12 ) * 5 );
+		// D1: fixture slots are 20 minutes apart so consecutive demo bookings of a
+		// single patient stay apart (the patient-overlap rule is not under test).
+		$time = sprintf( '%02d:%02d:00', 8 + intdiv( $this->sequence, 3 ), ( $this->sequence % 3 ) * 20 );
 		$db->insert( 'cpms_schedule_slots', [ 'clinic_id' => $this->clinic, 'location_id' => $this->location, 'clinician_id' => $this->clinician, 'slot_date' => $date, 'slot_time' => $time, 'duration_min' => 20, 'capacity' => 1, 'booked_count' => 0, 'held_count' => 0, 'is_open' => 1, 'generated_from' => 'manual', 'created_at' => $db->nowUtcSql(), 'updated_at' => $db->nowUtcSql() ] );
 		$id = $db->wpdb_last_insert_id();
 		$this->exists( 'cpms_schedule_slots', $id );
