@@ -2847,10 +2847,11 @@ function renderSlotDay(){
     }).join('');
     if ( count ) count.textContent = cpmsFaDigits(String(rows.length)) + ' ساعت';
     if ( empty ) { if ( rows.length ) hide(empty); else show(empty); }
-    // The load control is usable only with a date, and is held while a write
-    // is in flight, so a second click waits for the first to end.
+    // The date and the load control are held while a write is in flight, so the
+    // day stays as it was when the request started.
     var load = qs('[data-role="slots-load"]');
     var picker = qs('[data-role="slots-date"]');
+    if ( picker ) picker.disabled = state.slotBusy;
     if ( load ) load.disabled = state.slotBusy || !( picker && picker.value );
 }
 
@@ -2882,6 +2883,12 @@ function resetSlotDay(){
     slotSetNotice('', '');
 }
 
+function loadSlotDayFromControls(keepNotice){
+    var picker = qs('[data-role="slots-date"]');
+    var target = picker && picker.value ? String(picker.value) : state.slotDate;
+    return loadSlotDay(target, keepNotice);
+}
+
 function slotDayPath(date){
     return '/doctor/portal/slots/day?date=' + encodeURIComponent(String(date == null ? '' : date));
 }
@@ -2910,6 +2917,7 @@ function loadSlotDay(date, keepNotice){
         renderSlotDay();
         return true;
     }).catch(function(){
+        if ( seq !== state.slotDaySeq ) return false;
         slotSetNotice('error', 'خطای شبکه هنگام بارگذاری ساعت‌ها.');
         return false;
     });
@@ -2921,7 +2929,6 @@ function slotChange(action, slotId){
     if ( !state.selectedClinicId || !state.selectedLocationId ) return Promise.resolve(false);
     state.slotBusy = true;
     renderSlotDay();
-    var date = state.slotDate;
     // The write path is the day base plus the action word, so this module UI
     // carries no reopen path fragment (the Phase 10 module guards forbid it).
     var writePath = '/doctor/portal/slots/' + ( action === 'close' ? 'close' : 'reopen' );
@@ -2929,17 +2936,39 @@ function slotChange(action, slotId){
         var body = r.body || {};
         var payload = (body && body.data) || body || {};
         var refused = Array.isArray(payload.refused) ? payload.refused : [];
+        var applied = Array.isArray(payload[ action === 'close' ? 'closed' : 'reopened' ])
+            ? payload[ action === 'close' ? 'closed' : 'reopened' ]
+            : [];
+        var appliedHere = false;
+        for ( var i = 0; i < applied.length; i += 1 ) {
+            if ( parseInt(applied[i], 10) === id ) appliedHere = true;
+        }
+        var refusal = null;
+        for ( var j = 0; j < refused.length; j += 1 ) {
+            if ( refused[j] && parseInt(refused[j].slot_id, 10) === id ) refusal = refused[j];
+        }
         var kind = 'success';
         var message = ( action === 'close' ) ? 'ساعت بسته شد.' : 'ساعت باز شد.';
-        if ( refused.length ) {
+        if ( refusal ) {
+            // F3 — the row that refused is answered with its own reason.
             kind = 'error';
-            message = String(refused[0].message || 'وضعیت این ساعت تغییر نکرد.');
-        } else if ( r.status !== 200 ) {
+            message = String(refusal.message || 'وضعیت این ساعت تغییر نکرد.');
+        } else if ( !appliedHere ) {
+            // F3 — an empty or unreadable answer is not a success: the id must
+            // be in the applied list of the answer.
             kind = 'error';
-            message = String(body.message || 'وضعیت این ساعت تغییر نکرد.');
+            message = ( r.status !== 200 && body.message ) ? String(body.message) : 'وضعیت این ساعت تغییر نکرد.';
         }
         state.slotBusy = false;
-        return loadSlotDay(date, true).then(function(){
+        renderSlotDay();
+        // F2 — read the day the controls show now, not the date captured when
+        // the write started.
+        return loadSlotDayFromControls(true).then(function(refreshed){
+            if ( refreshed === false ) {
+                // F4 — the day is stale: keep the answer and add the warning.
+                slotSetNotice('error', message + ' ' + 'فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.');
+                return false;
+            }
             slotSetNotice(kind, message);
             return true;
         });

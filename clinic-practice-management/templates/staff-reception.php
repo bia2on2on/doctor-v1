@@ -1768,7 +1768,9 @@ $cpms_reception_cfg = [
             var role = target.getAttribute('data-role');
             var rowAction = target.getAttribute('data-action');
             if (rowAction === 'slot-close' || rowAction === 'slot-reopen') {
-                slotsOnClick(target);
+                // F1 — hand over the event, not the button: the handler reads
+                // event.target like the neighbouring handlers do.
+                slotsOnClick(event);
             }
             if (role === 'sr-arrive' || role === 'sr-recover') {
                 arrive(target);
@@ -2813,10 +2815,22 @@ $cpms_reception_cfg = [
         node.className = 'cpms-sr-book-state' + (isError ? ' cpms-sr-book-state--error' : (text ? ' cpms-sr-book-state--ok' : ''));
     }
 
+    function slotsSyncControls() {
+        // F2 — the scope controls are held while a write runs.
+        var ids = ['sr-slots-clinician', 'sr-slots-date', 'sr-slots-load'];
+        for (var i = 0; i < ids.length; i += 1) {
+            var node = el(ids[i]);
+            if (node) {
+                node.disabled = slotsView.busy;
+            }
+        }
+    }
+
     function resetSlotsDay() {
         slotsView.busy = false;
         slotsView.rows = [];
         slotsView.seq += 1;
+        slotsSyncControls();
         renderSlotsDay();
         setSlotsState('', false);
     }
@@ -2831,18 +2845,22 @@ $cpms_reception_cfg = [
     }
 
     function slotsDayPath(clinicianId, date) {
-        return '/staff/portal/reception/slots/day?clinician_id=' + encodeURIComponent(String(clinicianId)) +
-            '&date=' + encodeURIComponent(String(date));
+        // D0 — the neighbour book route joins the query with the same test, so
+        // a plain-permalink site (?rest_route=) does not produce a second '?'.
+        return '/staff/portal/reception/slots/day' + (CONFIG.restRoot.indexOf('?') === -1 ? '?' : '&') + 'clinician_id=' +
+            encodeURIComponent(String(clinicianId)) + '&date=' + encodeURIComponent(String(date));
     }
 
     function slotsLoadDay(preserveMessage) {
         preserveMessage = Boolean(preserveMessage);
+        // F5 — the counter moves first, so a cleared scope also supersedes the
+        // request that is still running.
+        slotsView.seq += 1;
+        var seq = slotsView.seq;
         var current = slotsCurrent();
         if (!current.clinicianId || !current.date) {
             return Promise.resolve(false);
         }
-        slotsView.seq += 1;
-        var seq = slotsView.seq;
         var section = el('sr-slots');
         if (section) {
             section.hidden = false;
@@ -2880,6 +2898,7 @@ $cpms_reception_cfg = [
             return Promise.resolve(false);
         }
         slotsView.busy = true;
+        slotsSyncControls();
         renderSlotsDay();
         var writePath = (action === 'close') ? '/staff/portal/reception/slots/close' : '/staff/portal/reception/slots/reopen';
         return api(writePath, {
@@ -2888,28 +2907,54 @@ $cpms_reception_cfg = [
         }).then(function (result) {
             var data = payloadOf(result.body);
             var refused = Array.isArray(data.refused) ? data.refused : [];
+            // F3 — the requested row must be in the applied list of the answer;
+            // an empty or unreadable 200 answer is not a success.
+            var appliedKey = (action === 'close') ? 'closed' : 'reopened';
+            var applied = Array.isArray(data[appliedKey]) ? data[appliedKey] : [];
+            var appliedHere = false;
+            for (var a = 0; a < applied.length; a += 1) {
+                if (parseInt(applied[a], 10) === id) {
+                    appliedHere = true;
+                }
+            }
+            var refusal = null;
+            for (var r = 0; r < refused.length; r += 1) {
+                if (refused[r] && parseInt(refused[r].slot_id, 10) === id) {
+                    refusal = refused[r];
+                }
+            }
             var isError = false;
             var message = (action === 'close') ? 'ساعت بسته شد.' : 'ساعت باز شد.';
-            if (refused.length) {
+            if (refusal) {
                 isError = true;
-                message = String(refused[0].message || 'وضعیت این ساعت تغییر نکرد.');
-            } else if (!result.ok) {
+                message = String(refusal.message || 'وضعیت این ساعت تغییر نکرد.');
+            } else if (!appliedHere) {
                 isError = true;
-                message = errorMessageOf(result.body, 'وضعیت این ساعت تغییر نکرد.');
+                message = (!result.ok && errorMessageOf(result.body, '')) ? errorMessageOf(result.body, '') : 'وضعیت این ساعت تغییر نکرد.';
             }
             slotsView.busy = false;
-            return slotsLoadDay(true).then(function () {
-                if (book.clinicianId === current.clinicianId && book.date === current.date) {
+            slotsSyncControls();
+            // F2 — the refresh reads the controls as they stand when the write
+            // is done, not the values captured when it started.
+            var done = slotsCurrent();
+            return slotsLoadDay(true).then(function (refreshed) {
+                if (book.clinicianId === done.clinicianId && book.date === done.date) {
                     bookLoadSlots(true);
                 }
-                if (reschedule.clinicianId === current.clinicianId && reschedule.date === current.date) {
+                if (reschedule.clinicianId === done.clinicianId && reschedule.date === done.date) {
                     rescheduleLoadSlots(true);
+                }
+                if (refreshed === false) {
+                    // F4 — stale rows: keep the answer and add the warning.
+                    setSlotsState(message + ' ' + 'فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.', true);
+                    return false;
                 }
                 setSlotsState(message, isError);
                 return true;
             });
         }).catch(function () {
             slotsView.busy = false;
+            slotsSyncControls();
             renderSlotsDay();
             setSlotsState('خطای شبکه هنگام تغییر وضعیت ساعت.', true);
             return false;
@@ -2918,6 +2963,10 @@ $cpms_reception_cfg = [
 
     function slotsOnClick(ev) {
         var node = ev && ev.target;
+        if (node && typeof node.closest === 'function') {
+            // A click may land on a child of the button; resolve the row action.
+            node = node.closest('[data-action="slot-close"], [data-action="slot-reopen"]') || node;
+        }
         if (!node || typeof node.getAttribute !== 'function') {
             return false;
         }

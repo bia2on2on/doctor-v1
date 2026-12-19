@@ -20,6 +20,14 @@
  *   5. Reception repeats 1-3 with the clinician selector in the query and the
  *      body, and refreshes the booking and reschedule slot lists when the
  *      clinician and the date of those lists match the day on screen.
+ *   6. Reception row clicks arrive through the shipped document `click`
+ *      listener, so the wiring of the template is under test, not only the
+ *      handler.
+ *   7. An answer that does not carry the requested id is not a success (the
+ *      Persian fallback sentence is shown instead), a failed re-read keeps the
+ *      action answer and adds the "list not refreshed" warning, the controls of
+ *      the scope are held while a write runs and the re-read uses the values at
+ *      completion time, and a superseded day read leaves a newer one in place.
  *
  * Run standalone: node clinic-practice-management/tests/js/slot-open-state-c3-ui.spec.js
  */
@@ -149,11 +157,32 @@ function rowSlice(html, id) {
   return found;
 }
 
+/** The shipped reception document `click` listener that starts a row action. */
+function receptionClickDispatcher(source) {
+  var marker = "    document.addEventListener('click', function (event) {";
+  var from = 0;
+  while (true) {
+    var start = source.indexOf(marker, from);
+    if (start < 0) {
+      throw new Error('reception slot click dispatcher exists');
+    }
+    var end = source.indexOf('\n    });', start);
+    if (end <= start) {
+      throw new Error('reception click dispatcher bounds');
+    }
+    var block = source.slice(start, end + '\n    });'.length);
+    if (block.indexOf('slot-close') !== -1 && block.indexOf('slot-reopen') !== -1) {
+      return block;
+    }
+    from = start + marker.length;
+  }
+}
+
 /* ------------------------------ doctor ----------------------------------- */
 
 var DOCTOR_FUNCTIONS = [
   'slotStateLabel', 'slotTimeLabel', 'slotActionHtml', 'renderSlotDay', 'slotSetNotice',
-  'resetSlotDay', 'slotDayPath', 'loadSlotDay', 'slotChange', 'slotOnClick'
+  'resetSlotDay', 'loadSlotDayFromControls', 'slotDayPath', 'loadSlotDay', 'slotChange', 'slotOnClick'
 ];
 
 function doctorNodes() {
@@ -357,10 +386,139 @@ function j3() {
   });
 }
 
+/* J6 — F3: a 200 answer that does not carry the id is not a success. */
+function j6() {
+  var cases = [
+    { name: 'J6 empty applied list', answer: { status: 200, body: { data: { closed: [], refused: [] } } } },
+    { name: 'J6 unreadable body', answer: { status: 200, body: 'OK' } },
+    {
+      name: 'J6 refusal of another row',
+      answer: { status: 200, body: { data: { closed: [], refused: [{ slot_id: 99, code: 'has_booking', message: 'ردیف دیگر' }] } } },
+      other: 'ردیف دیگر'
+    }
+  ];
+  return cases.reduce(function (chain, entry) {
+    return chain.then(function () {
+      var nodes = doctorNodes();
+      var ctx = doctorDay(nodes, entry.answer);
+      return Promise.resolve(ctx.loadSlotDay('2026-03-20', false)).then(function () {
+        ctx.slotOnClick({ target: clickNode('slot-close', 11) });
+        return wait();
+      }).then(function () {
+        var errorText = String(nodes['[data-role="slots-error"]'].textContent);
+        check(entry.name + ' is not called a success',
+          nodes['[data-role="slots-success"]'].textContent.indexOf('بسته شد') === -1 && nodes['[data-role="slots-error"]'].hidden === false,
+          'the answer was still reported as a success');
+        check(entry.name + ' carries the fallback sentence',
+          errorText.indexOf('وضعیت این ساعت تغییر نکرد') !== -1,
+          'the fallback sentence is missing: ' + errorText);
+        if (entry.other) {
+          check(entry.name + ' does not borrow the message of another row',
+            errorText.indexOf(entry.other) === -1,
+            'the message of another row was used: ' + errorText);
+        }
+      });
+    });
+  }, Promise.resolve());
+}
+
+/* J7 — F4: a failed re-read keeps the action answer and adds the warning. */
+function j7() {
+  var nodes = doctorNodes();
+  var wrote = false;
+  var ctx = doctorContext(nodes, function (method) {
+    if (method === 'POST') {
+      wrote = true;
+      return Promise.resolve({ status: 200, body: { data: { closed: [11], refused: [] } } });
+    }
+    if (wrote) {
+      return Promise.reject(new Error('day read aborted'));
+    }
+    return Promise.resolve(dayBody(DAY_ROWS));
+  });
+  return Promise.resolve(ctx.loadSlotDay('2026-03-20', false)).then(function () {
+    ctx.slotOnClick({ target: clickNode('slot-close', 11) });
+    return wait();
+  }).then(function () {
+    var text = String(nodes['[data-role="slots-error"]'].textContent);
+    check('J7 action answer survives the failed re-read', text.indexOf('ساعت بسته شد') !== -1,
+      'the action answer was lost: ' + text);
+    check('J7 failed re-read adds the warning',
+      text.indexOf('فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.') !== -1,
+      'the warning is missing: ' + text);
+  });
+}
+
+/* J8 — F2: the date is held during the write and the re-read uses its value. */
+function j8() {
+  var nodes = doctorNodes();
+  var resolveWrite = null;
+  var ctx = doctorContext(nodes, function (method) {
+    if (method === 'POST') {
+      return new Promise(function (resolve) {
+        resolveWrite = function () {
+          resolve({ status: 200, body: { data: { closed: [11], refused: [] } } });
+        };
+      });
+    }
+    return Promise.resolve(dayBody(DAY_ROWS));
+  });
+  return Promise.resolve(ctx.loadSlotDay('2026-03-20', false)).then(function () {
+    ctx.slotOnClick({ target: clickNode('slot-close', 11) });
+    return wait();
+  }).then(function () {
+    check('J8 date is held during the write', nodes['[data-role="slots-date"]'].disabled === true,
+      'the date picker stayed usable during the write');
+    check('J8 load control is held during the write', nodes['[data-role="slots-load"]'].disabled === true,
+      'the load control stayed usable during the write');
+    nodes['[data-role="slots-date"]'].value = '2026-03-21';
+    resolveWrite();
+    return wait();
+  }).then(function () {
+    var reads = ctx.calls.filter(function (call) {
+      return call.method === 'GET' && String(call.url).indexOf('/doctor/portal/slots/day') !== -1;
+    });
+    var last = reads[reads.length - 1] || {};
+    check('J8 re-read uses the date shown at completion',
+      String(last.url).indexOf('date=2026-03-21') !== -1,
+      'the re-read used ' + String(last.url));
+    check('J8 date is released after the write', nodes['[data-role="slots-date"]'].disabled === false,
+      'the date picker stayed disabled');
+    check('J8 load control is released after the write', nodes['[data-role="slots-load"]'].disabled === false,
+      'the load control stayed disabled');
+  });
+}
+
+/* J9 — F5: a superseded day read leaves the newer one in place. */
+function j9() {
+  var nodes = doctorNodes();
+  var pending = [];
+  var ctx = doctorContext(nodes, function (method, url) {
+    return new Promise(function (resolve, reject) {
+      pending.push({ resolve: resolve, reject: reject, url: url });
+    });
+  });
+  var first = ctx.loadSlotDay('2026-03-21', false);
+  var second = ctx.loadSlotDay('2026-03-22', false);
+  pending[1].resolve(dayBody(DAY_ROWS));
+  return Promise.resolve(second).then(function () {
+    pending[0].reject(new Error('stale day read'));
+    return Promise.resolve(first);
+  }).then(function () {
+    return wait();
+  }).then(function () {
+    check('J9 stale day failure is dropped', nodes['[data-role="slots-error"]'].hidden === true,
+      'the stale failure was announced: ' + String(nodes['[data-role="slots-error"]'].textContent));
+    check('J9 newer day stays rendered',
+      String(nodes['[data-role="slots-list"]'].innerHTML).indexOf('data-role="slot-item"') !== -1,
+      'the newer day was cleared by the stale answer');
+  });
+}
+
 /* ------------------------------ reception -------------------------------- */
 
 var RECEPTION_FUNCTIONS = [
-  'slotsStateLabel', 'slotsActionHtml', 'renderSlotsDay', 'setSlotsState',
+  'slotsStateLabel', 'slotsActionHtml', 'renderSlotsDay', 'setSlotsState', 'slotsSyncControls',
   'resetSlotsDay', 'slotsCurrent', 'slotsDayPath', 'slotsLoadDay', 'slotsChange', 'slotsOnClick'
 ];
 
@@ -377,6 +535,7 @@ function receptionNodes() {
 
 function receptionContext(nodes, apiImpl, book, reschedule, refreshed) {
   var calls = [];
+  var clickBox = { handler: null };
   var context = {
     calls: calls,
     nodes: nodes,
@@ -395,7 +554,12 @@ function receptionContext(nodes, apiImpl, book, reschedule, refreshed) {
         var byRole = /^\[data-role="(.+)"\]$/.exec(sel);
         return (byRole && nodes[byRole[1]]) ? nodes[byRole[1]] : null;
       },
-      querySelectorAll: function () { return []; }
+      querySelectorAll: function () { return []; },
+      addEventListener: function (name, handler) {
+        if (name === 'click') {
+          clickBox.handler = handler;
+        }
+      }
     },
     api: function (url, options) {
       calls.push({ url: url, options: options || {} });
@@ -410,6 +574,14 @@ function receptionContext(nodes, apiImpl, book, reschedule, refreshed) {
   RECEPTION_FUNCTIONS.forEach(function (name) {
     vm.runInContext(indentedFunction(reception, name), context);
   });
+  // The shipped listener, not the handler, is what the row click goes through.
+  vm.runInContext(receptionClickDispatcher(reception), context);
+  context.dispatchClick = function (action, slotId) {
+    if (typeof clickBox.handler !== 'function') {
+      throw new Error('the reception template installed no document click listener');
+    }
+    clickBox.handler({ target: clickNode(action, slotId) });
+  };
   return context;
 }
 
@@ -450,10 +622,12 @@ function j4() {
     check('J4 free row carries the close action', html.indexOf('data-action="slot-close"') !== -1, 'the close action is missing');
     check('J4 closed row carries the reopen action', html.indexOf('data-action="slot-reopen"') !== -1, 'the reopen action is missing');
 
-    ctx.slotsOnClick({ target: clickNode('slot-close', 11) });
+    ctx.dispatchClick('slot-close', 11);
     return wait();
   }).then(function () {
     var post = written[0] || {};
+    check('J4 click arrives through the document listener', written.length >= 1,
+      'no write reached the api after a real row click');
     check('J4 close route', String(post.url).indexOf('/staff/portal/reception/slots/close') !== -1,
       'the close route was not called: ' + String(post.url));
     check('J4 close body carries clinician and row',
@@ -492,7 +666,7 @@ function j4b() {
   }, book, { clinicianId: 5, date: '2026-03-20' }, refreshed);
 
   return Promise.resolve(ctx.slotsLoadDay(false)).then(function () {
-    ctx.slotsOnClick({ target: clickNode('slot-close', 11) });
+    ctx.dispatchClick('slot-close', 11);
     return wait();
   }).then(function () {
     check('J4b refusal stays visible',
@@ -513,7 +687,7 @@ function j4c() {
   }, { clinicianId: 3, date: '2026-03-20' }, { clinicianId: 3, date: '2026-03-21' }, refreshed);
 
   return Promise.resolve(ctx.slotsLoadDay(false)).then(function () {
-    ctx.slotsOnClick({ target: clickNode('slot-reopen', 12) });
+    ctx.dispatchClick('slot-reopen', 12);
     return wait();
   }).then(function () {
     var post = written[0] || {};
@@ -544,6 +718,130 @@ function j5(nodes) {
   check('J5 scope loss clears the reception answer', String(nodes['sr-slots-state'].textContent) === '', 'the answer stayed visible');
 }
 
+/* J6r — F3: reception does not announce an answer without the requested id. */
+function j6r() {
+  var cases = [
+    { name: 'J6r empty applied list', body: { data: { closed: [], refused: [] } } },
+    { name: 'J6r unreadable body', body: 'OK' },
+    {
+      name: 'J6r refusal of another row',
+      body: { data: { closed: [], refused: [{ slot_id: 99, code: 'has_booking', message: 'ردیف دیگر' }] } },
+      other: 'ردیف دیگر'
+    }
+  ];
+  return cases.reduce(function (chain, entry) {
+    return chain.then(function () {
+      var nodes = receptionNodes();
+      var ctx = receptionContext(nodes, function (url) {
+        if (String(url).indexOf('/slots/day') !== -1) { return Promise.resolve(receptionDay()); }
+        return Promise.resolve({ status: 200, ok: true, body: entry.body });
+      }, { clinicianId: 3, date: '2026-03-20' }, { clinicianId: 5, date: '2026-03-20' }, []);
+      return Promise.resolve(ctx.slotsLoadDay(false)).then(function () {
+        ctx.dispatchClick('slot-close', 11);
+        return wait();
+      }).then(function () {
+        var text = String(nodes['sr-slots-state'].textContent);
+        check(entry.name + ' carries the fallback sentence',
+          text.indexOf('وضعیت این ساعت تغییر نکرد') !== -1,
+          'the fallback sentence is missing: ' + text);
+        if (entry.other) {
+          check(entry.name + ' does not borrow the message of another row',
+            text.indexOf(entry.other) === -1,
+            'the message of another row was used: ' + text);
+        }
+      });
+    });
+  }, Promise.resolve());
+}
+
+/* J7r — F4: a failed re-read keeps the reception answer and adds the warning. */
+function j7r() {
+  var nodes = receptionNodes();
+  var wrote = false;
+  var ctx = receptionContext(nodes, function (url) {
+    if (String(url).indexOf('/slots/day') !== -1) {
+      return wrote ? Promise.reject(new Error('day read aborted')) : Promise.resolve(receptionDay());
+    }
+    wrote = true;
+    return Promise.resolve({ status: 200, ok: true, body: { data: { closed: [11], refused: [] } } });
+  }, { clinicianId: 3, date: '2026-03-20' }, { clinicianId: 5, date: '2026-03-20' }, []);
+  return Promise.resolve(ctx.slotsLoadDay(false)).then(function () {
+    ctx.dispatchClick('slot-close', 11);
+    return wait();
+  }).then(function () {
+    var text = String(nodes['sr-slots-state'].textContent);
+    check('J7r action answer survives the failed re-read', text.indexOf('ساعت بسته شد') !== -1,
+      'the action answer was lost: ' + text);
+    check('J7r failed re-read adds the warning',
+      text.indexOf('فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.') !== -1,
+      'the warning is missing: ' + text);
+  });
+}
+
+/* J8r — F2: the reception scope is held during the write. */
+function j8r() {
+  var nodes = receptionNodes();
+  var resolveWrite = null;
+  var ctx = receptionContext(nodes, function (url) {
+    if (String(url).indexOf('/slots/day') !== -1) { return Promise.resolve(receptionDay()); }
+    return new Promise(function (resolve) {
+      resolveWrite = function () {
+        resolve({ status: 200, ok: true, body: { data: { closed: [11], refused: [] } } });
+      };
+    });
+  }, { clinicianId: 3, date: '2026-03-20' }, { clinicianId: 5, date: '2026-03-20' }, []);
+  return Promise.resolve(ctx.slotsLoadDay(false)).then(function () {
+    ctx.dispatchClick('slot-close', 11);
+    return wait();
+  }).then(function () {
+    check('J8r clinician selector is held during the write', nodes['sr-slots-clinician'].disabled === true,
+      'the clinician selector stayed usable during the write');
+    check('J8r date is held during the write', nodes['sr-slots-date'].disabled === true,
+      'the date picker stayed usable during the write');
+    nodes['sr-slots-date'].value = '2026-03-21';
+    resolveWrite();
+    return wait();
+  }).then(function () {
+    var reads = ctx.calls.filter(function (call) { return String(call.url).indexOf('/slots/day') !== -1; });
+    var last = reads[reads.length - 1] || {};
+    check('J8r re-read uses the date shown at completion',
+      String(last.url).indexOf('date=2026-03-21') !== -1,
+      'the re-read used ' + String(last.url));
+    check('J8r clinician selector is released after the write', nodes['sr-slots-clinician'].disabled === false,
+      'the clinician selector stayed disabled');
+    check('J8r date is released after the write', nodes['sr-slots-date'].disabled === false,
+      'the date picker stayed disabled');
+  });
+}
+
+/* J9r — F5: a cleared scope supersedes the day read that is still running. */
+function j9r() {
+  var nodes = receptionNodes();
+  var pending = [];
+  var ctx = receptionContext(nodes, function (url) {
+    return new Promise(function (resolve, reject) {
+      pending.push({ resolve: resolve, reject: reject, url: url });
+    });
+  }, { clinicianId: 3, date: '2026-03-20' }, { clinicianId: 5, date: '2026-03-20' }, []);
+  var first = ctx.slotsLoadDay(false);
+  var loadingText = String(nodes['sr-slots-state'].textContent);
+  nodes['sr-slots-clinician'].value = '';
+  var second = ctx.slotsLoadDay(false);
+  return Promise.resolve(second).then(function (scoped) {
+    check('J9r cleared scope answers without a read', scoped === false, 'the cleared scope still issued a read');
+    pending[0].resolve(receptionDay());
+    return Promise.resolve(first);
+  }).then(function () {
+    return wait();
+  }).then(function () {
+    check('J9r stale day answer is dropped', nodes['sr-slots-list'].innerHTML === '',
+      'a superseded day answer repopulated the list');
+    check('J9r stale day answer announces nothing',
+      String(nodes['sr-slots-state'].textContent) === loadingText,
+      'a superseded day answer wrote the state line: ' + String(nodes['sr-slots-state'].textContent));
+  });
+}
+
 /* ------------------------------ runner ----------------------------------- */
 
 Promise.resolve()
@@ -552,9 +850,17 @@ Promise.resolve()
   .then(j2b)
   .then(j2c)
   .then(j3)
+  .then(j6)
+  .then(j7)
+  .then(j8)
+  .then(j9)
   .then(j4)
   .then(j4b)
   .then(j4c)
+  .then(j6r)
+  .then(j7r)
+  .then(j8r)
+  .then(j9r)
   .then(function () {
     console.log('');
     console.log('checks passed: ' + checks);
