@@ -38,6 +38,12 @@ final class ManagementPortalScheduleRefusalTest extends WP_UnitTestCase
     /** The E refusal copy the doctor and reception surfaces already show. */
     private const OTHER_LOCATION_MESSAGE = 'این پزشک در این بازهٔ زمانی در مکان دیگری برنامه دارد.';
 
+    /**
+     * Package A — the same doctor at another Clinic gets its own fixed copy; it
+     * names no Clinic, Location or count.
+     */
+    private const OTHER_CLINIC_MESSAGE = 'این پزشک در این بازهٔ زمانی در مطب دیگری برنامه دارد.';
+
     /** ManagementPortalService::failure() — unchanged for other refusals. */
     private const GENERIC_REFUSAL = 'عملیات انجام نشد؛ دسترسی لازم را ندارید یا داده‌های ارسالی معتبر نیستند و هیچ تغییری ثبت نشد.';
 
@@ -129,6 +135,76 @@ final class ManagementPortalScheduleRefusalTest extends WP_UnitTestCase
             $this->noticeText($html, 'denied'),
             'A: the rendered notice is exactly the refusal copy'
         );
+    }
+
+    // ==================================================================
+    // A2 — the same doctor at another Clinic of the Organization
+    // ==================================================================
+
+    public function testTheAuthorizedManagerSeesTheOtherClinicRefusal(): void
+    {
+        [$clinicId, $mgr, $locA, $locB, $clinicianId] = $this->seedClinicWithTwoLocations();
+        $portal = App::management_portal_service();
+
+        // The same doctor already holds an active shift in another Clinic of this
+        // Organization on weekday 0.
+        $otherClinicId = $this->seedOtherClinicShift($clinicId, $clinicianId, 0, '09:00:00', '12:00:00', 'درمانگاه دوم');
+
+        $rowsBefore = $this->scheduleRowCount($clinicId);
+
+        $result = ManagementPortalController::dispatch(
+            $mgr,
+            'clinic_schedule_create',
+            [
+                'clinic_id'    => (string) $clinicId,
+                'clinician_id' => (string) $clinicianId,
+                'location_id'  => (string) $locA,
+                'day_of_week'  => '0',
+                'start_time'   => '10:00',
+                'end_time'     => '11:00',
+            ]
+        );
+
+        self::assertFalse($result['ok'], 'A2: the shift that overlaps another Clinic is refused');
+        self::assertSame(self::OTHER_CLINIC_MESSAGE, (string) $result['message'], 'A2: the manager sees the other-Clinic refusal copy');
+        self::assertSame('denied', (string) ($result['notice'] ?? ''), 'A2: the notice kind stays in the allowlist');
+        self::assertNotSame(self::GENERIC_REFUSAL, (string) $result['message'], 'A2: the generic answer is replaced for this refusal');
+        self::assertNotSame(self::OTHER_LOCATION_MESSAGE, (string) $result['message'], 'A2: the two refusal copies stay apart');
+
+        // The answer carries no identity of the other Clinic.
+        self::assertStringNotContainsString('درمانگاه دوم', (string) $result['message'], 'A2: the answer names no Clinic by label');
+        self::assertStringNotContainsString((string) $otherClinicId, (string) $result['message'], 'A2: the answer carries no Clinic id');
+
+        // Nothing was written.
+        self::assertSame($rowsBefore, $this->scheduleRowCount($clinicId), 'A2: no schedule row is added by the refused call');
+        self::assertSame(0, $this->scheduleRowCountAt($clinicianId, $locA), 'A2: the refused Clinic has no row');
+
+        // The displayed notice is the same copy.
+        $html = $this->renderWithResult($mgr, $result, 'denied');
+        self::assertSame(
+            self::OTHER_CLINIC_MESSAGE,
+            $this->noticeText($html, 'denied'),
+            'A2: the rendered notice is exactly the other-Clinic refusal copy'
+        );
+
+        // The same fixture still answers the other-Location key with its own,
+        // unchanged copy, so the two mappings stay apart.
+        $firstLoc = $portal->create_schedule($mgr, $clinicId, $clinicianId, $locA, 3, '09:00', '12:00');
+        self::assertTrue($firstLoc['ok'], (string) ($firstLoc['message'] ?? 'first schedule failed'));
+        $locResult = ManagementPortalController::dispatch(
+            $mgr,
+            'clinic_schedule_create',
+            [
+                'clinic_id'    => (string) $clinicId,
+                'clinician_id' => (string) $clinicianId,
+                'location_id'  => (string) $locB,
+                'day_of_week'  => '3',
+                'start_time'   => '10:00',
+                'end_time'     => '11:00',
+            ]
+        );
+        self::assertFalse($locResult['ok'], 'A2: the other-Location overlap is refused as before');
+        self::assertSame(self::OTHER_LOCATION_MESSAGE, (string) $locResult['message'], 'A2: the other-Location copy is unchanged');
     }
 
     // ==================================================================
@@ -296,6 +372,60 @@ final class ManagementPortalScheduleRefusalTest extends WP_UnitTestCase
         self::assertGreaterThan(0, $locationId, 'precondition: location persisted');
 
         return $locationId;
+    }
+
+    /**
+     * A second Clinic of the seeded Clinic's Organization carrying an active
+     * shift for the same doctor on one weekday. Rows are fixtures; the
+     * Organization purge in tearDown removes them.
+     */
+    private function seedOtherClinicShift(int $clinicId, int $clinicianId, int $dayOfWeek, string $start, string $end, string $name): int
+    {
+        $db  = App::db();
+        $now = $db->nowUtcSql();
+
+        $org = (int) $db->fetchValue('SELECT organization_id FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [ $clinicId ]);
+        self::assertGreaterThan(0, $org, 'precondition: the seeded Clinic belongs to an Organization');
+
+        $db->insert('cpms_clinics', [
+            'organization_id' => $org,
+            'name'            => $name,
+            'slug'            => 'epf-other-' . bin2hex(random_bytes(4)),
+            'timezone'        => self::TZ,
+            'status'          => 'active',
+            'created_at'      => $now,
+            'updated_at'      => $now,
+        ]);
+        $otherClinic = $db->wpdb_last_insert_id();
+        self::assertGreaterThan(0, $otherClinic, 'precondition: the second Clinic persists');
+
+        $db->insert('cpms_locations', [
+            'clinic_id'  => $otherClinic,
+            'name'       => 'ساختمان دیگر',
+            'slug'       => 'epf-other-loc-' . bin2hex(random_bytes(4)),
+            'timezone'   => self::TZ,
+            'is_active'  => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $otherLocation = $db->wpdb_last_insert_id();
+        self::assertGreaterThan(0, $otherLocation, 'precondition: the Location of the second Clinic persists');
+
+        $db->insert('cpms_schedule', [
+            'clinic_id'                => $otherClinic,
+            'location_id'              => $otherLocation,
+            'clinician_id'             => $clinicianId,
+            'day_of_week'              => $dayOfWeek,
+            'start_time'               => $start,
+            'end_time'                 => $end,
+            'appointment_duration_min' => 20,
+            'slot_capacity'            => 1,
+            'is_active'                => 1,
+            'created_at'               => $now,
+            'updated_at'               => $now,
+        ]);
+
+        return $otherClinic;
     }
 
     private function scheduleRowCount(int $clinicId): int

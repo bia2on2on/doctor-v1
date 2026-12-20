@@ -3466,16 +3466,29 @@ final class BookingService
             return;
         }
 
-        // §2.8 / §8 / §10: cap evaluation requires every active binding on the account
-        // to hold a valid two-factor proof in this session.
-        $proved_ids = $this->patient_access()->proved_patient_ids( $wp_user_id, null );
-        if ( [] !== array_diff( $all_patient_ids, $proved_ids ) ) {
+        // §2.8 / §8 / §10: the cap counts the account's active bindings that this
+        // session proves. An unproved binding on the same account is not counted
+        // and is not revealed; a session that proves none of them keeps the
+        // uniform refusal.
+        $proved_ids        = $this->patient_access()->proved_patient_ids( $wp_user_id, null );
+        $proved_in_account = array_values(
+            array_intersect(
+                $all_patient_ids,
+                array_values(
+                    array_filter(
+                        array_map( 'intval', $proved_ids ),
+                        static fn ( int $id ): bool => $id > 0
+                    )
+                )
+            )
+        );
+        if ( [] === $proved_in_account ) {
             throw BookingException::of( PatientAccess::PROOF_FAILED_CODE, PatientAccess::PROOF_FAILED_MESSAGE, 403 );
         }
 
         $today_utc    = $this->now()->format( 'Y-m-d' );
         $active_count = $logins->count_active_future_appointments_for_patients(
-            $all_patient_ids,
+            $proved_in_account,
             $today_utc,
             $exclude_appointment_id
         );
