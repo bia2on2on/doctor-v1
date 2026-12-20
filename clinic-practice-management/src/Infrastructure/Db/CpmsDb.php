@@ -755,6 +755,12 @@ final class CpmsDb
         return $this->fetchRow($sql, $params);
     }
 
+    public function fetchRowForShare( string $sql, array $params = [] ): ?array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- mirrors fetchRowForUpdate.
+        $sql = rtrim( $sql, ';' ) . ' LOCK IN SHARE MODE';
+
+        return $this->fetchRow( $sql, $params );
+    }
+
     /**
      * اجرای یک SELECT به همراه FOR UPDATE برای قفل‌گذاری روی چندین ردیف.
      *

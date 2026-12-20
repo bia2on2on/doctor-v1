@@ -498,29 +498,41 @@ final class SlotsGenerateHandler
         }
 
         $generated = 0;
-        foreach ( $slot_candidates as $date => $times ) {
-            foreach ( $times as $time ) {
-                $this->db->query(
-                    'INSERT IGNORE INTO ' . $this->db->table( 'cpms_schedule_slots' ) . '
-                         (clinic_id, location_id, clinician_id, slot_date, slot_time, duration_min, capacity,
-                          is_open, generated_from, created_at, updated_at)
-                     VALUES (%d, %d, %d, %s, %s, %d, %d, 1, %s, %s, %s)',
-                    [
-                        $clinic_id,
-                        $location_id,
-                        $clinician_id,
-                        $date,
-                        $time,
-                        (int) $plan['duration_min'],
-                        (int) $plan['capacity'],
-                        $payload['source'] ?? 'cron',
-                        $this->db->nowUtcSql(),
-                        $this->db->nowUtcSql(),
-                    ]
-                );
-                ++$generated;
+        $this->db->transactional(
+            function () use ( $slot_candidates, $clinic_id, $clinician_id, $location_id, $plan, $payload, &$generated ): void {
+                // Design G: the FK checks of the INSERT IGNORE take shared locks on the
+                // parent rows. Taking them here first, Clinic then Clinician, keeps one
+                // lock order against the schedule save.
+                $clinic_share    = $this->db->fetchRowForShare( 'SELECT id FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d LIMIT 1', [ $clinic_id ] );
+                $clinician_share = $this->db->fetchRowForShare( 'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d LIMIT 1', [ $clinician_id ] );
+                if ( $clinic_share === null || $clinician_share === null ) {
+                    return;
+                }
+                foreach ( $slot_candidates as $date => $times ) {
+                    foreach ( $times as $time ) {
+                        $this->db->query(
+                            'INSERT IGNORE INTO ' . $this->db->table( 'cpms_schedule_slots' ) . '
+                                 (clinic_id, location_id, clinician_id, slot_date, slot_time, duration_min, capacity,
+                                  is_open, generated_from, created_at, updated_at)
+                             VALUES (%d, %d, %d, %s, %s, %d, %d, 1, %s, %s, %s)',
+                            [
+                                $clinic_id,
+                                $location_id,
+                                $clinician_id,
+                                $date,
+                                $time,
+                                (int) $plan['duration_min'],
+                                (int) $plan['capacity'],
+                                $payload['source'] ?? 'cron',
+                                $this->db->nowUtcSql(),
+                                $this->db->nowUtcSql(),
+                            ]
+                        );
+                        ++$generated;
+                    }
+                }
             }
-        }
+        );
 
         return $generated;
     }
