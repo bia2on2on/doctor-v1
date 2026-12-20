@@ -251,8 +251,12 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     }
     // B3 — the context is read for that same target, so the fee shown is the
     // fee of the Location that will be written, not the clinic-wide one by default.
+    // Pack B — target 0 is the clinic-wide policy target, not a row id: the route
+    // rejects `location_id=0` on the read, and an omitted parameter already means
+    // clinic-wide, so the query carries the field only for a positive target.
     function contextPath(locationId) {
         var path = pricingPath('/staff/portal/pricing/context');
+        if (!Number(locationId)) return path;
         return path + (path.indexOf('?') === -1 ? '?' : '&') + 'location_id=' + encodeURIComponent(String(locationId));
     }
     // Truthful label: a positive target with no own fee row shows the
