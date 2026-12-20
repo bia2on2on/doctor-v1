@@ -609,6 +609,119 @@ final class BookingPatientOverlapD1Test extends WP_UnitTestCase
         $this->assertLessThan($read_index, $lock_index, 'The Patient-row lock must be taken before the overlap read.');
     }
 
+    /**
+     * D3 (D11) — خواندنِ هم‌پوشانی وقتی اجرا شد و درایور خطا داد، «بدون
+     * هم‌پوشانی» نیست: رزرو با همان قرارداد fail-closed (LOCK_BUSY) رد می‌شود.
+     *
+     * خطای عمدی: فیلتر «query» فقط همان SELECT هم‌پوشانی (join نوبت‌ها به
+     * اسلات‌ها با شرط rescheduled_to) را به SQL نامعتبر بازنویسی می‌کند. حالت
+     * soft پیش‌فرض است، پس wpdb خطا را در last_error نگه می‌دارد و خواندن null
+     * برمی‌گرداند — دقیقاً همان مسیری که باید بسته شود.
+     */
+    public function test_d11_failed_overlap_read_refuses_the_booking(): void
+    {
+        $this->assertFalse( App::db()->is_strict(), 'Soft DB mode is the default inside this harness.' );
+
+        $slot_existing = $this->makeSlot($this->clinicA, $this->clinicianA, $this->locationA, '10:00:00');
+        $slot_staff    = $this->makeSlot($this->clinicA, $this->clinicianA2, $this->locationA, '10:10:00');
+        $slot_confirm  = $this->makeSlot($this->clinicA, $this->clinicianA, $this->locationA, '10:15:00');
+        $slot_free     = $this->makeSlot($this->clinicA, $this->clinicianA, $this->locationA, '12:00:00');
+
+        $created = $this->staffCreate($this->clinicA, $this->patientA, $this->clinicianA, $slot_existing, '10:00:00');
+        $this->assertGreaterThan(0, (int) ($created['appointment_id'] ?? 0), 'The fixture appointment must persist.');
+        $before = $this->appointmentCount($this->patientA);
+
+        $breaker = static function (string $sql): string {
+            if (str_contains($sql, 'cpms_appointments')
+                && str_contains($sql, 'cpms_schedule_slots')
+                && str_contains($sql, 'rescheduled_to IS NULL')
+                && str_contains($sql, 'TIME_TO_SEC')
+            ) {
+                return 'SELECT * FROM wp_d11_no_such_table';
+            }
+
+            return $sql;
+        };
+
+        $staff_code    = '';
+        $staff_http    = 0;
+        $confirm_code  = '';
+        $confirm_http  = 0;
+        $staff_counters = [];
+        $confirm_counters = [];
+
+        add_filter('query', $breaker);
+        try {
+            try {
+                $this->staffCreate($this->clinicA, $this->patientA, $this->clinicianA2, $slot_staff, '10:10:00');
+                $this->fail('A staff create whose overlap read failed must be refused.');
+            } catch (BookingException $exception) {
+                $staff_code = $exception->errorCode;
+                $staff_http = $exception->httpStatus;
+            }
+            $staff_counters = App::db()->fetchRow(
+                'SELECT booked_count, held_count FROM ' . App::db()->table('cpms_schedule_slots') . ' WHERE id = %d',
+                [$slot_staff]
+            );
+
+            PatientTwoProofTestHelper::seed_patient_proof(
+                $this->personUserId,
+                $this->clinicA,
+                $this->patientA,
+                ['mobile' => '09121000001', 'seed_session_scope' => true]
+            );
+            $booking = App::bookingService();
+            $hold    = $booking->hold($this->personUserId, $this->clinicianA, $this->date, '10:15:00', $slot_confirm, $this->patientA);
+            try {
+                $booking->confirm($hold['hold_token'], $this->personUserId, 'D1', wp_generate_uuid4());
+                $this->fail('An online confirm whose overlap read failed must be refused.');
+            } catch (BookingException $exception) {
+                $confirm_code = $exception->errorCode;
+                $confirm_http = $exception->httpStatus;
+            }
+            $confirm_counters = App::db()->fetchRow(
+                'SELECT booked_count, held_count FROM ' . App::db()->table('cpms_schedule_slots') . ' WHERE id = %d',
+                [$slot_confirm]
+            );
+        } finally {
+            remove_filter('query', $breaker);
+        }
+
+        fwrite(STDERR, sprintf(
+            "D11-STATE staff=%s/%d confirm=%s/%d staff_booked=%d staff_held=%d confirm_booked=%d confirm_held=%d\n",
+            $staff_code,
+            $staff_http,
+            $confirm_code,
+            $confirm_http,
+            (int) ($staff_counters['booked_count'] ?? -1),
+            (int) ($staff_counters['held_count'] ?? -1),
+            (int) ($confirm_counters['booked_count'] ?? -1),
+            (int) ($confirm_counters['held_count'] ?? -1)
+        ));
+
+        $this->assertSame('CLINIC_BOOKING_BUSY', $staff_code, 'The failed staff overlap read must refuse with the fail-closed code.');
+        $this->assertSame(503, $staff_http);
+        $this->assertSame('CLINIC_BOOKING_BUSY', $confirm_code, 'The failed online overlap read must refuse with the fail-closed code.');
+        $this->assertSame(503, $confirm_http);
+        $this->assertSame($before, $this->appointmentCount($this->patientA), 'A failed overlap read writes no appointment row.');
+        $this->assertSame(0, (int) ($staff_counters['booked_count'] ?? -1), 'The refused staff booking books no capacity.');
+        $this->assertSame(0, (int) ($staff_counters['held_count'] ?? -1), 'The refused staff booking holds no capacity.');
+        $this->assertSame(0, (int) ($confirm_counters['booked_count'] ?? -1), 'The refused confirm books no capacity.');
+
+        // Control: with the filter off the same overlap gives the normal refusal,
+        // and a non-overlapping booking still succeeds — so the test is not vacuous.
+        try {
+            $this->staffCreate($this->clinicA, $this->patientA, $this->clinicianA2, $slot_staff, '10:10:00');
+            $this->fail('Without the broken read the same overlap must still be refused.');
+        } catch (BookingException $exception) {
+            $this->assertSame('CLINIC_DUPLICATE_APPOINTMENT', $exception->errorCode);
+            $this->assertSame(409, $exception->httpStatus);
+        }
+        $free = $this->staffCreate($this->clinicA, $this->patientA, $this->clinicianA, $slot_free, '12:00:00');
+        $this->assertGreaterThan(0, (int) ($free['appointment_id'] ?? 0), 'A non-overlapping booking must still succeed.');
+        $this->assertSame($before + 1, $this->appointmentCount($this->patientA));
+    }
+
     public function test_d9_refusals_carry_no_national_id_and_nothing_from_the_other_practice(): void
     {
         $this->bindPersonToBothPractices();

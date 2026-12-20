@@ -485,7 +485,7 @@ final class BookingService
             // پیش‌چک legacy-UTC فقط وقتی اسلاتی وجود ندارد (fail-fast برای ورودی
             // نامعتبر + حفظ رفتار تاریخی read-only quote روی تاریخ گذشتهٔ بدون
             // اسلات — BookingFlowTest). برای اسلاتِ موجود هرگز به UTC fallback نمی‌شویم.
-            $this->assertWindow($slotDate, $slotTime, $minLead, $settings);
+            $this->assert_window( $slotDate, $slotTime, $minLead, $settings ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local names are kept.
             return ['available' => false, 'capacity_left' => 0];
         }
 
@@ -558,7 +558,7 @@ final class BookingService
             // پیش‌چک legacy-UTC فقط در نبودِ اسلات قابل‌استفاده (fail-fast برای
             // ورودی نامعتبر + تقدم خطای سیاست بر 404 طبق رفتار تاریخی). برای
             // اسلاتِ موجود، صلاحیت زمانی فقط با تقویم محلیِ Location سنجیده می‌شود.
-            $this->assertWindow( $slot_date, $slot_time, $min_lead, $settings );
+            $this->assert_window( $slot_date, $slot_time, $min_lead, $settings );
             throw BookingException::of('CLINIC_NOT_FOUND', 'اسلات انتخابی یافت نشد', 404);
         }
 
@@ -1006,8 +1006,8 @@ final class BookingService
             }
         } else {
             // Historical NULL: compat resolver based on current linked active set in hold Clinic.
-            $linkedForConfirm = $this->linked_active_patients_for_clinic($wpUserId, $holdClinicId);
-            $cntC = count($linkedForConfirm);
+            $linked_for_confirm = $this->linked_active_patients_for_clinic( $wpUserId, $holdClinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing host parameter names are kept.
+            $cntC               = count( $linked_for_confirm ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name is kept.
             if ($cntC === 0) {
                 // OD-A round 14 (F1/B1, manager decision): a holder with NO
                 // active linked Patient in the Hold Clinic NEVER gets a Patient
@@ -1018,7 +1018,7 @@ final class BookingService
                 // no query here consults the same-mobile row on this path.
                 throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'پروفایل شما ناقص است — ابتدا موبایل خود را تأیید کنید (OTP)', 400 );
             } elseif ($cntC === 1) {
-                $patient = $linkedForConfirm[0];
+                $patient = $linked_for_confirm[0];
             } else {
                 // >1 without selection: fail closed, do not accept arbitrary B2 patient_id to repair.
                 throw BookingException::of( 'CLINIC_PATIENT_SELECTION_REQUIRED', 'انتخاب بیمار برای تکمیل رزرو الزامی است', 422 );
@@ -2827,7 +2827,7 @@ final class BookingService
         );
     }
 
-    private function assertWindow( string $slot_date, string $slot_time, int $min_lead_hours, Settings $settings ): void {
+    private function assert_window( string $slot_date, string $slot_time, int $min_lead_hours, Settings $settings ): void {
         // LEGACY path kept for backward compat where Location not yet resolved.
         // `booking.max_future_days` از Clinicِ معتبرِ همین عملیات می‌آید.
         $max_future_days = (int) $settings->get( 'booking.max_future_days', 60 );
@@ -3311,6 +3311,21 @@ final class BookingService
     }
 
     /**
+     * D3 — خواندنِ همپوشانی وقتی واقعاً اجرا شد و درایور خطا داد، null نیست:
+     * «بدون همپوشانی» فقط با اجرای موفق معنا دارد. همان قرارداد fail-closed
+     * قفلِ ردیف Patient (خطای خواندن → LOCK_BUSY و rollback تراکنش).
+     */
+    private function assert_overlap_read_clean( int $queries_before ): void {
+        $wpdb = $this->db->wpdb();
+        if ( (int) $wpdb->num_queries === $queries_before ) {
+            return; // Guard برگشت پیش از SQL: کوئری‌ای اجرا نشد، خطای قدیمی ربطی ندارد.
+        }
+        if ( '' !== (string) $wpdb->last_error ) {
+            throw BookingException::of( self::LOCK_BUSY_CODE, self::LOCK_BUSY_TEXT, self::LOCK_BUSY_HTTP );
+        }
+    }
+
+    /**
      * D1 — نیم‌بازهٔ [start, end) با duration_min همان Slot؛ چسبیده مجاز است.
      */
     private function assert_no_patient_overlap(
@@ -3321,6 +3336,8 @@ final class BookingService
         ?int $exclude_appointment_id,
         string $message
     ): void {
+        $queries_before = (int) $this->db->wpdb()->num_queries;
+
         $start = $this->overlap_seconds( $slot_time );
         $end   = $start + ( $duration_min * 60 );
         $dup   = $this->appointments->find_active_overlap_for_patients(
@@ -3331,6 +3348,7 @@ final class BookingService
             self::ACTIVE_STATUSES,
             $exclude_appointment_id
         );
+        $this->assert_overlap_read_clean( $queries_before );
         if ( $dup !== null ) {
             throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', $message, 409 );
         }
@@ -3372,6 +3390,8 @@ final class BookingService
         if ( [] === $patient_ids ) {
             return;
         }
+        $queries_before = (int) $this->db->wpdb()->num_queries;
+
         $start = $this->overlap_seconds( $slot_time );
         $end   = $start + ( $duration_min * 60 );
         $dup   = $this->appointments->find_active_overlap_for_patients(
@@ -3383,6 +3403,7 @@ final class BookingService
             $exclude_appointment_id,
             $booking_clinic_id
         );
+        $this->assert_overlap_read_clean( $queries_before );
         if ( $dup !== null ) {
             throw BookingException::of(
                 'CLINIC_DUPLICATE_APPOINTMENT',
@@ -3837,7 +3858,7 @@ final class BookingService
             $patient_name = $patient !== null
                 ? trim((string) $patient['first_name'] . ' ' . (string) $patient['last_name'])
                 : '';
-            if ($patient_name === '') {
+            if ( $patient_name === '' ) {
                 $patient_name = 'بیمار گرامی';
             }
 
@@ -3969,7 +3990,7 @@ final class BookingService
         );
 
         return [
-            'slot_id'        => $slotId,
+            'slot_id'        => $slotId, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing private method parameter is kept.
             'clinician_id'   => (int) $slot['clinician_id'],
             'clinician_name' => (string) ( $doctor['full_name'] ?? '' ),
             'date'           => $date,
