@@ -704,7 +704,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertSame( 403, $thrown->httpStatus );
     }
 
-    public function testAccountPendingAppointmentCapTwoBlocksThirdHoldAllowsRescheduleAndRejectsUnprovedCrossClinicBinding(): void {
+    public function testAccountPendingAppointmentCapTwoBlocksThirdHoldAllowsRescheduleAndCountsProvedBindingsOnly(): void {
         $this->seedOtp( $this->clinicListed, self::MOBILE_CAP, '888999', OtpService::PURPOSE_VERIFY_MOBILE );
         $step1 = $this->performStep1VerifyRest( $this->clinicListed, self::MOBILE_CAP, '888999' );
         self::assertTrue( $step1['session_issued'] );
@@ -727,21 +727,69 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         $token     = $step1['token'];
         self::assertNotSame( '', $token );
 
+        // Witness: the binding proof is stamped by the product's own store inside
+        // the live session; no helper rewrites OTP material.
+        $logins  = new PatientLoginRepository( App::db() );
+        $binding = $logins->find_binding( $userId, $this->clinicListed, $patientId );
+        self::assertIsArray( $binding );
+        self::assertTrue(
+            ( new PatientSessionProofStore() )->record_binding_proof(
+                $userId,
+                $this->clinicListed,
+                $patientId,
+                (int) $binding['id'],
+                (string) $binding['verified_at'],
+                time(),
+                $token
+            ),
+            'the proved Clinic binding is stamped in the live session'
+        );
+
         $date1 = gmdate( 'Y-m-d', time() + 3 * 86400 );
         $date2 = gmdate( 'Y-m-d', time() + 4 * 86400 );
         $date3 = gmdate( 'Y-m-d', time() + 5 * 86400 );
+        $date4 = gmdate( 'Y-m-d', time() + 6 * 86400 );
+        $date5 = gmdate( 'Y-m-d', time() + 9 * 86400 );
         $slot1 = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, $date1, '09:00:00' );
         $slot2 = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, $date2, '10:00:00' );
         $slot3 = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, $date3, '11:00:00' );
+        $slot4 = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, $date4, '12:00:00' );
+        $slot5 = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, $date5, '13:00:00' );
 
         $booking = App::bookingService();
         $h1      = $booking->hold( $userId, $this->clinicianListed, $date1, '09:00:00', $slot1, null, $this->locationListed );
         $appt1   = $booking->confirm( $h1['hold_token'], $userId, null, 'cap-c1-' . uniqid() );
 
+        // A second-Clinic binding on the same account that this session does not
+        // prove, carrying 2 active appointments of its own.
+        $patientB = $this->insertPatient( $this->clinicPrivate, '09125550199', 'مریم', 'ب', '0061234567', '1991-03-14' );
+        App::db()->insert(
+            'cpms_patient_user_links',
+            [
+                'clinic_id'      => $this->clinicPrivate,
+                'patient_id'     => $patientB,
+                'wp_user_id'     => $userId,
+                'mobile_at_link' => '09125550199',
+                'is_primary'     => 0,
+                'linked_at'      => App::db()->nowUtcSql(),
+            ]
+        );
+        $logins->upsert_active_binding( $userId, $this->clinicPrivate, $patientB, App::db()->nowUtcSql() );
+        $this->insertActiveAppointment( $this->clinicPrivate, $patientB, gmdate( 'Y-m-d', time() + 7 * 86400 ), '09:00:00' );
+        $this->insertActiveAppointment( $this->clinicPrivate, $patientB, gmdate( 'Y-m-d', time() + 8 * 86400 ), '09:00:00' );
+        self::assertSame(
+            2,
+            $logins->count_active_future_appointments_for_patients( [ $patientB ], gmdate( 'Y-m-d' ) ),
+            'precondition: the unproved binding carries 2 active appointments of its own'
+        );
+
+        // (i) At one proved appointment the hold is allowed although the unproved
+        // binding holds 2: those rows are neither counted nor revealed.
         $h2 = $booking->hold( $userId, $this->clinicianListed, $date2, '10:00:00', $slot2, null, $this->locationListed );
+        self::assertArrayHasKey( 'hold_token', $h2, 'i: an unproved binding does not block a hold in the proved Clinic' );
         $booking->confirm( $h2['hold_token'], $userId, null, 'cap-c2-' . uniqid() );
 
-        // 3rd hold must be blocked at cap = 2.
+        // (ii) A third active appointment among the PROVED patients is refused at cap = 2.
         $capDenied = null;
         try {
             $booking->hold( $userId, $this->clinicianListed, $date3, '11:00:00', $slot3, null, $this->locationListed );
@@ -757,31 +805,73 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertArrayHasKey( 'id', $rescheduled );
         self::assertGreaterThan( 0, (int) $rescheduled['id'] );
 
-        // §2.8 / §8 / §10: if an active binding exists on clinicPrivate without a session proof, cap check fails closed (403).
-        $patientB = $this->insertPatient( $this->clinicPrivate, '09125550199', 'مریم', 'ب', '0061234567', '1991-03-14' );
-        App::db()->insert(
-            'cpms_patient_user_links',
-            [
-                'clinic_id'      => $this->clinicPrivate,
-                'patient_id'     => $patientB,
-                'wp_user_id'     => $userId,
-                'mobile_at_link' => '09125550199',
-                'is_primary'     => 0,
-                'linked_at'      => App::db()->nowUtcSql(),
-            ]
-        );
-        ( new PatientLoginRepository( App::db() ) )->upsert_active_binding( $userId, $this->clinicPrivate, $patientB, App::db()->nowUtcSql() );
+        // (iv) A live session that proves none of the account's bindings is still
+        // refused. The booking surface stops it at the scope gate, and the cap
+        // guard refuses the empty proved set on its own (reached here directly,
+        // because the gate answers first on the surface path).
+        $capGuard = new \ReflectionMethod( \ClinicCore\Application\Booking\BookingService::class, 'enforce_account_pending_appointment_cap' );
+        $capGuard->setAccessible( true );
 
-        $slot4      = $this->insertSlot( $this->clinicListed, $this->locationListed, $this->clinicianListed, gmdate( 'Y-m-d', time() + 6 * 86400 ), '12:00:00' );
+        $apptsTable  = App::db()->table( 'cpms_appointments' );
+        $apptsBefore = (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE clinic_id = %d', [ $this->clinicListed ] );
+
+        $freshToken = WP_Session_Tokens::get_instance( $userId )->create( time() + 3600 );
+        self::assertNotSame( '', $freshToken );
+        $_COOKIE[ LOGGED_IN_COOKIE ] = wp_generate_auth_cookie( $userId, time() + 3600, 'logged_in', $freshToken );
+        App::patient_session_scope()->set_in_process_session_token( $userId, $freshToken );
+        wp_set_current_user( $userId );
+
         $unprovedEx = null;
         try {
-            $booking->hold( $userId, $this->clinicianListed, gmdate( 'Y-m-d', time() + 6 * 86400 ), '12:00:00', $slot4, null, $this->locationListed );
+            $booking->hold( $userId, $this->clinicianListed, $date4, '12:00:00', $slot4, null, $this->locationListed );
         } catch ( BookingException $e ) {
             $unprovedEx = $e;
         }
-        self::assertInstanceOf( BookingException::class, $unprovedEx );
-        self::assertSame( PatientAccess::PROOF_FAILED_CODE, $unprovedEx->errorCode );
-        self::assertSame( 403, $unprovedEx->httpStatus );
+        self::assertInstanceOf( BookingException::class, $unprovedEx, 'iv: a session that proves no binding gets no hold' );
+        self::assertSame( 'CLINIC_SCOPE_REQUIRED', $unprovedEx->errorCode, 'iv: the booking surface refuses before the cap guard runs' );
+        self::assertSame(
+            $apptsBefore,
+            (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE clinic_id = %d', [ $this->clinicListed ] ),
+            'iv: the refused hold adds no appointment row'
+        );
+
+        $emptySetEx = null;
+        try {
+            $capGuard->invoke( $booking, $userId, null, true );
+        } catch ( \ReflectionException $e ) {
+            self::fail( 'iv: the cap guard is callable: ' . $e->getMessage() );
+        } catch ( BookingException $e ) {
+            $emptySetEx = $e;
+        }
+        self::assertInstanceOf( BookingException::class, $emptySetEx, 'iv: an empty proved set keeps the uniform refusal' );
+        self::assertSame( PatientAccess::PROOF_FAILED_CODE, $emptySetEx->errorCode, 'iv: the refusal is the uniform proof failure' );
+        self::assertSame( 403, $emptySetEx->httpStatus );
+
+        // (iii) An account that is no longer active keeps the refusal.
+        self::assertTrue( $logins->close_account( $userId ), 'precondition: the account can be closed' );
+
+        $inactiveEx = null;
+        try {
+            $capGuard->invoke( $booking, $userId, null, true );
+        } catch ( BookingException $e ) {
+            $inactiveEx = $e;
+        }
+        self::assertInstanceOf( BookingException::class, $inactiveEx, 'iii: an inactive account keeps the refusal' );
+        self::assertSame( PatientAccess::PROOF_FAILED_CODE, $inactiveEx->errorCode );
+        self::assertSame( 403, $inactiveEx->httpStatus );
+
+        $closedEx = null;
+        try {
+            $booking->hold( $userId, $this->clinicianListed, $date5, '13:00:00', $slot5, null, $this->locationListed );
+        } catch ( BookingException $e ) {
+            $closedEx = $e;
+        }
+        self::assertInstanceOf( BookingException::class, $closedEx, 'iii: the booking surface adds no hold for a closed account' );
+        self::assertSame(
+            $apptsBefore,
+            (int) App::db()->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE clinic_id = %d', [ $this->clinicListed ] ),
+            'iii: the refused hold adds no appointment row'
+        );
         self::assertGreaterThan( 0, $patientId );
     }
 
@@ -3978,6 +4068,38 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
                 'status'      => $status,
                 'created_at'  => $now,
                 'updated_at'  => $now,
+            ]
+        );
+
+        return App::db()->wpdb_last_insert_id();
+    }
+
+    /**
+     * Fixture for the second-Clinic binding: one active appointment row that the
+     * cap read has to see when it counts that patient.
+     */
+    private function insertActiveAppointment( int $clinicId, int $patientId, string $date, string $time ): int {
+        $now  = App::db()->nowUtcSql();
+        $slot = $this->insertSlot( $clinicId, $this->locationListed, $this->clinicianListed, $date, $time );
+        App::db()->insert(
+            'cpms_appointments',
+            [
+                'clinic_id'        => $clinicId,
+                'location_id'      => $this->locationListed,
+                'reference_code'   => 'AP-S2-' . uniqid(),
+                'patient_id'       => $patientId,
+                'clinician_id'     => $this->clinicianListed,
+                'slot_id'          => $slot,
+                'slot_date'        => $date,
+                'slot_time'        => $time,
+                'duration_min'     => 20,
+                'slot_end_time'    => $time,
+                'status'           => 'confirmed',
+                'is_walkin_express' => 0,
+                'booked_at'        => $now,
+                'confirmed_at'     => $now,
+                'created_at'       => $now,
+                'updated_at'       => $now,
             ]
         );
 

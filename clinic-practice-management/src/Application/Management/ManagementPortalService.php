@@ -120,6 +120,13 @@ final class ManagementPortalService {
 	 */
 	private const SCHEDULE_OTHER_LOCATION_REFUSAL = 'این پزشک در این بازهٔ زمانی در مکان دیگری برنامه دارد.';
 
+	/**
+	 * Package A — the authorized-manager copy for a shift that overlaps the same
+	 * doctor at another Clinic. A fixed string: the answer carries no Clinic
+	 * label, id or count.
+	 */
+	private const SCHEDULE_OTHER_CLINIC_REFUSAL = 'این پزشک در این بازهٔ زمانی در مطب دیگری برنامه دارد.';
+
 	public function __construct(
 		private readonly OrganizationClinicProvisioningService $organizations,
 		private readonly AuthorizationService $authorization,
@@ -1675,6 +1682,17 @@ final class ManagementPortalService {
 				return array(
 					'ok'      => false,
 					'message' => self::SCHEDULE_OTHER_LOCATION_REFUSAL,
+					'notice'  => 'denied',
+				);
+			}
+			// Package A — the same doctor, another Clinic. Recognised by its
+			// structured reason key, not by its text; the fixed copy below names
+			// no Clinic, so nothing about the other practice is disclosed.
+			if ( 'CLINIC_VALIDATION_FAILED' === $e->errorCode // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes $errorCode.
+				&& 'overlapping_shift_other_clinic' === ( $e->data['errors']['start_time,end_time'] ?? null ) ) {
+				return array(
+					'ok'      => false,
+					'message' => self::SCHEDULE_OTHER_CLINIC_REFUSAL,
 					'notice'  => 'denied',
 				);
 			}
