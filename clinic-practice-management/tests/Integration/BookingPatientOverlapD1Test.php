@@ -722,6 +722,43 @@ final class BookingPatientOverlapD1Test extends WP_UnitTestCase
         $this->assertSame($before + 1, $this->appointmentCount($this->patientA));
     }
 
+    /**
+     * D12 — خواندنِ هم‌پوشانی در هر دو مسیرِ رزرو با قفلِ ردیف اجرا می‌شود.
+     */
+    public function test_d12_overlap_read_is_a_locking_read_on_both_paths(): void
+    {
+        $slot_staff   = $this->makeSlot($this->clinicA, $this->clinicianA, $this->locationA, '10:00:00');
+        $slot_confirm = $this->makeSlot($this->clinicA, $this->clinicianA2, $this->locationA, '10:20:00');
+
+        $seen     = ['staff' => [], 'confirm' => []];
+        $path     = 'staff';
+        $recorder = static function (string $sql) use (&$seen, &$path): string {
+            if (str_contains($sql, 'TIME_TO_SEC(a.slot_time)')
+                && str_contains($sql, 'cpms_schedule_slots')
+            ) {
+                $seen[$path][] = $sql;
+            }
+
+            return $sql;
+        };
+
+        add_filter('query', $recorder);
+        try {
+            $this->staffCreate($this->clinicA, $this->patientA, $this->clinicianA, $slot_staff, '10:00:00');
+            $path = 'confirm';
+            $this->onlineConfirm($this->clinicA, $this->patientA, '09121000001', $this->clinicianA2, $slot_confirm, '10:20:00');
+        } finally {
+            remove_filter('query', $recorder);
+        }
+
+        foreach (['staff' => 'staff create', 'confirm' => 'online confirm'] as $key => $label) {
+            $this->assertGreaterThanOrEqual(1, count($seen[$key]), sprintf('The %s path must run the overlap read.', $label));
+            foreach ($seen[$key] as $sql) {
+                $this->assertMatchesRegularExpression('/FOR UPDATE\s*$/i', $sql, sprintf('The %s overlap read must be a locking read.', $label));
+            }
+        }
+    }
+
     public function test_d9_refusals_carry_no_national_id_and_nothing_from_the_other_practice(): void
     {
         $this->bindPersonToBothPractices();

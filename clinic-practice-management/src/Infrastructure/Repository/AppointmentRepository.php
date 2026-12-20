@@ -570,6 +570,8 @@ final class AppointmentRepository
         $params[] = $end_seconds;
         $params[] = $start_seconds;
 
-        return $this->db->fetchRow( $sql, $params );
+        // D12 — خواندنِ هم‌پوشانی به‌صورت قفل‌دار تا نوبتِ هم‌زمانِ همین بیمار
+        // که در تراکنش دیگری ثبت شده، از این دید پنهان نماند.
+        return $this->db->fetchRowForUpdate( $sql, $params );
     }
 }
