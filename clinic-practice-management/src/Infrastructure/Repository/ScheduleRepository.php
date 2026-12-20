@@ -392,15 +392,94 @@ final class ScheduleRepository
         // C1 (B2): ردیفِ عمداً بسته (is_open = 0) ردیفِ «خالیِ» قابلِ بازتولید نیست؛
         // حذفش حالتِ بستهٔ آن روز را از بین می‌برد و INSERT IGNOREِ بعدی همان ردیف
         // را باز برمی‌گرداند. پس بازتولید تنها ردیف‌های باز را حذف می‌کند.
+        //
+        // Defect 1 (fk_appt_slot): ردیفِ «خالی به‌حسابِ شمارنده‌ها» می‌تواند هنوز
+        // ارجاعِ پایدارِ یک ردیف `cpms_appointments` را داشته باشد (نوبتِ لغو‌شده
+        // یا تاریخچه‌ای). کلیدِ خارجیِ بدون ON DELETE همهٔ DELETE را باطل می‌کرد،
+        // پس شمارشِ برگشتی همیشه 0 می‌شد و هیچ ردیفی (حتی آزاد) حذف نمی‌شد.
+        // شرطِ NOT EXISTS حذفِ گروهی را از کلیدِ خارجی مصون می‌کند و ردیفِ
+        // ارجاع‌دار را برای گامِ بستن در Service زنده نگه می‌دارد.
+        $slots_table        = $this->db->table( 'cpms_schedule_slots' );
+        $appointments_table = $this->db->table( 'cpms_appointments' );
+
         $sql = $this->db->prepare(
-            'DELETE FROM ' . $this->db->table('cpms_schedule_slots') .
-            ' WHERE clinician_id = %d AND clinic_id = %d AND location_id = %d AND slot_date > %s'
-            . ' AND booked_count = 0 AND held_count = 0 AND is_open = 1',
+            'DELETE FROM ' . $slots_table .
+            ' WHERE clinician_id = %d AND clinic_id = %d AND location_id = %d AND slot_date > %s' .
+            ' AND booked_count = 0 AND held_count = 0 AND is_open = 1' .
+            ' AND NOT EXISTS (SELECT 1 FROM ' . $appointments_table . ' a WHERE a.slot_id = ' . $slots_table . '.id)',
             [$clinicianId, $clinicId, $locationId, $fromDate]
         );
         $result = $this->db->wpdb()->query($sql); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
 
         return $result === false ? 0 : (int) $result;
+    }
+
+    /**
+     * Defect 1 (design B) — ردیف‌های خالیِ بازِ آیندهٔ یک cohort که پس از
+     * پاک‌سازی باقی مانده‌اند (یعنی هنوز ارجاعِ نوبت دارند) و باید با شبکهٔ
+     * تولیدِ برنامهٔ ذخیره‌شده مقایسه شوند.
+     *
+     * فقط خواندن؛ tenant (clinic, location, clinician) همیشه در WHERE است.
+     *
+     * @return list<array{id: int, slot_date: string, slot_time: string}>
+     */
+    public function list_future_empty_open_slots( int $clinician_id, int $clinic_id, int $location_id, string $from_date ): array {
+        if ( $clinician_id <= 0 || $clinic_id <= 0 || $location_id <= 0 ) {
+            return [];
+        }
+
+        $slots_table = $this->db->table( 'cpms_schedule_slots' );
+        $rows        = $this->db->fetchAll(
+            'SELECT id, slot_date, slot_time FROM ' . $slots_table .
+            ' WHERE clinician_id = %d AND clinic_id = %d AND location_id = %d AND slot_date > %s' .
+            ' AND booked_count = 0 AND held_count = 0 AND is_open = 1' .
+            ' ORDER BY slot_date ASC, slot_time ASC',
+            [ $clinician_id, $clinic_id, $location_id, $from_date ]
+        );
+
+        return is_array( $rows ) ? $rows : [];
+    }
+
+    /**
+     * Defect 1 (design B) — بستنِ گروهیِ ردیف‌های خالیِ شناسه‌داده‌شده در همان
+     * cohort. UPDATE شرطی است: ردیفی که بین خواندن و نوشتن رزرو/Hold گرفته یا
+     * به‌دستِ کاربر بسته شده، دست‌نخورده می‌ماند (شمارشِ برگشتی فقط ردیف‌های
+     * واقعاً بسته‌شده را می‌شمارد).
+     *
+     * @param list<int> $slot_ids
+     *
+     * @return int تعداد ردیف‌های بسته‌شده
+     */
+    public function close_empty_slots_by_ids( int $clinician_id, int $clinic_id, int $location_id, array $slot_ids ): int {
+        if ( $clinician_id <= 0 || $clinic_id <= 0 || $location_id <= 0 ) {
+            return 0;
+        }
+
+        $ids = [];
+        foreach ( $slot_ids as $slot_id ) {
+            $slot_id = (int) $slot_id;
+            if ( $slot_id > 0 ) {
+                $ids[ $slot_id ] = $slot_id;
+            }
+        }
+        if ( $ids === [] ) {
+            return 0;
+        }
+
+        $placeholders = implode( ', ', array_fill( 0, count( $ids ), '%d' ) );
+        $params       = array_merge( [ $this->db->nowUtcSql(), $clinician_id, $clinic_id, $location_id ], array_values( $ids ) );
+        $slots_table  = $this->db->table( 'cpms_schedule_slots' );
+
+        $sql    = $this->db->prepare(
+            'UPDATE ' . $slots_table .
+            ' SET is_open = 0, updated_at = %s' .
+            ' WHERE clinician_id = %d AND clinic_id = %d AND location_id = %d' .
+            ' AND booked_count = 0 AND held_count = 0 AND is_open = 1 AND id IN (' . $placeholders . ')',
+            $params
+        );
+        $result = $this->db->wpdb()->query( $sql ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery
+
+        return false === $result ? 0 : (int) $result;
     }
 
     /**
