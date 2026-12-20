@@ -496,9 +496,14 @@ final class SlotOpenStateService {
      * The start times that day produces for that Location, exactly like
      * `SlotsGenerateHandler::generateDaySlots()` derives them.
      *
+     * Visibility: `ScheduleService::regenerate()` reuses this single source of
+     * truth (design B, defect 1) when it closes empty future rows whose start
+     * the SAVED schedule no longer produces — one definition of "produced", so
+     * the reopen path of this service and regeneration stay in sync.
+     *
      * @return list<string> "H:i"
      */
-    private function generated_starts( int $clinic_id, int $location_id, int $clinician_id, string $date ): array {
+    public function generated_starts( int $clinic_id, int $location_id, int $clinician_id, string $date ): array {
         $timezone = $this->location_timezone( $clinic_id, $location_id );
         $dow      = $this->iranian_dow( $date );
 

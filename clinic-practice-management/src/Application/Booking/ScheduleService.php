@@ -886,6 +886,7 @@ final class ScheduleService
             // محلی در SlotsGenerateHandler انجام می‌شود و این دو سازگارند).
             $nowUtc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
             $removed = 0;
+            $closed  = 0;
             foreach ($this->schedules->distinctClinicianSlotLocationIds($clinicianId, $clinicId) as $locationId) {
                 $tz = $this->resolveLocationTimezoneSoft($locationId, $clinicId);
                 if ($tz === null) {
@@ -893,6 +894,11 @@ final class ScheduleService
                 }
                 $localToday = $nowUtc->setTimezone($tz)->format('Y-m-d');
                 $removed += $this->schedules->deleteFutureEmptySlots($clinicianId, $clinicId, $locationId, $localToday);
+                // Defect 1 (design B): ردیفِ خالیِ بازِ آینده‌ای که پاک‌سازی حذفش
+                // نکرد (چون هنوز ارجاعِ نوبت دارد) نباید «ساعتِ آزاد» بماند اگر
+                // برنامهٔ ذخیره‌شده دیگر آن ساعت را تولید نمی‌کند؛ بسته می‌شود
+                // (is_open = 0) — قابلِ بازگشت با تولیدِ مجددِ همان ساعت.
+                $closed += $this->close_out_of_grid_empty_slots( $clinicianId, $clinicId, $locationId, $localToday ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style caller, established contract
             }
             $this->jobs->enqueue(
                 'slots.generate',
@@ -900,13 +906,48 @@ final class ScheduleService
                 new DateTimeImmutable('now', new DateTimeZone('UTC')),
                 priority: 3
             );
-            if ($removed > 0) {
-                $this->op->info('config.schedule_regenerated', ['clinician_id' => $clinicianId, 'clinic_id' => $clinicId, 'removed_empty_slots' => $removed]);
+            if ( $removed > 0 || $closed > 0 ) {
+                $this->op->info( 'config.schedule_regenerated', ['clinician_id' => $clinicianId, 'clinic_id' => $clinicId, 'removed_empty_slots' => $removed, 'closed_out_of_grid_slots' => $closed] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style locals of this method, established contract
             }
         } catch (\Throwable $e) {
             // Regeneration هرگز نباید تغییر Config را شکست بدهد — Job روزانه/Cron خودش جبران می‌کند
             $this->op->warning('config.schedule_regen_failed', ['clinician_id' => $clinicianId, 'clinic_id' => $clinicId, 'error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * Defect 1 (design B) — بستنِ ردیف‌های خالیِ بازِ آینده‌ای که شبکهٔ تولیدِ
+     * برنامهٔ ذخیره‌شده (شاملِ استثنائات) دیگر ساعتشان را تولید نمی‌کند.
+     *
+     * منبعِ حقیقتِ «ساعت‌های تولیدشده» همان `SlotOpenStateService::generated_starts()`
+     * است که مسیرِ reopen هم بر آن تکیه دارد؛ پس بستن فقط ردیف‌های بیرونِ شبکه
+     * را هدف می‌گیرد و reopen همان ساعت دست‌نخورده می‌ماند. ردیف‌های دارای
+     * رزرو/Hold و ردیف‌های از قبل بسته در خواندن/نوشتنِ شرطی بیرون می‌مانند.
+     */
+    private function close_out_of_grid_empty_slots( int $clinician_id, int $clinic_id, int $location_id, string $local_today ): int {
+        $rows = $this->schedules->list_future_empty_open_slots( $clinician_id, $clinic_id, $location_id, $local_today );
+        if ( $rows === [] ) {
+            return 0;
+        }
+
+        $open_state       = new SlotOpenStateService( $this->db, new SlotRepository( $this->db ), $this->schedules, $this->locations, $this->audit );
+        $generated_by_day = [];
+        $stale_ids        = [];
+        foreach ( $rows as $row ) {
+            $date = (string) ( $row['slot_date'] ?? '' );
+            if ( '' === $date ) {
+                continue;
+            }
+            if ( ! array_key_exists( $date, $generated_by_day ) ) {
+                $generated_by_day[ $date ] = array_fill_keys( $open_state->generated_starts( $clinic_id, $location_id, $clinician_id, $date ), true );
+            }
+            $start = substr( (string) ( $row['slot_time'] ?? '' ), 0, 5 );
+            if ( ! isset( $generated_by_day[ $date ][ $start ] ) ) {
+                $stale_ids[] = (int) ( $row['id'] ?? 0 );
+            }
+        }
+
+        return $this->schedules->close_empty_slots_by_ids( $clinician_id, $clinic_id, $location_id, $stale_ids );
     }
 
     /**

@@ -1456,10 +1456,25 @@ final class VisitService
         $existing = $this->visits->findActiveByPatientDay($patientId, $clinicianId, $today); // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
         if ( $existing !== null && in_array((string) $existing['status'], self::ACTIVE_VISIT_STATUSES, true)) { // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,WordPress.WhiteSpace.CastStructureSpacing.NoSpaceBeforeOpenParenthesis,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- WPCS
             throw VisitException::of( 'CLINIC_DUPLICATE_ACTIVE_VISIT', // phpcs:ignore PEAR.Functions.FunctionCallSignature.ContentAfterOpenBracket -- WPCS
-                'این بیمار امروز ویزیت فعال (در جریان) دارد',
+                $this->duplicate_active_visit_message( (string) $existing['status'] ),
                 409,
                 ['visit_id' => (int) $existing['id'], 'visit_status' => (string) $existing['status']] ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent -- WPCS
         }
+    }
+
+    /**
+     * Defect 2 — متنِ گاردِ «ویزیتِ فعالِ تکراری» وضعیتِ واقعیِ ویزیت را می‌گوید.
+     *
+     * کد، وضعیت HTTP و دادهٔ ماشینی بدونِ تغییر است؛ فقط پیامِ فارسی به وضعیتِ
+     * پایدارِ ویزیتِ موجود بستگی دارد تا پذیرش بداند چرا اجازهٔ پذیرشِ دوم نیست
+     * و قدمِ بعدی چیست (ویزیتِ تسویه‌شده: ثبتِ خروجِ بیمار در پنلِ مالیِ کارکنان).
+     */
+    private function duplicate_active_visit_message( string $status ): string {
+        return match ( $status ) {
+            'paid' => 'این بیمار امروز ویزیت فعال دارد و پرداخت آن ثبت شده است؛ ابتدا خروج بیمار را ثبت کنید.',
+            'consultation_completed', 'awaiting_payment' => 'این بیمار امروز ویزیت فعال دارد که پایان یافته و در انتظار تسویه است.',
+            default => 'این بیمار امروز ویزیت فعال (در جریان) دارد',
+        };
     }
 
     /**
