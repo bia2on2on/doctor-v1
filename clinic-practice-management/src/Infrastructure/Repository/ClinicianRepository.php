@@ -184,9 +184,11 @@ final class ClinicianRepository
      * ندارد و جهش باید با 404 parity پاسخ بگیرد).
      *
      * @param array<string, mixed> $fields
+     * @param bool               $throw_on_error Report a failed UPDATE as an exception instead of a zero row count.
      * @throws \RuntimeException
      */
-    public function updateForClinic(int $id, int $clinicId, array $fields): int
+    // phpcs:ignore -- legacy method and parameter names of this published repository API; renaming them is outside this change.
+    public function updateForClinic(int $id, int $clinicId, array $fields, bool $throw_on_error = false): int
     {
         if ($id <= 0 || $clinicId <= 0) {
             return 0;
@@ -208,6 +210,14 @@ final class ClinicianRepository
             $data['is_active'] = (int) $fields['is_active'];
         }
         $where = ['id' => $id, 'clinic_id' => $clinicId];
+
+        if ( $throw_on_error ) {
+            try {
+                return (int) $this->db->update( 'cpms_clinicians', $data, $where, true );
+            } catch ( \RuntimeException $e ) {
+                throw new \RuntimeException( 'به‌روزرسانی پزشک انجام نشد.', 0, $e );
+            }
+        }
 
         return (int) $this->db->update('cpms_clinicians', $data, $where);
     }

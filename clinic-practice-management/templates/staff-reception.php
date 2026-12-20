@@ -354,6 +354,25 @@ $cpms_reception_cfg = [
         </div>
     </section>
 
+    <section class="cpms-sr-panel cpms-sr-slots" data-role="sr-slots" aria-labelledby="cpms-sr-slots-title" hidden>
+        <h2 id="cpms-sr-slots-title">مدیریت ساعت‌های روز</h2>
+        <p class="cpms-sr-book-meta">ساعت آزادِ این روز را می‌بندید و ساعت بسته را باز می‌کنید. موقعیت عملیاتی: <strong data-role="sr-slots-location">—</strong></p>
+        <div class="cpms-sr-book-fields">
+            <label class="cpms-sr-book-field" for="cpms-sr-slots-clinician" data-role="sr-slots-clinician-wrap" hidden>
+                <span>پزشک <span class="cpms-sr-create-req">*</span></span>
+                <select id="cpms-sr-slots-clinician" data-role="sr-slots-clinician"></select>
+            </label>
+            <label class="cpms-sr-book-field" for="cpms-sr-slots-date">
+                <span>تاریخ <span class="cpms-sr-create-req">*</span></span>
+                <input type="date" id="cpms-sr-slots-date" data-role="sr-slots-date" autocomplete="off">
+            </label>
+            <button type="button" class="cpms-sr-btn" data-role="sr-slots-load">نمایش ساعت‌ها</button>
+        </div>
+        <p class="cpms-sr-book-state" data-role="sr-slots-state" role="status" aria-live="polite"></p>
+        <div class="cpms-sr-book-slots-list" data-role="sr-slots-list" role="group" aria-label="ساعت‌های این روز"></div>
+        <p class="cpms-sr-book-empty" data-role="sr-slots-empty" hidden>برای این روز ساعتی ساخته نشده است.</p>
+    </section>
+
     <section class="cpms-sr-panel cpms-sr-reschedule" data-section="sr-reschedule" aria-labelledby="cpms-sr-reschedule-title" hidden>
         <div class="cpms-sr-reschedule" data-role="sr-reschedule-form">
             <h2 id="cpms-sr-reschedule-title">جابه‌جایی نوبت</h2>
@@ -1747,6 +1766,12 @@ $cpms_reception_cfg = [
         var target = event.target;
         if (target && target.getAttribute) {
             var role = target.getAttribute('data-role');
+            var rowAction = target.getAttribute('data-action');
+            if (rowAction === 'slot-close' || rowAction === 'slot-reopen') {
+                // F1 — hand over the event, not the button: the handler reads
+                // event.target like the neighbouring handlers do.
+                slotsOnClick(event);
+            }
             if (role === 'sr-arrive' || role === 'sr-recover') {
                 arrive(target);
             }
@@ -1837,6 +1862,7 @@ $cpms_reception_cfg = [
         var cancelRows = document.querySelectorAll('[data-role="sr-row-cancel"], [data-role="sr-row-noshow"]');
         for (var i = 0; i < cancelRows.length; i += 1) { cancelRows[i].hidden = true; }
         state.date = null;
+        slotsScope();
         setBoardBusy(true);
         renderScope();
     }
@@ -1884,6 +1910,7 @@ $cpms_reception_cfg = [
         var cancelRows = document.querySelectorAll('[data-role="sr-row-cancel"]');
         for (var i = 0; i < cancelRows.length; i += 1) { cancelRows[i].hidden = true; }
         state.date = null;
+        slotsScope();
         renderScope();
     }
 
@@ -2729,6 +2756,281 @@ $cpms_reception_cfg = [
         });
     }
 
+    // C3 — the day's slots of one clinician: read the C2 day route, write
+    // through the C2 close/reopen routes, read the day again after the write,
+    // and read the booking and reschedule pickers again when they show the same
+    // clinician and date, so a closed or reopened row is not stale there.
+    var slotsView = { busy: false, rows: [], seq: 0 };
+
+    function slotsStateLabel(value) {
+        var labels = { free: 'آزاد', closed: 'بسته', booked: 'دارای نوبت', held: 'در حال رزرو', past: 'گذشته' };
+        return labels[value] || 'وضعیت نامشخص';
+    }
+
+    function slotsActionHtml(row) {
+        var id = escapeHtml(row.id);
+        var busy = slotsView.busy ? ' disabled' : '';
+        if (row.state === 'free') {
+            return '<button type="button" class="cpms-sr-btn" data-action="slot-close" data-slot-id="' + id + '"' + busy + '>بستن</button>';
+        }
+        if (row.state === 'closed') {
+            return '<button type="button" class="cpms-sr-btn" data-action="slot-reopen" data-slot-id="' + id + '"' + busy + '>باز کردن</button>';
+        }
+        return '';
+    }
+
+    function renderSlotsDay() {
+        var list = el('sr-slots-list');
+        var empty = el('sr-slots-empty');
+        if (!list) {
+            return;
+        }
+        if (!slotsView.rows.length) {
+            list.innerHTML = '';
+            if (empty) {
+                empty.hidden = false;
+            }
+            return;
+        }
+        if (empty) {
+            empty.hidden = true;
+        }
+        var html = '';
+        for (var i = 0; i < slotsView.rows.length; i += 1) {
+            var row = slotsView.rows[i];
+            html += '<div class="cpms-sr-book-slot" data-role="slot-item" data-slot-id="' + escapeHtml(row.id) + '" data-slot-state="' + escapeHtml(row.state || '') + '">' +
+                '<span class="cpms-sr-book-slot-time">' + escapeHtml(faDigits(String(row.time === null || row.time === undefined ? '' : row.time))) + '</span>' +
+                '<span class="cpms-sr-book-slot-label">' + escapeHtml(slotsStateLabel(row.state)) + '</span>' +
+                slotsActionHtml(row) + '</div>';
+        }
+        list.innerHTML = html;
+    }
+
+    function setSlotsState(text, isError) {
+        var node = el('sr-slots-state');
+        if (!node) {
+            return;
+        }
+        node.textContent = text || '';
+        node.className = 'cpms-sr-book-state' + (isError ? ' cpms-sr-book-state--error' : (text ? ' cpms-sr-book-state--ok' : ''));
+    }
+
+    function slotsSyncControls() {
+        // F2 — the scope controls are held while a write runs.
+        var ids = ['sr-slots-clinician', 'sr-slots-date', 'sr-slots-load'];
+        for (var i = 0; i < ids.length; i += 1) {
+            var node = el(ids[i]);
+            if (node) {
+                node.disabled = slotsView.busy;
+            }
+        }
+    }
+
+    function resetSlotsDay() {
+        slotsView.busy = false;
+        slotsView.rows = [];
+        slotsView.seq += 1;
+        slotsSyncControls();
+        renderSlotsDay();
+        setSlotsState('', false);
+    }
+
+    function slotsCurrent() {
+        var clinician = el('sr-slots-clinician');
+        var date = el('sr-slots-date');
+        return {
+            clinicianId: clinician && clinician.value ? Number(clinician.value) : null,
+            date: date && date.value ? String(date.value) : ''
+        };
+    }
+
+    function slotsDayPath(clinicianId, date) {
+        // D0 — the neighbour book route joins the query with the same test, so
+        // a plain-permalink site (?rest_route=) does not produce a second '?'.
+        return '/staff/portal/reception/slots/day' + (CONFIG.restRoot.indexOf('?') === -1 ? '?' : '&') + 'clinician_id=' +
+            encodeURIComponent(String(clinicianId)) + '&date=' + encodeURIComponent(String(date));
+    }
+
+    function slotsLoadDay(preserveMessage) {
+        preserveMessage = Boolean(preserveMessage);
+        // F5 — the counter moves first, so a cleared scope also supersedes the
+        // request that is still running.
+        slotsView.seq += 1;
+        var seq = slotsView.seq;
+        var current = slotsCurrent();
+        if (!current.clinicianId || !current.date) {
+            return Promise.resolve(false);
+        }
+        var section = el('sr-slots');
+        if (section) {
+            section.hidden = false;
+        }
+        if (!preserveMessage) {
+            setSlotsState('در حال بارگذاری ساعت‌های این روز…', false);
+        }
+        return api(slotsDayPath(current.clinicianId, current.date)).then(function (result) {
+            if (seq !== slotsView.seq) {
+                return false;
+            }
+            if (!result.ok) {
+                setSlotsState(errorCodeOf(result.body) === 'CLINIC_SCOPE_REQUIRED' ? 'ابتدا موقعیت عملیاتی را انتخاب کنید.' : errorMessageOf(result.body, 'بارگذاری ساعت‌های این روز انجام نشد.'), true);
+                return false;
+            }
+            var data = payloadOf(result.body);
+            slotsView.rows = Array.isArray(data.slots) ? data.slots : [];
+            renderSlotsDay();
+            if (!preserveMessage) {
+                setSlotsState(slotsView.rows.length ? '' : 'برای این روز ساعتی ساخته نشده است.', false);
+            }
+            return true;
+        }).catch(function () {
+            if (seq === slotsView.seq) {
+                setSlotsState('خطای شبکه هنگام بارگذاری ساعت‌های این روز.', true);
+            }
+            return false;
+        });
+    }
+
+    function slotsChange(action, slotId) {
+        var id = parseInt(slotId, 10);
+        var current = slotsCurrent();
+        if (!id || slotsView.busy || !current.clinicianId || !current.date) {
+            return Promise.resolve(false);
+        }
+        slotsView.busy = true;
+        slotsSyncControls();
+        renderSlotsDay();
+        var writePath = (action === 'close') ? '/staff/portal/reception/slots/close' : '/staff/portal/reception/slots/reopen';
+        return api(writePath, {
+            method: 'POST',
+            body: { clinician_id: current.clinicianId, slot_ids: [id] }
+        }).then(function (result) {
+            var data = payloadOf(result.body);
+            var refused = Array.isArray(data.refused) ? data.refused : [];
+            // F3 — the requested row must be in the applied list of the answer;
+            // an empty or unreadable 200 answer is not a success.
+            var appliedKey = (action === 'close') ? 'closed' : 'reopened';
+            var applied = Array.isArray(data[appliedKey]) ? data[appliedKey] : [];
+            var appliedHere = false;
+            for (var a = 0; a < applied.length; a += 1) {
+                if (parseInt(applied[a], 10) === id) {
+                    appliedHere = true;
+                }
+            }
+            var refusal = null;
+            for (var r = 0; r < refused.length; r += 1) {
+                if (refused[r] && parseInt(refused[r].slot_id, 10) === id) {
+                    refusal = refused[r];
+                }
+            }
+            var isError = false;
+            var message = (action === 'close') ? 'ساعت بسته شد.' : 'ساعت باز شد.';
+            if (refusal) {
+                isError = true;
+                message = String(refusal.message || 'وضعیت این ساعت تغییر نکرد.');
+            } else if (!appliedHere) {
+                isError = true;
+                message = (!result.ok && errorMessageOf(result.body, '')) ? errorMessageOf(result.body, '') : 'وضعیت این ساعت تغییر نکرد.';
+            }
+            slotsView.busy = false;
+            slotsSyncControls();
+            // F2 — the refresh reads the controls as they stand when the write
+            // is done, not the values captured when it started.
+            var done = slotsCurrent();
+            return slotsLoadDay(true).then(function (refreshed) {
+                if (book.clinicianId === done.clinicianId && book.date === done.date) {
+                    bookLoadSlots(true);
+                }
+                if (reschedule.clinicianId === done.clinicianId && reschedule.date === done.date) {
+                    rescheduleLoadSlots(true);
+                }
+                if (refreshed === false) {
+                    // F4 — stale rows: keep the answer and add the warning.
+                    setSlotsState(message + ' ' + 'فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.', true);
+                    return false;
+                }
+                setSlotsState(message, isError);
+                return true;
+            });
+        }).catch(function () {
+            slotsView.busy = false;
+            slotsSyncControls();
+            renderSlotsDay();
+            setSlotsState('خطای شبکه هنگام تغییر وضعیت ساعت.', true);
+            return false;
+        });
+    }
+
+    function slotsOnClick(ev) {
+        var node = ev && ev.target;
+        if (node && typeof node.closest === 'function') {
+            // A click may land on a child of the button; resolve the row action.
+            node = node.closest('[data-action="slot-close"], [data-action="slot-reopen"]') || node;
+        }
+        if (!node || typeof node.getAttribute !== 'function') {
+            return false;
+        }
+        var action = node.getAttribute('data-action');
+        if (action !== 'slot-close' && action !== 'slot-reopen') {
+            return false;
+        }
+        if (node.disabled) {
+            return false;
+        }
+        slotsChange(action === 'slot-close' ? 'close' : 'reopen', node.getAttribute('data-slot-id'));
+        return true;
+    }
+
+    function slotsRenderClinicians(clinicians) {
+        var select = el('sr-slots-clinician');
+        var wrap = el('sr-slots-clinician-wrap');
+        if (!select) {
+            return;
+        }
+        var html = '<option value="">— انتخاب پزشک —</option>';
+        for (var i = 0; i < clinicians.length; i += 1) {
+            html += '<option value="' + escapeHtml(clinicians[i].id) + '">' + escapeHtml(clinicians[i].name) + '</option>';
+        }
+        select.innerHTML = html;
+        if (wrap) {
+            wrap.hidden = clinicians.length < 2;
+        }
+        if (clinicians.length === 1) {
+            select.value = String(clinicians[0].id);
+        }
+    }
+
+    function slotsLoadClinicians() {
+        return api('/staff/portal/reception/clinicians').then(function (result) {
+            if (!result.ok) {
+                return false;
+            }
+            var data = payloadOf(result.body);
+            slotsRenderClinicians(Array.isArray(data.clinicians) ? data.clinicians : []);
+            return true;
+        }).catch(function () {
+            return false;
+        });
+    }
+
+    function slotsScope() {
+        resetSlotsDay();
+        var section = el('sr-slots');
+        if (!section) {
+            return;
+        }
+        if (!state.clinicId || !state.locationId) {
+            section.hidden = true;
+            return;
+        }
+        var location = el('sr-slots-location');
+        if (location) {
+            location.textContent = String(state.locationName || '—');
+        }
+        section.hidden = false;
+        slotsLoadClinicians();
+    }
+
     function bookRenderClinicians(data) {
         book.locationId = data.location_id ? Number(data.location_id) : null;
         book.clinicians = Array.isArray(data.clinicians) ? data.clinicians : [];
@@ -2946,6 +3248,25 @@ $cpms_reception_cfg = [
                 bookSubmit();
             });
         }
+        var slotsLoad = el('sr-slots-load');
+        if (slotsLoad) {
+            slotsLoad.addEventListener('click', function () {
+                slotsLoadDay(false);
+            });
+        }
+        var slotsDate = el('sr-slots-date');
+        if (slotsDate) {
+            slotsDate.addEventListener('change', function () {
+                slotsLoadDay(false);
+            });
+        }
+        var slotsClinician = el('sr-slots-clinician');
+        if (slotsClinician) {
+            slotsClinician.addEventListener('change', function () {
+                slotsLoadDay(false);
+            });
+        }
+        slotsScope();
     }());
 
     function poll() {

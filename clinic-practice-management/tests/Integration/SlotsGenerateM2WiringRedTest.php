@@ -946,4 +946,97 @@ final class SlotsGenerateM2WiringRedTest extends WP_UnitTestCase
         self::assertGreaterThan(0, $malB4, "C7-B/4 malformed (CURRENT fallback = settings path, B horizon 5): Clinic B day4 ($day4) must have slots");
         self::assertSame(0, $warningsMalformed, 'C7-B/4 malformed: CURRENT behavior must NOT record an invalid-horizon skip (settings fallback, unchanged)');
     }
+
+    /**
+     * Design G — the shared parent locks (Clinic, then Clinician) come before
+     * the slot inserts of one candidate, and no Location row lock sits between.
+     */
+    public function testParentSharedLocksPrecedeTheSlotInserts(): void
+    {
+        global $wpdb;
+        $db = App::db();
+
+        $this->purgeJobs();
+        $wpdb->query($wpdb->prepare(
+            'DELETE FROM ' . $db->table('cpms_schedule_slots') . ' WHERE clinician_id IN (%d, %d)',
+            $this->clinicianA,
+            $this->clinicianB
+        ));
+
+        $this->resetAppCaches();
+        wp_set_current_user(0);
+        $this->assertDispatcherCacheFresh();
+
+        $statements = [];
+        $recorder   = static function (string $sql) use (&$statements): string {
+            $statements[] = $sql;
+
+            return $sql;
+        };
+
+        add_filter('query', $recorder);
+        try {
+            $queue = App::jobs();
+            $now   = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            $jobId = $queue->enqueue('slots.generate', [], $now, 3, 1);
+            self::assertGreaterThan(0, $jobId);
+            App::runTick(20);
+        } finally {
+            remove_filter('query', $recorder);
+        }
+
+        $clinic_table    = $db->table('cpms_clinics');
+        $clinician_table = $db->table('cpms_clinicians');
+        $location_table  = $db->table('cpms_locations');
+        $slice_table     = $db->table('cpms_schedule_slots');
+
+        $shares      = [];
+        $first_insert = null;
+        $last_insert  = null;
+        foreach ($statements as $index => $sql) {
+            $trimmed = rtrim($sql);
+            if (str_contains($sql, $clinic_table) && preg_match('/LOCK IN SHARE MODE$/i', $trimmed)) {
+                $shares[] = ['table' => 'clinic', 'index' => $index];
+            }
+            if (str_contains($sql, $clinician_table) && preg_match('/LOCK IN SHARE MODE$/i', $trimmed)) {
+                $shares[] = ['table' => 'clinician', 'index' => $index];
+            }
+            if (str_contains($sql, 'INSERT IGNORE INTO ' . $slice_table)) {
+                if ($first_insert === null) {
+                    $first_insert = $index;
+                }
+                $last_insert = $index;
+            }
+        }
+
+        fwrite(STDERR, sprintf(
+            "LOCKORDER shares=%d first_insert=%s last_insert=%s statements=%d\n",
+            count($shares),
+            var_export($first_insert, true),
+            var_export($last_insert, true),
+            count($statements)
+        ));
+
+        self::assertGreaterThanOrEqual(2, count($shares), 'The generator must take shared locks on the Clinic row and on the Clinician row.');
+        self::assertNotNull($first_insert, 'The generator must insert slot rows.');
+        self::assertSame('clinic', $shares[0]['table'], 'The first shared lock must be the Clinic row.');
+        self::assertSame('clinician', $shares[1]['table'], 'The second shared lock must be the Clinician row.');
+        self::assertLessThan($first_insert, $shares[1]['index'], 'Both shared locks must come before the first slot insert.');
+
+        // The observed candidate ends at its last slot insert; the next
+        // candidate's lifecycle validation (which does lock the Location) starts
+        // a new window.
+        $next_boundary = $shares[2]['index'] ?? (count($statements) + 1);
+        $window_end    = $last_insert;
+        foreach ($statements as $index => $sql) {
+            if ($index > $shares[1]['index'] && $index < $next_boundary && str_contains($sql, 'INSERT IGNORE INTO ' . $slice_table)) {
+                $window_end = $index;
+            }
+        }
+        for ($i = $shares[0]['index']; $i <= $window_end; $i++) {
+            $sql = $statements[$i];
+            $location_lock = str_contains($sql, $location_table) && preg_match('/FOR UPDATE\s*$/i', rtrim($sql));
+            self::assertFalse((bool) $location_lock, 'No Location row lock may sit inside the candidate window.');
+        }
+    }
 }

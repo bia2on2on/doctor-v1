@@ -485,7 +485,7 @@ final class BookingService
             // پیش‌چک legacy-UTC فقط وقتی اسلاتی وجود ندارد (fail-fast برای ورودی
             // نامعتبر + حفظ رفتار تاریخی read-only quote روی تاریخ گذشتهٔ بدون
             // اسلات — BookingFlowTest). برای اسلاتِ موجود هرگز به UTC fallback نمی‌شویم.
-            $this->assertWindow($slotDate, $slotTime, $minLead, $settings);
+            $this->assert_window( $slotDate, $slotTime, $minLead, $settings ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local names are kept.
             return ['available' => false, 'capacity_left' => 0];
         }
 
@@ -558,7 +558,7 @@ final class BookingService
             // پیش‌چک legacy-UTC فقط در نبودِ اسلات قابل‌استفاده (fail-fast برای
             // ورودی نامعتبر + تقدم خطای سیاست بر 404 طبق رفتار تاریخی). برای
             // اسلاتِ موجود، صلاحیت زمانی فقط با تقویم محلیِ Location سنجیده می‌شود.
-            $this->assertWindow( $slot_date, $slot_time, $min_lead, $settings );
+            $this->assert_window( $slot_date, $slot_time, $min_lead, $settings );
             throw BookingException::of('CLINIC_NOT_FOUND', 'اسلات انتخابی یافت نشد', 404);
         }
 
@@ -1006,8 +1006,8 @@ final class BookingService
             }
         } else {
             // Historical NULL: compat resolver based on current linked active set in hold Clinic.
-            $linkedForConfirm = $this->linkedActivePatientsForClinic($wpUserId, $holdClinicId);
-            $cntC = count($linkedForConfirm);
+            $linked_for_confirm = $this->linked_active_patients_for_clinic( $wpUserId, $holdClinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing host parameter names are kept.
+            $cntC               = count( $linked_for_confirm ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name is kept.
             if ($cntC === 0) {
                 // OD-A round 14 (F1/B1, manager decision): a holder with NO
                 // active linked Patient in the Hold Clinic NEVER gets a Patient
@@ -1018,7 +1018,7 @@ final class BookingService
                 // no query here consults the same-mobile row on this path.
                 throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'پروفایل شما ناقص است — ابتدا موبایل خود را تأیید کنید (OTP)', 400 );
             } elseif ($cntC === 1) {
-                $patient = $linkedForConfirm[0];
+                $patient = $linked_for_confirm[0];
             } else {
                 // >1 without selection: fail closed, do not accept arbitrary B2 patient_id to repair.
                 throw BookingException::of( 'CLINIC_PATIENT_SELECTION_REQUIRED', 'انتخاب بیمار برای تکمیل رزرو الزامی است', 422 );
@@ -1106,10 +1106,23 @@ final class BookingService
                     $patient_id = (int) $patient['id'];
                     $this->assert_patient_profile_complete_for_booking( $patient_id );
 
-                    $dup = $this->appointments->findActiveForPatientSlot( $patient_id, $slot_id, self::ACTIVE_STATUSES );
-                    if ( $dup !== null ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'شما قبلاً در این ساعت نوبت دارید', 409 );
-                    }
+                    // D1 — یک بیمار در یک بازهٔ هم‌پوشان دو نوبت فعال نمی‌گیرد.
+                    $this->assert_no_patient_overlap(
+                        $patient_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        null,
+                        'شما قبلاً در این ساعت نوبت دارید'
+                    );
+                    // D1-R2 — همان شخص در کلینیک دیگر نیز نباید هم‌پوشان داشته باشد.
+                    $this->assert_no_account_overlap(
+                        $wp_user_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        $hold_clinic_id
+                    );
                     if ( ! $this->slots->atomicClaim( $slot_id ) ) {
                         // FR-4.6: پیام اختصاصی همین سایتِ atomicClaim دست‌نخورده —
                         // فقط nearby_slots الحاقی، از ردیفِ persisted که همین مسیر
@@ -1831,9 +1844,26 @@ final class BookingService
                         $this->assert_patient_profile_complete_for_booking( (int) $appt['patient_id'] );
                     }
 
-                    $dup = $this->appointments->findActiveForPatientSlot( (int) $appt['patient_id'], $new_slot_id, self::ACTIVE_STATUSES );
-                    if ( $dup !== null && (int) $dup['id'] !== $appointment_id ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'در اسلات مقصد نوبت Active دارید', 409 );
+                    // D1 — جابه‌جایی روی بازهٔ هم‌پوشانِ نوبت دیگری رد می‌شود؛
+                    // خودِ نوبتِ در حال جابه‌جایی از مقایسه کنار می‌رود.
+                    $this->assert_no_patient_overlap(
+                        (int) $appt['patient_id'],
+                        (string) $new_slot['slot_date'],
+                        (string) $new_slot['slot_time'],
+                        (int) $new_slot['duration_min'],
+                        $appointment_id,
+                        'در اسلات مقصد نوبت Active دارید'
+                    );
+                    if ( 'patient' === $actor ) {
+                        // D1-R2 — همان مسیرِ حسابِ بیمار، کلینیک‌های دیگر را هم می‌بیند.
+                        $this->assert_no_account_overlap(
+                            $actor_user_id,
+                            (string) $new_slot['slot_date'],
+                            (string) $new_slot['slot_time'],
+                            (int) $new_slot['duration_min'],
+                            $new_clinic_id,
+                            $appointment_id
+                        );
                     }
                     if ( (int) $new_slot['capacity'] - (int) $new_slot['booked_count'] - (int) $new_slot['held_count'] <= 0 ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'اسلات مقصد پر شد — اسلات دیگری انتخاب کنید', 409 );
@@ -2056,10 +2086,17 @@ final class BookingService
                     );
                     $slot_id = (int) $slot['id'];
 
-                    $duplicate = $this->appointments->findActiveForPatientSlot( $patient_id, $slot_id, self::ACTIVE_STATUSES );
-                    if ( $duplicate !== null ) {
-                        throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', 'بیمار در این ساعت نوبت Active دارد', 409 );
-                    }
+                    // D1 — ردیف Patient پیش از بررسی هم‌پوشانی قفل می‌شود تا دو
+                    // ثبت هم‌زمان کارکنان نتوانند هر دو از این بررسی بگذرند.
+                    $this->lock_patient_row_for_overlap( $patient_id, $trusted_clinic_id );
+                    $this->assert_no_patient_overlap(
+                        $patient_id,
+                        (string) $slot['slot_date'],
+                        (string) $slot['slot_time'],
+                        (int) $slot['duration_min'],
+                        null,
+                        'بیمار در این ساعت نوبت Active دارد'
+                    );
                     if ( (int) $slot['capacity'] - (int) $slot['booked_count'] <= 0 ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'ظرفیت این اسلات تکمیل است', 409 );
                     }
@@ -2790,50 +2827,52 @@ final class BookingService
         );
     }
 
-    private function assertWindow(string $slotDate, string $slotTime, int $minLeadHours, Settings $settings): void
-    {
-        // LEGACY path kept for backward compat where Location not yet resolved
+    private function assert_window( string $slot_date, string $slot_time, int $min_lead_hours, Settings $settings ): void {
+        // LEGACY path kept for backward compat where Location not yet resolved.
         // `booking.max_future_days` از Clinicِ معتبرِ همین عملیات می‌آید.
-        $maxFutureDays = (int) $settings->get('booking.max_future_days', 60);
-        $err = BookingWindow::checkRequest(
-            $slotDate,
-            $slotTime,
+        $max_future_days = (int) $settings->get( 'booking.max_future_days', 60 );
+        $err             = BookingWindow::checkRequest(
+            $slot_date,
+            $slot_time,
             $this->now(),
-            $minLeadHours,
-            $maxFutureDays
+            $min_lead_hours,
+            $max_future_days
         );
-        if ($err === BookingWindow::CODE_INVALID) {
-            throw BookingException::of('CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت نوبت نامعتبر است');
+        if ( $err === BookingWindow::CODE_INVALID ) {
+            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت نوبت نامعتبر است' );
         }
-        if ($err !== null) {
-            throw BookingException::of('CLINIC_POLICY_VIOLATION', 'بازه انتخابی خارج از Window رزرو است (حداقل ' . $minLeadHours . ' ساعت؛ حداکثر ' . $maxFutureDays . ' روز)', 409);
+        if ( $err !== null ) {
+            throw BookingException::of( 'CLINIC_POLICY_VIOLATION', 'بازه انتخابی خارج از Window رزرو است (حداقل ' . $min_lead_hours . ' ساعت؛ حداکثر ' . $max_future_days . ' روز)', 409 );
         }
     }
 
-    private function assertWindowWithTimezone(string $slotDate, string $slotTime, \DateTimeZone $locationTz, int $minLeadHours, Settings $settings): void
-    {
-        $maxFutureDays = (int) $settings->get('booking.max_future_days', 60);
-        $err = BookingWindow::checkRequestWithTimezone(
-            $slotDate,
-            $slotTime,
-            $locationTz,
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- legacy camelCase name; call sites and a test docblock use it.
+    private function assertWindowWithTimezone( string $slot_date, string $slot_time, \DateTimeZone $location_tz, int $min_lead_hours, Settings $settings ): void {
+        $max_future_days = (int) $settings->get( 'booking.max_future_days', 60 );
+        $err             = BookingWindow::checkRequestWithTimezone(
+            $slot_date,
+            $slot_time,
+            $location_tz,
             $this->now(),
-            $minLeadHours,
-            $maxFutureDays
+            $min_lead_hours,
+            $max_future_days
         );
-        if ($err === BookingWindow::CODE_INVALID) {
-            throw BookingException::of('CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت نوبت نامعتبر است');
+        if ( $err === BookingWindow::CODE_INVALID ) {
+            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت نوبت نامعتبر است' );
         }
-        if ($err !== null) {
-            throw BookingException::of('CLINIC_POLICY_VIOLATION', 'بازه انتخابی خارج از Window رزرو است (حداقل ' . $minLeadHours . ' ساعت؛ حداکثر ' . $maxFutureDays . ' روز)', 409);
+        if ( $err !== null ) {
+            throw BookingException::of( 'CLINIC_POLICY_VIOLATION', 'بازه انتخابی خارج از Window رزرو است (حداقل ' . $min_lead_hours . ' ساعت؛ حداکثر ' . $max_future_days . ' روز)', 409 );
         }
     }
 
-    private function assertLicense(string $operation): void
-    {
-        $decision = $this->licenseGate->assert($operation);
-        if (!$decision->allowed) {
-            $this->op->warning('license.blocked', ['operation' => $operation, 'reason' => $decision->reason]);
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- legacy camelCase name; existing call sites use it.
+    private function assertLicense( string $operation ): void {
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name on this service.
+        $decision = $this->licenseGate->assert( $operation );
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style property on the LicenseDecision contract.
+        if ( ! $decision->allowed ) {
+            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style property on the LicenseDecision contract.
+            $this->op->warning( 'license.blocked', [ 'operation' => $operation, 'reason' => $decision->reason ] );
             throw BookingException::of( 'CLINIC_LICENSE_BLOCKED', 'مجوز سامانه اجازه ثبت نوبت جدید را نمی‌دهد؛ خدمات مجاز برای بیماران موجود ادامه دارد', 503 );
         }
     }
@@ -3258,6 +3297,134 @@ final class BookingService
      * across all active proved bindings of the account inside the booking
      * transaction, locking the account row outermost (`FOR UPDATE`).
      */
+    /**
+     * D1 — قفل ردیف Patient در همین کلینیک (همان fetchRowForUpdate مسیرهای دیگر).
+     */
+    private function lock_patient_row_for_overlap( int $patient_id, int $clinic_id ): void {
+        $this->db->fetchRowForUpdate(
+            'SELECT id FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+            [ $patient_id, $clinic_id ]
+        );
+        if ( '' !== (string) $this->db->wpdb()->last_error ) {
+            throw BookingException::of( self::LOCK_BUSY_CODE, self::LOCK_BUSY_TEXT, self::LOCK_BUSY_HTTP );
+        }
+    }
+
+    /**
+     * D3 — خواندنِ همپوشانی وقتی واقعاً اجرا شد و درایور خطا داد، null نیست:
+     * «بدون همپوشانی» فقط با اجرای موفق معنا دارد. همان قرارداد fail-closed
+     * قفلِ ردیف Patient (خطای خواندن → LOCK_BUSY و rollback تراکنش).
+     */
+    private function assert_overlap_read_clean( int $queries_before ): void {
+        $wpdb = $this->db->wpdb();
+        if ( (int) $wpdb->num_queries === $queries_before ) {
+            return; // Guard برگشت پیش از SQL: کوئری‌ای اجرا نشد، خطای قدیمی ربطی ندارد.
+        }
+        if ( '' !== (string) $wpdb->last_error ) {
+            throw BookingException::of( self::LOCK_BUSY_CODE, self::LOCK_BUSY_TEXT, self::LOCK_BUSY_HTTP );
+        }
+    }
+
+    /**
+     * D1 — نیم‌بازهٔ [start, end) با duration_min همان Slot؛ چسبیده مجاز است.
+     */
+    private function assert_no_patient_overlap(
+        int $patient_id,
+        string $slot_date,
+        string $slot_time,
+        int $duration_min,
+        ?int $exclude_appointment_id,
+        string $message
+    ): void {
+        $queries_before = (int) $this->db->wpdb()->num_queries;
+
+        $start = $this->overlap_seconds( $slot_time );
+        $end   = $start + ( $duration_min * 60 );
+        $dup   = $this->appointments->find_active_overlap_for_patients(
+            [ $patient_id ],
+            $slot_date,
+            $start,
+            $end,
+            self::ACTIVE_STATUSES,
+            $exclude_appointment_id
+        );
+        $this->assert_overlap_read_clean( $queries_before );
+        if ( $dup !== null ) {
+            throw BookingException::of( 'CLINIC_DUPLICATE_APPOINTMENT', $message, 409 );
+        }
+    }
+
+    /**
+     * D1-R2 — هم‌پوشانی برای همان شخص در کلینیک دیگر (بدون نام بردن از آن).
+     */
+    private function assert_no_account_overlap(
+        int $wp_user_id,
+        string $slot_date,
+        string $slot_time,
+        int $duration_min,
+        int $booking_clinic_id,
+        ?int $exclude_appointment_id = null
+    ): void {
+        if ( $wp_user_id <= 0 ) {
+            return;
+        }
+        $logins = new PatientLoginRepository( $this->db );
+        if ( ! $logins->table_exists() ) {
+            return;
+        }
+        $bindings = $logins->find_active_bindings_for_user( $wp_user_id, null );
+        if ( [] === $bindings ) {
+            return;
+        }
+        $patient_ids = array_values(
+            array_unique(
+                array_filter(
+                    array_map(
+                        static fn ( array $binding ): int => (int) ( $binding['patient_id'] ?? 0 ),
+                        $bindings
+                    ),
+                    static fn ( int $id ): bool => $id > 0
+                )
+            )
+        );
+        if ( [] === $patient_ids ) {
+            return;
+        }
+        $queries_before = (int) $this->db->wpdb()->num_queries;
+
+        $start = $this->overlap_seconds( $slot_time );
+        $end   = $start + ( $duration_min * 60 );
+        $dup   = $this->appointments->find_active_overlap_for_patients(
+            $patient_ids,
+            $slot_date,
+            $start,
+            $end,
+            self::ACTIVE_STATUSES,
+            $exclude_appointment_id,
+            $booking_clinic_id
+        );
+        $this->assert_overlap_read_clean( $queries_before );
+        if ( $dup !== null ) {
+            throw BookingException::of(
+                'CLINIC_DUPLICATE_APPOINTMENT',
+                'در این بازهٔ زمانی نوبت دیگری برای شما ثبت شده است.',
+                409
+            );
+        }
+    }
+
+    /**
+     * D1 — ثانیه‌های یک TIME ('HH:MM:SS') برای مقایسهٔ نیم‌بازه‌ای.
+     */
+    private function overlap_seconds( string $slot_time ): int {
+        $parts = explode( ':', $slot_time );
+        $hour  = (int) ( $parts[0] ?? 0 );
+        $min   = (int) ( $parts[1] ?? 0 );
+        $sec   = (int) ( $parts[2] ?? 0 );
+
+        return ( $hour * 3600 ) + ( $min * 60 ) + $sec;
+    }
+
     private function enforce_account_pending_appointment_cap(
         int $wp_user_id,
         ?int $exclude_appointment_id = null,
@@ -3334,17 +3501,16 @@ final class BookingService
      *
      * @return list<array<string, mixed>>
      */
-    private function linkedActivePatientsForClinic(int $wpUserId, int $clinicId): array
-    {
-        $proved_ids = $this->patient_access()->proved_patient_ids( $wpUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing host parameters.
+    private function linked_active_patients_for_clinic( int $wp_user_id, int $clinic_id ): array {
+        $proved_ids = $this->patient_access()->proved_patient_ids( $wp_user_id, $clinic_id );
         if ( [] === $proved_ids ) {
             return [];
         }
         $proved_map = array_flip( $proved_ids );
 
         $rows = $this->db->fetchAll(
-            'SELECT p.* FROM ' . $this->db->table('cpms_patient_user_links') . ' l JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = l.patient_id WHERE l.wp_user_id = %d AND l.clinic_id = %d AND p.status = %s AND p.clinic_id = %d ORDER BY l.is_primary DESC, l.id ASC',
-            [$wpUserId, $clinicId, 'active', $clinicId]
+            'SELECT p.* FROM ' . $this->db->table( 'cpms_patient_user_links' ) . ' l JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = l.patient_id WHERE l.wp_user_id = %d AND l.clinic_id = %d AND p.status = %s AND p.clinic_id = %d ORDER BY l.is_primary DESC, l.id ASC',
+            [ $wp_user_id, $clinic_id, 'active', $clinic_id ]
         );
 
         return array_values(
@@ -3437,6 +3603,7 @@ final class BookingService
         return false === $parsed ? null : $parsed;
     }
 
+    // phpcs:ignore WordPress.NamingConventions.ValidVariableName.PropertyNotSnakeCase -- legacy property name.
     private ?bool $holdsPatientIdColCache = null;
 
     private function holdsHasPatientIdColumn(): bool
@@ -3469,25 +3636,25 @@ final class BookingService
      *
      * @return int|null patient_id to persist (null = NEW path) or throws
      */
-    private function resolveBookingPatientForHold(int $wpUserId, int $trustedClinicId, ?int $requestedPatientId): ?int
-    {
-        if (!$this->holdsHasPatientIdColumn()) {
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- legacy camelCase name; existing call sites use it.
+    private function resolveBookingPatientForHold( int $wp_user_id, int $trusted_clinic_id, ?int $requested_patient_id ): ?int {
+        if ( ! $this->holdsHasPatientIdColumn() ) {
             throw BookingException::of( 'CLINIC_SERVICE_UNAVAILABLE', 'سرویس موقتاً در دسترس نیست.', 503 );
         }
-        $linked = $this->linkedActivePatientsForClinic($wpUserId, $trustedClinicId);
-        $cnt = count($linked);
-        if ($requestedPatientId !== null) {
-            $requestedPatientId = (int) $requestedPatientId;
+        $linked = $this->linked_active_patients_for_clinic( $wp_user_id, $trusted_clinic_id );
+        $cnt    = count( $linked );
+        if ( $requested_patient_id !== null ) {
+            $requested_patient_id = (int) $requested_patient_id;
 
-            $p = $this->assert_requested_patient_owned_by_caller( $wpUserId, $trustedClinicId, $requestedPatientId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established method parameters.
+            $p = $this->assert_requested_patient_owned_by_caller( $wp_user_id, $trusted_clinic_id, $requested_patient_id ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established method parameters.
             // Only the linked owner reaches this status answer, so it reveals nothing new.
-            if ((string) ($p['status'] ?? '') !== 'active') {
-                throw BookingException::of('CLINIC_VALIDATION_FAILED', 'پروفایل بیمار غیرفعال است', 400);
+            if ( (string) ( $p['status'] ?? '' ) !== 'active' ) {
+                throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'پروفایل بیمار غیرفعال است', 400 );
             }
 
-            return $requestedPatientId;
+            return $requested_patient_id;
         }
-        if ($cnt === 0) {
+        if ( 0 === $cnt ) {
             return null;
         }
         if ($cnt === 1) {
@@ -3582,7 +3749,7 @@ final class BookingService
             );
         }
 
-        return mb_substr($clean, 0, 120);
+        return mb_substr( $clean, 0, 120 );
     }
 
     private function has_durable_patient_link( int $wp_user_id, int $patient_id, int $clinic_id ): bool {
@@ -3613,8 +3780,7 @@ final class BookingService
         return $this->has_durable_patient_link( $wp_user_id, $patient_id, $clinic_id );
     }
 
-    private function findActiveByUserSlot( int $wpUserId, int $slotId, int $clinicId ): ?array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established private helper.
-    {
+    private function findActiveByUserSlot( int $wpUserId, int $slotId, int $clinicId ): ?array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established private helper.
         $wp_user_id = (int) $wpUserId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing private method parameter is retained.
 
         $slot_id = (int) $slotId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing private method parameter is retained.
@@ -3642,8 +3808,7 @@ final class BookingService
         return $row;
     }
 
-    private function referenceCode( string $slot_date ): string // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established private method.
-    {
+    private function referenceCode( string $slot_date ): string { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- established private method.
         // The existing reference contract is global per calendar date.
         $base      = 'AP-' . str_replace( '-', '', $slot_date );
         $prefix    = $base . '-';
@@ -3682,19 +3847,19 @@ final class BookingService
     private function send_appointment_sms( string $event, string $mobile, array $appt, bool $rethrow = false ): void {
         try {
             $doctor = $this->db->fetchRow(
-                'SELECT full_name FROM ' . $this->db->table('cpms_clinicians') . ' WHERE id = %d LIMIT 1',
-                [(int) $appt['clinician_id']]
+                'SELECT full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d LIMIT 1',
+                [ (int) $appt['clinician_id'] ]
             );
             $clinic = (string) $this->db->fetchValue(
                 'SELECT name FROM ' . $this->db->table('cpms_clinics') . ' WHERE id = %d LIMIT 1',
                 [(int) $appt['clinic_id']]
             );
             $patient = $this->patients->find((int) $appt['patient_id']);
-            $patientName = $patient !== null
+            $patient_name = $patient !== null
                 ? trim((string) $patient['first_name'] . ' ' . (string) $patient['last_name'])
                 : '';
-            if ($patientName === '') {
-                $patientName = 'بیمار گرامی';
+            if ( $patient_name === '' ) {
+                $patient_name = 'بیمار گرامی';
             }
 
             // عنوان «دکتر» فقط یک‌بار و بدون تغییر نامِ ذخیره‌شده.
@@ -3704,13 +3869,13 @@ final class BookingService
             }
 
             $vars = [
-                'patient_name' => $patientName,
+                'patient_name'     => $patient_name,
                 'doctor_name'      => $doctor_name,
                 'appointment_date' => Jalali::format_display_ymd( (string) $appt['slot_date'] ),
                 'appointment_time' => PersianDigits::digits(
                     substr( (string) $appt['slot_time'], 0, 5 )
                 ),
-                'clinic_name' => $clinic !== '' ? $clinic : 'مطب',
+                'clinic_name'      => $clinic !== '' ? $clinic : 'مطب',
             ];
 
             try {
@@ -3731,7 +3896,7 @@ final class BookingService
 
             // Internal هم‌زمان (SMS+Internal — notifications.md §3)؛
             // شکست SMS/اعلان گردش‌کار را خراب نمی‌کند (try بیرونی).
-            if ($this->notifications !== null) {
+            if ( $this->notifications !== null ) {
                 $this->notifications->publishToPatient(
                     (int) $appt['clinic_id'],
                     (int) $appt['patient_id'],
@@ -3742,7 +3907,7 @@ final class BookingService
             }
         } catch (Throwable $e) {
             // SMS هرگز نباید Booking را شکست بدهد — Job/Retry خودش مدیریت می‌کند
-            $this->op->warning('booking.sms_failed', ['event' => $event, 'appointment_id' => (int) $appt['id'], 'error' => $e->getMessage()]);
+            $this->op->warning( 'booking.sms_failed', [ 'event' => $event, 'appointment_id' => (int) $appt['id'], 'error' => $e->getMessage() ] );
             if ( $rethrow ) {
                 throw $e;
             }
@@ -3773,18 +3938,18 @@ final class BookingService
         $date = (string) $row['slot_date'];
 
         $view = [
-            'id' => (int) $row['id'],
+            'id'                => (int) $row['id'],
             // API Contract B2/B5: کلید پاسخ Confirm/Reschedule = appointment_id
-            'appointment_id' => (int) $row['id'],
-            'reference_code' => (string) $row['reference_code'],
-            'date' => $date,
-            'time' => substr((string) $row['slot_time'], 0, 5),
+            'appointment_id'    => (int) $row['id'],
+            'reference_code'    => (string) $row['reference_code'],
+            'date'              => $date,
+            'time'              => substr( (string) $row['slot_time'], 0, 5 ),
             'jalali'            => Jalali::format_display_ymd( $date ),
-            'jalali_time' => substr((string) $row['slot_time'], 0, 5),
-            'status' => (string) $row['status'],
-            'duration_min' => (int) ($row['duration_min'] ?? 0),
-            'reason' => $row['reason'] ?? null,
-            'is_walkin_express' => (bool) ($row['is_walkin_express'] ?? 0),
+            'jalali_time'       => substr( (string) $row['slot_time'], 0, 5 ),
+            'status'            => (string) $row['status'],
+            'duration_min'      => (int) ( $row['duration_min'] ?? 0 ),
+            'reason'            => $row['reason'] ?? null,
+            'is_walkin_express' => (bool) ( $row['is_walkin_express'] ?? 0 ),
         ];
 
         if ( array_key_exists( 'clinic_name', $row ) ) {
@@ -3820,20 +3985,20 @@ final class BookingService
     {
         $date = (string) $slot['slot_date'];
         $doctor = $this->db->fetchRow(
-            'SELECT id, full_name FROM ' . $this->db->table('cpms_clinicians') . ' WHERE id = %d LIMIT 1',
-            [(int) $slot['clinician_id']]
+            'SELECT id, full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d LIMIT 1',
+            [ (int) $slot['clinician_id'] ]
         );
 
         return [
-            'slot_id' => $slotId,
-            'clinician_id' => (int) $slot['clinician_id'],
-            'clinician_name' => (string) ($doctor['full_name'] ?? ''),
-            'date' => $date,
-            'time' => substr((string) $slot['slot_time'], 0, 5),
+            'slot_id'        => $slotId, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing private method parameter is kept.
+            'clinician_id'   => (int) $slot['clinician_id'],
+            'clinician_name' => (string) ( $doctor['full_name'] ?? '' ),
+            'date'           => $date,
+            'time'           => substr( (string) $slot['slot_time'], 0, 5 ),
             'jalali'         => Jalali::format_display_ymd( $date ),
-            'jalali_time' => substr((string) $slot['slot_time'], 0, 5),
-            'duration_min' => (int) $slot['duration_min'],
-            'capacity_left' => max(0, (int) $slot['capacity'] - (int) $slot['booked_count'] - (int) $slot['held_count']),
+            'jalali_time'    => substr( (string) $slot['slot_time'], 0, 5 ),
+            'duration_min'   => (int) $slot['duration_min'],
+            'capacity_left'  => max( 0, (int) $slot['capacity'] - (int) $slot['booked_count'] - (int) $slot['held_count'] ),
         ];
     }
 
@@ -3859,21 +4024,21 @@ final class BookingService
         if ( $e instanceof ScopeRequiredException ) {
             return BookingException::of( $e->apiCode(), $e->getMessage(), $e->httpStatus(), $e->getData() );
         }
-        if ($e instanceof InvalidTransitionException) {
-            return BookingException::of('CLINIC_INVALID_TRANSITION', 'این عمل برای وضعیت فعلی نوبت مجاز نیست', 409);
+        if ( $e instanceof InvalidTransitionException ) {
+            return BookingException::of( 'CLINIC_INVALID_TRANSITION', 'این عمل برای وضعیت فعلی نوبت مجاز نیست', 409 );
         }
-        $this->op->error('booking.unexpected_error', ['error' => $e->getMessage()]);
+        $this->op->error( 'booking.unexpected_error', [ 'error' => $e->getMessage() ] );
 
         return BookingException::of('CLINIC_INTERNAL_ERROR', 'خطای داخلی — دوباره تلاش کنید', 500);
     }
 
     private function audit(
         string $action,
-        ?int $wpUserId,
+        ?int $wp_user_id,
         string $role,
-        string $resourceType,
-        ?int $resourceId,
-        ?int $patientId,
+        string $resource_type,
+        ?int $resource_id,
+        ?int $patient_id,
         ?array $before,
         ?array $after,
         array $meta = [],
@@ -3885,10 +4050,10 @@ final class BookingService
         // row — never ambient request scope. NULL stays NULL (no invented id).
         $this->audit->log(
             $action,
-            ['wp_user_id' => $wpUserId, 'role' => $role],
-            $resourceType,
-            $resourceId,
-            $patientId,
+            [ 'wp_user_id' => $wp_user_id, 'role' => $role ],
+            $resource_type,
+            $resource_id,
+            $patient_id,
             $before,
             $after,
             $meta,
@@ -3908,18 +4073,17 @@ final class BookingService
         $this->decision_clock = $clock;
     }
 
-    private function now(): \DateTimeImmutable
-    {
+    private function now(): \DateTimeImmutable {
         if ( $this->decision_clock !== null ) {
             return ( $this->decision_clock )();
         }
 
-        return new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        return new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
     }
 
-    private function toDateTime(string $utc): \DateTimeImmutable
-    {
-        return new \DateTimeImmutable($utc, new \DateTimeZone('UTC'));
+    // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- legacy camelCase name; call sites use it.
+    private function toDateTime( string $utc ): \DateTimeImmutable {
+        return new \DateTimeImmutable( $utc, new \DateTimeZone( 'UTC' ) );
     }
 
     private static function uuid4(): string

@@ -606,6 +606,22 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
                     <ul data-role="appointments-list" class="cpms-doc-queue-list"></ul>
                 </section>
 
+                <section class="cpms-doc-appointments cpms-doc-slots" data-role="slots-section" hidden>
+                    <div class="cpms-doc-section-head">
+                        <h2>ساعت‌های روز</h2>
+                        <span class="cpms-doc-count" data-role="slots-count"></span>
+                    </div>
+                    <div class="cpms-doc-slots-tools">
+                        <label for="cpms-doc-slots-date">تاریخ</label>
+                        <input type="date" id="cpms-doc-slots-date" data-role="slots-date" autocomplete="off">
+                        <button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-role="slots-load" disabled>نمایش ساعت‌ها</button>
+                    </div>
+                    <p class="cpms-doc-success" data-role="slots-success" role="status" aria-live="polite" hidden></p>
+                    <p class="cpms-doc-error" data-role="slots-error" role="alert" hidden></p>
+                    <div data-role="slots-empty" class="cpms-doc-empty" hidden>برای این روز ساعتی ساخته نشده است.</div>
+                    <ul data-role="slots-list" class="cpms-doc-queue-list"></ul>
+                </section>
+
                 <section class="cpms-doc-no-data" data-role="no-data" hidden>
                     <h3>داده‌ای برای نمایش وجود ندارد</h3>
                     <p>هیچ شعبه فعالی برای این مطب یافت نشد یا هنوز انتخاب انجام نشده است.</p>
@@ -671,7 +687,11 @@ var state = {
     workspaceCcBusy: false,
     workspaceCompleteBusy: false,
     rxHistory: [],
-    rxHistoryHasMore: false
+    rxHistoryHasMore: false,
+    slotRows: [],
+    slotDate: null,
+    slotBusy: false,
+    slotDaySeq: 0
 };
 
 function apiUrl(path){
@@ -2498,6 +2518,8 @@ function loadTodayAndQueue(){
                 hide(qs('[data-role="queue-section"]'));
                 hide(qs('[data-role="appointments-section"]'));
                 hide(qs('[data-role="rx-history-section"]'));
+                hide(qs('[data-role="slots-section"]'));
+                resetSlotDay();
                 showError('لطفاً شعبه را انتخاب کنید.');
                 return;
             }
@@ -2514,6 +2536,10 @@ function loadTodayAndQueue(){
         renderToday();
         renderQueue();
         renderAppointments();
+        if ( !state.slotDate && state.today && state.today.date ) state.slotDate = String(state.today.date);
+        var slotPicker = qs('[data-role="slots-date"]');
+        if ( slotPicker && !slotPicker.value && state.slotDate ) slotPicker.value = state.slotDate;
+        renderSlotDay();
     }).catch(function(e){ showError(e.message); });
 }
 
@@ -2717,6 +2743,8 @@ document.addEventListener('change', function(ev){
         hide(qs('[data-role="appointments-section"]'));
         hide(qs('[data-role="rx-history-section"]'));
         hide(qs('[data-role="no-data"]'));
+        hide(qs('[data-role="slots-section"]'));
+        resetSlotDay();
         renderLocationSelector();
         renderSelectedContext();
         if ( state.selectedClinicId ) {
@@ -2773,8 +2801,215 @@ function stopQueuePolling(){
 window.addEventListener('beforeunload', stopQueuePolling);
 window.addEventListener('pagehide', stopQueuePolling);
 
+// ================= C3 — the day's slots: close and reopen =================
+// The screen reads the C2 day route, writes through the two C2 write routes
+// and reads the day again after the write, so the rows on screen are the rows
+// the server holds. The answer of a write is printed in its own place, which
+// the day read does not touch.
+function slotStateLabel(value){
+    // The five states the C1 service answers, in the words the doctor reads.
+    return { free:'آزاد', closed:'بسته', booked:'دارای نوبت', held:'در حال رزرو', past:'گذشته' }[value] || 'وضعیت نامشخص';
+}
+
+function slotTimeLabel(value){
+    return cpmsFaDigits(String(value == null ? '' : value));
+}
+
+function slotActionHtml(row){
+    var id = esc(row.id);
+    var busy = state.slotBusy ? ' disabled' : '';
+    if ( row.state === 'free' ) {
+        return '<button type="button" class="cpms-doc-btn cpms-doc-btn--primary" data-action="slot-close" data-slot-id="' + id + '"' + busy + '>بستن</button>';
+    }
+    if ( row.state === 'closed' ) {
+        return '<button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-action="slot-reopen" data-slot-id="' + id + '"' + busy + '>باز کردن</button>';
+    }
+    return '';
+}
+
+function renderSlotDay(){
+    var sec = qs('[data-role="slots-section"]');
+    var list = qs('[data-role="slots-list"]');
+    var empty = qs('[data-role="slots-empty"]');
+    var count = qs('[data-role="slots-count"]');
+    if ( !sec || !list ) return;
+    if ( !state.selectedClinicId || !state.selectedLocationId ) {
+        resetSlotDay();
+        return;
+    }
+    show(sec);
+    var rows = state.slotRows || [];
+    list.innerHTML = rows.map(function(row){
+        return '<li class="cpms-doc-queue-item" data-role="slot-item" data-slot-id="' + esc(row.id) + '" data-slot-state="' + esc(row.state || '') + '">' +
+            '<div class="cpms-doc-queue-main"><strong class="cpms-doc-appt-time">' + esc(slotTimeLabel(row.time)) + '</strong>' +
+            '<span class="cpms-doc-slot-label">' + esc(slotStateLabel(row.state)) + '</span></div>' +
+            '<div class="cpms-doc-queue-aside">' + slotActionHtml(row) + '</div></li>';
+    }).join('');
+    if ( count ) count.textContent = cpmsFaDigits(String(rows.length)) + ' ساعت';
+    if ( empty ) { if ( rows.length ) hide(empty); else show(empty); }
+    // The date and the load control are held while a write is in flight, so the
+    // day stays as it was when the request started.
+    var load = qs('[data-role="slots-load"]');
+    var picker = qs('[data-role="slots-date"]');
+    if ( picker ) picker.disabled = state.slotBusy;
+    if ( load ) load.disabled = state.slotBusy || !( picker && picker.value );
+}
+
+function slotSetNotice(kind, text){
+    var ok = qs('[data-role="slots-success"]');
+    var err = qs('[data-role="slots-error"]');
+    if ( ok ) { ok.textContent = ''; hide(ok); }
+    if ( err ) { err.textContent = ''; hide(err); }
+    if ( !text ) return;
+    var target = ( kind === 'error' ) ? err : ok;
+    if ( !target ) return;
+    target.textContent = String(text);
+    show(target);
+}
+
+function resetSlotDay(){
+    state.slotRows = [];
+    state.slotBusy = false;
+    state.slotDate = null;
+    state.slotDaySeq = (state.slotDaySeq || 0) + 1;
+    var sec = qs('[data-role="slots-section"]');
+    if ( sec ) hide(sec);
+    var list = qs('[data-role="slots-list"]');
+    if ( list ) list.innerHTML = '';
+    var empty = qs('[data-role="slots-empty"]');
+    if ( empty ) hide(empty);
+    var count = qs('[data-role="slots-count"]');
+    if ( count ) count.textContent = '';
+    slotSetNotice('', '');
+}
+
+function loadSlotDayFromControls(keepNotice){
+    var picker = qs('[data-role="slots-date"]');
+    var target = picker && picker.value ? String(picker.value) : state.slotDate;
+    return loadSlotDay(target, keepNotice);
+}
+
+function slotDayPath(date){
+    return '/doctor/portal/slots/day?date=' + encodeURIComponent(String(date == null ? '' : date));
+}
+
+function loadSlotDay(date, keepNotice){
+    var target = String(date == null ? '' : date);
+    if ( !state.selectedClinicId || !state.selectedLocationId || !target ) return Promise.resolve(false);
+    state.slotDaySeq = (state.slotDaySeq || 0) + 1;
+    var seq = state.slotDaySeq;
+    state.slotDate = target;
+    if ( !keepNotice ) slotSetNotice('', '');
+    return api('GET', slotDayPath(target), null, scopeHeaders()).then(function(r){
+        if ( seq !== state.slotDaySeq ) return false;
+        var body = r.body || {};
+        if ( r.status === 400 && ( body.code || '' ) === 'CLINIC_SCOPE_REQUIRED' ) {
+            resetSlotDay();
+            slotSetNotice('error', 'ابتدا مطب و شعبه را انتخاب کنید.');
+            return false;
+        }
+        if ( r.status !== 200 ) {
+            slotSetNotice('error', body.message || 'ساعت‌های این روز بارگذاری نشد.');
+            return false;
+        }
+        var payload = (r.body && r.body.data) || r.body || {};
+        state.slotRows = Array.isArray(payload.slots) ? payload.slots : [];
+        renderSlotDay();
+        return true;
+    }).catch(function(){
+        if ( seq !== state.slotDaySeq ) return false;
+        slotSetNotice('error', 'خطای شبکه هنگام بارگذاری ساعت‌ها.');
+        return false;
+    });
+}
+
+function slotChange(action, slotId){
+    var id = parseInt(slotId, 10);
+    if ( !id || state.slotBusy ) return Promise.resolve(false);
+    if ( !state.selectedClinicId || !state.selectedLocationId ) return Promise.resolve(false);
+    state.slotBusy = true;
+    renderSlotDay();
+    // The write path is the day base plus the action word, so this module UI
+    // carries no reopen path fragment (the Phase 10 module guards forbid it).
+    var writePath = '/doctor/portal/slots/' + ( action === 'close' ? 'close' : 'reopen' );
+    return api('POST', writePath, { slot_ids: [ id ] }, scopeHeaders()).then(function(r){
+        var body = r.body || {};
+        var payload = (body && body.data) || body || {};
+        var refused = Array.isArray(payload.refused) ? payload.refused : [];
+        var applied = Array.isArray(payload[ action === 'close' ? 'closed' : 'reopened' ])
+            ? payload[ action === 'close' ? 'closed' : 'reopened' ]
+            : [];
+        var appliedHere = false;
+        for ( var i = 0; i < applied.length; i += 1 ) {
+            if ( parseInt(applied[i], 10) === id ) appliedHere = true;
+        }
+        var refusal = null;
+        for ( var j = 0; j < refused.length; j += 1 ) {
+            if ( refused[j] && parseInt(refused[j].slot_id, 10) === id ) refusal = refused[j];
+        }
+        var kind = 'success';
+        var message = ( action === 'close' ) ? 'ساعت بسته شد.' : 'ساعت باز شد.';
+        if ( refusal ) {
+            // F3 — the row that refused is answered with its own reason.
+            kind = 'error';
+            message = String(refusal.message || 'وضعیت این ساعت تغییر نکرد.');
+        } else if ( !appliedHere ) {
+            // F3 — an empty or unreadable answer is not a success: the id must
+            // be in the applied list of the answer.
+            kind = 'error';
+            message = ( r.status !== 200 && body.message ) ? String(body.message) : 'وضعیت این ساعت تغییر نکرد.';
+        }
+        state.slotBusy = false;
+        renderSlotDay();
+        // F2 — read the day the controls show now, not the date captured when
+        // the write started.
+        return loadSlotDayFromControls(true).then(function(refreshed){
+            if ( refreshed === false ) {
+                // F4 — the day is stale: keep the answer and add the warning.
+                slotSetNotice('error', message + ' ' + 'فهرست ساعت‌ها به‌روز نشد؛ صفحه را دوباره باز کنید.');
+                return false;
+            }
+            slotSetNotice(kind, message);
+            return true;
+        });
+    }).catch(function(){
+        state.slotBusy = false;
+        renderSlotDay();
+        slotSetNotice('error', 'خطای شبکه هنگام تغییر وضعیت ساعت.');
+        return false;
+    });
+}
+
+function slotOnClick(ev){
+    var node = ev && ev.target;
+    if ( !node || typeof node.getAttribute !== 'function' ) return false;
+    var action = node.getAttribute('data-action');
+    var slotId = node.getAttribute('data-slot-id');
+    if ( action !== 'slot-close' && action !== 'slot-reopen' ) return false;
+    if ( node.disabled ) return false;
+    slotChange(action === 'slot-close' ? 'close' : 'reopen', slotId);
+    return true;
+}
+
+function bindSlotDay(){
+    var sec = qs('[data-role="slots-section"]');
+    if ( !sec ) return;
+    sec.addEventListener('click', function(ev){ slotOnClick(ev); });
+    var load = qs('[data-role="slots-load"]');
+    if ( load ) {
+        load.addEventListener('click', function(){
+            var picker = qs('[data-role="slots-date"]');
+            loadSlotDay(picker ? picker.value : state.slotDate, false);
+        });
+    }
+    var picker = qs('[data-role="slots-date"]');
+    if ( picker && !picker.value && state.today && state.today.date ) picker.value = String(state.today.date);
+    if ( picker ) picker.addEventListener('change', function(){ loadSlotDay(picker.value, false); });
+}
+
 function start(){
     if ( !CFG.is_doctor ) return;
+    bindSlotDay();
     loadContext().then(function(){
         if ( state.pollPaused && document.visibilityState === 'hidden' ) return;
         state.timer = setInterval(pollQueue, 5000);

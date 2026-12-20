@@ -147,12 +147,17 @@ final class FilesController extends RestBase
             return $this->error('CLINIC_INTERNAL_ERROR', 500, 'خطای داخلی سرور — لطفاً دوباره تلاش کنید');
         }
 
-        $response = new WP_REST_Response($file['content'], 200);
-        $response->header('Content-Type', $file['mime_type']);
-        $response->header('Content-Length', (string) $file['size']);
-        $response->header('Content-Disposition', 'attachment; filename="' . rawurlencode($file['original_filename']) . '"');
-        $response->header('Cache-Control', 'private, max-age=0, no-cache');
-        $response->header('X-Content-Type-Options', 'nosniff');
+        // E17 body: the stored bytes are served as they are. Core would otherwise
+        // JSON-encode this string after the headers (and the raw Content-Length)
+        // were already sent, so the client received an escaped, truncated body.
+        $bytes    = (string) $file['content'];
+        $response = new WP_REST_Response( $bytes, 200 );
+        $response->header( 'Content-Type', $file['mime_type'] );
+        $response->header( 'Content-Length', (string) strlen( $bytes ) );
+        $response->header( 'Content-Disposition', 'attachment; filename="' . rawurlencode( $file['original_filename'] ) . '"' );
+        $response->header( 'Cache-Control', 'private, max-age=0, no-cache' );
+        $response->header( 'X-Content-Type-Options', 'nosniff' );
+        RawDownload::arm( $response, $bytes );
 
         return $response;
     }
