@@ -123,6 +123,9 @@ if ( empty( $cpms_staff_embed ) ) {
     <section class="cpms-finance-board__panel" aria-label="محدودهٔ عملیاتی مالی">
         <h2 class="cpms-finance-board__heading" id="cpms-finance-board-title">مالی — موقعیت عملیاتی جاری</h2>
         <div class="cpms-finance-board__meta">
+            <label data-role="finance-clinic-field" hidden>مطب
+                <select class="cpms-finance-board__location" data-role="finance-clinic" aria-label="انتخاب مطب" hidden></select>
+            </label>
             <label>موقعیت عملیاتی
                 <select class="cpms-finance-board__location" data-role="finance-location" aria-label="انتخاب موقعیت عملیاتی" hidden></select>
             </label>
@@ -279,9 +282,23 @@ if ( empty( $cpms_staff_embed ) ) {
 </main>
 <script type="application/json" id="cpms-finance-board-config">
 <?php
+// Pack B — the actor's active memberships travel with the page, exactly as the
+// pricing module carries them, so the board can name its trusted Clinic in the
+// first request instead of waiting for an answer unavailable without one.
+$cpms_finance_board_clinics = array();
+foreach ( \ClinicCore\Bootstrap\App::membership_service()->active_memberships_for_user( (int) get_current_user_id() ) as $cpms_finance_membership ) {
+    $cpms_finance_cid = (int) ( $cpms_finance_membership['clinic_id'] ?? 0 );
+    if ( $cpms_finance_cid > 0 ) {
+        $cpms_finance_board_clinics[] = array(
+            'id'   => $cpms_finance_cid,
+            'name' => (string) ( $cpms_finance_membership['clinic_name'] ?? ( 'مطب ' . $cpms_finance_cid ) ),
+        );
+    }
+}
 $cpms_finance_board_config = array(
     'rest_root' => esc_url_raw( untrailingslashit( rest_url( 'clinic/v1' ) ) ),
     'nonce'     => esc_attr( wp_create_nonce( 'wp_rest' ) ),
+    'clinics'   => $cpms_finance_board_clinics,
 );
 echo wp_json_encode( $cpms_finance_board_config ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- JSON config is encoded by wp_json_encode.
 ?>
@@ -306,6 +323,8 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     var root = String(config.rest_root || '').replace(/\/$/, '');
     var state = { clinicId: null, locationId: null, locations: [], mutating: false, canIssue: false, canCapture: false, canCheckOut: false, selectedVisit: null, selectedInvoice: null, paymentKey: null, selectedCheckoutVisit: null, selectedReceiptVisit: null, receiptLabel: '', billingVisitId: null, locationHintShown: false };
     var locationSelect = document.querySelector('[data-role="finance-location"]');
+    var clinicSelect = document.querySelector('[data-role="finance-clinic"]');
+    var clinicField = document.querySelector('[data-role="finance-clinic-field"]');
     var LOCATION_HINT = 'برای مشاهدهٔ اطلاعات مالی، یک موقعیت را انتخاب کنید.';
     var rowsNode = document.querySelector('[data-role="finance-rows"]');
     var eligiblePanel = document.querySelector('[data-role="finance-eligible"]');
@@ -1127,27 +1146,87 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     });
 
     eligiblePanel.hidden = true;
-    request('/staff/portal/finance/context').then(function (result) {
-        if (!result.ok) { setStatus(showError(result, 'دریافت محدودهٔ مالی ناموفق بود.'), 'error'); return; }
-        var context = payload(result);
-        state.clinicId = Number(context.clinic_id || 0) || null;
-        state.locations = Array.isArray(context.locations) ? context.locations : [];
-        state.locationId = Number(context.location_id || 0) || null;
-        state.canIssue = context.can_issue_invoice === true;
-        state.canCapture = context.can_capture_payment === true;
-        state.canCheckOut = context.can_check_out === true;
-        eligiblePanel.hidden = !state.canIssue;
-        if (!state.canCapture) closePayForm();
-        if (!state.canCheckOut) closeCheckoutForm();
-        if (state.locations.length > 1) {
-            locationSelect.hidden = false;
-            locationSelect.innerHTML = '<option value="">انتخاب موقعیت</option>' + state.locations.map(function (location) {
-                return '<option value="' + Number(location.id) + '">' + esc(location.name) + '</option>';
-            }).join('');
-            locationSelect.value = state.locationId ? String(state.locationId) : '';
-        }
-        refreshAll();
-    }).catch(function () { setStatus('دریافت محدودهٔ مالی ناموفق بود.', 'error'); });
+
+    // Pack B — the trusted Clinic is named before the first request. The page
+    // config lists this actor's active memberships (the same list the pricing
+    // module carries); the first one is pre-selected and sent as
+    // X-CPMS-Clinic-Id. The server scope check remains the authority: this id
+    // is a selector, not a grant.
+    function clinicList() {
+        return Array.isArray(config.clinics) ? config.clinics : [];
+    }
+    function selectClinic(clinicId) {
+        state.clinicId = Number(clinicId || 0) || null;
+        if (clinicSelect) clinicSelect.value = state.clinicId ? String(state.clinicId) : '';
+    }
+    function renderClinics() {
+        var list = clinicList();
+        var first = 0;
+        list.forEach(function (clinic) {
+            var id = Number(clinic.id || 0);
+            if (!id) return;
+            if (!first) first = id;
+            if (!clinicSelect) return;
+            var option = document.createElement('option');
+            option.value = String(id);
+            option.textContent = String(clinic.name || ('مطب ' + id));
+            clinicSelect.appendChild(option);
+        });
+        var several = list.length > 1;
+        if (clinicField) clinicField.hidden = !several;
+        if (clinicSelect) clinicSelect.hidden = !several;
+        selectClinic(first);
+    }
+    // A Clinic change drops the Location target and the rows that belonged to the
+    // previous Clinic before the new context is read.
+    function resetForClinicChange() {
+        state.locationId = null;
+        state.locations = [];
+        locationSelect.hidden = true;
+        locationSelect.innerHTML = '';
+        rowsNode.innerHTML = '<tr><td class="cpms-finance-board__empty" colspan="5">در حال بارگذاری…</td></tr>';
+        eligibleRowsNode.innerHTML = '<tr><td class="cpms-finance-board__empty" colspan="5">در حال بارگذاری…</td></tr>';
+        paidRowsNode.innerHTML = '<tr><td class="cpms-finance-board__empty" colspan="6">در حال بارگذاری…</td></tr>';
+        closeIssueForm();
+        closePayForm();
+        closeCheckoutForm();
+        closeReceipt();
+        closeBilling();
+        resetReconciliation();
+    }
+    function loadContext() {
+        return request('/staff/portal/finance/context').then(function (result) {
+            if (!result.ok) { setStatus(showError(result, 'دریافت محدودهٔ مالی ناموفق بود.'), 'error'); return; }
+            var context = payload(result);
+            state.clinicId = Number(context.clinic_id || 0) || state.clinicId;
+            if (clinicSelect && state.clinicId) clinicSelect.value = String(state.clinicId);
+            state.locations = Array.isArray(context.locations) ? context.locations : [];
+            state.locationId = Number(context.location_id || 0) || null;
+            state.canIssue = context.can_issue_invoice === true;
+            state.canCapture = context.can_capture_payment === true;
+            state.canCheckOut = context.can_check_out === true;
+            eligiblePanel.hidden = !state.canIssue;
+            if (!state.canCapture) closePayForm();
+            if (!state.canCheckOut) closeCheckoutForm();
+            if (state.locations.length > 1) {
+                locationSelect.hidden = false;
+                locationSelect.innerHTML = '<option value="">انتخاب موقعیت</option>' + state.locations.map(function (location) {
+                    return '<option value="' + Number(location.id) + '">' + esc(location.name) + '</option>';
+                }).join('');
+                locationSelect.value = state.locationId ? String(state.locationId) : '';
+            }
+            refreshAll();
+        }).catch(function () { setStatus('دریافت محدودهٔ مالی ناموفق بود.', 'error'); });
+    }
+    if (clinicSelect) {
+        clinicSelect.addEventListener('change', function () {
+            selectClinic(clinicSelect.value);
+            resetForClinicChange();
+            loadContext();
+        });
+    }
+    renderClinics();
+    loadContext();
 }());
 </script>
 </div>
