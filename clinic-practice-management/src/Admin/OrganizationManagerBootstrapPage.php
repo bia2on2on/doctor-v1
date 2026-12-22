@@ -20,8 +20,8 @@ final class OrganizationManagerBootstrapPage {
         // قابل دسترسی برای دارندهٔ manage_options باقی می‌ماند.
         add_submenu_page(
             CpmsAdminMenu::parent_slug(),
-            'فعال‌سازی مدیر اولیهٔ سازمان',
-            'فعال‌سازی مدیر اولیهٔ سازمان',
+            'فعال‌سازی مدیر اولیهٔ ساختمان پزشکان',
+            'فعال‌سازی مدیر اولیهٔ ساختمان پزشکان',
             'manage_options',
             self::PAGE,
             [self::class, 'render']
@@ -46,9 +46,9 @@ final class OrganizationManagerBootstrapPage {
             'SELECT id, name, status FROM ' . App::db()->table( 'cpms_organizations' ) . ' ORDER BY name, id'
         );
 
-        echo '<div class="wrap cpms-org-manager" dir="rtl"><h1>فعال‌سازی مدیر اولیهٔ سازمان</h1>';
-        echo '<p>این عملیات فقط یک عضویت مدیر سازمان را در سازمانی که صریحاً انتخاب می‌کنید فعال می‌کند. نقش مدیر WordPress هیچ دسترسی بالینی، مالی، پروندهٔ بیمار، مطب یا Location ایجاد نمی‌کند.</p>';
-        echo '<p>هیچ سازمان یا کاربری به‌طور پیش‌فرض انتخاب نشده است. اگر سازمان قبلاً مدیر فعال، عضویت مدیریتی متعارض، یا وضعیت غیر‌فعال داشته باشد، عملیات رد می‌شود.</p>';
+        echo '<div class="wrap cpms-org-manager" dir="rtl"><h1>فعال‌سازی مدیر اولیهٔ ساختمان پزشکان</h1>';
+        echo '<p>این عملیات فقط یک عضویت مدیر ساختمان پزشکان را در ساختمان پزشکان که صریحاً انتخاب می‌کنید فعال می‌کند. نقش مدیر WordPress هیچ دسترسی بالینی، مالی، پروندهٔ بیمار، مطب یا Location ایجاد نمی‌کند.</p>';
+        echo '<p>هیچ ساختمان پزشکان یا کاربری به‌طور پیش‌فرض انتخاب نشده است. اگر ساختمان پزشکان قبلاً مدیر فعال، عضویت مدیریتی متعارض، یا وضعیت غیر‌فعال داشته باشد، عملیات رد می‌شود.</p>';
 
         if ( is_string( $notice ) && $notice !== '' ) {
             $error = str_starts_with( $notice, 'خطا:' );
@@ -56,7 +56,7 @@ final class OrganizationManagerBootstrapPage {
         }
 
         if ( $organizations === [] ) {
-            echo '<div class="notice notice-warning"><p>سازمانی برای انتخاب وجود ندارد. سازمانی به‌طور خودکار ساخته یا انتخاب نمی‌شود.</p></div></div>';
+            echo '<div class="notice notice-warning"><p>ساختمان پزشکان برای انتخاب وجود ندارد. ساختمان پزشکان به‌طور خودکار ساخته یا انتخاب نمی‌شود.</p></div></div>';
             return;
         }
 
@@ -64,9 +64,9 @@ final class OrganizationManagerBootstrapPage {
         echo '<input type="hidden" name="action" value="' . esc_attr( self::ACTION ) . '">';
         wp_nonce_field( self::NONCE_ACTION );
         echo '<table class="form-table"><tbody>';
-        echo '<tr><th><label for="cpms-bootstrap-organization">سازمان مشخص</label></th><td>';
+        echo '<tr><th><label for="cpms-bootstrap-organization">ساختمان پزشکان مشخص</label></th><td>';
         echo '<select id="cpms-bootstrap-organization" name="organization_id" required>';
-        echo '<option value="">— انتخاب صریح سازمان —</option>';
+        echo '<option value="">— انتخاب صریح ساختمان پزشکان —</option>';
         foreach ( $organizations as $organization ) {
             $label = (string) $organization['name'] . ' — #' . (int) $organization['id'];
             if ( $organization['status'] !== 'active' ) {
@@ -74,7 +74,7 @@ final class OrganizationManagerBootstrapPage {
             }
             echo '<option value="' . (int) $organization['id'] . '">' . esc_html( $label ) . '</option>';
         }
-        echo '</select></td></tr><tr><th><label for="cpms-bootstrap-user">مدیر سازمانِ موردنظر</label></th><td>';
+        echo '</select></td></tr><tr><th><label for="cpms-bootstrap-user">مدیر ساختمان پزشکانِ موردنظر</label></th><td>';
         wp_dropdown_users(
             [
                 'name'              => 'target_user_id',
@@ -86,9 +86,9 @@ final class OrganizationManagerBootstrapPage {
                 'class'             => 'regular-text',
             ]
         );
-        echo '<p class="description">فقط همان حساب به عضویت organization_manager در سازمان انتخاب‌شده افزوده می‌شود؛ نقش‌های WordPress تغییر نمی‌کنند.</p>';
+        echo '<p class="description">فقط همان حساب به عضویت organization_manager در ساختمان پزشکان انتخاب‌شده افزوده می‌شود؛ نقش‌های WordPress تغییر نمی‌کنند.</p>';
         echo '</td></tr><tr><th>تأیید نهایی</th><td>';
-        echo '<label><input type="checkbox" name="confirm_bootstrap" value="1" required> تأیید می‌کنم سازمان و حساب مدیر بالا را بررسی کرده‌ام و فعال‌سازی اولیه را صریحاً درخواست می‌کنم.</label>';
+        echo '<label><input type="checkbox" name="confirm_bootstrap" value="1" required> تأیید می‌کنم ساختمان پزشکان و حساب مدیر بالا را بررسی کرده‌ام و فعال‌سازی اولیه را صریحاً درخواست می‌کنم.</label>';
         echo '</td></tr></tbody></table>';
         echo '<p><button class="button button-primary" type="submit">فعال‌سازی مدیر اولیه</button></p></form></div>';
     }
@@ -149,8 +149,8 @@ final class OrganizationManagerBootstrapPage {
                 $target_user_id
             );
             $notice = $result['noop']
-                ? 'این حساب از قبل مدیر فعالِ یکتای همین سازمان است؛ تغییری انجام نشد.'
-                : 'مدیر اولیهٔ سازمان با موفقیت فعال شد. هیچ دسترسی مطب، بالینی یا مالی اعطا نشد.';
+                ? 'این حساب از قبل مدیر فعالِ یکتای همین ساختمان پزشکان است؛ تغییری انجام نشد.'
+                : 'مدیر اولیهٔ ساختمان پزشکان با موفقیت فعال شد. هیچ دسترسی مطب، بالینی یا مالی اعطا نشد.';
         } catch ( \Throwable $exception ) {
             App::op()->warning(
                 'ORGANIZATION_MANAGER_BOOTSTRAP_FAILED',
@@ -161,7 +161,7 @@ final class OrganizationManagerBootstrapPage {
                     'reason'            => $exception->getMessage(),
                 ]
             );
-            $notice = 'خطا: فعال‌سازی انجام نشد؛ سازمان یا کاربر نامعتبر، غیرفعال، متعارض یا قبلاً مدیریت‌شده است. هیچ تغییری ثبت نشد.';
+            $notice = 'خطا: فعال‌سازی انجام نشد؛ ساختمان پزشکان یا کاربر نامعتبر، غیرفعال، متعارض یا قبلاً مدیریت‌شده است. هیچ تغییری ثبت نشد.';
         }
 
         set_transient( 'cpms_org_bootstrap_notice_' . $actor_id, $notice, 60 );

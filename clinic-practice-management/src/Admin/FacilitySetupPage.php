@@ -94,7 +94,7 @@ final class FacilitySetupPage {
     public static function steps( string $flow ): array {
         if ( 'medical_building' === $flow ) {
             return [
-                'identity' => 'نوع مرکز و هویت ساختمان/سازمان',
+                'identity' => 'نوع مرکز و هویت ساختمان پزشکان',
                 'sites'    => 'ساختمان و نشانی',
                 'clinics'  => 'مطب‌ها/درمانگاه‌های مستقل',
                 'managers' => 'مدیر مستقل هر درمانگاه',
@@ -132,13 +132,13 @@ final class FacilitySetupPage {
 
         echo '<div class="wrap cpms-facility-setup" dir="rtl" style="max-width:100%;box-sizing:border-box;">';
         echo '<h1>راه‌اندازی مرکز چنددرمانگاهی (از بالا به پایین)</h1>';
-        echo '<p class="description">ترتیب: نوع مرکز → سازمان/هویت → ساختمان‌ها → درمانگاه‌ها → مدیران → اتاق‌ها → پزشکان و کارکنان → برنامهٔ هفتگی → سیاست رزرو → بازبینی و فعال‌سازی. مرز مستأجر همان «سازمان ← درمانگاه ← مکان» است و هیچ درمانگاه یا مکانی حدس زده نمی‌شود.</p>';
+        echo '<p class="description">ترتیب: نوع مرکز → هویت ساختمان پزشکان → ساختمان‌ها → درمانگاه‌ها → مدیران → اتاق‌ها → پزشکان و کارکنان → برنامهٔ هفتگی → سیاست رزرو → بازبینی و فعال‌سازی. مرز مستأجر همان «ساختمان پزشکان ← درمانگاه ← مکان» است و هیچ درمانگاه یا مکانی حدس زده نمی‌شود.</p>';
         if ( is_string( $notice ) && '' !== $notice ) {
             $is_error = str_starts_with( $notice, 'خطا' );
             echo '<div class="notice ' . ( $is_error ? 'notice-error' : 'notice-success' ) . '" data-cpms-facility-notice="' . ( $is_error ? 'error' : 'ok' ) . '"><p>' . esc_html( $notice ) . '</p></div>';
         }
         if ( [] === $organizations ) {
-            echo '<div class="notice notice-warning" data-cpms-facility-setup="denied"><p>برای این حساب، عضویت فعال و مجاز مدیر سازمان وجود ندارد. نقش مدیر وردپرس به‌تنهایی اجازهٔ راه‌اندازی سازمانی، ایجاد درمانگاه یا دسترسی به درمانگاه را نمی‌دهد.</p></div></div>';
+            echo '<div class="notice notice-warning" data-cpms-facility-setup="denied"><p>برای این حساب، عضویت فعال و مجاز مدیر ساختمان پزشکان وجود ندارد. نقش مدیر وردپرس به‌تنهایی اجازهٔ راه‌اندازی ساختمان پزشکان، ایجاد درمانگاه یا دسترسی به درمانگاه را نمی‌دهد.</p></div></div>';
             return;
         }
 
@@ -146,7 +146,7 @@ final class FacilitySetupPage {
         $allowed   = array_map( static fn ( array $org ): int => (int) $org['id'], $organizations );
         if ( null === $requested || ! in_array( $requested, $allowed, true ) ) {
             if ( null !== $requested ) {
-                echo '<div class="notice notice-error" data-cpms-facility-setup="org-denied"><p>سازمان درخواست‌شده برای این حساب مجاز نیست؛ هیچ اطلاعاتی نمایش داده نمی‌شود.</p></div>';
+                echo '<div class="notice notice-error" data-cpms-facility-setup="org-denied"><p>ساختمان پزشکان درخواست‌شده برای این حساب مجاز نیست؛ هیچ اطلاعاتی نمایش داده نمی‌شود.</p></div>';
             }
             self::render_organization_choice( $organizations );
             echo '</div>';
@@ -174,8 +174,8 @@ final class FacilitySetupPage {
             $step = 'identity';
         }
 
-        echo '<p data-cpms-facility-org="' . esc_attr( (string) $organization_id ) . '">سازمان انتخاب‌شده: <strong>' . esc_html( $org_name ) . '</strong>';
-        echo ' — <a href="' . esc_url( admin_url( 'admin.php?page=' . self::PAGE ) ) . '">تغییر سازمان</a></p>';
+        echo '<p data-cpms-facility-org="' . esc_attr( (string) $organization_id ) . '">ساختمان پزشکان انتخاب‌شده: <strong>' . esc_html( $org_name ) . '</strong>';
+        echo ' — <a href="' . esc_url( admin_url( 'admin.php?page=' . self::PAGE ) ) . '">تغییر ساختمان پزشکان</a></p>';
         if ( null !== $plan ) {
             $profile = FacilityTypeCatalog::type_profile( (string) $plan['facility_type'] );
             echo '<p data-cpms-facility-flow="' . esc_attr( $flow ) . '">نوع مرکز: <strong>' . esc_html( (string) ( FacilityTypeCatalog::find( (string) $plan['facility_type'] )['label'] ?? '' ) ) . '</strong> — ' . esc_html( (string) $plan['display_name'] ) . ' (' . esc_html( $profile['unit'] ) . ')</p>';
@@ -375,20 +375,20 @@ final class FacilitySetupPage {
     private static function render_organization_choice( array $organizations ): void {
         echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '" data-cpms-facility-org-choice="1">';
         echo '<input type="hidden" name="page" value="' . esc_attr( self::PAGE ) . '">';
-        echo '<p><label for="cpms_facility_org">سازمان</label><br>';
-        echo '<select id="cpms_facility_org" name="organization_id" required style="max-width:100%;"><option value="">انتخاب صریح سازمان</option>';
+        echo '<p><label for="cpms_facility_org">ساختمان پزشکان</label><br>';
+        echo '<select id="cpms_facility_org" name="organization_id" required style="max-width:100%;"><option value="">انتخاب صریح ساختمان پزشکان</option>';
         foreach ( $organizations as $org ) {
             echo '<option value="' . esc_attr( (string) (int) $org['id'] ) . '">' . esc_html( (string) $org['name'] ) . '</option>';
         }
-        echo '</select></p><p><button type="submit" class="button button-primary">ادامه با این سازمان</button></p>';
-        echo '<p class="description">فهرست فقط سازمان‌هایی است که در آن‌ها مدیر سازمانِ فعال با اختیار ایجاد درمانگاه هستید؛ هیچ سازمانی پیش‌فرض انتخاب نمی‌شود.</p></form>';
+        echo '</select></p><p><button type="submit" class="button button-primary">ادامه با این ساختمان پزشکان</button></p>';
+        echo '<p class="description">فهرست فقط ساختمان‌های پزشکانی است که در آن‌ها مدیر ساختمان پزشکانِ فعال با اختیار ایجاد درمانگاه هستید؛ هیچ ساختمان پزشکان پیش‌فرض انتخاب نمی‌شود.</p></form>';
     }
 
     /**
      * @param array<string, string> $steps
      */
     private static function render_nav( int $organization_id, array $steps, string $current, bool $has_plan ): void {
-        echo '<nav aria-label="گام‌های راه‌اندازی سازمانی" style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0;max-width:100%;">';
+        echo '<nav aria-label="گام‌های راه‌اندازی ساختمان پزشکان" style="display:flex;flex-wrap:wrap;gap:6px;margin:12px 0;max-width:100%;">';
         $number = 0;
         foreach ( $steps as $id => $title ) {
             ++$number;
@@ -424,7 +424,7 @@ final class FacilitySetupPage {
         }
         echo '</select></p>';
         echo '<p class="description">این جریان فقط برای بیمارستان (ساختار شبکهٔ درمانی) و ساختمان پزشکی با چند مطب مستقل است؛ مطب و درمانگاه تک‌واحدی همان ویزارد هفت‌گامی «راه‌اندازی» را ادامه می‌دهند.</p>';
-        echo '<p><label for="cpms_facility_display_name">نام نمایشی بیمارستان/ساختمان (هویت سازمان)</label><br>';
+        echo '<p><label for="cpms_facility_display_name">نام نمایشی بیمارستان/ساختمان (هویت ساختمان پزشکان)</label><br>';
         echo '<input id="cpms_facility_display_name" name="display_name" maxlength="190" required style="width:100%;max-width:420px;box-sizing:border-box;" value="' . esc_attr( null === $plan ? '' : (string) $plan['display_name'] ) . '"></p>';
         self::close_form( 'ثبت نوع مرکز و هویت' );
 
@@ -460,7 +460,7 @@ final class FacilitySetupPage {
      */
     private static function render_clinics( int $organization_id, array $plan ): void {
         $hospital = 'hospital_network' === (string) $plan['flow'];
-        echo '<p class="description">' . ( $hospital ? 'هر درمانگاه سرپایی یک Clinic مستقل در همین سازمان است' : 'هر مطب/درمانگاه مستقل یک Clinic جدا با مرز دادهٔ خودش است؛ هیچ داده یا اختیاری میان آن‌ها مشترک نمی‌شود' ) . '. درمانگاه با مکان اصلی در ساختمان انتخاب‌شده ساخته و تا فعال‌سازی نهایی در حالت تعلیق (بدون پذیرش نوبت جدید) نگه داشته می‌شود. ارسال دوبارهٔ همین فرم درمانگاه تکراری نمی‌سازد.</p>';
+        echo '<p class="description">' . ( $hospital ? 'هر درمانگاه سرپایی یک Clinic مستقل در همین ساختمان پزشکان است' : 'هر مطب/درمانگاه مستقل یک Clinic جدا با مرز دادهٔ خودش است؛ هیچ داده یا اختیاری میان آن‌ها مشترک نمی‌شود' ) . '. درمانگاه با مکان اصلی در ساختمان انتخاب‌شده ساخته و تا فعال‌سازی نهایی در حالت تعلیق (بدون پذیرش نوبت جدید) نگه داشته می‌شود. ارسال دوبارهٔ همین فرم درمانگاه تکراری نمی‌سازد.</p>';
         if ( $hospital && (int) $plan['outpatient_ack_by'] <= 0 ) {
             echo '<div class="notice notice-warning inline"><p>ابتدا در گام نخست محدودهٔ فقط سرپایی را تأیید کنید.</p></div>';
             return;
@@ -491,7 +491,7 @@ final class FacilitySetupPage {
      */
     private static function render_managers( int $organization_id, array $plan ): void {
         $building = 'medical_building' === (string) $plan['flow'];
-        echo '<p class="description">مدیر هر درمانگاه صریحاً با نام کاربری یا ایمیل تعیین می‌شود (عضویت داخلی «مدیر کلینیک» فقط در همان درمانگاه). ' . ( $building ? 'در ساختمان پزشکی هر درمانگاه مدیر مستقل خودش را دارد و مدیر سازمان بدون عضویت صریح به داده‌های درمانگاه‌ها دسترسی ندارد.' : 'اگر خودتان را مدیر تعیین کنید، این انتخاب صریح و ممیزی‌شده است.' ) . ' عضویت موجودِ دیگر بازنویسی نمی‌شود.</p>';
+        echo '<p class="description">مدیر هر درمانگاه صریحاً با نام کاربری یا ایمیل تعیین می‌شود (عضویت داخلی «مدیر درمانگاه» فقط در همان درمانگاه). ' . ( $building ? 'در ساختمان پزشکی هر درمانگاه مدیر مستقل خودش را دارد و مدیر ساختمان پزشکان بدون عضویت صریح به داده‌های درمانگاه‌ها دسترسی ندارد.' : 'اگر خودتان را مدیر تعیین کنید، این انتخاب صریح و ممیزی‌شده است.' ) . ' عضویت موجودِ دیگر بازنویسی نمی‌شود.</p>';
         if ( ! self::require_clinics( $plan ) ) {
             return;
         }
@@ -529,7 +529,7 @@ final class FacilitySetupPage {
      * @param array<string, mixed> $plan
      */
     private static function render_clinicians( int $actor_id, int $organization_id, array $plan ): void {
-        echo '<p class="description">هر کاربر فقط یک پروفایل حرفه‌ای دارد. نخستین درمانگاه پروفایل را می‌سازد و درمانگاه‌های دیگرِ همین سازمان فقط عضویت صریح پزشک اضافه می‌کنند (پزشک مشترک)، بدون هویت دوم. تخصیص اتاق‌های درمانگاه‌های دیگر حفظ می‌شود.</p>';
+        echo '<p class="description">هر کاربر فقط یک پروفایل حرفه‌ای دارد. نخستین درمانگاه پروفایل را می‌سازد و درمانگاه‌های دیگرِ همین ساختمان پزشکان فقط عضویت صریح پزشک اضافه می‌کنند (پزشک مشترک)، بدون هویت دوم. تخصیص اتاق‌های درمانگاه‌های دیگر حفظ می‌شود.</p>';
         if ( ! self::require_clinics( $plan ) ) {
             return;
         }

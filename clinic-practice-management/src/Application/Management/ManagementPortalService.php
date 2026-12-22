@@ -620,7 +620,7 @@ final class ManagementPortalService {
 			return self::failure();
 		}
 
-		return array( 'ok' => true, 'message' => 'عضویت مدیر سازمان ثبت شد.' );
+		return array( 'ok' => true, 'message' => 'عضویت مدیر ساختمان پزشکان ثبت شد.' );
 	}
 
 	/**
@@ -838,7 +838,7 @@ final class ManagementPortalService {
 		if ( ! $this->may_assign_role( $role_key ) ) {
 			// Input-level refusal: unknown/non-operational role keys (including
 			// manager and any WordPress role) are never assignable here.
-			return self::invalid( 'نقش انتخابی از این صفحه قابل انتساب نیست؛ انتساب مدیر درمانگاه فقط با اختیار سازمانی و از گام تعیین مدیر انجام می‌شود.' );
+			return self::invalid( 'نقش انتخابی از این صفحه قابل انتساب نیست؛ انتساب مدیر درمانگاه فقط با اختیار ساختمان پزشکان و از گام تعیین مدیر انجام می‌شود.' );
 		}
 		if ( $target_wp_user_id <= 0 ) {
 			return self::invalid( 'کاربر هدف باید صریحاً انتخاب شود.' );
@@ -988,7 +988,7 @@ final class ManagementPortalService {
 			return self::invalid( 'نام کاربری یا ایمیل کاربر الزامی است.' );
 		}
 		if ( ! $this->may_assign_role( $role_key ) ) {
-			return self::invalid( 'نقش انتخابی برای ثبت کارکنان مجاز نیست؛ نقش‌های مجاز پزشک، منشی/پذیرش و حسابدار هستند (انتساب مدیر درمانگاه فقط با اختیار سازمانی).' );
+			return self::invalid( 'نقش انتخابی برای ثبت کارکنان مجاز نیست؛ نقش‌های مجاز پزشک، منشی/پذیرش و حسابدار هستند (انتساب مدیر درمانگاه فقط با اختیار ساختمان پزشکان).' );
 		}
 
 		$trusted = $this->clinic_manager_scope( $actor_wp_user_id, $clinic_id, true );

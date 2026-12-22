@@ -1712,7 +1712,8 @@ final class StaffManagementPage
             RolesAndCapabilities::ROLE_SECRETARY => 'منشی مطب (cpms_secretary)',
             RolesAndCapabilities::ROLE_PATIENT => 'بیمار (cpms_patient)',
             RolesAndCapabilities::ROLE_ACCOUNTANT => 'حسابدار (cpms_accountant)',
-            RolesAndCapabilities::ROLE_MANAGER => 'مدیر کلینیک (cpms_manager)',
+            // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the whole array keeps its historical arrow columns.
+            RolesAndCapabilities::ROLE_MANAGER => 'مدیر درمانگاه (cpms_manager)',
         ];
     }
 

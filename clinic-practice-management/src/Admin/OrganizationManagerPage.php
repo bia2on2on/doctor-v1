@@ -29,8 +29,8 @@ final class OrganizationManagerPage {
         // B-1: «سازمان‌ها» زیر «مدیریت مطب» (capability صفحه: read).
         add_submenu_page(
             CpmsAdminMenu::parent_slug(),
-            'سازمان‌ها و درمانگاه‌ها',
-            'سازمان‌ها',
+            'ساختمان‌های پزشکان و درمانگاه‌ها',
+            'ساختمان‌های پزشکان',
             'read',
             self::PAGE,
             [ self::class, 'render' ]
@@ -43,24 +43,24 @@ final class OrganizationManagerPage {
         $actor_id      = (int) get_current_user_id();
         $organizations = $service->organizations_for_manager( $actor_id );
 
-        echo '<div class="wrap" dir="rtl"><h1>مدیریت سازمان و درمانگاه‌ها</h1>';
+        echo '<div class="wrap" dir="rtl"><h1>مدیریت ساختمان پزشکان و درمانگاه‌ها</h1>';
         if ( ! $organizations ) {
             echo '<div class="notice notice-warning"><p>';
-            echo 'برای این حساب، عضویت فعال و مجازِ مدیر سازمان ثبت نشده است. دسترسی مدیر وردپرس به‌تنهایی مجوز ایجاد درمانگاه نیست.';
+            echo 'برای این حساب، عضویت فعال و مجازِ مدیر ساختمان پزشکان ثبت نشده است. دسترسی مدیر وردپرس به‌تنهایی مجوز ایجاد درمانگاه نیست.';
             if ( current_user_can( 'manage_options' ) ) {
                 echo ' برای فعال‌سازی نخستین مدیر، فقط در صورت تصمیم صریح Owner از صفحهٔ فعال‌سازی اولیه استفاده کنید.';
-                echo ' <a href="' . esc_url( admin_url( 'options-general.php?page=' . OrganizationManagerBootstrapPage::PAGE ) ) . '">فعال‌سازی مدیر اولیهٔ سازمان</a>';
+                echo ' <a href="' . esc_url( admin_url( 'options-general.php?page=' . OrganizationManagerBootstrapPage::PAGE ) ) . '">فعال‌سازی مدیر اولیهٔ ساختمان پزشکان</a>';
             }
             echo '</p></div></div>';
             return;
         }
 
-        echo '<p>این اختیار فقط برای ایجاد درمانگاه در سازمان انتخاب‌شده است و دسترسی بالینی، مالی یا پرونده‌ای ایجاد نمی‌کند.</p>';
+        echo '<p>این اختیار فقط برای ایجاد درمانگاه در ساختمان پزشکان انتخاب‌شده است و دسترسی بالینی، مالی یا پرونده‌ای ایجاد نمی‌کند.</p>';
         echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
         echo '<input type="hidden" name="action" value="cpms_provision_organization_clinic">';
         wp_nonce_field( 'cpms_provision_organization_clinic' );
-        echo '<table class="form-table"><tbody><tr><th><label for="org">سازمان</label></th><td>';
-        echo '<select id="org" name="organization_id" required><option value="">انتخاب صریح سازمان</option>';
+        echo '<table class="form-table"><tbody><tr><th><label for="org">ساختمان پزشکان</label></th><td>';
+        echo '<select id="org" name="organization_id" required><option value="">انتخاب صریح ساختمان پزشکان</option>';
         foreach ( $organizations as $organization ) {
             echo '<option value="' . esc_attr( (string) $organization['id'] ) . '">';
             echo esc_html( $organization['name'] ) . '</option>';
@@ -86,7 +86,7 @@ final class OrganizationManagerPage {
             echo '></td></tr>';
         }
         echo '</tbody></table><p><button class="button button-primary">ایجاد درمانگاه و مکان اصلی</button></p></form>';
-        echo '<h2>درمانگاه‌های سازمان‌های مجاز</h2><ul>';
+        echo '<h2>درمانگاه‌های ساختمان‌های پزشکان مجاز</h2><ul>';
         foreach ( $service->clinics_for_manager( $actor_id ) as $clinic ) {
             echo '<li>' . esc_html( $clinic['name'] ) . ' (' . esc_html( $clinic['slug'] ) . ')</li>';
         }

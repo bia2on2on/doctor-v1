@@ -11,7 +11,7 @@ namespace ClinicCore\Domain\Licensing;
  *  - unreachable_grace: مهلت استفاده از آخرین وضعیت معتبرِ کش‌شده هنگام قطع
  *    شبکه — متمایز از invalid (spec §15)
  *  - activation_window_days: پنجرهٔ فعال‌سازی نصبِ تازه (تصمیم کارفرما —
- *    پیش‌فرض 7 روز؛ بدون سند معتبر → RESTRICTED)
+ *    پیش‌فرض 30 روز؛ بدون سند معتبر → RESTRICTED)
  *  - migration_grace_days: مهلت مهاجرت نصب pre-F10 (تصمیم کارفرما —
  *    پیش‌فرض 30 روز؛ بدون سند معتبر → RESTRICTED)
  *  - renew_interval / throttle_interval: برای Job refresh با Backoff
@@ -26,7 +26,8 @@ final class LicensePolicy
         public readonly int $renewIntervalHours = 24,
         public readonly int $throttleIntervalHours = 6,
         public readonly int $maxClockSkewSeconds = 300,
-        public readonly int $activationWindowDays = 7,
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the ADR name is activationWindowDays.
+        public readonly int $activationWindowDays = 30,
         public readonly int $migrationGraceDays = 30,
     ) {
     }

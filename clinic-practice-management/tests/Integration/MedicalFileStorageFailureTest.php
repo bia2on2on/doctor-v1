@@ -95,7 +95,7 @@ final class MedicalFileStorageFailureTest extends WP_UnitTestCase
         // پیامِ کلاینت فقط «اقدامِ بعدی» است؛ مسیر/کدِ داخلی هرگز.
         $message = $exception->getMessage();
         self::assertStringStartsWith('ثبت فایل انجام نشد', $message);
-        self::assertStringContainsString('مدیر کلینیک', $message);
+        self::assertStringContainsString('مدیر درمانگاه', $message);
         self::assertStringContainsString('سلامت سیستم', $message);
         self::assertStringNotContainsString('wp-content', $message);
         self::assertStringNotContainsString('uploads', $message);

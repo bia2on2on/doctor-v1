@@ -132,7 +132,10 @@ Distinct states, stored + exposed:
 
 **Pre-activation states (employer decision — never conflate with normal license GRACE):**
 - `NOT_CONFIGURED` — defensive only: no install/window row exists yet (pre-migration or broken env). Open, but Health/Admin flag it.
-- `ACTIVATION_PENDING` — fresh commercial install inside its **activation window (default 7 days)** from first CPMS initialization. Setup + launch activity permitted; if no valid signed license document exists by window end → `RESTRICTED`.
+- `ACTIVATION_PENDING` — fresh commercial install inside its **activation window (default 30 days)** from first CPMS initialization. Setup + launch activity permitted; if no valid signed license document exists by window end → `RESTRICTED`.
+> The activation window is measured from that stored start; no end date is stored, so an existing install that is
+> already inside the window picks up the longer 30-day window on upgrade without a migration or rewrite.
+
 - `ACTIVATION_GRACE` — pre-F10 installation upgraded to the licensing system gets a **migration grace (default 30 days)** from the first licensing migration; migration never disrupts historical data or in-progress workflows; after 30 days without a valid license → `RESTRICTED`.
 - `DEVELOPMENT` — explicit, documented dev/test mode only: `CPMS_DEV_MODE` constant (wp-config.php) or `cpms_license_dev_mode` filter. **No** automatic environment/domain/localhost detection, no hidden or universal developer license in the production package; while active it is clearly visible in Admin (`🧪 DEVELOPMENT`) and the constant is documented.
 
@@ -403,7 +406,7 @@ Verified against the working tree, not against memory:
 
 | Concept | Trigger | Effect while it lasts | Ends how |
 |---|---|---|---|
-| **ACTIVATION_PENDING** | Fresh install, no signed doc yet, inside 7-day window (from migration 0008) | Setup/launch allowed; Admin/Health show countdown | Signed doc stored, or window ends → RESTRICTED |
+| **ACTIVATION_PENDING** | Fresh install, no signed doc yet, inside 30-day window (from migration 0008) | Setup/launch allowed; Admin/Health show countdown | Signed doc stored, or window ends → RESTRICTED |
 | **ACTIVATION_GRACE** | pre-F10 install upgraded to licensing, no doc yet, inside 30-day migration grace | Uninterrupted operation (no sudden disruption of existing customer) | Signed doc stored, or grace ends → RESTRICTED |
 | **GRACE (license)** | Valid cached doc *expired* within 7-day renewal grace | New business allowed with persistent warning (renewal path) | Renewed doc, or grace ends → RESTRICTED |
 | **UNREACHABLE** | Vendor server unreachable **after** a valid cached doc | Cached signed state governs (bounded 3-day post-expiry window), then explicit UNREACHABLE; network failure ≠ invalid | Server reachable again / doc refresh |

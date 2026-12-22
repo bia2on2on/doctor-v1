@@ -639,7 +639,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 	}
 
 	private function restrictWindow(): void {
-		App::db()->update( 'cpms_license_install', [ 'activation_window_started_at' => gmdate( 'Y-m-d H:i:s', time() - 20 * DAY_IN_SECONDS ) ], [ 'id' => 1 ] );
+		App::db()->update( 'cpms_license_install', [ 'activation_window_started_at' => gmdate( 'Y-m-d H:i:s', time() - 35 * DAY_IN_SECONDS ) ], [ 'id' => 1 ] );
 	}
 
 	private function activate( int $expiry = 4102444800, ?string $domain = null ): void {

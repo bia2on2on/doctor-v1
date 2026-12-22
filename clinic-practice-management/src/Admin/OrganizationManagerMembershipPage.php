@@ -18,8 +18,8 @@ final class OrganizationManagerMembershipPage {
 
         add_submenu_page(
             CpmsAdminMenu::parent_slug(),
-            'مدیران سازمان',
-            'مدیران سازمان',
+            'مدیران ساختمان پزشکان',
+            'مدیران ساختمان پزشکان',
             'read',
             self::PAGE,
             [self::class, 'render']
@@ -43,14 +43,14 @@ final class OrganizationManagerMembershipPage {
             delete_transient( $notice_key );
         }
 
-        echo '<div class="wrap cpms-org-manager" dir="rtl"><h1>مدیران سازمان</h1>';
-        echo '<p>اعطا و لغو فقط برای سازمانی انجام می‌شود که مجوز `cpms_org_membership_manage` مؤثر دارید. این عضویت، مجوز مطب، بالینی، مالی یا پروندهٔ بیمار نمی‌دهد.</p>';
+        echo '<div class="wrap cpms-org-manager" dir="rtl"><h1>مدیران ساختمان پزشکان</h1>';
+        echo '<p>اعطا و لغو فقط برای ساختمان پزشکان انجام می‌شود که مجوز `cpms_org_membership_manage` مؤثر دارید. این عضویت، مجوز مطب، بالینی، مالی یا پروندهٔ بیمار نمی‌دهد.</p>';
         if ( is_string( $notice ) && $notice !== '' ) {
             $error = str_starts_with( $notice, 'خطا:' );
             echo '<div class="notice ' . ( $error ? 'notice-error' : 'notice-success' ) . '"><p>' . esc_html( $notice ) . '</p></div>';
         }
         if ( $organizations === [] ) {
-            echo '<div class="notice notice-warning"><p>برای این حساب، مجوز فعال مدیریت عضویت سازمانی وجود ندارد. نقش مدیر WordPress به‌تنهایی کافی نیست.</p></div></div>';
+            echo '<div class="notice notice-warning"><p>برای این حساب، مجوز فعال مدیریت عضویت ساختمان پزشکان وجود ندارد. نقش مدیر WordPress به‌تنهایی کافی نیست.</p></div></div>';
             return;
         }
 
@@ -102,7 +102,7 @@ final class OrganizationManagerMembershipPage {
                 'selected'          => 0,
             ]
         );
-        echo '<button type="submit" class="button">اعطای نقش مدیر سازمان</button></form>';
+        echo '<button type="submit" class="button">اعطای نقش مدیر ساختمان پزشکان</button></form>';
     }
 
     private static function render_action_form( int $organization_id, int $user_id, bool $active, string $label ): void {
@@ -137,9 +137,9 @@ final class OrganizationManagerMembershipPage {
                     $target_user_id,
                     $active_value === '1'
                 );
-                $notice = 'تغییر عضویت مدیر سازمان ثبت شد.';
+                $notice = 'تغییر عضویت مدیر ساختمان پزشکان ثبت شد.';
             } catch ( \Throwable $exception ) {
-                $notice = 'خطا: تغییر انجام نشد؛ مجوز، سازمان، کاربر یا وضعیت عضویت معتبر نیست.';
+                $notice = 'خطا: تغییر انجام نشد؛ مجوز، ساختمان پزشکان، کاربر یا وضعیت عضویت معتبر نیست.';
             }
         }
         set_transient( 'cpms_org_membership_notice_' . $actor_id, $notice, 60 );

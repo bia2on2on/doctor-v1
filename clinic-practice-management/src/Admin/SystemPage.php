@@ -224,7 +224,7 @@ final class SystemPage
                 <?php if (($lic['activation_window_type'] ?? null) !== null && ($lic['configured'] ?? true) === false) : ?>
                     <?php
                     $window_label = 'migration' === $lic['activation_window_type']
-                        ? 'مهاجرت (۳۰ روز)' : 'نصب تازه (۷ روز)';
+                        ? 'مهاجرت (۳۰ روز)' : 'نصب تازه (۳۰ روز)';
                     ?>
                     <tr>
                         <th>پنجرهٔ فعال‌سازی</th>
@@ -1084,7 +1084,7 @@ final class SystemPage
             LicenseStatus::EXPIRING => '⚠️ نزدیک انقضا',
             LicenseStatus::GRACE => '⚠️ مهلت تمدید',
             LicenseStatus::RESTRICTED => '⛔ محدود',
-            LicenseStatus::ACTIVATION_PENDING => '⏳ پنجرهٔ فعال‌سازی ۷ روزه',
+            LicenseStatus::ACTIVATION_PENDING => '⏳ پنجرهٔ فعال‌سازی ۳۰ روزه',
             LicenseStatus::ACTIVATION_GRACE => '⏳ مهلت مهاجرت ۳۰ روزه',
             LicenseStatus::DEVELOPMENT => '🧪 حالت توسعه/تست',
             LicenseStatus::NOT_CONFIGURED => '➖ پیکربندی نشده',

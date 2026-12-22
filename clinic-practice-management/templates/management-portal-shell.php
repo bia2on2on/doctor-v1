@@ -373,7 +373,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 	<header class="cpms-mgmt-header">
 		<div>
 			<h1>پورتال مدیریت CPMS</h1>
-			<p class="cpms-mgmt-sub">مدیریت سازمان و درمانگاه — بدون نیاز به پیشخوان وردپرس</p>
+			<p class="cpms-mgmt-sub">مدیریت ساختمان پزشکان و درمانگاه — بدون نیاز به پیشخوان وردپرس</p>
 		</div>
 		<div class="cpms-mgmt-meta">
 			<?php if ( $cpms_mp_logged_in ) : ?>
@@ -396,7 +396,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 	<?php if ( ! $cpms_mp_logged_in ) : ?>
 		<section class="cpms-mgmt-card cpms-mgmt-login" aria-labelledby="cpms-mgmt-login-title">
 			<h2 id="cpms-mgmt-login-title">ورود به پورتال مدیریت</h2>
-			<p class="cpms-mgmt-meta">با حساب وردپرس خود وارد شوید. دسترسی هر بخش فقط از عضویت سازمانی/درمانگاهی فعال و مجوزهای CPMS همان سازمان/درمانگاه می‌آید.</p>
+			<p class="cpms-mgmt-meta">با حساب وردپرس خود وارد شوید. دسترسی هر بخش فقط از عضویت ساختمان پزشکان/درمانگاهی فعال و مجوزهای CPMS همان ساختمان پزشکان/درمانگاه می‌آید.</p>
 			<form class="cpms-mgmt-form" method="post" action="<?php echo esc_url( $cpms_mp_url ); ?>">
 				<input type="hidden" name="cpms_action" value="login">
 				<?php
@@ -420,12 +420,12 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 		<?php if ( array() === $cpms_mp_organizations && array() === $cpms_mp_clinics ) : ?>
 			<section class="cpms-mgmt-card">
 				<h2>دسترسی مدیریتی فعال نیست</h2>
-				<p class="cpms-mgmt-empty">برای این حساب، عضویت سازمانی یا درمانگاهی فعال همراه با مجوز مدیریتی ثبت نشده است. نقش مدیر وردپرس به‌تنهایی مجوز مدیریت درمانگاه یا دسترسی به داده‌های بالینی/مالی نیست.</p>
+				<p class="cpms-mgmt-empty">برای این حساب، عضویت ساختمان پزشکان یا درمانگاهی فعال همراه با مجوز مدیریتی ثبت نشده است. نقش مدیر وردپرس به‌تنهایی مجوز مدیریت درمانگاه یا دسترسی به داده‌های بالینی/مالی نیست.</p>
 			</section>
 		<?php endif; ?>
 
 		<nav class="cpms-mgmt-tabs" aria-label="انتخاب سطح مدیریت">
-			<a class="cpms-mgmt-tab <?php echo ( 0 === $cpms_mp_org_id && array() !== $cpms_mp_organizations ) ? 'is-active' : ''; ?>" href="<?php echo esc_url( $cpms_mp_url ); ?>">سازمان‌ها</a>
+			<a class="cpms-mgmt-tab <?php echo ( 0 === $cpms_mp_org_id && array() !== $cpms_mp_organizations ) ? 'is-active' : ''; ?>" href="<?php echo esc_url( $cpms_mp_url ); ?>">ساختمان‌های پزشکان</a>
 			<?php foreach ( $cpms_mp_organizations as $cpms_mp_org ) : ?>
 				<a class="cpms-mgmt-tab <?php echo ( $cpms_mp_org['id'] === $cpms_mp_org_id ) ? 'is-active' : ''; ?>"
 					href="<?php echo esc_url( add_query_arg( ManagementPortalShell::ORG_PARAM, (string) $cpms_mp_org['id'], $cpms_mp_url ) ); ?>">
@@ -442,7 +442,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 
 		<?php if ( array() !== $cpms_mp_organizations && 0 === $cpms_mp_org_id && 0 === $cpms_mp_clinic_id ) : ?>
 			<section class="cpms-mgmt-card">
-				<h2>سازمان‌های تحت مدیریت</h2>
+				<h2>ساختمان‌های پزشکان تحت مدیریت</h2>
 				<ul>
 					<?php foreach ( $cpms_mp_organizations as $cpms_mp_org ) : ?>
 						<li>
@@ -463,7 +463,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 									$cpms_mp_flags[] = 'تعیین مدیر درمانگاه';
 								}
 								if ( $cpms_mp_org['can_manage_members'] ) {
-									$cpms_mp_flags[] = 'مدیران سازمان';
+									$cpms_mp_flags[] = 'مدیران ساختمان پزشکان';
 								}
 								echo esc_html( implode( ' • ', $cpms_mp_flags ) );
 								?>
@@ -471,7 +471,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 						</li>
 					<?php endforeach; ?>
 				</ul>
-				<p class="cpms-mgmt-empty">سطح موردنظر را صریحاً انتخاب کنید؛ هیچ سازمان یا درمانگاهی به‌صورت خودکار انتخاب نمی‌شود.</p>
+				<p class="cpms-mgmt-empty">سطح موردنظر را صریحاً انتخاب کنید؛ هیچ ساختمان پزشکان یا درمانگاهی به‌صورت خودکار انتخاب نمی‌شود.</p>
 			</section>
 		<?php endif; ?>
 
@@ -490,7 +490,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 		<?php if ( $cpms_mp_org_view !== null ) : ?>
 			<?php $cpms_mp_org_can = $cpms_mp_org_view['can']; ?>
 			<section class="cpms-mgmt-card" data-cpms-org="<?php echo esc_attr( (string) $cpms_mp_org_view['organization']['id'] ); ?>">
-				<h2>نمای کلی سازمان: <?php echo esc_html( $cpms_mp_org_view['organization']['name'] ); ?></h2>
+				<h2>نمای کلی ساختمان پزشکان: <?php echo esc_html( $cpms_mp_org_view['organization']['name'] ); ?></h2>
 				<table class="cpms-mgmt-table">
 					<thead>
 						<tr><th>درمانگاه</th><th>شناسه</th><th>وضعیت</th><th>شعبهٔ فعال</th><th>مدیران درمانگاه</th></tr>
@@ -649,7 +649,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 						);
 						?>
 						<?php if ( array() === $cpms_mp_configurable ) : ?>
-							<p class="cpms-mgmt-meta" data-cpms-clinic-steps-delegated="1">گام‌های درمانگاهی (اتاق، پزشک، برنامه و سیاست رزرو) با مدیر تعیین‌شدهٔ همان درمانگاه در پورتال خودش انجام می‌شود؛ اختیار سازمانی به‌تنهایی اجازهٔ این گام‌ها را نمی‌دهد.</p>
+							<p class="cpms-mgmt-meta" data-cpms-clinic-steps-delegated="1">گام‌های درمانگاهی (اتاق، پزشک، برنامه و سیاست رزرو) با مدیر تعیین‌شدهٔ همان درمانگاه در پورتال خودش انجام می‌شود؛ اختیار ساختمان پزشکان به‌تنهایی اجازهٔ این گام‌ها را نمی‌دهد.</p>
 						<?php endif; ?>
 						<?php if ( array() !== $cpms_mp_configurable ) : ?>
 							<h3>افزودن اتاق/مکان به درمانگاه <span class="cpms-mgmt-meta">(نیازمند اختیار درمانگاه)</span></h3>
@@ -673,7 +673,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 								<?php $cpms_mp_field( 'cpms_entity_name', 'نام اتاق/مکان', '', true ); ?>
 								<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">ثبت اتاق</button>
 							</form>
-							<p class="cpms-mgmt-meta">ایجاد اتاق یک عملیات درمانگاهی است: اختیار سازمانی به‌تنهایی کافی نیست و مدیر تعیین‌شدهٔ همان درمانگاه (عضویت فعال + مجوز پیکربندی) لازم است.</p>
+							<p class="cpms-mgmt-meta">ایجاد اتاق یک عملیات درمانگاهی است: اختیار ساختمان پزشکان به‌تنهایی کافی نیست و مدیر تعیین‌شدهٔ همان درمانگاه (عضویت فعال + مجوز پیکربندی) لازم است.</p>
 						<?php endif; ?>
 
 						<?php if ( array() !== $cpms_mp_configurable ) : ?>
@@ -815,14 +815,14 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 								<button class="cpms-mgmt-btn" type="submit">فعال‌سازی اتمیک مرکز</button>
 							</form>
 						<?php endif; ?>
-						<p class="cpms-mgmt-meta">این جریان همان سرویس راه‌اندازی موجود است که در پورتال فرانت‌اند اجرا می‌شود؛ اختیار سازمانی لازم است و هیچ اختیار درمانگاهی به مدیر سازمان داده نمی‌شود.</p>
+						<p class="cpms-mgmt-meta">این جریان همان سرویس راه‌اندازی موجود است که در پورتال فرانت‌اند اجرا می‌شود؛ اختیار ساختمان پزشکان لازم است و هیچ اختیار درمانگاهی به مدیر ساختمان پزشکان داده نمی‌شود.</p>
 					<?php endif; ?>
 				</section>
 			<?php endif; ?>
 
 			<?php if ( $cpms_mp_org_can['update'] || $cpms_mp_org_can['lifecycle'] || $cpms_mp_org_can['designate'] ) : ?>
 				<section class="cpms-mgmt-card">
-					<h2>مدیریت درمانگاه‌های سازمان</h2>
+					<h2>مدیریت درمانگاه‌های ساختمان پزشکان</h2>
 					<?php foreach ( $cpms_mp_org_view['clinics'] as $cpms_mp_row ) : ?>
 						<h3><?php echo esc_html( $cpms_mp_row['name'] ); ?></h3>
 						<?php if ( $cpms_mp_org_can['update'] ) : ?>
@@ -861,7 +861,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 
 			<?php if ( $cpms_mp_org_can['members'] ) : ?>
 				<section class="cpms-mgmt-card">
-					<h2>مدیران سازمان</h2>
+					<h2>مدیران ساختمان پزشکان</h2>
 					<ul>
 						<?php foreach ( $cpms_mp_service->organization_managers( $cpms_mp_actor, $cpms_mp_org_view['organization']['id'] ) as $cpms_mp_manager ) : ?>
 							<li>
@@ -884,10 +884,10 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					</ul>
 					<?php $cpms_mp_form_open( 'org_set_manager', array( 'organization_id' => $cpms_mp_org_view['organization']['id'], 'active' => 1 ) ); ?>
 						<p class="cpms-mgmt-field">
-							<label for="cpms-mgmt-org-manager-target">شناسهٔ کاربر برای اعطای نقش مدیر سازمان</label>
+							<label for="cpms-mgmt-org-manager-target">شناسهٔ کاربر برای اعطای نقش مدیر ساختمان پزشکان</label>
 							<input id="cpms-mgmt-org-manager-target" name="target_user_id" type="number" min="1" required>
 						</p>
-						<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">اعطای نقش مدیر سازمان</button>
+						<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">اعطای نقش مدیر ساختمان پزشکان</button>
 					</form>
 				</section>
 			<?php endif; ?>
@@ -926,10 +926,10 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					<section class="cpms-mgmt-card" data-cpms-clinic-readiness="<?php echo esc_attr( $cpms_mp_readiness['ready'] ? 'ready' : 'blocked' ); ?>">
 						<h3>تکمیل راه‌اندازی مرکز — همین درمانگاه</h3>
 						<p class="cpms-mgmt-meta">
-							این بخش فقط برای درمانگاهی است که مدیر آن هستید؛ اختیار سازمانی به‌تنهایی دسترسی این درمانگاه را نمی‌دهد و هیچ درمانگاه دیگری در این گزارش دیده نمی‌شود.
+							این بخش فقط برای درمانگاهی است که مدیر آن هستید؛ اختیار ساختمان پزشکان به‌تنهایی دسترسی این درمانگاه را نمی‌دهد و هیچ درمانگاه دیگری در این گزارش دیده نمی‌شود.
 						</p>
 						<?php if ( $cpms_mp_readiness['ready'] ) : ?>
-							<p data-cpms-clinic-ready="1">✅ این درمانگاه همهٔ موارد لازم را دارد؛ فعال‌سازی نهایی را مدیر سازمان انجام می‌دهد.</p>
+							<p data-cpms-clinic-ready="1">✅ این درمانگاه همهٔ موارد لازم را دارد؛ فعال‌سازی نهایی را مدیر ساختمان پزشکان انجام می‌دهد.</p>
 						<?php else : ?>
 							<p data-cpms-clinic-ready="0">موارد باقی‌ماندهٔ این درمانگاه:</p>
 							<ul>
@@ -1113,7 +1113,7 @@ body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: var(-
 					<button class="cpms-mgmt-btn cpms-mgmt-btn--small" type="submit">افزودن به درمانگاه</button>
 				</form>
 				<p class="cpms-mgmt-meta">حساب تازه فقط با نقش سراسری Subscriber ساخته می‌شود؛ هیچ نقش مدیریتی وردپرس از این پورتال اعطا نمی‌شود و رمز عبور هرگز نمایش داده نمی‌شود.</p>
-				<p class="cpms-mgmt-meta">انتساب نقش، عضویت درمانگاه (role_key) را تغییر می‌دهد؛ نقش سراسری وردپرس و مجوزهای سراسری هرگز از این‌جا تغییر نمی‌کنند. مدیر درمانگاه با اختیار صریح مدیریت کارکنان می‌تواند نقش‌های مصوب عملیاتی (پزشک، منشی/پذیرش، حسابدار) را در همان درمانگاه واگذار کند؛ انتساب مدیر درمانگاه فقط با اختیار سازمانی انجام می‌شود. نقش سفارشی فقط تا سقف مجوزهای مؤثر خودتان قابل واگذاری است.</p>
+				<p class="cpms-mgmt-meta">انتساب نقش، عضویت درمانگاه (role_key) را تغییر می‌دهد؛ نقش سراسری وردپرس و مجوزهای سراسری هرگز از این‌جا تغییر نمی‌کنند. مدیر درمانگاه با اختیار صریح مدیریت کارکنان می‌تواند نقش‌های مصوب عملیاتی (پزشک، منشی/پذیرش، حسابدار) را در همان درمانگاه واگذار کند؛ انتساب مدیر درمانگاه فقط با اختیار ساختمان پزشکان انجام می‌شود. نقش سفارشی فقط تا سقف مجوزهای مؤثر خودتان قابل واگذاری است.</p>
 			</section>
 
 			<section class="cpms-mgmt-card">

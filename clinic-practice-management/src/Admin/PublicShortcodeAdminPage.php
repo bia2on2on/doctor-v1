@@ -132,7 +132,7 @@ final class PublicShortcodeAdminPage {
 						<label for="cpms-shortcode-discovery-<?php echo esc_attr( $tag ); ?>">کد کوتاه «انتخاب مرکز» (چند‌مرکزی)</label>
 						<textarea id="cpms-shortcode-discovery-<?php echo esc_attr( $tag ); ?>" class="large-text code" rows="2" readonly dir="ltr" data-cpms-shortcode-discovery><?php echo esc_textarea( sprintf( '[%s clinic_id="all"]', $tag ) ); ?></textarea>
 						<p><button type="button" class="button button-primary" data-cpms-copy-discovery>کپی کد</button> <span role="status" aria-live="polite" data-cpms-copy-status-discovery></span></p>
-						<p class="description">با این کد، بازدیدکننده ابتدا مرکز درمانی را انتخاب می‌کند، سپس با جست‌وجوی نام پزشک و فیلتر تخصص، پزشک و نوبت هفتگی (تقویم جلالی) را می‌بیند. <strong>هیچ مرکزی به‌صورت پیش‌فرض در این فهرست نمایش داده نمی‌شود</strong>؛ هر مرکز باید ابتدا گزینهٔ «نمایش عمومی این مرکز» را روشن کند (پیش‌فرض: خاموش). مرکز غیرفعال، سازمان غیرفعال، یا مرکز بدون محل فعالِ دارای پزشک واجد شرایط هرگز در این فهرست دیده نمی‌شود.</p>
+						<p class="description">با این کد، بازدیدکننده ابتدا مرکز درمانی را انتخاب می‌کند، سپس با جست‌وجوی نام پزشک و فیلتر تخصص، پزشک و نوبت هفتگی (تقویم جلالی) را می‌بیند. <strong>هیچ مرکزی به‌صورت پیش‌فرض در این فهرست نمایش داده نمی‌شود</strong>؛ هر مرکز باید ابتدا گزینهٔ «نمایش عمومی این مرکز» را روشن کند (پیش‌فرض: خاموش). مرکز غیرفعال، ساختمان پزشکان غیرفعال، یا مرکز بدون محل فعالِ دارای پزشک واجد شرایط هرگز در این فهرست دیده نمی‌شود.</p>
 					</section>
 				<?php endforeach; ?>
 			<?php elseif ( $clinic_id > 0 ) : ?>

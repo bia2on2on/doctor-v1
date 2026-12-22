@@ -192,7 +192,8 @@ final class RolesAndCapabilities
         self::registerRole(self::ROLE_SECRETARY, 'منشی مطب', self::capsMap(self::ROLE_SECRETARY));
         self::registerRole(self::ROLE_DOCTOR, 'پزشک', self::capsMap(self::ROLE_DOCTOR));
         self::registerRole(self::ROLE_ACCOUNTANT, 'حسابدار', self::capsMap(self::ROLE_ACCOUNTANT));
-        self::registerRole(self::ROLE_MANAGER, 'مدیر کلینیک', self::capsMap(self::ROLE_MANAGER));
+        // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket -- sibling registrations use the same spacing.
+        self::registerRole(self::ROLE_MANAGER, 'مدیر درمانگاه', self::capsMap(self::ROLE_MANAGER));
 
         // Administrator وردپرس: فقط فنی — بدون Medical/Audit/Export (P-3)
         $admin = get_role('administrator');
@@ -240,6 +241,18 @@ final class RolesAndCapabilities
             if (is_string($cap) && str_starts_with($cap, 'cpms_') && !array_key_exists($cap, $caps)) {
                 $existing->remove_cap($cap);
             }
+        }
+
+        // برچسب نمایشیِ نقش در سایتِ ارتقایافته به‌روز می‌شود — فقط «نام»، بدونِ
+        // هیچ تغییری در اسلاگ یا Capabilityها (idempotent؛ نامِ نقش همان جایی
+        // ذخیره است که وردپرس نگه می‌دارد: option نقش‌ها).
+        $roles = wp_roles();
+        if ( $roles->use_db && isset( $roles->role_names[ $role ] ) && $roles->role_names[ $role ] !== $label ) {
+            $roles->role_names[ $role ] = $label;
+            if ( isset( $roles->roles[ $role ]['name'] ) ) {
+                $roles->roles[ $role ]['name'] = $label;
+            }
+            update_option( $roles->role_key, $roles->roles );
         }
     }
 

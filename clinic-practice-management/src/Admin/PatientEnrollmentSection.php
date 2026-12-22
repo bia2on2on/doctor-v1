@@ -63,7 +63,7 @@ final class PatientEnrollmentSection {
     }
 
     private static function unverified_body(): string {
-        return 'هویت سازمانی شما برای ثبت آنلاین پرونده در مرکز دیگر '
+        return 'هویت ساختمان پزشکان شما برای ثبت آنلاین پرونده در مرکز دیگر '
             . 'تأیید نشده است. این وضعیت برای بیماران جدید یا تأییدنشده '
             . 'طبیعی است و به‌معنای نبود دسترسی '
             . 'به پرونده‌های خودتان نیست. '
@@ -93,7 +93,7 @@ final class PatientEnrollmentSection {
      * @param list<array{id:int, name:string}> $clinics
      */
     private static function eligible_markup( array $clinics ): string {
-        $intro = 'برای سازمان‌هایی که هویت شما در آن‌ها تأیید شده است، '
+        $intro = 'برای ساختمان‌های پزشکانی که هویت شما در آن‌ها تأیید شده است، '
             . 'می‌توانید در مرکزی که هنوز پروندهٔ محلی ندارید '
             . 'پروندهٔ تازه '
             . 'بسازید. فقط مراکز مجاز همین حساب نمایش داده می‌شود و هیچ '

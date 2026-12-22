@@ -84,7 +84,7 @@ final class ClinicManagementPage {
         $can_lifecycle = $selected_org_id > 0 && $service->can( $actor_id, $selected_org_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE );
 
         echo '<div class="wrap" dir="rtl"><h1>مدیریت درمانگاه‌ها — تنظیم و چرخهٔ حیات</h1>';
-        echo '<p class="description">تنظیم نام/نشانی/تلفن و فعال/غیرفعال‌سازی درمانگاه با اختیار صریح مدیر سازمان برای همان سازمان. افزودن درمانگاه ≠ افزودن شعبه: درمانگاه موجودیت مستقل در سازمان است، شعبه مکان عملیاتی داخل درمانگاه است. غیرفعال‌سازی هیچ پروندهٔ پزشکی، مالی، ممیزی یا پشتیبان را حذف نمی‌کند — فقط پرچم وضعیت تغییر می‌کند.</p>';
+        echo '<p class="description">تنظیم نام/نشانی/تلفن و فعال/غیرفعال‌سازی درمانگاه با اختیار صریح مدیر ساختمان پزشکان برای همان ساختمان پزشکان. افزودن درمانگاه ≠ افزودن شعبه: درمانگاه موجودیت مستقل در ساختمان پزشکان است، شعبه مکان عملیاتی داخل درمانگاه است. غیرفعال‌سازی هیچ پروندهٔ پزشکی، مالی، ممیزی یا پشتیبان را حذف نمی‌کند — فقط پرچم وضعیت تغییر می‌کند.</p>';
 
         if ( is_string( $notice ) && $notice !== '' ) {
             $is_error = str_starts_with( $notice, 'خطا' );
@@ -92,24 +92,24 @@ final class ClinicManagementPage {
         }
 
         if ( $organizations === [] ) {
-            echo '<div class="notice notice-warning"><p>برای این حساب، عضویت فعال مدیر سازمان با مجوز مدیریت درمانگاه ثبت نشده است. دسترسی مدیر وردپرس یا عضویت درمانگاه به‌تنهایی کافی نیست.</p></div></div>';
+            echo '<div class="notice notice-warning"><p>برای این حساب، عضویت فعال مدیر ساختمان پزشکان با مجوز مدیریت درمانگاه ثبت نشده است. دسترسی مدیر وردپرس یا عضویت درمانگاه به‌تنهایی کافی نیست.</p></div></div>';
             return;
         }
 
         // Organization selector — no default auto-selection
         echo '<form method="get" action="' . esc_url( admin_url( 'admin.php' ) ) . '">';
         echo '<input type="hidden" name="page" value="' . esc_attr( self::PAGE ) . '">';
-        echo '<label for="cpms_cm_org">سازمان (انتخاب صریح)</label> ';
-        echo '<select id="cpms_cm_org" name="organization_id" required><option value="">— انتخاب سازمان —</option>';
+        echo '<label for="cpms_cm_org">ساختمان پزشکان (انتخاب صریح)</label> ';
+        echo '<select id="cpms_cm_org" name="organization_id" required><option value="">— انتخاب ساختمان پزشکان —</option>';
         foreach ( $organizations as $org ) {
             echo '<option value="' . esc_attr( (string) $org['id'] ) . '" ' . selected( $selected_org_id, (int) $org['id'], false ) . '>' . esc_html( $org['name'] ) . '</option>';
         }
-        echo '</select> <button class="button">اعمال سازمان</button>';
-        echo '<p class="description">انتخاب فقط context نمایشی است؛ هر تغییر روی سرور دوباره مجازبودن عضویت سازمانی را بررسی می‌کند.</p>';
+        echo '</select> <button class="button">اعمال ساختمان پزشکان</button>';
+        echo '<p class="description">انتخاب فقط context نمایشی است؛ هر تغییر روی سرور دوباره مجازبودن عضویت ساختمان پزشکان را بررسی می‌کند.</p>';
         echo '</form>';
 
         if ( $selected_org_id <= 0 ) {
-            echo '<div class="notice notice-info"><p>لطفاً ابتدا سازمان را به‌صورت صریح انتخاب کنید — هیچ سازمان پیش‌فرضی وجود ندارد.</p></div>';
+            echo '<div class="notice notice-info"><p>لطفاً ابتدا ساختمان پزشکان را به‌صورت صریح انتخاب کنید — هیچ ساختمان پزشکان پیش‌فرضی وجود ندارد.</p></div>';
             // Facility catalog note
             self::render_catalog_note();
             echo '</div>';
@@ -125,14 +125,14 @@ final class ClinicManagementPage {
             }
         }
         if ( ! $is_manager ) {
-            echo '<div class="notice notice-error"><p>سازمان انتخاب‌شده برای این حساب مجاز نیست.</p></div></div>';
+            echo '<div class="notice notice-error"><p>ساختمان پزشکان انتخاب‌شده برای این حساب مجاز نیست.</p></div></div>';
             return;
         }
 
         $clinics = $service->clinics_for_organization( $actor_id, $selected_org_id );
-        echo '<h2>درمانگاه‌های سازمان انتخاب‌شده</h2>';
+        echo '<h2>درمانگاه‌های ساختمان پزشکان انتخاب‌شده</h2>';
         if ( $clinics === [] ) {
-            echo '<p>در این سازمان هنوز درمانگاهی ثبت نشده. ایجاد درمانگاه: <a href="' . esc_url( admin_url( 'admin.php?page=' . OrganizationManagerPage::PAGE ) ) . '">مدیریت سازمان و درمانگاه‌ها</a></p>';
+            echo '<p>در این ساختمان پزشکان هنوز درمانگاهی ثبت نشده. ایجاد درمانگاه: <a href="' . esc_url( admin_url( 'admin.php?page=' . OrganizationManagerPage::PAGE ) ) . '">مدیریت ساختمان پزشکان و درمانگاه‌ها</a></p>';
             self::render_catalog_note();
             echo '</div>';
             return;
@@ -207,8 +207,8 @@ final class ClinicManagementPage {
     private static function render_catalog_note(): void {
 
         echo '<div class="notice notice-info" style="margin-top:20px"><p><strong>کاتالوگ دوازده‌نوعی مرکز:</strong> ' . esc_html( 'این صفحه مرز مستأجر را تغییر نمی‌دهد؛ نوع مرکز فقط انتخاب نمایشی/پیکربندی است.' ) . '</p>';
-        echo '<p class="description">گونه‌های مصوب (۱۲ مورد): مطب پزشک، درمانگاه عمومی، درمانگاه تخصصی/پلی‌کلینیک، دندانپزشکی، تشخیصی/پاراکلینیکی، توانبخشی، سلامت روان، درمان تخصصی سرپایی، جراحی محدود/سرپایی، بیمارستان، مرکز جامع سلامت، سایر مراکز درمانی. جریان‌های «ساختمان پزشکی» و «بیمارستان/شبکه» در ویزارد هنوز به‌صورت خودکار قادر به پیکربندی چند-Clinic نیستند؛ ایجاد چند-Clinic فقط از مسیر <em>مدیریت سازمان</em> با اختیار صریح مجاز است. انتقالِ خودکارِ نوع مرکز (مثلاً مطب → بیمارستان) بدون تصمیم محصولیِ مصوب پشتیبانی نمی‌شود — دادهٔ موجود به تاریخچه تبدیل نمی‌شود و بخش بستری/HIS همچنان پشتیبانی نمی‌شود.</p>';
-        echo '<p class="description">تفاوت روشن: <strong>افزودن درمانگاه</strong> موجودیت Clinic جدید در سازمان می‌سازد (با مکان اصلی اتمیک). <strong>افزودن شعبه</strong> مکان عملیاتی جدید داخل یک Clinic موجود می‌سازد — Clinic انتخابی به‌صورت صریح و با مجوز Clinic تعیین می‌شود و timezone آن حقیقت عملیاتی همان شعبه است.</p></div>';
+        echo '<p class="description">گونه‌های مصوب (۱۲ مورد): مطب پزشک، درمانگاه عمومی، درمانگاه تخصصی/پلی‌کلینیک، دندانپزشکی، تشخیصی/پاراکلینیکی، توانبخشی، سلامت روان، درمان تخصصی سرپایی، جراحی محدود/سرپایی، بیمارستان، مرکز جامع سلامت، سایر مراکز درمانی. جریان‌های «ساختمان پزشکی» و «بیمارستان/شبکه» در ویزارد هنوز به‌صورت خودکار قادر به پیکربندی چند-Clinic نیستند؛ ایجاد چند-Clinic فقط از مسیر <em>مدیریت ساختمان پزشکان</em> با اختیار صریح مجاز است. انتقالِ خودکارِ نوع مرکز (مثلاً مطب → بیمارستان) بدون تصمیم محصولیِ مصوب پشتیبانی نمی‌شود — دادهٔ موجود به تاریخچه تبدیل نمی‌شود و بخش بستری/HIS همچنان پشتیبانی نمی‌شود.</p>';
+        echo '<p class="description">تفاوت روشن: <strong>افزودن درمانگاه</strong> موجودیت Clinic جدید در ساختمان پزشکان می‌سازد (با مکان اصلی اتمیک). <strong>افزودن شعبه</strong> مکان عملیاتی جدید داخل یک Clinic موجود می‌سازد — Clinic انتخابی به‌صورت صریح و با مجوز Clinic تعیین می‌شود و timezone آن حقیقت عملیاتی همان شعبه است.</p></div>';
     }
 
     // ================= Handlers =================
@@ -250,7 +250,7 @@ final class ClinicManagementPage {
             );
             $notice = $result['noop'] ? 'تنظیمات بدون تغییر باقی ماند.' : 'تنظیمات درمانگاه با موفقیت به‌روز شد.';
         } catch ( \Throwable $e ) {
-            $notice = 'خطا: به‌روزرسانی تنظیمات انجام نشد؛ سازمان/درمانگاه/مجوز یا داده‌ها معتبر نیستند و تغییری ثبت نشد.';
+            $notice = 'خطا: به‌روزرسانی تنظیمات انجام نشد؛ ساختمان پزشکان/درمانگاه/مجوز یا داده‌ها معتبر نیستند و تغییری ثبت نشد.';
         }
 
         set_transient( self::NOTICE_KEY . '_' . $actor_id, $notice, 60 );
@@ -283,7 +283,7 @@ final class ClinicManagementPage {
                     ? 'وضعیت قبلاً همین مقدار بود؛ تغییری ثبت نشد.'
                     : ( $active_value === '1' ? 'درمانگاه با موفقیت فعال شد.' : 'درمانگاه غیرفعال شد — تاریخچهٔ پزشکی/مالی/ممیزی/پشتیبان حذف نشد.' );
             } catch ( \Throwable $e ) {
-                $notice = 'خطا: تغییر وضعیت انجام نشد؛ سازمان/درمانگاه/مجوز معتبر نیست یا خطای پایگاه داده رخ داد.';
+                $notice = 'خطا: تغییر وضعیت انجام نشد؛ ساختمان پزشکان/درمانگاه/مجوز معتبر نیست یا خطای پایگاه داده رخ داد.';
             }
         }
 

@@ -12,7 +12,7 @@
 - قبل از Provisioning، سه ردیف ساختاریِ دست‌نخوردهٔ bootstrap یعنی Organization/Clinic/Location پیش‌فرض مجاز است؛ همهٔ جداول عملیاتیِ بیمار، نوبت، بالینی، مالی، OTP و ارتباطات باید خالی باشند. شکل دیگری از داده، یا Fixture قبلی، پذیرفته نمی‌شود.
 - برای محدود نگه‌داشتن Cron در **همان نصب یک‌بارمصرف**، `DISABLE_WP_CRON` را فعال کنید؛ این تغییر در `wp-config.php` محیط آزمون است، نه تغییر رفتار افزونه. Templateهای هفت‌روزهٔ Fixture فعال اما یک‌دقیقه‌ای‌اند (کوتاه‌تر از ویزیت ۲۰دقیقه‌ای) تا قرارداد Availability حفظ شود و Job عادیِ `slots.generate` اسلات آینده نسازد؛ سه اسلات دستیِ باز، همان Read Model واقعیِ رزرو را از مسیر Production تمرین می‌کنند.
 - اجرای Provisioning باید دست‌کم ۵۰ دقیقه پیش از نیمه‌شب به وقت `Asia/Tehran` آغاز شود تا دو اسلات همان روز برای مسیر عمومی و پذیرش باقی بماند. نزدیک نیمه‌شب اجرا نکنید.
-- ادمینِ فنیِ موجود فقط برای بوتstrapping سازمان و اجرای WP-CLI به کار می‌رود. به حساب Administrator هیچ عضویت یا اختیار بالینی/مالی CPMS داده نمی‌شود.
+- ادمینِ فنیِ موجود فقط برای بوتstrapping ساختمان پزشکان و اجرای WP-CLI به کار می‌رود. به حساب Administrator هیچ عضویت یا اختیار بالینی/مالی CPMS داده نمی‌شود.
 
 ## ۲) ساخت ZIP و اثبات جدایی ابزار
 
@@ -70,7 +70,7 @@ CPMS_DISPOSABLE_CONFIRM=I_UNDERSTAND_THIS_IS_A_DISPOSABLE_EMPTY_SITE \
 
 | حساب | نقش WordPress | اختیار CPMS |
 |---|---|---|
-| Organization Manager | `subscriber` | عضویت Organization فقط برای سازمان ساختگی |
+| Organization Manager | `subscriber` | عضویت Organization فقط برای ساختمان پزشکان ساختگی |
 | Clinic Manager | `subscriber` | عضویت `cpms_manager` در Clinic ساختگی |
 | Doctor | `subscriber` | عضویت Doctor، Clinician و Location ساختگی |
 | Receptionist | `subscriber` | عضویت Secretary در Clinic/Location ساختگی |

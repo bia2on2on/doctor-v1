@@ -278,7 +278,7 @@ final class HandwritingFlowTest extends WP_UnitTestCase
         $this->assertSame(200, $saveNc['status']);
         $this->assertCount(1, $svc->getPage($this->doctorUserId, (int) $docNc['pages'][0]['id'])['strokes']);
 
-        // ACTIVATION_PENDING (fresh 7-day window without license document)
+        // ACTIVATION_PENDING (fresh 30-day window without license document)
         $nowSql = App::db()->nowUtcSql();
         $wpdb->insert($wpdb->prefix . 'cpms_license_install', [
             'install_id' => bin2hex(random_bytes(16)),
@@ -302,7 +302,7 @@ final class HandwritingFlowTest extends WP_UnitTestCase
         // Visit already open at/before the window cutoff; $visitId was created after the cutoff,
         // so creating/adding/saving handwriting on it must be denied once the window expires.
         App::db()->update('cpms_license_install', [
-            'activation_window_started_at' => gmdate('Y-m-d H:i:s', time() - 10 * 86400) . '.000',
+            'activation_window_started_at' => gmdate('Y-m-d H:i:s', time() - 35 * 86400) . '.000',
         ], ['activation_window_type' => 'fresh']);
         $winExpired = App::licenseService()->currentState();
         $this->assertSame(LicenseStatus::RESTRICTED, $winExpired['status']);
@@ -524,7 +524,7 @@ final class HandwritingFlowTest extends WP_UnitTestCase
         $afterCutoffPageId = (int) $afterCutoffDoc['pages'][0]['id'];
 
         foreach ([
-            ['fresh', 7, 'activation_window_expired', 10],
+            ['fresh', 30, 'activation_window_expired', 35],
             ['migration', 30, 'migration_grace_expired', 35],
         ] as [$windowType, $windowDays, $expectedReason, $startedDaysAgo]) {
             $startedAt = $now - $startedDaysAgo * 86400;

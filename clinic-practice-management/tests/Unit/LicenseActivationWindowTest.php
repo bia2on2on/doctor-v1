@@ -10,7 +10,7 @@ use ClinicCore\Domain\Licensing\LicenseStatus;
 use PHPUnit\Framework\TestCase;
 
 /**
- * F10 — پنجرهٔ فعال‌سازی (تصمیم کارفرما): نصب تازه ۷ روز
+ * F10 — پنجرهٔ فعال‌سازی (تصمیم کارفرما): نصب تازه ۳۰ روز
  * (ACTIVATION_PENDING) و نصب pre-F10 با مهلت مهاجرت ۳۰ روز
  * (ACTIVATION_GRACE)؛ پایان پنجره بدون سند → RESTRICTED.
  * مرزها، reasonها و anti-extension ساعت (start در آینده) اینجا خالص
@@ -33,30 +33,30 @@ final class LicenseActivationWindowTest extends TestCase
 
         $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $out['status']);
         $this->assertSame('activation_pending', $out['reason']);
-        $this->assertSame($now + 7 * self::DAY, $out['expires_at']);
+        $this->assertSame($now + 30 * self::DAY, $out['expires_at']);
         $this->assertTrue($out['needs_renewal']);
     }
 
-    public function testFreshWindowInsideSevenDaysIsPending(): void
+    public function testFreshWindowInsideThirtyDaysIsPending(): void
     {
         $start = 1_800_000_000;
-        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 6 * self::DAY, $this->policy);
+        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 29 * self::DAY, $this->policy);
 
         $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $out['status']);
     }
 
-    public function testFreshWindowAtBoundaryDay7StillPending(): void
+    public function testFreshWindowAtBoundaryDay30StillPending(): void
     {
         $start = 1_800_000_000;
-        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 7 * self::DAY, $this->policy);
+        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 30 * self::DAY, $this->policy);
 
         $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $out['status']);
     }
 
-    public function testFreshWindowAfterSevenDaysWithoutLicenseIsRestricted(): void
+    public function testFreshWindowAfterThirtyDaysWithoutLicenseIsRestricted(): void
     {
         $start = 1_800_000_000;
-        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 7 * self::DAY + 1, $this->policy);
+        $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $start + 30 * self::DAY + 1, $this->policy);
 
         $this->assertSame(LicenseStatus::RESTRICTED, $out['status']);
         $this->assertSame('activation_window_expired', $out['reason']);
@@ -85,16 +85,16 @@ final class LicenseActivationWindowTest extends TestCase
     public function testClockRolledBackCannotExtendWindow(): void
     {
         // سناریو: start واقعاً در T ثبت شده، سپس ساعت سرور ۲ روز به عقب کشیده
-        // شده (now = T - 2d). بدون مهار، پایان پنجره T+7d می‌شد و کاربر ۹ روز
-        // مهلت می‌گرفت. مهار: شروع مؤثر = now → پایان = now+7d (فقط ۷ روز از
+        // شده (now = T - 2d). بدون مهار، پایان پنجره T+30d می‌شد و کاربر ۳۲ روز
+        // مهلت می‌گرفت. مهار: شروع مؤثر = now → پایان = now+30d (فقط ۳۰ روز از
         // همین الان؛ هرگز طولانی‌تر از مقدار مقرر).
         $start = 1_800_000_000;
         $clockRolledBack = $start - 2 * self::DAY;
         $out = LicenseStateMachine::computeActivationWindow($start, 'fresh', $clockRolledBack, $this->policy);
 
         $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $out['status']);
-        $this->assertSame($clockRolledBack + 7 * self::DAY, $out['expires_at']);
-        $this->assertLessThan($start + 7 * self::DAY, $out['expires_at']);
+        $this->assertSame($clockRolledBack + 30 * self::DAY, $out['expires_at']);
+        $this->assertLessThan($start + 30 * self::DAY, $out['expires_at']);
     }
 
     public function testNoWindowRowIsNotConfiguredDefensive(): void

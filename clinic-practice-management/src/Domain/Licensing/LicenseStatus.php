@@ -17,7 +17,7 @@ namespace ClinicCore\Domain\Licensing;
  * حالت‌های «پیش از فعال‌سازی» (تصمیم کارفرما — نباید با هم ادغام شوند):
  *  - NOT_CONFIGURED      : دفاعی — ردیف نصب/پنجره موجود نیست (قبل از Migration
  *                          یا محیط ناقص). باز، ولی Health/Admin برجسته می‌کند.
- *  - ACTIVATION_PENDING  : نصب تازه — پنجرهٔ فعال‌سازی (پیش‌فرض ۷ روز).
+ *  - ACTIVATION_PENDING  : نصب تازه — پنجرهٔ فعال‌سازی (پیش‌فرض ۳۰ روز).
  *                          Setup/فعالیت راه‌اندازی مجاز؛ پایان پنجره بدون سند
  *                          معتبر → RESTRICTED.
  *  - ACTIVATION_GRACE    : نصب pre-F10 که به licensing جدید مهاجرت کرده —
