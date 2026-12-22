@@ -7,12 +7,16 @@ namespace ClinicCore\Rest;
 use ClinicCore\Application\Booking\SlotOpenStateService;
 use ClinicCore\Application\Location\DoctorPortalLocationEligibility;
 use ClinicCore\Application\Scope\ClinicScope;
+use ClinicCore\Application\Scope\ScopeContext;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Booking\BookingException;
 use ClinicCore\Domain\Machine\VisitMachine;
 use ClinicCore\Domain\Time\Jalali;
 use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
+use ClinicCore\Infrastructure\Repository\ScheduleRepository;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -437,6 +441,46 @@ final class DoctorPortalController extends RestBase {
 					'callback'            => fn( WP_REST_Request $r ) => $this->workspace_handwriting( $r, 'save' ),
 					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_workspace( $r, RolesAndCapabilities::NOTE_CREATE ),
 					'args'                => $this->workspace_inert_client_args(),
+				],
+			]
+		);
+
+		// D8 — the doctor's own weekly schedule (portal boundary).
+		//
+		// The Clinic comes from the explicit selector header; the clinician is
+		// Derived from the logged-in WordPress user. A clinician_id or clinic_id
+		// sent in the body is ignored, so the request does not name somebody
+		// else's schedule (ownership is re-checked on each write).
+		register_rest_route(
+			self::NS,
+			'/doctor/portal/schedules',
+			[
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->workspace_schedules_list( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_workspace_schedule( $r ),
+				],
+				[
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->workspace_schedules_create( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_workspace_schedule( $r ),
+				],
+			]
+		);
+
+		register_rest_route(
+			self::NS,
+			'/doctor/portal/schedules/(?P<id>\d+)',
+			[
+				[
+					'methods'             => 'PUT, PATCH',
+					'callback'            => fn( WP_REST_Request $r ) => $this->workspace_schedules_update( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_workspace_schedule( $r ),
+				],
+				[
+					'methods'             => WP_REST_Server::DELETABLE,
+					'callback'            => fn( WP_REST_Request $r ) => $this->workspace_schedules_delete( $r ),
+					'permission_callback' => fn( WP_REST_Request $r ) => $this->perm_workspace_schedule( $r ),
 				],
 			]
 		);
@@ -1978,5 +2022,319 @@ final class DoctorPortalController extends RestBase {
 	private function eligible_locations_for_clinic( int $clinic_id, int $wp_user_id ): array {
 		return ( new DoctorPortalLocationEligibility( App::db(), $this->memberships ) )
 			->eligible_locations( $clinic_id, $wp_user_id );
+	}
+
+	/**
+	 * D8 — one trusted identity for the weekly-schedule routes.
+	 *
+	 * Explicit Clinic selector (header or body) → trusted Clinic verified for
+	 * this user → the ACTIVE clinician row of the logged-in user (two rows are
+	 * ambiguous and fail closed) → participation in the trusted Clinic. The
+	 * returned scope carries the Clinic and no Location: a schedule row names
+	 * its own Location and ScheduleService validates it against the trusted
+	 * Clinic.
+	 *
+	 * @return array{clinic_id: int, clinician_id: int, scope: ClinicScope}|WP_Error
+	 */
+	private function schedule_identity( WP_REST_Request $r ): array|WP_Error {
+		$user = wp_get_current_user();
+		if ( ! ( $user instanceof \WP_User ) || (int) $user->ID <= 0 ) {
+			return new WP_Error( 'CLINIC_UNAUTHORIZED', 'Unauthorized', [ 'status' => 401, RestClinicContext::UNIFORM_403_MARKER => true ] );
+		}
+		$clinic_id = $this->explicit_request_id( $r, 'X-CPMS-Clinic-Id', 'clinic_id' );
+		if ( null === $clinic_id ) {
+			if ( $this->has_request_selector( $r, 'X-CPMS-Clinic-Id', 'clinic_id' ) ) {
+				return $this->error( 'CLINIC_VALIDATION_FAILED', 422, 'Invalid clinic id.', [ 'field' => 'clinic_id' ] );
+			}
+
+			return $this->error( 'CLINIC_SCOPE_REQUIRED', 400, 'Clinic scope required', [ 'field' => 'clinic_id', 'reason' => 'clinic_required' ] );
+		}
+		$verified = RestClinicContext::verify_doctor_portal_clinic( (int) $user->ID, (int) $clinic_id );
+		if ( $verified instanceof WP_Error ) {
+			return $verified;
+		}
+		try {
+			$clinician_id = $this->memberships->active_clinician_id_for_wp_user( (int) $user->ID );
+		} catch ( \Throwable $e ) {
+			unset( $e );
+			$clinician_id = null; // Two active clinician rows: ambiguous, fail closed.
+		}
+		if ( null === $clinician_id || ! $this->memberships->clinician_participates_in( (int) $clinician_id, (int) $clinic_id ) ) {
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+		}
+		try {
+			$scope = ( new TrustedClinicEstablisher( App::db(), $this->memberships ) )
+				->establish_for_doctor_portal( (int) $user->ID, (int) $clinic_id, null );
+		} catch ( \ClinicCore\Application\Scope\ScopeRequiredException $e ) {
+			unset( $e );
+			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید' );
+		}
+
+		return [
+			'clinic_id'    => (int) $clinic_id,
+			'clinician_id' => (int) $clinician_id,
+			'scope'        => $scope,
+		];
+	}
+
+	/**
+	 * D8 — the weekly-schedule boundary: nonce, then the trusted identity. No
+	 * capability is asked for; a doctor reaches only the clinician row that
+	 * belongs to their own WordPress user.
+	 */
+	private function perm_workspace_schedule( WP_REST_Request $r ): bool|WP_Error {
+		$nonce = $this->requireNonce( $r );
+		if ( $nonce instanceof WP_Error ) {
+			return $nonce;
+		}
+		$identity = $this->schedule_identity( $r );
+		if ( $identity instanceof WP_Error ) {
+			return $identity;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Run one weekly-schedule operation with the trusted Clinic scope set for
+	 * the duration of the call and restore whatever scope the request had
+	 * afterwards. A service refusal keeps its code, HTTP status and Persian
+	 * message so the portal prints it unchanged.
+	 *
+	 * @param callable(array{clinic_id: int, clinician_id: int, scope: ClinicScope}): array<string, mixed> $callback
+	 */
+	private function workspace_schedule_wrap( WP_REST_Request $r, callable $callback ): WP_REST_Response|WP_Error {
+		$identity = $this->schedule_identity( $r );
+		if ( $identity instanceof WP_Error ) {
+			return $identity;
+		}
+		$previous = ScopeContext::tryGet();
+		ScopeContext::set( $identity['scope'] );
+		try {
+			return $this->success( $callback( $identity ) );
+		} catch ( BookingException $e ) {
+			return $this->error( $e->errorCode, $e->httpStatus, $e->getMessage(), $e->data ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy PSR-style, established contract
+		} catch ( \Throwable $e ) {
+			error_log( '[CPMS][DoctorPortalController] weekly schedule: ' . get_class( $e ) . ': ' . NationalIdValidator::redact_digits( $e->getMessage() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- established controller convention
+			return $this->error( 'CLINIC_INTERNAL_ERROR', 500, 'خطای داخلی سرور — لطفاً دوباره تلاش کنید' );
+		} finally {
+			if ( $previous instanceof ClinicScope ) {
+				ScopeContext::set( $previous );
+			} else {
+				ScopeContext::clear();
+			}
+		}
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function workspace_schedules_list( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->workspace_schedule_wrap(
+			$r,
+			function ( array $identity ): array {
+				$rows = App::scheduleService()->list( (int) $identity['clinician_id'] );
+				$out  = [];
+				foreach ( $rows as $row ) {
+					$out[] = $this->schedule_row_payload( (array) $row, (int) $identity['clinic_id'], (int) $identity['clinician_id'] );
+				}
+
+				return [
+					'schedules' => $out,
+					'locations' => $this->schedule_clinic_locations( (int) $identity['clinic_id'] ),
+				];
+			}
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function workspace_schedules_create( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->workspace_schedule_wrap(
+			$r,
+			function ( array $identity ) use ( $r ): array {
+				$body   = $this->workspace_body( $r );
+				$fields = [
+					// The clinician comes from the logged-in doctor, not the payload.
+					'clinician_id' => (int) $identity['clinician_id'],
+					'day_of_week'  => $body['day_of_week'] ?? '',
+					'location_id'  => $body['location_id'] ?? '',
+					'start_time'   => (string) ( $body['start_time'] ?? '' ),
+					'end_time'     => (string) ( $body['end_time'] ?? '' ),
+					'is_active'    => $body['is_active'] ?? 1,
+				];
+				foreach ( [ 'break_start', 'break_end', 'appointment_duration_min', 'slot_capacity' ] as $key ) {
+					if ( array_key_exists( $key, $body ) ) {
+						$fields[ $key ] = $body[ $key ];
+					}
+				}
+				$actor = (int) ( wp_get_current_user()->ID ?? 0 );
+				$view  = App::scheduleService()->create( $actor, $fields );
+				$id    = (int) ( $view['id'] ?? 0 );
+				// The stored row must carry this doctor and this Clinic.
+				$this->assert_own_schedule_row( $id, (int) $identity['clinic_id'], (int) $identity['clinician_id'] );
+
+				return [ 'schedule' => $this->schedule_row_payload( $view, (int) $identity['clinic_id'], (int) $identity['clinician_id'] ) ];
+			}
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function workspace_schedules_update( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->workspace_schedule_wrap(
+			$r,
+			function ( array $identity ) use ( $r ): array {
+				$schedule_id = (int) $r['id'];
+				// A row of another doctor answers exactly like a missing row.
+				$this->own_schedule_row( $schedule_id, (int) $identity['clinic_id'], (int) $identity['clinician_id'] );
+				$body   = $this->workspace_body( $r );
+				$fields = [];
+				// Day, Location and the row's clinician are not client-writable.
+				foreach ( [ 'start_time', 'end_time', 'break_start', 'break_end', 'appointment_duration_min', 'slot_capacity', 'is_active' ] as $key ) {
+					if ( array_key_exists( $key, $body ) ) {
+						$fields[ $key ] = $body[ $key ];
+					}
+				}
+				$actor = (int) ( wp_get_current_user()->ID ?? 0 );
+				$view  = App::scheduleService()->update( $actor, $schedule_id, $fields );
+				$this->assert_own_schedule_row( $schedule_id, (int) $identity['clinic_id'], (int) $identity['clinician_id'] );
+
+				return [ 'schedule' => $this->schedule_row_payload( $view, (int) $identity['clinic_id'], (int) $identity['clinician_id'] ) ];
+			}
+		);
+	}
+
+	/**
+	 * @return array<string, mixed>
+	 */
+	private function workspace_schedules_delete( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+		return $this->workspace_schedule_wrap(
+			$r,
+			function ( array $identity ) use ( $r ): array {
+				$schedule_id = (int) $r['id'];
+				$this->own_schedule_row( $schedule_id, (int) $identity['clinic_id'], (int) $identity['clinician_id'] );
+				$actor = (int) ( wp_get_current_user()->ID ?? 0 );
+				$done  = App::scheduleService()->delete( $actor, $schedule_id );
+				if ( true !== (bool) ( $done['deleted'] ?? false ) || null !== $this->schedule_stored_row( $schedule_id, (int) $identity['clinic_id'] ) ) {
+					throw BookingException::of( 'CLINIC_INTERNAL_ERROR', 'برنامه حذف نشد؛ دوباره تلاش کنید', 500 );
+				}
+
+				return [ 'id' => $schedule_id, 'deleted' => true ];
+			}
+		);
+	}
+
+	/**
+	 * The stored row of this doctor in the trusted Clinic; a row that belongs to
+	 * somebody else (or does not exist) answers as «برنامه یافت نشد».
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function own_schedule_row( int $schedule_id, int $clinic_id, int $clinician_id ): array {
+		$row = $this->schedule_stored_row( $schedule_id, $clinic_id );
+		if ( null === $row || (int) ( $row['clinician_id'] ?? 0 ) !== $clinician_id ) {
+			throw BookingException::of( 'CLINIC_NOT_FOUND', 'برنامه یافت نشد', 404 );
+		}
+
+		return $row;
+	}
+
+	private function assert_own_schedule_row( int $schedule_id, int $clinic_id, int $clinician_id ): void {
+		$row = $this->schedule_stored_row( $schedule_id, $clinic_id );
+		if ( null === $row || (int) ( $row['clinician_id'] ?? 0 ) !== $clinician_id || (int) ( $row['clinic_id'] ?? 0 ) !== $clinic_id ) {
+			throw BookingException::of( 'CLINIC_INTERNAL_ERROR', 'برنامه ذخیره نشد؛ دوباره تلاش کنید', 500 );
+		}
+	}
+
+	/**
+	 * @return array<string, mixed>|null
+	 */
+	private function schedule_stored_row( int $schedule_id, int $clinic_id ): ?array {
+		if ( $schedule_id <= 0 || $clinic_id <= 0 ) {
+			return null;
+		}
+
+		return ( new ScheduleRepository( App::db() ) )->findForClinic( $schedule_id, $clinic_id );
+	}
+
+	/**
+	 * @param array<string, mixed> $row
+	 * @return array<string, mixed>
+	 */
+	private function schedule_row_payload( array $row, int $clinic_id, int $clinician_id ): array {
+		$day         = (int) ( $row['day_of_week'] ?? 0 );
+		$location_id = (int) ( $row['location_id'] ?? 0 );
+		$break_start = $row['break_start'] ?? null;
+		$break_end   = $row['break_end'] ?? null;
+
+		return [
+			'id'                       => (int) ( $row['id'] ?? 0 ),
+			'day_of_week'              => $day,
+			'start_time'               => substr( (string) ( $row['start_time'] ?? '' ), 0, 5 ),
+			'end_time'                 => substr( (string) ( $row['end_time'] ?? '' ), 0, 5 ),
+			'break_start'              => null === $break_start ? null : substr( (string) $break_start, 0, 5 ),
+			'break_end'                => null === $break_end ? null : substr( (string) $break_end, 0, 5 ),
+			'appointment_duration_min' => (int) ( $row['appointment_duration_min'] ?? 0 ),
+			'slot_capacity'            => (int) ( $row['slot_capacity'] ?? 0 ),
+			'is_active'                => (bool) ( $row['is_active'] ?? false ),
+			'location_id'              => $location_id,
+			'location_name'            => $this->schedule_location_name( $clinic_id, $location_id ),
+			'booked_ahead'             => $this->schedule_booked_ahead( $clinic_id, $clinician_id, $location_id, $day ),
+		];
+	}
+
+	private function schedule_location_name( int $clinic_id, int $location_id ): string {
+		if ( $location_id <= 0 ) {
+			return '';
+		}
+		$name = App::db()->fetchValue(
+			'SELECT name FROM ' . App::db()->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d LIMIT 1',
+			[ $location_id, $clinic_id ]
+		);
+
+		return null === $name ? '' : (string) $name;
+	}
+
+	/**
+	 * @return list<array{id: int, name: string}>
+	 */
+	private function schedule_clinic_locations( int $clinic_id ): array {
+		$rows = App::db()->fetchAll(
+			'SELECT id, name FROM ' . App::db()->table( 'cpms_locations' )
+			. ' WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, name, id',
+			[ $clinic_id ]
+		);
+		$out  = [];
+		foreach ( $rows as $row ) {
+			$out[] = [ 'id' => (int) $row['id'], 'name' => (string) $row['name'] ];
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Future slots of this doctor on this weekday that already carry a booking.
+	 * The portal prints them before a delete so the doctor knows the day is not
+	 * empty (the service keeps those appointments; the hours stop being offered).
+	 *
+	 * Iranian weekday numbering: 0 = شنبه … 6 = جمعه. MySQL DAYOFWEEK() is
+	 * 1 = Sunday … 7 = Saturday, so Saturday maps to 0 and the rest keep their
+	 * number.
+	 */
+	private function schedule_booked_ahead( int $clinic_id, int $clinician_id, int $location_id, int $day_of_week ): int {
+		if ( $location_id <= 0 ) {
+			return 0;
+		}
+		$count = App::db()->fetchValue(
+			'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_schedule_slots' )
+			. ' WHERE clinic_id = %d AND clinician_id = %d AND location_id = %d AND booked_count > 0 AND slot_date >= %s'
+			. ' AND IF(DAYOFWEEK(slot_date) = 7, 0, DAYOFWEEK(slot_date)) = %d',
+			[ $clinic_id, $clinician_id, $location_id, gmdate( 'Y-m-d' ), $day_of_week ]
+		);
+
+		return (int) $count;
 	}
 }
