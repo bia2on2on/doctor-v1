@@ -2127,7 +2127,7 @@ final class DoctorPortalController extends RestBase {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @return WP_REST_Response|WP_Error
 	 */
 	private function workspace_schedules_list( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		return $this->workspace_schedule_wrap(
@@ -2148,7 +2148,7 @@ final class DoctorPortalController extends RestBase {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @return WP_REST_Response|WP_Error
 	 */
 	private function workspace_schedules_create( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		return $this->workspace_schedule_wrap(
@@ -2181,7 +2181,7 @@ final class DoctorPortalController extends RestBase {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @return WP_REST_Response|WP_Error
 	 */
 	private function workspace_schedules_update( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		return $this->workspace_schedule_wrap(
@@ -2208,7 +2208,7 @@ final class DoctorPortalController extends RestBase {
 	}
 
 	/**
-	 * @return array<string, mixed>
+	 * @return WP_REST_Response|WP_Error
 	 */
 	private function workspace_schedules_delete( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		return $this->workspace_schedule_wrap(

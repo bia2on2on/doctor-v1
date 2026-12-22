@@ -166,7 +166,7 @@ final class SystemHealthService
     /**
      * @return array{checks: list<array{key:string,label:string,status:string,detail:string}>, host: array{status:string, issues:list<string>}}
      */
-    public function run(): array
+    public function run( bool $allow_probe = false ): array
     {
         $checks = [];
         $add = function (string $key, string $label, string $status, string $detail = '') use (&$checks): void {
@@ -259,8 +259,12 @@ final class SystemHealthService
         // D2 (STORAGE) — «بیرون از ABSPATH» با «بیرون از وب» یکی نیست: روی هاست
         // اشتراکی ریشهٔ خصوصی کنار public_html/<domain> می‌نشیند، یعنی داخلِ
         // پوشهٔ عمومی حساب. این ردیف فقط با مدرک سبز می‌شود.
-        $private_root = $this->private_root_status();
-        $add( 'storage.private.root', 'پوشهٔ خصوصی پرونده‌ها', $private_root['status'], $private_root['detail'] );
+        // Part B (C6): بررسی فقط از صفحهٔ سلامت آغاز می‌شود؛ داشبورد و راه‌اندازی
+        // فقط پاسخِ کش‌شده را نشان می‌دهند و بدونِ کش هیچ ردیفی اضافه نمی‌کنند.
+        $private_root = $this->private_root_status( $allow_probe );
+        if ( null !== $private_root ) {
+            $add( 'storage.private.root', 'پوشهٔ خصوصی پرونده‌ها', $private_root['status'], $private_root['detail'] );
+        }
 
         // ---------- License (ADR-0023) ----------
         $state = $this->licenses->currentState();
@@ -1021,10 +1025,12 @@ final class SystemHealthService
      * بررسی فقط در ساختنِ صفحهٔ سلامت (پنل مدیریت یا REST سلامت) اجرا می‌شود،
      * نه در صفحه‌های عمومی؛ نتیجه هم یک ساعت کش می‌شود.
      *
-     * @return array{status:string,detail:string}
+     * با `$allow_probe = false` هیچ درخواستی ساخته نمی‌شود: اگر پاسخِ کش‌شده
+     * باشد همان برگردانده می‌شود و اگر نباشد `null` (یعنی ردیف ساخته نشود).
+     *
+     * @return array{status:string,detail:string}|null
      */
-    private function private_root_status(): array
-    {
+    private function private_root_status( bool $allow_probe ): ?array {
         try {
             $document_root = null;
             if ( isset( $_SERVER['DOCUMENT_ROOT'] ) ) {
@@ -1037,6 +1043,18 @@ final class SystemHealthService
                 defined( 'ABSPATH' ) ? (string) ABSPATH : '',
                 $document_root
             );
+            if ( ! $allow_probe ) {
+                $cached = $reachability->cached();
+                if ( null === $cached ) {
+                    return null;
+                }
+
+                return [
+                    'status' => PrivateStorageReachability::health_status( (string) $cached['state'] ),
+                    'detail' => (string) $cached['detail'],
+                ];
+            }
+
             $result = $reachability->inspect();
 
             return [
@@ -1044,6 +1062,11 @@ final class SystemHealthService
                 'detail' => (string) $result['detail'],
             ];
         } catch ( \Throwable $e ) {
+            if ( ! $allow_probe ) {
+                // صفحه‌ای که اجازهٔ بررسی ندارد، هشدارِ بی‌مدرک هم نمی‌سازد.
+                return null;
+            }
+
             // مدرکِ نامشخص ⇒ «نامشخص» (هشدار)، هرگز سبز.
             return [
                 'status' => self::WARNING,

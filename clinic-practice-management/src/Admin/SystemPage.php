@@ -118,7 +118,7 @@ final class SystemPage
             $health = $health_override;
         } else {
             try {
-                $health = App::system_health_service()->run();
+                $health = App::system_health_service()->run( true );
             } catch ( ScopeRequiredException ) {
                 // Multi-Clinic install: some health probes read Clinic configuration.
                 // No Clinic is inferred; the rest of the page stays available.
@@ -958,7 +958,7 @@ final class SystemPage
 
         $ok = in_array($status, [SystemHealthService::PASS], true);
         $entries = [
-            'wp.version'         => [
+            'wp.version'           => [
                 'what'   => 'نسخهٔ وردپرس این سایت کهنه‌تر از کهن‌ترین نسخهٔ پشتیبانی‌شده است، پس روی نسخه‌ای اجرا می‌شود که دیگر آزمایش و پشتیبانی نمی‌شود.',
                 'impact' => 'ممکن است خطاها/هشدارهای PHP، ناسازگاری با افزونه‌های دیگر یا حفره‌های امنیتی حل‌نشدهٔ خودِ وردپرس روی سایت باقی بماند. این وضعیت دسترسی به داده را محدود نمی‌کند: پرونده‌های بیماران، نوبت‌ها، سوابق مالی، خروجی‌ها و بکاپ/بازیابی مثل قبل در دسترس‌اند.',
                 'action' => 'ابتدا یک بکاپ کامل بگیرید، سپس وردپرس را به آخرین نسخهٔ پایدار به‌روز کنید (پیشخوان → «به‌روزرسانی‌ها» → «به‌روزرسانی خودکار» یا دستی). اگر پیشخوان در دسترس نیست، از پنل هاست یا WP-CLI با دستور «wp core update» استفاده کنید. تا پیش از ارتقا هیچ بخشی از افزونه قفل نمی‌شود و هیچ داده‌ای حذف یا پنهان نمی‌گردد.',

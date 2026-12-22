@@ -196,7 +196,8 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
             self::fail('ساختنِ صفحهٔ سلامت نباید در این چیدمان درخواست بفرستد.');
         });
 
-        $health = \ClinicCore\Bootstrap\App::system_health_service()->run();
+        // C6: بررسی فقط با اجازهٔ صفحهٔ سلامت اجرا می‌شود.
+        $health = \ClinicCore\Bootstrap\App::system_health_service()->run(true);
 
         $row = null;
         foreach ($health['checks'] as $check) {

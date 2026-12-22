@@ -23,8 +23,7 @@ namespace ClinicCore\Application\System;
  * توسط وب‌سرور مسدود شود و «سبزِ دروغین» بدهد)، توکنِ تصادفی در بدنه دارد،
  * همیشه در `finally` حذف می‌شود و نسخهٔ کهنه‌تر از یک روز هم پاک می‌شود.
  */
-final class PrivateStorageReachability
-{
+final class PrivateStorageReachability {
     public const STATE_OPEN    = 'open';
     public const STATE_CLOSED  = 'closed';
     public const STATE_UNKNOWN = 'unknown';
@@ -49,23 +48,22 @@ final class PrivateStorageReachability
 
     /**
      * @param string      $root         ریشهٔ خصوصی (همان مسیری که ذخیره‌سازی استفاده می‌کند)
-     * @param string      $siteUrl      نشانی سایت (home_url) برای ساختنِ نشانیِ آزمایش
+     * @param string      $site_url      نشانی سایت (home_url) برای ساختنِ نشانیِ آزمایش
      * @param string      $abspath      ریشهٔ وردپرس
-     * @param string|null $documentRoot ریشهٔ وب‌سرور ($_SERVER['DOCUMENT_ROOT'])
+     * @param string|null $document_root ریشهٔ وب‌سرور ($_SERVER['DOCUMENT_ROOT'])
      * @param callable|null $now        ساعت (برای تست)
      */
     public function __construct(
         private readonly string $root,
-        private readonly string $siteUrl,
+        private readonly string $site_url,
         private readonly string $abspath,
-        private readonly ?string $documentRoot = null,
+        private readonly ?string $document_root = null,
         ?callable $now = null
     ) {
         $this->now = $now;
     }
 
-    private function ts(): int
-    {
+    private function ts(): int {
         return $this->now !== null ? (int) ( $this->now )() : time();
     }
 
@@ -74,30 +72,45 @@ final class PrivateStorageReachability
      *
      * @return array{state:string,detail:string,root:string,url:string,code:int,probed:bool}
      */
-    public function inspect(): array
-    {
-        $key    = self::TRANSIENT_PREFIX . md5(
-            implode( '|', [ $this->root, $this->siteUrl, $this->abspath, (string) $this->documentRoot ] )
-        );
-        $cached = function_exists( 'get_transient' ) ? get_transient( $key ) : false;
-        if ( is_array( $cached ) && isset( $cached['state'] ) ) {
+    public function inspect(): array {
+        $cached = $this->cached();
+        if ( null !== $cached ) {
             return $cached;
         }
 
         $result = $this->classify();
 
         if ( function_exists( 'set_transient' ) ) {
-            set_transient( $key, $result, self::CACHE_TTL );
+            set_transient( $this->cache_key(), $result, self::CACHE_TTL );
         }
 
         return $result;
     }
 
     /**
+     * پاسخِ کش‌شدهٔ همین زمینه، بدونِ هیچ درخواست و بدونِ نوشتنِ فایل آزمایشی.
+     *
+     * @return array{state:string,detail:string,root:string,url:string,code:int,probed:bool}|null
+     */
+    public function cached(): ?array {
+        $cached = function_exists( 'get_transient' ) ? get_transient( $this->cache_key() ) : false;
+        if ( is_array( $cached ) && isset( $cached['state'] ) ) {
+            return $cached;
+        }
+
+        return null;
+    }
+
+    private function cache_key(): string {
+        return self::TRANSIENT_PREFIX . md5(
+            implode( '|', [ $this->root, $this->site_url, $this->abspath, (string) $this->document_root ] )
+        );
+    }
+
+    /**
      * @return array{state:string,detail:string,root:string,url:string,code:int,probed:bool}
      */
-    private function classify(): array
-    {
+    private function classify(): array {
         $root = rtrim( trim( $this->root ), '/' );
 
         if ( '' === $root ) {
@@ -106,16 +119,16 @@ final class PrivateStorageReachability
 
         $this->sweep_stale_probes( $root );
 
-        $resolved  = $this->resolve( $root );
-        $probeName = self::PROBE_PREFIX . bin2hex( random_bytes( 8 ) ) . self::PROBE_SUFFIX;
+        $resolved   = $this->resolve( $root );
+        $probe_name = self::PROBE_PREFIX . bin2hex( random_bytes( 8 ) ) . self::PROBE_SUFFIX;
 
-        foreach ( $this->web_roots() as $webRoot ) {
-            if ( ! $this->is_within( $resolved, $webRoot['path'] ) ) {
+        foreach ( $this->web_roots() as $web_root ) {
+            if ( ! $this->is_within( $resolved, $web_root['path'] ) ) {
                 continue;
             }
 
-            $relative = trim( substr( $resolved, strlen( $webRoot['path'] ) ), '/' );
-            $url      = $this->probe_url( $webRoot['base'], $relative, $probeName );
+            $relative = trim( substr( $resolved, strlen( $web_root['path'] ) ), '/' );
+            $url      = $this->probe_url( $web_root['base'], $relative, $probe_name );
 
             return $this->run_probe( $root, $url );
         }
@@ -138,8 +151,7 @@ final class PrivateStorageReachability
      *
      * @return array{state:string,detail:string,root:string,url:string,code:int,probed:bool}
      */
-    private function run_probe( string $root, string $url ): array
-    {
+    private function run_probe( string $root, string $url ): array {
         if ( ! is_dir( $root ) ) {
             return $this->result(
                 self::STATE_UNKNOWN,
@@ -147,7 +159,7 @@ final class PrivateStorageReachability
             );
         }
 
-        if ( ! is_writable( $root ) ) {
+        if ( ! wp_is_writable( $root ) ) {
             return $this->result(
                 self::STATE_UNKNOWN,
                 'نامشخص — پوشهٔ خصوصی برای وب‌سرور قابل‌نوشتن نیست، پس فایل آزمایشی ساخته نشد: ' . $root,
@@ -236,8 +248,7 @@ final class PrivateStorageReachability
     /**
      * حذفِ فایل‌های آزمایشیِ جامانده (قدیمی‌تر از یک روز) با همان الگوی نام.
      */
-    private function sweep_stale_probes( string $root ): void
-    {
+    private function sweep_stale_probes( string $root ): void {
         if ( ! is_dir( $root ) ) {
             return;
         }
@@ -252,9 +263,9 @@ final class PrivateStorageReachability
             if ( ! is_file( $path ) ) {
                 continue;
             }
-            $mtime = @filemtime( $path );
+            $mtime = filemtime( $path );
             if ( false !== $mtime && $mtime < $limit ) {
-                @unlink( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- stale probe cleanup is best-effort.
+                wp_delete_file( $path );
             }
         }
     }
@@ -264,27 +275,26 @@ final class PrivateStorageReachability
      *
      * @return list<array{path:string,base:string}>
      */
-    private function web_roots(): array
-    {
+    private function web_roots(): array {
         $roots = [];
 
         $abspath = $this->resolve( $this->abspath );
         if ( '' !== $abspath && is_dir( $abspath ) ) {
-            $roots[ $abspath ] = [ 'path' => $abspath, 'base' => rtrim( $this->siteUrl, '/' ) ];
+            $roots[ $abspath ] = [ 'path' => $abspath, 'base' => rtrim( $this->site_url, '/' ) ];
         }
 
-        if ( null !== $this->documentRoot && '' !== trim( $this->documentRoot ) ) {
-            $documentRoot = $this->resolve( $this->documentRoot );
-            if ( '' !== $documentRoot && is_dir( $documentRoot ) && ! isset( $roots[ $documentRoot ] ) ) {
+        if ( null !== $this->document_root && '' !== trim( $this->document_root ) ) {
+            $document_root = $this->resolve( $this->document_root );
+            if ( '' !== $document_root && is_dir( $document_root ) && ! isset( $roots[ $document_root ] ) ) {
                 $scheme = 'http';
                 $host   = '';
                 if ( function_exists( 'wp_parse_url' ) ) {
-                    $parts  = wp_parse_url( $this->siteUrl );
+                    $parts  = wp_parse_url( $this->site_url );
                     $scheme = is_array( $parts ) && isset( $parts['scheme'] ) ? (string) $parts['scheme'] : 'http';
                     $host   = is_array( $parts ) && isset( $parts['host'] ) ? (string) $parts['host'] : '';
                 }
                 if ( '' !== $host ) {
-                    $roots[ $documentRoot ] = [ 'path' => $documentRoot, 'base' => $scheme . '://' . $host ];
+                    $roots[ $document_root ] = [ 'path' => $document_root, 'base' => $scheme . '://' . $host ];
                 }
             }
         }
@@ -292,18 +302,16 @@ final class PrivateStorageReachability
         return array_values( $roots );
     }
 
-    private function probe_url( string $base, string $relative, string $probeName ): string
-    {
+    private function probe_url( string $base, string $relative, string $probe_name ): string {
         $url = rtrim( $base, '/' );
         if ( '' !== $relative ) {
             $url .= '/' . $relative;
         }
 
-        return $url . '/' . $probeName;
+        return $url . '/' . $probe_name;
     }
 
-    private function is_within( string $path, string $root ): bool
-    {
+    private function is_within( string $path, string $root ): bool {
         if ( '' === $path || '' === $root ) {
             return false;
         }
@@ -314,8 +322,7 @@ final class PrivateStorageReachability
     /**
      * آیا بخشی از مسیر یکی از نام‌های رایجِ پوشهٔ وب است؟
      */
-    private function has_web_folder_segment( string $path ): bool
-    {
+    private function has_web_folder_segment( string $path ): bool {
         foreach ( explode( '/', $path ) as $segment ) {
             if ( in_array( strtolower( $segment ), self::WEB_FOLDER_NAMES, true ) ) {
                 return true;
@@ -328,27 +335,28 @@ final class PrivateStorageReachability
     /**
      * نزدیک‌ترین والدِ موجود را realpath می‌کند و بخشِ ناموجود را برمی‌گرداند.
      */
-    private function resolve( string $path ): string
-    {
+    private function resolve( string $path ): string {
         $path = rtrim( str_replace( '\\', '/', trim( $path ) ), '/' );
         if ( '' === $path ) {
             return '';
         }
 
-        $real = @realpath( $path );
+        $real = realpath( $path );
         if ( false !== $real ) {
             return rtrim( str_replace( '\\', '/', $real ), '/' );
         }
 
         $probe  = $path;
         $suffix = '';
-        while ( false === ( $real = @realpath( $probe ) ) ) {
+        $real   = realpath( $probe );
+        while ( false === $real ) {
             $parent = dirname( $probe );
             if ( $parent === $probe ) {
                 return '';
             }
             $suffix = '/' . basename( $probe ) . $suffix;
             $probe  = $parent;
+            $real   = realpath( $probe );
         }
 
         return rtrim( str_replace( '\\', '/', $real ), '/' ) . $suffix;
@@ -357,8 +365,7 @@ final class PrivateStorageReachability
     /**
      * @return array{state:string,detail:string,root:string,url:string,code:int,probed:bool}
      */
-    private function result( string $state, string $detail, string $url = '', int $code = 0, bool $probed = false ): array
-    {
+    private function result( string $state, string $detail, string $url = '', int $code = 0, bool $probed = false ): array {
         return [
             'state'  => $state,
             'detail' => $detail,
@@ -372,8 +379,7 @@ final class PrivateStorageReachability
     /**
      * نگاشتِ حالت به وضعیتِ ردیفِ سلامت: باز ⇒ FAIL، نامشخص ⇒ WARNING، بسته ⇒ PASS.
      */
-    public static function health_status( string $state ): string
-    {
+    public static function health_status( string $state ): string {
         return match ( $state ) {
             self::STATE_OPEN => SystemHealthService::FAIL,
             self::STATE_UNKNOWN => SystemHealthService::WARNING,
