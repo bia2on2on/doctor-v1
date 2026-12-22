@@ -83,6 +83,19 @@ final class BackupEncryptionEnvelope {
 	/** طولِ کلیدِ secretstream — SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES. */
 	private const KEY_BYTES = 32;
 
+	/**
+	 * tagِ رکوردهای secretstream — مقدارهای عددیِ libsodium (TAG_MESSAGE=0،
+	 * TAG_FINAL=3). عمداً ثابتِ کلاس‌اند و از ثابت‌های سراسریِ SODIUM_ خوانده
+	 * نمی‌شوند: نسخهٔ داخلیِ وردپرس (sodium_compat) این دو ثابت را کامل/درست
+	 * تعریف نمی‌کند (TAG_MESSAGE غایب، TAG_PUSH اشتباه) و خواندنِ آن‌ها روی
+	 * میزبانِ بدونِ ext/sodium عملیات را با خطا متوقف می‌کرد. قالبِ روی دیسک
+	 * بدون تغییر است.
+	 */
+	private const TAG_MESSAGE = 0;
+
+	/** @see self::TAG_MESSAGE */
+	private const TAG_FINAL = 3;
+
 	/** framingِ ثابت هر فایل: ۸ بایت magic + ۲۴ بایت هدر. */
 	private const ENVELOPE_OVERHEAD = 8 + self::HEADER_BYTES;
 
@@ -151,7 +164,7 @@ final class BackupEncryptionEnvelope {
 					$state,
 					$plain,
 					'',
-					SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE
+					self::TAG_MESSAGE
 				);
 				self::write_all( $output, $record, self::ENCRYPT_FAILED, self::ENCRYPT_MESSAGE );
 				$remaining -= self::CHUNK_BYTES;
@@ -162,7 +175,7 @@ final class BackupEncryptionEnvelope {
 				$state,
 				$tail,
 				'',
-				SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL
+				self::TAG_FINAL
 			);
 			self::write_all( $output, $last, self::ENCRYPT_FAILED, self::ENCRYPT_MESSAGE );
 
@@ -240,7 +253,7 @@ final class BackupEncryptionEnvelope {
 				$plain = $result[0];
 				$tag   = $result[1];
 
-				if ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE === $tag ) {
+				if ( self::TAG_MESSAGE === $tag ) {
 					// رکوردِ غیرنهایی باید دقیقاً کامل باشد و رکوردِ نهایی در ادامه بیاید.
 					if ( strlen( $plain ) !== self::CHUNK_BYTES || $remaining <= 0 ) {
 						throw BackupException::of( self::DECRYPT_FAILED, self::DECRYPT_MESSAGE );
@@ -250,7 +263,7 @@ final class BackupEncryptionEnvelope {
 				}
 
 				// فقط TAG_FINAL پایانِ مجاز است؛ و باید آخرین بایت‌های فایل باشد.
-				if ( SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL !== $tag || 0 !== $remaining || strlen( $plain ) > self::CHUNK_BYTES ) {
+				if ( self::TAG_FINAL !== $tag || 0 !== $remaining || strlen( $plain ) > self::CHUNK_BYTES ) {
 					throw BackupException::of( self::DECRYPT_FAILED, self::DECRYPT_MESSAGE );
 				}
 

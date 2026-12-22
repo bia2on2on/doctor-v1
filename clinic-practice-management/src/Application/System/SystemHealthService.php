@@ -175,12 +175,18 @@ final class SystemHealthService
         // ---------- PHP ----------
         $phpOk = version_compare(PHP_VERSION, '8.1.0', '>=');
         $add('php.version', 'PHP نسخه', $phpOk ? self::PASS : self::FAIL, PHP_VERSION);
-        $add(
-            'php.sodium',
-            'PHP ext/sodium',
-            extension_loaded('sodium') ? self::PASS : self::WARNING,
-            extension_loaded('sodium') ? 'امضای مجوز/انتشار در دسترس است' : 'غایب — تأیید امضای اسناد مجوز/انتشار ممکن نیست (fail-closed)'
-        );
+        // امضای اسناد فقط به وجودِ تابعِ تأیید وابسته است: وقتی ext/sodium غایب
+        // باشد، وردپرس نسخهٔ داخلیِ خود (sodium_compat) را بار می‌کند و همان تابع
+        // را تعریف می‌کند — این حالت سالم است، نه هشدار.
+        $sodium_verify = function_exists( 'sodium_crypto_sign_verify_detached' );
+        if ( $sodium_verify && extension_loaded( 'sodium' ) ) {
+            $sodium_detail = 'امضای مجوز/انتشار در دسترس است';
+        } elseif ( $sodium_verify ) {
+            $sodium_detail = 'از نسخهٔ داخلی وردپرس استفاده می‌شود';
+        } else {
+            $sodium_detail = 'غایب — تأیید امضای اسناد مجوز/انتشار ممکن نیست (fail-closed)';
+        }
+        $add( 'php.sodium', 'PHP ext/sodium', $sodium_verify ? self::PASS : self::WARNING, $sodium_detail );
         $mem = (int) ini_get('memory_limit');
         $add('php.memory', 'PHP memory_limit', $mem <= 0 || $mem >= 128 ? self::PASS : self::WARNING, ini_get('memory_limit') ?: '?');
 
