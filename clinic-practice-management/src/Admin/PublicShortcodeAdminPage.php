@@ -44,6 +44,19 @@ final class PublicShortcodeAdminPage {
 			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
 		}
 
+		echo '<div class="wrap" dir="rtl">';
+		echo '<h1>کدهای کوتاه و نمایش در سایت</h1>';
+		self::render_body();
+		echo '</div>';
+	}
+
+	/**
+	 * Body of the shortcode screen without its wrapper and heading.
+	 *
+	 * The standalone page (cpms-shortcodes) and the «کدهای کوتاه» tab of the
+	 * settings hub both render this; the capability gate stays in render().
+	 */
+	public static function render_body(): void {
 		$actor_user_id  = (int) get_current_user_id();
 		$clinic_choices = self::authorized_clinic_choices( $actor_user_id );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; never authority
@@ -62,13 +75,14 @@ final class PublicShortcodeAdminPage {
 		$is_listed       = ( new PublicClinicDirectory() )->is_listed( $clinic_id );
 		$registered_tags = self::registered_cpms_shortcodes();
 		?>
-		<div class="wrap" dir="rtl">
-			<h1>کدهای کوتاه و نمایش در سایت</h1>
 			<p class="description">کد کوتاه را در محتوای برگه یا نوشتهٔ وردپرس، یا در بلوک «کد کوتاه»، قرار دهید. این ابزار برگه‌ای به‌صورت خودکار ایجاد نمی‌کند؛ محل نمایش را خودتان انتخاب کنید.</p>
 
 			<?php if ( $clinic_choices !== array() ) : ?>
-				<form method="get" action="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ); ?>">
-					<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>">
+				<form method="get" action="<?php echo esc_url( SettingsAdmin::body_page_url( self::PAGE_SLUG, 'shortcodes' ) ); ?>">
+					<input type="hidden" name="page" value="<?php echo esc_attr( SettingsAdmin::body_page_slug( self::PAGE_SLUG ) ); ?>">
+					<?php foreach ( SettingsAdmin::body_extra_hidden( 'shortcodes' ) as $hidden_name => $hidden_value ) : ?>
+						<input type="hidden" name="<?php echo esc_attr( (string) $hidden_name ); ?>" value="<?php echo esc_attr( (string) $hidden_value ); ?>">
+					<?php endforeach; ?>
 					<label for="cpms_shortcode_clinic">Clinic مجاز</label>
 					<select id="cpms_shortcode_clinic" name="clinic_id" required>
 						<option value="">انتخاب Clinic</option>
@@ -94,7 +108,7 @@ final class PublicShortcodeAdminPage {
 			<?php endif; ?>
 
 			<?php if ( $clinic_id > 0 ) : ?>
-				<form method="post" action="<?php echo esc_url( add_query_arg( 'clinic_id', $clinic_id, admin_url( 'admin.php?page=' . self::PAGE_SLUG ) ) ); ?>">
+				<form method="post" action="<?php echo esc_url( add_query_arg( 'clinic_id', $clinic_id, SettingsAdmin::body_page_url( self::PAGE_SLUG, 'shortcodes' ) ) ); ?>">
 					<?php wp_nonce_field( 'cpms_public_listing_' . $clinic_id, 'cpms_public_listing_nonce' ); ?>
 					<input type="hidden" name="cpms_public_listing_save" value="1">
 					<label><input type="checkbox" name="cpms_public_listing_enabled" value="1" <?php checked( $is_listed ); ?>> نمایش عمومی این مرکز</label>
@@ -124,7 +138,6 @@ final class PublicShortcodeAdminPage {
 			<?php elseif ( $clinic_id > 0 ) : ?>
 				<div class="notice notice-info"><p>در این نسخه کد کوتاه CPMS ثبت‌شده‌ای برای نمایش وجود ندارد.</p></div>
 			<?php endif; ?>
-		</div>
 		<script>
 		(function () {
 			var buttons = document.querySelectorAll('[data-cpms-copy], [data-cpms-copy-discovery]');

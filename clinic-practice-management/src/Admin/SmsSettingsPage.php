@@ -38,6 +38,19 @@ final class SmsSettingsPage
             wp_die('دسترسی ندارید', 403);
         }
 
+        echo '<div class="wrap" dir="rtl" id="cpms-sms-wrap">';
+        echo '<h1>تنظیمات پیامک</h1>';
+        self::render_body();
+        echo '</div>';
+    }
+
+    /**
+     * بدنهٔ تنظیمات پیامک — بدونِ wrapper و بدونِ سرفصل.
+     *
+     * صفحهٔ مستقل (cpms-sms) و برگهٔ «پیامک و اعلان‌ها» در هابِ تنظیمات هر دو
+     * همین بدنه را رندر می‌کنند؛ مجوز همان است که render() می‌سنجد.
+     */
+    public static function render_body(): void {
         // CPMS Classic Admin UX (B) — پیکربندیِ SMS، Clinic-local است.
         // ریشهٔ نقص: این صفحه هیچ Clinic را در درخواست‌های REST نمی‌فرستاد؛ در
         // نصبِ چند-Clinic، `RestClinicContext` Clinic را از payload نمی‌سازد و
@@ -52,25 +65,27 @@ final class SmsSettingsPage
         $selected_clinic_id  = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
 
         if ( [] === $clinic_choices ) {
-            echo '<div class="wrap" dir="rtl" id="cpms-sms-wrap">';
-            echo '<h1>تنظیمات پیامک</h1>';
             echo '<div class="notice notice-warning inline" data-cpms-clinic-scope="unavailable"><p>';
             echo esc_html( 'برای دیدن یا تغییر تنظیمات پیامک، عضویت فعالِ یک درمانگاه با مجوز پیامک (cpms_sms_config) لازم است. نقش Administrator وردپرس به‌تنهایی مجوز درمانگاه ایجاد نمی‌کند.' );
-            echo '</p></div></div>';
+            echo '</p></div>';
 
             return;
         }
 
         if ( $selected_clinic_id <= 0 ) {
-            echo '<div class="wrap" dir="rtl" id="cpms-sms-wrap">';
-            echo '<h1>تنظیمات پیامک</h1>';
-            AdminClinicSelector::render_selector( 'cpms-sms', 'cpms_sms_clinic', $clinic_choices, 0, 'درمانگاه' );
+            AdminClinicSelector::render_selector(
+                SettingsAdmin::body_page_slug( 'cpms-sms' ),
+                'cpms_sms_clinic',
+                $clinic_choices,
+                0,
+                'درمانگاه',
+                SettingsAdmin::body_extra_hidden( 'sms' )
+            );
             if ( null !== $requested_clinic_id ) {
                 echo '<div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>' . esc_html( 'درمانگاه درخواست‌شده معتبر نیست یا عضویت فعال و مجوز پیامک آن را ندارید؛ هیچ تنظیمی نمایش داده یا ذخیره نشد.' ) . '</p></div>';
             } else {
                 echo '<div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>' . esc_html( 'تنظیمات پیامک برای هر درمانگاه جداست. درمانگاه را صریحاً انتخاب کنید؛ هیچ درمانگاهی پیش‌فرض حدس زده نمی‌شود.' ) . '</p></div>';
             }
-            echo '</div>';
 
             return;
         }
@@ -84,9 +99,16 @@ final class SmsSettingsPage
             'clinic_id' => $selected_clinic_id,
         ];
         ?>
-<div class="wrap" dir="rtl" id="cpms-sms-wrap">
-    <h1>تنظیمات پیامک</h1>
-        <?php AdminClinicSelector::render_selector( 'cpms-sms', 'cpms_sms_clinic', $clinic_choices, $selected_clinic_id, 'درمانگاه' ); ?>
+        <?php
+        AdminClinicSelector::render_selector(
+            SettingsAdmin::body_page_slug( 'cpms-sms' ),
+            'cpms_sms_clinic',
+            $clinic_choices,
+            $selected_clinic_id,
+            'درمانگاه',
+            SettingsAdmin::body_extra_hidden( 'sms' )
+        );
+        ?>
 
     <div class="notice notice-info" id="cpms-sms-state-banner" style="display:none"></div>
 
@@ -210,7 +232,6 @@ final class SmsSettingsPage
         <button type="button" class="button button-primary" id="cpms-sms-save">ذخیره تنظیمات</button>
         <span id="cpms-sms-save-result"></span>
     </p>
-</div>
 <script>
 window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
 </script>

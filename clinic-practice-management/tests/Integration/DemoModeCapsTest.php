@@ -305,7 +305,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$_GET['page'] = 'cpms-patients';
 		ob_start();
 		try {
-			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			\ClinicCore\Admin\CpmsAdminMenu::render_demo_notice();
 			$html = (string) ob_get_contents();
 		} finally {
 			ob_end_clean();
@@ -320,7 +320,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$_GET['page'] = 'cpms-patients';
 		ob_start();
 		try {
-			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			\ClinicCore\Admin\CpmsAdminMenu::render_demo_notice();
 			$html = (string) ob_get_contents();
 		} finally {
 			ob_end_clean();
@@ -509,7 +509,7 @@ final class DemoModeCapsTest extends WP_UnitTestCase {
 		$_GET['page'] = 'cpms-patients';
 		ob_start();
 		try {
-			\ClinicCore\Admin\CpmsAdminMenu::render_section_nav();
+			\ClinicCore\Admin\CpmsAdminMenu::render_demo_notice();
 			$header = (string) ob_get_contents();
 		} finally {
 			ob_end_clean();
