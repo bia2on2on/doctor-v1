@@ -62,7 +62,7 @@ No PHI/patient-record fields, secrets, or new license fields are introduced by t
 
 ### 2.2 Canonical serialization and signature
 - Reuse the existing verifier: `canonicalJson()` recursively `ksort`s and `json_encode`s with `JSON_UNESCAPED_UNICODE` (`LicenseSignature.php:34-39`); verification is `sodium_crypto_sign_verify_detached` over exactly that byte string with the selected Ed25519 public key (`:119-143`). Detached Ed25519 is the reference behaviour: <https://doc.libsodium.org/public-key_cryptography/public-key_signatures>; PHP binding: <https://www.php.net/manual/en/function.sodium-crypto-sign-verify-detached.php>.
-- Fail-closed: if `sodium` is unavailable the document is "not verifiable" and activation is refused (`LicenseSignature.php:24-27,131-133`).
+- The PHP sodium extension is optional. With the extension absent, WordPress-bundled `sodium_compat` verifies signatures; this path was observed working on WordPress 6.9 and 7.1. The health page text is «از نسخهٔ داخلی وردپرس استفاده می‌شود».
 - Any issuer tooling MUST produce the canonical byte string from the same rules (sorted keys, unescaped Unicode, no whitespace) or verification fails; the document that the customer pastes is exactly the JSON the issuer signed.
 
 ### 2.3 Format versioning
