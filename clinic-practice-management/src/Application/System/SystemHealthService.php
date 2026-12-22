@@ -14,6 +14,7 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Storage\LocalFileStorage;
+use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
 use ClinicCore\Settings\InstallationSettings;
 use ClinicCore\Settings\Settings;
 
@@ -254,6 +255,12 @@ final class SystemHealthService
         // می‌شود) و سلامت سیستم باید صادقانه FAIL گزارش دهد.
         $backups_storage = $this->storage_status( $this->backups->store()->basePath() );
         $add( 'storage.backups', 'Storage بکاپ', $backups_storage['status'], $backups_storage['detail'] );
+
+        // D2 (STORAGE) — «بیرون از ABSPATH» با «بیرون از وب» یکی نیست: روی هاست
+        // اشتراکی ریشهٔ خصوصی کنار public_html/<domain> می‌نشیند، یعنی داخلِ
+        // پوشهٔ عمومی حساب. این ردیف فقط با مدرک سبز می‌شود.
+        $private_root = $this->private_root_status();
+        $add( 'storage.private.root', 'پوشهٔ خصوصی پرونده‌ها', $private_root['status'], $private_root['detail'] );
 
         // ---------- License (ADR-0023) ----------
         $state = $this->licenses->currentState();
@@ -1006,6 +1013,43 @@ final class SystemHealthService
 
         // بیرون از DocumentRoot — گارد وب‌سرور فقط لایهٔ مکمل است.
         return [ 'status' => self::PASS, 'detail' => $path ];
+    }
+
+    /**
+     * D2 — ردیفِ «پوشهٔ خصوصی» با سه حالتِ صادقانه.
+     *
+     * بررسی فقط در ساختنِ صفحهٔ سلامت (پنل مدیریت یا REST سلامت) اجرا می‌شود،
+     * نه در صفحه‌های عمومی؛ نتیجه هم یک ساعت کش می‌شود.
+     *
+     * @return array{status:string,detail:string}
+     */
+    private function private_root_status(): array
+    {
+        try {
+            $document_root = null;
+            if ( isset( $_SERVER['DOCUMENT_ROOT'] ) ) {
+                $document_root = sanitize_text_field( wp_unslash( (string) $_SERVER['DOCUMENT_ROOT'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized on this line.
+            }
+
+            $reachability = new PrivateStorageReachability(
+                PrivateStorageLocation::root(),
+                function_exists( 'home_url' ) ? (string) home_url( '/' ) : '',
+                defined( 'ABSPATH' ) ? (string) ABSPATH : '',
+                $document_root
+            );
+            $result = $reachability->inspect();
+
+            return [
+                'status' => PrivateStorageReachability::health_status( (string) $result['state'] ),
+                'detail' => (string) $result['detail'],
+            ];
+        } catch ( \Throwable $e ) {
+            // مدرکِ نامشخص ⇒ «نامشخص» (هشدار)، هرگز سبز.
+            return [
+                'status' => self::WARNING,
+                'detail' => 'نامشخص — بررسیِ دسترسیِ پوشهٔ خصوصی از اینترنت انجام نشد: ' . $e->getMessage(),
+            ];
+        }
     }
 
     /**
