@@ -28,9 +28,24 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
     /** @var list<string> */
     private array $seenUrls = [];
 
+    /** @var list<callable> فقط فیلترهایی که خودِ این تست افزوده است. */
+    private array $ownFilters = [];
+
+    /** @var list<string> کلیدهای کشی که این تست ساخته است. */
+    private array $cacheKeys = [];
+
     protected function tearDown(): void
     {
-        remove_all_filters('pre_http_request');
+        foreach ($this->ownFilters as $callback) {
+            remove_filter('pre_http_request', $callback, 10);
+        }
+        $this->ownFilters = [];
+
+        foreach ($this->cacheKeys as $key) {
+            delete_transient($key);
+        }
+        $this->cacheKeys = [];
+
         if ('' !== $this->baseDir && is_dir($this->baseDir)) {
             $this->removeTree($this->baseDir);
         }
@@ -225,6 +240,9 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
     {
         $reachability = new PrivateStorageReachability( $root, 'http://example.test', $abspath, $documentRoot );
 
+        $prefix = (string) ( new \ReflectionClass( PrivateStorageReachability::class ) )->getConstant( 'TRANSIENT_PREFIX' );
+        $this->cacheKeys[] = $prefix . md5( implode( '|', [ $root, 'http://example.test', $abspath, (string) $documentRoot ] ) );
+
         return $reachability->inspect();
     }
 
@@ -261,17 +279,16 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
     private function intercept( callable $responder ): void
     {
         $test = $this;
-        add_filter(
-            'pre_http_request',
-            static function ( $pre, $args, $url ) use ( $responder, $test ) {
-                unset( $pre, $args );
-                $test->count_request( (string) $url );
+        $callback = static function ( $pre, $args, $url ) use ( $responder, $test ) {
+            unset( $pre, $args );
+            $test->count_request( (string) $url );
 
-                return $responder( (string) $url );
-            },
-            10,
-            3
-        );
+            return $responder( (string) $url );
+        };
+
+        $this->ownFilters[] = $callback;
+
+        add_filter( 'pre_http_request', $callback, 10, 3 );
     }
 
     public function count_request( string $url ): void

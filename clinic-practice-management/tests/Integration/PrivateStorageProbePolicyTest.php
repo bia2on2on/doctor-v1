@@ -18,6 +18,7 @@ namespace ClinicCore\Tests\Integration;
 use ClinicCore\Application\System\PrivateStorageReachability;
 use ClinicCore\Application\System\SystemHealthService;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
 use WP_UnitTestCase;
 
 /**
@@ -36,9 +37,39 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
     /** @var string|null */
     private $previousDocumentRoot = null;
 
+    /** ریشهٔ خصوصیِ همین تست (پیش‌فرضِ محصول — بدونِ تعریفِ ثابت). */
+    private string $root = '';
+
+    /** کلیدِ کشی که همین تست خوانده/نوشته است. */
+    private string $cacheKey = '';
+
+    /** @var list<string> */
+    private array $probesBefore = [];
+
+    private bool $rootCreated = false;
+
+    /** @var list<callable> فقط فیلترهایی که خودِ این تست افزوده است. */
+    private array $ownFilters = [];
+
     protected function tearDown(): void
     {
-        remove_all_filters('pre_http_request');
+        foreach ($this->ownFilters as $callback) {
+            remove_filter('pre_http_request', $callback, 10);
+        }
+        $this->ownFilters = [];
+
+        if ('' !== $this->cacheKey) {
+            delete_transient($this->cacheKey);
+            $this->cacheKey = '';
+        }
+
+        // تنها پوشه‌ای که خودمان ساختیم و خالی مانده؛ پوشهٔ موجود دست‌نخورده می‌ماند.
+        if ($this->rootCreated && '' !== $this->root && is_dir($this->root)) {
+            @rmdir($this->root); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- پاک‌سازیِ بهترین‌تلاش؛ پوشهٔ ناتهی باید بماند.
+        }
+        $this->rootCreated = false;
+        $this->root        = '';
+        $this->probesBefore = [];
 
         if (null === $this->previousDocumentRoot) {
             unset($_SERVER['DOCUMENT_ROOT']);
@@ -66,7 +97,7 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
 
         self::assertNull($this->row($health), 'بدونِ پاسخِ کش‌شده هیچ ردیفی ساخته نمی‌شود.');
         self::assertSame(0, $this->requests, 'داشبورد صفر درخواست می‌فرستد.');
-        self::assertSame([], $this->probeFiles($root), 'هیچ فایل آزمایشی نوشته نمی‌شود.');
+        self::assertSame($this->probesBefore, $this->probeFiles($root), 'هیچ فایل آزمایشی نوشته نمی‌شود.');
     }
 
     public function test_the_health_page_probes_once_and_the_dashboard_then_shows_the_cached_row(): void
@@ -90,7 +121,7 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
         self::assertSame($row['status'], $row2['status'], 'همان وضعیتِ کش‌شده.');
         self::assertSame($row['detail'], $row2['detail'], 'همان توضیحِ کش‌شده.');
         self::assertSame(1, $this->requests, 'داشبورد درخواستِ تازه نمی‌فرستد.');
-        self::assertSame([], $this->probeFiles($root), 'فایل آزمایشی باقی نمی‌ماند.');
+        self::assertSame($this->probesBefore, $this->probeFiles($root), 'فایل آزمایشی باقی نمی‌ماند.');
     }
 
     public function test_the_cache_does_not_leak_between_permission_paths(): void
@@ -109,20 +140,27 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
     }
 
     /**
-     * ریشهٔ خصوصی را داخلِ یک DocumentRootِ آزمایشی می‌گذارد تا بررسی واقعاً
-     * درخواست بسازد؛ ثابت فقط یک بار تعریف می‌شود (PHP اجازهٔ حذف نمی‌دهد).
+     * ریشهٔ خصوصی همان پیش‌فرضِ محصول است (`PrivateStorageLocation::root()`) و
+     * DocumentRootِ آزمایشی والدِ همان ریشه است، پس بررسی واقعاً درخواست می‌سازد.
+     *
+     * عمداً هیچ ثابتی تعریف نمی‌شود: `CPMS_PRIVATE_STORAGE_DIR` را PHP نمی‌تواند
+     * حذف کند و همین تست تا C7 آن را برای همهٔ کلاس‌های بعدیِ همان پردازش
+     * تعریف‌شده باقی می‌گذاشت — یعنی ریشهٔ ذخیره‌سازیِ آن‌ها را عوض می‌کرد.
      */
     private function arrangeZone(): string
     {
-        $docroot = sys_get_temp_dir() . '/cpms-c6-probe-policy/docroot';
-        $root    = $docroot . '/cpms-private';
-        if (! is_dir($root) && ! mkdir($root, 0775, true) && ! is_dir($root)) {
-            self::fail('پوشهٔ آزمایشی ساخته نشد: ' . $root);
+        $root    = PrivateStorageLocation::root();
+        $docroot = rtrim(dirname($root), '/');
+
+        if (! is_dir($root)) {
+            if (! mkdir($root, 0775, true) && ! is_dir($root)) {
+                self::fail('پوشه ساخته نشد: ' . $root);
+            }
+            $this->rootCreated = true;
         }
 
-        if (! defined('CPMS_PRIVATE_STORAGE_DIR')) {
-            define('CPMS_PRIVATE_STORAGE_DIR', $root);
-        }
+        $this->root        = $root;
+        $this->probesBefore = $this->probeFiles($root);
 
         $this->previousDocumentRoot = $_SERVER['DOCUMENT_ROOT'] ?? null;
         $_SERVER['DOCUMENT_ROOT']   = $docroot;
@@ -136,6 +174,8 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
         $prefix     = (string) $reflection->getConstant( 'TRANSIENT_PREFIX' );
         $document   = (string) ( $_SERVER['DOCUMENT_ROOT'] ?? '' );
         $key        = $prefix . md5( implode( '|', [ $root, (string) home_url( '/' ), ABSPATH, $document ] ) );
+
+        $this->cacheKey = $key;
 
         delete_transient( $key );
     }
@@ -178,18 +218,17 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
     private function intercept( callable $responder ): void
     {
         $test = $this;
-        add_filter(
-            'pre_http_request',
-            static function ( $pre, $args, $url ) use ( $responder, $test ) {
-                unset( $pre, $args );
-                ++$test->requests;
-                $test->seenUrls[] = (string) $url;
+        $callback = static function ( $pre, $args, $url ) use ( $responder, $test ) {
+            unset( $pre, $args );
+            ++$test->requests;
+            $test->seenUrls[] = (string) $url;
 
-                return $responder( (string) $url );
-            },
-            10,
-            3
-        );
+            return $responder( (string) $url );
+        };
+
+        $this->ownFilters[] = $callback;
+
+        add_filter( 'pre_http_request', $callback, 10, 3 );
     }
 
     /**
