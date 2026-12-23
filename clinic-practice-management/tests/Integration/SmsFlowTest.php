@@ -344,7 +344,7 @@ final class SmsFlowTest extends WP_UnitTestCase
         $this->sms()->preview('appointment_reminder', ['patient_name' => 'علی']); // تاریخ/ساعت ندارند
     }
 
-    public function testLogsAreMaskedAndPaginated(): void
+    public function testLogsShowTheFullRecipientAndPaginate(): void
     {
         $this->sms()->sendEvent(1, 'appointment_cancelled', self::MOBILE, $this->apptVars(), 'appointment', 777, inline: true);
 
@@ -352,8 +352,10 @@ final class SmsFlowTest extends WP_UnitTestCase
 
         $this->assertGreaterThan(0, $logs['total']);
         $item = $logs['items'][0];
-        $this->assertSame('0912***7766', $item['recipient']);
-        $this->assertStringNotContainsString(self::MOBILE, json_encode($logs['items'], JSON_UNESCAPED_UNICODE));
+        $this->assertSame(self::MOBILE, $item['recipient']);
+        $serialized = (string) json_encode($logs['items'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString(self::MOBILE, $serialized);
+        $this->assertStringNotContainsString('0912***7766', $serialized);
     }
 
     public function testProviderListExposesCapabilitiesNotSecrets(): void
