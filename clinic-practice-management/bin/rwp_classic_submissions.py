@@ -604,7 +604,7 @@ def run_admin_bootstrap_and_b4_boundary(page, check, wp_eval_php, base_url, out_
     cm_body = page.content()
     check(
         "classic.b4.pure_admin_no_silent_org_grant_on_clinic_management",
-        "عضویت فعال مدیر سازمان با مجوز مدیریت درمانگاه ثبت نشده است" in cm_body
+        "عضویت فعال مدیر ساختمان پزشکان با مجوز مدیریت درمانگاه ثبت نشده است" in cm_body
         and page.locator('form:has(input[name="action"][value="cpms_update_organization_clinic"])').count() == 0
         and page.locator('form:has(input[name="action"][value="cpms_clinic_lifecycle"])').count() == 0,
         "pure WP Administrator sees no-silent-grant notice and zero Clinic write forms on cpms-clinic-management",
@@ -707,7 +707,7 @@ def run_admin_bootstrap_and_b4_boundary(page, check, wp_eval_php, base_url, out_
         )
         probe_body = page.content()
         ok = (
-            ("مدیر اولیهٔ سازمان با موفقیت فعال شد" not in probe_body)
+            ("مدیر اولیهٔ ساختمان پزشکان با موفقیت فعال شد" not in probe_body)
             and (expected_marker is None or expected_marker in probe_body)
         )
         check(
@@ -741,7 +741,7 @@ echo 'PRE_BOOT=' . (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('c
 
     check(
         "classic.bootstrap.real_submit_created",
-        "مدیر اولیهٔ سازمان با موفقیت فعال شد." in page.content(),
+        "مدیر اولیهٔ ساختمان پزشکان با موفقیت فعال شد." in page.content(),
         f"url={page.url}",
     )
 
@@ -808,7 +808,7 @@ echo 'POST_BOOT=' . wp_json_encode([
     )
     check(
         "classic.bootstrap.repeat_is_idempotent_existing",
-        "این حساب از قبل مدیر فعالِ یکتای همین سازمان است؛ تغییری انجام نشد." in page.content(),
+        "این حساب از قبل مدیر فعالِ یکتای همین ساختمان پزشکان است؛ تغییری انجام نشد." in page.content(),
         f"url={page.url}",
     )
 
@@ -1008,7 +1008,7 @@ echo 'PROV_DB=' . wp_json_encode([
     )
     check(
         "classic.clinic_mgmt.requires_explicit_org_selection",
-        "لطفاً ابتدا سازمان را به‌صورت صریح انتخاب کنید" in page.content()
+        "لطفاً ابتدا ساختمان پزشکان را به‌صورت صریح انتخاب کنید" in page.content()
         and page.locator("select#cpms_cm_org").input_value() == "",
         "no Organization is auto-selected on cpms-clinic-management",
     )
@@ -1020,7 +1020,7 @@ echo 'PROV_DB=' . wp_json_encode([
     )
     check(
         "classic.clinic_mgmt.cross_org_url_denied",
-        "سازمان انتخاب‌شده برای این حساب مجاز نیست." in page.content()
+        "ساختمان پزشکان انتخاب‌شده برای این حساب مجاز نیست." in page.content()
         and page.locator('form:has(input[name="action"][value="cpms_clinic_lifecycle"])').count() == 0,
         "foreign Organization ID is denied on cpms-clinic-management",
     )
