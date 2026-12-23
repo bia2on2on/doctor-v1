@@ -67,6 +67,7 @@ declare(strict_types=1);
 namespace ClinicCore\Frontend;
 
 use ClinicCore\Admin\PatientPortalPage;
+use ClinicCore\Application\Clinic\ClinicianPhotoService;
 use ClinicCore\Application\Clinic\PublicClinicDirectory;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Domain\Clinical\DoctorDisplayName;
@@ -566,6 +567,9 @@ final class PublicBookingShortcode
                 'name'      => $name,
                 'specialty' => trim( (string) ( $row['specialty'] ?? '' ) ),
                 'weekdays'  => $weekdays,
+                // D10 — the directory answers only whether a photo exists; the
+                // storage key stays inside the database and the photo route.
+                'has_photo' => ! empty( $row['has_photo'] ),
             ];
         }
 
@@ -950,7 +954,39 @@ final class PublicBookingShortcode
      * عبارتِ کاربر را نرمال می‌کند و روی دادهٔ خودِ سرور تطبیق می‌دهد؛ هیچ
      * محتوایی در JS تولید نمی‌شود.
      *
-     * @param array{id:int,name:string,specialty?:string,weekdays?:list<int>} $clinician
+     * عکسِ پزشک روی سطحِ عمومی: عکسِ گرد، یا دایرهٔ حرفِ اول وقتی عکسی نیست.
+     *
+     * عکس از همان مسیرِ عمومیِ فقط-خواندنی می‌آید (بدونِ توکن، same-origin)؛
+     * درخواستِ بی‌مجوز چیزی جز همین تصویرِ منتشرشده نمی‌گیرد.
+     *
+     * @param array<string, mixed> $clinician ردیفِ برگشتیِ doctor_rows()
+     */
+    private static function render_clinician_photo( int $clinic_id, array $clinician ): string {
+        $id      = (int) ( $clinician['id'] ?? 0 );
+        $name    = trim( (string) ( $clinician['name'] ?? '' ) );
+        $display = DoctorDisplayName::with_title_or_fallback( $name );
+        $show    = ! empty( $clinician['has_photo'] ) && $id > 0 && $clinic_id > 0;
+
+        if ( $show ) {
+            return sprintf(
+                '<span class="%1$s"><img class="%2$s" src="%3$s" alt="%4$s" width="48" height="48" loading="lazy" decoding="async"></span>',
+                esc_attr( self::ROOT_CLASS . '__clinician-photo' ),
+                esc_attr( self::ROOT_CLASS . '__clinician-photo-img' ),
+                esc_url( ClinicianPhotoService::photo_url( $clinic_id, $id ) ),
+                esc_attr( 'عکس ' . $display )
+            );
+        }
+
+        return sprintf(
+            '<span class="%1$s %2$s" aria-hidden="true">%3$s</span>',
+            esc_attr( self::ROOT_CLASS . '__clinician-photo' ),
+            esc_attr( self::ROOT_CLASS . '__clinician-photo--letter' ),
+            esc_html( ClinicianPhotoService::initial( $name ) )
+        );
+    }
+
+    /**
+     * @param array{id:int,name:string,specialty?:string,weekdays?:list<int>,has_photo?:bool} $clinician
      * @param list<int> $location_ids Server-computed eligible Locations of THIS clinician.
      */
     private static function render_clinician_item(
@@ -990,11 +1026,12 @@ final class PublicBookingShortcode
         );
         $lines[] = sprintf(
             '<button type="button" class="%1$s" data-clinician-id="%2$d" data-clinic-id="%3$d" aria-pressed="false">'
-            . '<span class="%4$s">%5$s</span>%6$s%7$s'
+            . '%4$s<span class="%5$s">%6$s</span>%7$s%8$s'
             . '</button>',
             esc_attr( self::CLINICIAN_CLASS ),
             $id,
             $clinic_id,
+            self::render_clinician_photo( $clinic_id, $clinician ),
             esc_attr( self::ROOT_CLASS . '__clinician-name' ),
             esc_html( DoctorDisplayName::with_title_or_fallback( $name ) ),
             $specialty === '' ? '' : sprintf(

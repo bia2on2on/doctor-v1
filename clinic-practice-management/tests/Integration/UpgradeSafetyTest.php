@@ -17,7 +17,7 @@ require_once __DIR__ . '/RealTableMigrations.php';
 /**
  * Upgrade safety integration coverage (U1-U3):
  *  - U1: Phased migrations from middle K (2026_09_26_0023) and N-1 (2026_10_31_0031)
- *        through 2026_11_20_0032 preserve seeded rows and are idempotent on re-run.
+ *        through the current head preserve seeded rows and are idempotent on re-run.
  *  - U2: Calling App::activate() twice on a populated install preserves the six
  *        registered roles, custom role capabilities, admin-changed clinic settings,
  *        and seeded clinic/patient rows.
@@ -29,8 +29,8 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const MIDDLE_VERSION = '2026_09_26_0023';
-    private const PENULTIMATE_VERSION = '2026_11_20_0032';
-    private const LATEST_VERSION = '2026_11_20_0033';
+    private const PENULTIMATE_VERSION = '2026_11_20_0033';
+    private const LATEST_VERSION = '2026_11_20_0034';
 
     private const EXPECTED_ROLES = [
         'administrator',
@@ -160,6 +160,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
                     '2026_10_31_0031',
                     '2026_11_20_0032',
                     '2026_11_20_0033',
+                    '2026_11_20_0034',
                 ],
                 $appliedFromMiddle
             );
@@ -181,7 +182,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
             self::assertSame($beforeAppt, $this->fetchAppointmentRow($db, $appt));
             self::assertSame($beforeVisit, $this->fetchVisitRow($db, $visit));
 
-            // Phase from N-1 (0031) -> latest (0032).
+            // Phase from N-1 (0033) -> head (0034).
             self::assertSame(self::LATEST_VERSION, App::migrations()->rollbackOne());
             self::assertSame(self::PENULTIMATE_VERSION, App::migrations()->currentVersion());
             self::assertSame($beforeCounts, $this->countSeededGraphRows($db, $clinic));
@@ -331,7 +332,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
         $this->didDdl = true;
 
         $this->withRealTables(function () use ($db): void {
-            // Case 1: stored level older than code (0031 < 0032).
+            // Case 1: stored level older than code (0033 < 0034).
             self::assertSame(self::LATEST_VERSION, App::migrations()->rollbackOne());
             self::assertSame(self::PENULTIMATE_VERSION, App::migrations()->currentVersion());
             self::assertTrue(App::migrations()->has_pending_migrations());

@@ -44,6 +44,9 @@ final class RestPermissionCallbackTest extends WP_UnitTestCase
         '/clinic/v1/health',
         '/clinic/v1/otp/request',
         '/clinic/v1/otp/verify',
+        // D10 — تصمیمِ صریح امنیتی: تصویرِ عمومیِ پزشکِ فعال، فقط‌خواندنی، بدونِ
+        // مسیرِ فایل از درخواست و با ۴۰۴ در هر حالتِ دیگر.
+        '/clinic/v1/public/clinics/(?P<clinic_id>\d+)/clinicians/(?P<id>\d+)/photo',
     ];
 
     protected function setUp(): void

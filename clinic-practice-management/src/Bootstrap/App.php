@@ -40,6 +40,7 @@ use ClinicCore\Application\Booking\BookingService;
 use ClinicCore\Application\Booking\ScheduleService;
 use ClinicCore\Application\Booking\SlotOpenStateService;
 use ClinicCore\Application\Clinic\ClinicProfileService;
+use ClinicCore\Application\Clinic\ClinicianPhotoService;
 use ClinicCore\Application\Clinical\ClinicalService;
 use ClinicCore\Application\Clinical\MedicalFileService;
 use ClinicCore\Application\Finance\FinanceDelegationService;
@@ -148,6 +149,7 @@ use ClinicCore\Infrastructure\Update\HttpUpdateMetadataGateway;
 use ClinicCore\Migrations\MigrationRunner;
 use ClinicCore\Rest\BookingController;
 use ClinicCore\Rest\ClinicalController;
+use ClinicCore\Rest\ClinicianPhotoController;
 use ClinicCore\Rest\DoctorPortalController;
 use ClinicCore\Rest\FilesController;
 use ClinicCore\Rest\FinanceController;
@@ -436,6 +438,7 @@ final class App
 				( new ScheduleController( self::scheduleService() ) )->register_routes();
 				( new ClinicalController( self::clinicalService() ) )->register_routes();
 				( new FilesController( self::medicalFileService() ) )->register_routes();
+				( new ClinicianPhotoController( self::clinician_photo_service() ) )->register_routes();
 				( new FinanceController( self::financeService() ) )->register_routes();
 				( new HandwritingController( self::handwritingService() ) )->register_routes();
 				( new NotificationsController( self::notificationService() ) )->register_routes();
@@ -2056,6 +2059,20 @@ final class App
         $configured = trim((string) $settings->get('files.storage_path', ''));
 
         return $configured !== '' ? $configured : LocalFileStorage::defaultBasePath();
+    }
+
+    /**
+     * عکسِ پزشک (D10) — مسیرِ ذخیره همان ریشهٔ محافظت‌شدهٔ فایل‌های بالینی است و
+     * در زمانِ عملیات از Settingِ per-Clinic حل می‌شود (الگوی medicalFileService).
+     */
+    public static function clinician_photo_service(): ClinicianPhotoService {
+        $storage_resolver = static function ( int $clinic_id ): LocalFileStorage {
+            $configured = trim( (string) self::settingsFactory()->forClinic( $clinic_id )->get( 'files.storage_path', '' ) );
+
+            return new LocalFileStorage( $configured !== '' ? $configured : LocalFileStorage::defaultBasePath() );
+        };
+
+        return new ClinicianPhotoService( $storage_resolver );
     }
 
     /**

@@ -535,3 +535,51 @@ body.cpms-admin .cpms-sectionnav__link:focus-visible {
   body.cpms-admin .cpms-sectionnav__links { display: flex; }
   body.cpms-admin .cpms-sectionnav__link { min-height: 32px; }
 }
+
+/* ==================== عکس پزشک (D10) ==================== */
+body.cpms-admin .cpms-photo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #eef1f5;
+  color: #3c4657;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+body.cpms-admin .cpms-photo--lg {
+  inline-size: 96px;
+  block-size: 96px;
+  font-size: 34px;
+}
+body.cpms-admin .cpms-photo--letter { border: 1px solid #d7dde5; }
+body.cpms-admin .cpms-photo__img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+body.cpms-admin .cpms-photo-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px;
+}
+body.cpms-admin .cpms-photo-field__preview { flex: 0 0 auto; }
+body.cpms-admin .cpms-photo-field__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 420px;
+}
+@media (max-width: 782px) {
+  body.cpms-admin .cpms-photo { inline-size: 32px; block-size: 32px; font-size: 14px; }
+  body.cpms-admin .cpms-photo--lg { inline-size: 72px; block-size: 72px; font-size: 26px; }
+}
