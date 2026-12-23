@@ -24,6 +24,17 @@ final class RolesAndCapabilities
     /** نقش مدیر کلینیک (V1 — چ. G): مدیریت ستادی/عملیاتی؛ بدون دسترسی بالینی/یادداشت خصوصی. */
     public const ROLE_MANAGER = 'cpms_manager';
 
+    /**
+     * برچسب‌های پیش‌فرضی که این کلاس **پیش‌تر** منتشر کرده است.
+     *
+     * فقط نامی که با یکی از این‌ها برابر باشد «متنِ کهنهٔ رابط» است و می‌تواند
+     * به برچسبِ فعلی به‌روز شود؛ هر نامِ دیگری انتخابِ مدیرِ سایت است و
+     * دست‌نخورده می‌ماند. (اسلاگ و Capabilityها در هر حال تغییر نمی‌کنند.)
+     */
+    private const LEGACY_ROLE_LABELS = [
+        self::ROLE_MANAGER => [ 'مدیر کلینیک' ],
+    ];
+
     // ===== Patient / Profile =====
     public const PATIENT_READ = 'cpms_patient_read';
     public const PATIENT_CREATE = 'cpms_patient_create';
@@ -245,14 +256,19 @@ final class RolesAndCapabilities
 
         // برچسب نمایشیِ نقش در سایتِ ارتقایافته به‌روز می‌شود — فقط «نام»، بدونِ
         // هیچ تغییری در اسلاگ یا Capabilityها (idempotent؛ نامِ نقش همان جایی
-        // ذخیره است که وردپرس نگه می‌دارد: option نقش‌ها).
+        // ذخیره است که وردپرس نگه می‌دارد: option نقش‌ها). نامی که مدیرِ سایت
+        // خودش انتخاب کرده است حفظ می‌شود؛ تنها برچسبِ پیش‌فرضِ قدیمی تازه
+        // می‌شود و اگر چیزی عوض نشود هیچ نوشتنی رخ نمی‌دهد.
         $roles = wp_roles();
-        if ( $roles->use_db && isset( $roles->role_names[ $role ] ) && $roles->role_names[ $role ] !== $label ) {
-            $roles->role_names[ $role ] = $label;
-            if ( isset( $roles->roles[ $role ]['name'] ) ) {
-                $roles->roles[ $role ]['name'] = $label;
+        if ( $roles->use_db && isset( $roles->role_names[ $role ] ) ) {
+            $stored = (string) $roles->role_names[ $role ];
+            if ( $stored !== $label && in_array( $stored, self::LEGACY_ROLE_LABELS[ $role ] ?? [], true ) ) {
+                $roles->role_names[ $role ] = $label;
+                if ( isset( $roles->roles[ $role ]['name'] ) ) {
+                    $roles->roles[ $role ]['name'] = $label;
+                }
+                update_option( $roles->role_key, $roles->roles );
             }
-            update_option( $roles->role_key, $roles->roles );
         }
     }
 

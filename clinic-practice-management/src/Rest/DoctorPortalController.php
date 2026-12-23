@@ -2025,6 +2025,33 @@ final class DoctorPortalController extends RestBase {
 	}
 
 	/**
+	 * A doctor bound to a Location subset may schedule only inside that subset;
+	 * another Location of the Clinic is refused. An id that is absent or not a
+	 * positive number is left to ScheduleService, which keeps today's answer.
+	 */
+	private function assert_schedule_location_allowed( WP_REST_Request $r, int $clinic_id ): void {
+		$body   = $this->workspace_body( $r );
+		$wanted = (int) ( $body['location_id'] ?? 0 );
+		if ( $wanted <= 0 ) {
+			return;
+		}
+		$actor = (int) ( wp_get_current_user()->ID ?? 0 );
+		if ( ! in_array( $wanted, $this->eligible_location_ids_for_clinic( $clinic_id, $actor ), true ) ) {
+			throw BookingException::of( 'CLINIC_NOT_FOUND', 'محل یافت نشد', 404 );
+		}
+	}
+
+	/**
+	 * @return list<int>
+	 */
+	private function eligible_location_ids_for_clinic( int $clinic_id, int $wp_user_id ): array {
+		return array_map(
+			static fn( array $location ): int => (int) $location['id'],
+			$this->eligible_locations_for_clinic( $clinic_id, $wp_user_id )
+		);
+	}
+
+	/**
 	 * D8 — one trusted identity for the weekly-schedule routes.
 	 *
 	 * Explicit Clinic selector (header or body) → trusted Clinic verified for
@@ -2141,7 +2168,7 @@ final class DoctorPortalController extends RestBase {
 
 				return [
 					'schedules' => $out,
-					'locations' => $this->schedule_clinic_locations( (int) $identity['clinic_id'] ),
+					'locations' => $this->schedule_clinic_locations( (int) $identity['clinic_id'], (int) ( wp_get_current_user()->ID ?? 0 ) ),
 				];
 			}
 		);
@@ -2154,6 +2181,9 @@ final class DoctorPortalController extends RestBase {
 		return $this->workspace_schedule_wrap(
 			$r,
 			function ( array $identity ) use ( $r ): array {
+				// A Location outside the doctor's own subset answers exactly like
+				// an unusable one: no other Location of the Clinic is disclosed.
+				$this->assert_schedule_location_allowed( $r, (int) $identity['clinic_id'] );
 				$body   = $this->workspace_body( $r );
 				$fields = [
 					// The clinician comes from the logged-in doctor, not the payload.
@@ -2301,15 +2331,22 @@ final class DoctorPortalController extends RestBase {
 	/**
 	 * @return list<array{id: int, name: string}>
 	 */
-	private function schedule_clinic_locations( int $clinic_id ): array {
-		$rows = App::db()->fetchAll(
+	private function schedule_clinic_locations( int $clinic_id, int $wp_user_id ): array {
+		$allowed = array_fill_keys( $this->eligible_location_ids_for_clinic( $clinic_id, $wp_user_id ), true );
+		$rows    = App::db()->fetchAll(
 			'SELECT id, name FROM ' . App::db()->table( 'cpms_locations' )
 			. ' WHERE clinic_id = %d AND is_active = 1 ORDER BY is_primary DESC, name, id',
 			[ $clinic_id ]
 		);
-		$out  = [];
+		$out     = [];
 		foreach ( $rows as $row ) {
-			$out[] = [ 'id' => (int) $row['id'], 'name' => (string) $row['name'] ];
+			$id = (int) $row['id'];
+			// A doctor bound to a Location subset is offered only that subset; a
+			// Clinic-wide doctor keeps the full list of active Locations.
+			if ( ! isset( $allowed[ $id ] ) ) {
+				continue;
+			}
+			$out[] = [ 'id' => $id, 'name' => (string) $row['name'] ];
 		}
 
 		return $out;
