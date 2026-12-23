@@ -399,6 +399,17 @@ jobs:
           fi
           exit "$phpunit_exit"
 
+      - name: Diagnostic names of failing tests (11.8.10 leg)
+        if: always() && matrix.slug == 'mariadb11810'
+        run: |
+          set +e
+          exit_code="$(cat /tmp/mariadb-compat/phpunit-exit-code.txt 2>&1)"
+          junit_part="$(grep -B1 -E '<(error|failure)' /tmp/mariadb-compat/focused-junit.xml 2>&1 | head -n 12 | cut -c1-400 | tr '\n' ' ' | tr -d '%\r')"
+          out_part="$(head -n 15 /tmp/mariadb-compat/phpunit-output.private 2>&1 | cut -c1-300 | tr '\n' ' ' | tr -d '%\r')"
+          echo "::notice title=diag-exit::exit=${exit_code}"
+          echo "::notice title=diag-junit::${junit_part:0:1500}"
+          echo "::notice title=diag-output::${out_part:0:1500}"
+
       - name: Publish sanitized JUnit summary and enforce completeness
         if: always() && matrix.slug == 'mariadb1011'
         run: |
