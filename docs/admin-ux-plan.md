@@ -14,7 +14,7 @@
 | 2 | `SettingsAdmin` | CPMS (فنی و لاگ) | `cpms-settings` | `cpms_config` | Tools | → زیر CPMS → «فنی و لاگ» |
 | 3 | `ClinicianAdminPage` | پزشکان و برنامه | `cpms-clinicians` | `cpms_config` | Tools | → زیر CPMS → «پزشکان و برنامه کاری» |
 | 4 | `RoleCapabilitiesPage` | CPMS (دسترسی‌ها) | `cpms-roles` | `cpms_config` | Tools | → زیر CPMS → «کاربران و دسترسی‌ها» |
-| 5 | `SmsSettingsPage` | تنظیمات پیامک | `cpms-sms` | `cpms_sms_config` | Settings | → زیر CPMS → «پیامک و اعلان‌ها» |
+| 5 | `SmsSettingsPage` | تنظیمات پیامک | `cpms-sms` | `cpms_sms_config` | Settings | مدیریت مطب ← تنظیمات ← برگهٔ «پیامک و اعلان‌ها» |
 | 6 | `SecretaryQueuePage` | صف امروز | `cpms-queue` | `cpms_queue_read` | Top-level | → زیر CPMS → «نوبت‌ها و صف» |
 | 7 | `SecretaryFinancePage` | مالی و تسویه | `cpms-finance` | `cpms_finance_read` | زیر `cpms-queue` | → زیر CPMS → «مالی» |
 | 8 | `DoctorDashboardPage` | امروز پزشک | `cpms-doctor` | `cpms_queue_read` | Top-level | → زیر CPMS → «داشبورد پزشک» |
@@ -92,7 +92,7 @@
 ### Chunk C — Staff/User Management + Account/Password + Role Presets + Advanced Permissions
 - صفحه «کاربران و دسترسی‌ها» با list/add/edit/activate/deactivate/assign role/link doctor/search/filter.
 - ساخت اکانت امن (WP APIs)، password-reset/link، بدون ذخیره/نمایش plaintext.
-- Role Presets انسانی (پزشک/منشی/حسابدار/مدیر کلینیک) با «این نقش می‌تواند/نمی‌تواند».
+- Role Presets انسانی (پزشک/منشی/حسابدار/مدیر درمانگاه) با «این نقش می‌تواند/نمی‌تواند».
 - Advanced Permissions (پیش‌فرض جمع‌شده)، grouped/searchable/Persian، هشدار حساس، Audit، جلوگیری از privilege escalation.
 - Role Preset Reset با تأیید/پیش‌نمایش/Audit.
 
