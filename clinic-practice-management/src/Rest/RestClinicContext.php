@@ -362,6 +362,7 @@ final class RestClinicContext
             '#^/clinic/v1/patient/my-records$#',
             '#^/clinic/v1/patient/link-record$#', // Patient-self two-factor binding promotion.
             '#^/clinic/v1/patient/register$#', // Public guest self-registration.
+            '#^/clinic/v1/public/#', // D10 — public read-only surfaces (doctor photo) bind no staff scope.
             '#^/clinic/v1/files/\d+/stream$#',
             '#^/clinic/v1/patients/\d+/files$#',
             '#^/clinic/v1/prescriptions$#',

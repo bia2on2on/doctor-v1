@@ -131,7 +131,7 @@ final class ClinicianRepository
     }
 
     /**
-     * @param array<string, mixed> $fields {full_name*, specialty, room, wp_user_id, is_active}
+     * @param array<string, mixed> $fields {full_name*, specialty, room, photo_key, wp_user_id, is_active}
      */
     public function create(int $clinic_id, array $fields): int
     {
@@ -142,6 +142,7 @@ final class ClinicianRepository
             'full_name' => (string) $fields['full_name'],
             'specialty' => $fields['specialty'] ?? null,
             'room' => $fields['room'] ?? null,
+            'photo_key'  => isset( $fields['photo_key'] ) && (string) $fields['photo_key'] !== '' ? (string) $fields['photo_key'] : null,
             'is_active' => (int) ($fields['is_active'] ?? 1),
             'created_at' => $now,
             'updated_at' => $now,
@@ -159,7 +160,7 @@ final class ClinicianRepository
     public function update(int $id, array $fields): void
     {
         $data = ['updated_at' => $this->db->nowUtcSql()];
-        foreach (['full_name', 'specialty', 'room'] as $key) {
+        foreach ( [ 'full_name', 'specialty', 'room', 'photo_key' ] as $key ) {
             if (array_key_exists($key, $fields)) {
                 $data[$key] = $fields[$key];
             }
@@ -194,7 +195,7 @@ final class ClinicianRepository
             return 0;
         }
         $data = ['updated_at' => $this->db->nowUtcSql()];
-        foreach (['full_name', 'specialty', 'room'] as $key) {
+        foreach ( [ 'full_name', 'specialty', 'room', 'photo_key' ] as $key ) {
             if (array_key_exists($key, $fields)) {
                 $data[$key] = $fields[$key];
             }

@@ -39,6 +39,8 @@ final class PatientAccessSliceBCompletenessTest extends WP_UnitTestCase {
         'POST /clinic/v1/booking/quote',
         'POST /clinic/v1/otp/request',
         'POST /clinic/v1/otp/verify',
+        // D10 — تصویرِ عمومیِ پزشکِ فعال (فقط‌خواندنی، بدونِ مسیرِ فایل از درخواست).
+        'GET /clinic/v1/public/clinics/(?P<clinic_id>\d+)/clinicians/(?P<id>\d+)/photo',
     ];
 
     /** @var list<string> */

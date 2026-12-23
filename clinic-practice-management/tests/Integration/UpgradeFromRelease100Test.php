@@ -44,7 +44,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     private const UPGRADE_FROM_VERSION = '2026_10_31_0031';
     private const PATIENT_LOGINS_VERSION = '2026_11_20_0032';
     private const HOLD_GUARD_VERSION = '2026_11_20_0033';
-    private const HEAD_VERSION = '2026_11_20_0033';
+    private const HEAD_VERSION = '2026_11_20_0034';
 
     private bool $didDdl = false;
 
@@ -294,7 +294,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
 
             $applied = App::migrations()->migrate();
 
-            self::assertSame([self::PATIENT_LOGINS_VERSION, self::HOLD_GUARD_VERSION], $applied);
+            self::assertSame([self::PATIENT_LOGINS_VERSION, self::HOLD_GUARD_VERSION, self::HEAD_VERSION], $applied);
             self::assertSame(self::HEAD_VERSION, App::migrations()->currentVersion());
             self::assertFalse(App::migrations()->has_pending_migrations());
 
@@ -408,7 +408,9 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
                     [self::HOLD_GUARD_VERSION]
                 )
             );
-            self::assertSame(self::PATIENT_LOGINS_VERSION, App::migrations()->currentVersion());
+            // The ledger keeps the newer row, so the stored head does not move;
+            // the missing row is still reported as pending and is re-applied once.
+            self::assertSame(self::HEAD_VERSION, App::migrations()->currentVersion());
             self::assertTrue(App::migrations()->has_pending_migrations());
 
             self::assertSame([self::HOLD_GUARD_VERSION], App::migrations()->migrate());

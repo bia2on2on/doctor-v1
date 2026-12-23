@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Authorization\AuthorizationException;
+use ClinicCore\Application\Clinic\ClinicianPhotoService;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -286,13 +287,16 @@ final class ClinicianAdminPage
         ?>
     <h2 class="title">پزشکان</h2>
     <table class="widefat striped cpms-table-responsive" style="max-width:1000px">
-        <thead><tr><th>نام</th><th>تخصص</th><th>اتاق</th><th>کاربر متصل</th><th>روزهای برنامه</th><th>وضعیت</th><th></th></tr></thead>
+        <thead><tr><th>عکس</th><th>نام</th><th>تخصص</th><th>اتاق</th><th>کاربر متصل</th><th>روزهای برنامه</th><th>وضعیت</th><th></th></tr></thead>
         <tbody>
         <?php if ($rows === []) : ?>
-            <tr><td colspan="7"><?php echo CpmsUi::emptyState('🩺', 'هنوز پزشکی ثبت نشده', 'برای شروع، اولین پزشک را با فرم پایین اضافه کنید — یا می‌توانید هم‌زمان حساب ورود او را با نقش «پزشک» بسازید.', 'افزودن اولین پزشک', admin_url('admin.php?page=cpms-clinicians')); ?></td></tr>
+            <tr><td colspan="8">
+                <?php echo wp_kses_post( CpmsUi::emptyState( '🩺', 'هنوز پزشکی ثبت نشده', 'برای شروع، اولین پزشک را با فرم پایین اضافه کنید — یا می‌توانید هم‌زمان حساب ورود او را با نقش «پزشک» بسازید.', 'افزودن اولین پزشک', admin_url( 'admin.php?page=cpms-clinicians' ) ) ); ?>
+            </td></tr>
         <?php endif; ?>
         <?php foreach ($rows as $r) : ?>
             <tr>
+                <td data-label="عکس"><?php echo wp_kses_post( self::photo_avatar( (int) self::$active_clinic_id, $r ) ); ?></td>
                 <td data-label="نام"><strong><?php echo esc_html((string) $r['full_name']); ?></strong></td>
                 <td data-label="تخصص"><?php echo esc_html((string) ($r['specialty'] ?? '')); ?></td>
                 <td data-label="اتاق"><?php echo esc_html((string) ($r['room'] ?? '')); ?></td>
@@ -309,7 +313,7 @@ final class ClinicianAdminPage
 
     <h2 class="title" style="margin-top:20px">افزودن پزشک</h2>
         <?php self::render_participants( $repo ); ?>
-    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="max-width:640px">
+    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data" style="max-width:640px">
         <?php wp_nonce_field('cpms_clinician_save'); ?>
         <input type="hidden" name="action" value="cpms_clinician_save">
         <input type="hidden" name="clinic_id" value="<?php echo (int) self::$active_clinic_id; ?>">
@@ -319,6 +323,10 @@ final class ClinicianAdminPage
                 the authority is saveClinician() on the server, never this control. -->
             <tr><th>تخصص</th><td><?php SpecialtySelectorField::render( '', 'cpms-clinician-new-spec' ); ?></td></tr>
             <tr><th>اتاق</th><td><input type="text" name="room" class="regular-text"></td></tr>
+            <tr><th>عکس پزشک</th><td>
+                <input type="file" name="cpms_photo" accept="image/jpeg,image/png,image/webp">
+                <p class="description"><?php echo esc_html( self::photo_help_text() ); ?></p>
+            </td></tr>
             <tr><th>کاربر وردپرس</th><td>
                 <label><input type="checkbox" name="create_account" value="1" id="cpms-create-account"> ایجاد حساب کاربری جدید (نقش: پزشک) — بدون نیاز به صفحهٔ جداگانهٔ «کاربران»</label>
                 <div id="cpms-account-fields" style="display:none; margin-top:8px">
@@ -414,7 +422,7 @@ final class ClinicianAdminPage
 
         <?php if ( self::is_home_clinician( $clinician ) ) : ?>
     <h2 class="title">پروفایل</h2>
-    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="max-width:720px">
+    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data" style="max-width:720px">
         <?php wp_nonce_field('cpms_clinician_save'); ?>
         <input type="hidden" name="action" value="cpms_clinician_save">
         <input type="hidden" name="clinic_id" value="<?php echo (int) self::$active_clinic_id; ?>">
@@ -425,6 +433,19 @@ final class ClinicianAdminPage
                 a user-defined label re-opens "Other / سایر" with its text preserved. -->
             <tr><th>تخصص</th><td><?php SpecialtySelectorField::render( (string) ( $clinician['specialty'] ?? '' ), 'cpms-clinician-edit-spec' ); ?></td></tr>
             <tr><th>اتاق</th><td><input type="text" name="room" value="<?php echo esc_attr((string) ($clinician['room'] ?? '')); ?>" class="regular-text"></td></tr>
+            <tr><th>عکس پزشک</th><td>
+                <div class="cpms-photo-field">
+                    <div class="cpms-photo-field__preview"><?php echo wp_kses_post( self::photo_avatar( $clinic_id, $clinician, 'lg' ) ); ?></div>
+                    <div class="cpms-photo-field__controls">
+                        <input type="file" name="cpms_photo" id="cpms-photo-input" accept="image/jpeg,image/png,image/webp">
+                        <p class="description"><?php echo esc_html( self::photo_help_text() ); ?></p>
+                        <?php if ( trim( (string) ( $clinician['photo_key'] ?? '' ) ) !== '' ) : ?>
+                            <label><input type="checkbox" name="cpms_photo_remove" value="1"> حذف عکس فعلی</label>
+                            <p class="description">با تیک زدن این گزینه و ذخیره، عکس این پزشک برداشته می‌شود و فایلش از پوشهٔ محافظت‌شده حذف می‌گردد.</p>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </td></tr>
             <tr><th>کاربر وردپرس</th><td>
                 <select name="wp_user_id">
                     <option value="0">— بدون اتصال —</option>
@@ -715,6 +736,15 @@ final class ClinicianAdminPage
         // read by the post-rollback catch for targeted cache invalidation.
         $provisioned = null;
 
+        /*
+         * D10 — عکسِ پزشک. دو کلید جدا نگه داشته می‌شوند تا مرزِ تراکنش تمیز
+         * بماند: فایلِ تازه پیش از نوشتنِ ردیف روی دیسک است (کلید در DB می‌نشیند)
+         * و فایلِ قدیمی فقط پس از موفقیتِ همان تراکنش حذف می‌شود. اگر مرز
+         * برگردد، فایلِ تازه در catch پاک می‌شود و فایلِ قدیمی دست‌نخورده می‌ماند.
+         */
+        $photo_new_key      = '';
+        $photo_obsolete_key = '';
+
         // Specialty is resolved server-side from the offline catalogue: a canonical
         // label collapses to the catalogue value, "Other / سایر" persists the validated
         // manual label, and an unusable/ambiguous payload is rejected before any write.
@@ -739,6 +769,18 @@ final class ClinicianAdminPage
                 if ( (int) ( $fields['wp_user_id'] ?? 0 ) > 0
                     && PatientAccountPolicy::is_patient_account( (int) $fields['wp_user_id'] ) ) {
                     self::backWithError( $id, 'خطا: تغییر وضعیت پزشک مجاز نیست.' );
+                }
+                $photo = self::prepare_photo( $clinic_id );
+                if ( $photo['status'] === 'rejected' ) {
+                    self::backWithError( $id, (string) $photo['error'] );
+                }
+                if ( $photo['status'] === 'stored' ) {
+                    $fields['photo_key'] = (string) $photo['key'];
+                    $photo_new_key       = (string) $photo['key'];
+                    $photo_obsolete_key  = trim( (string) ( $current['photo_key'] ?? '' ) );
+                } elseif ( $photo['status'] === 'removed' ) {
+                    $fields['photo_key'] = null;
+                    $photo_obsolete_key  = trim( (string) ( $current['photo_key'] ?? '' ) );
                 }
                 // D6 audit atomicity: the profile UPDATE and its mandatory audit
                 // share one boundary; a failed audit INSERT rolls the update back
@@ -776,6 +818,9 @@ final class ClinicianAdminPage
                     // outer catch, after the boundary rolls back.
                     self::redirectSignal( $id, 'خطا: به‌روزرسانی پزشک انجام نشد.' );
                 }
+                if ( $photo_obsolete_key !== '' ) {
+                    App::clinician_photo_service()->delete_key( $clinic_id, $photo_obsolete_key );
+                }
                 self::back( $id, 'پروفایل پزشک ذخیره شد.' );
             }
 
@@ -792,6 +837,15 @@ final class ClinicianAdminPage
             if ( (int) ( $fields['wp_user_id'] ?? 0 ) > 0
                 && PatientAccountPolicy::is_patient_account( (int) $fields['wp_user_id'] ) ) {
                 self::backWithError( 0, 'خطا: تغییر وضعیت پزشک مجاز نیست.' );
+            }
+
+            $photo = self::prepare_photo( $clinic_id );
+            if ( $photo['status'] === 'rejected' ) {
+                self::backWithError( 0, (string) $photo['error'] );
+            }
+            if ( $photo['status'] === 'stored' ) {
+                $fields['photo_key'] = (string) $photo['key'];
+                $photo_new_key       = (string) $photo['key'];
             }
 
             $created         = App::db()->transactional(
@@ -849,6 +903,9 @@ final class ClinicianAdminPage
             // A closure refused after the boundary rolled back. If a WordPress
             // account had been provisioned on the released SAVEPOINT, evict its
             // stale cache keys before the terminating redirect (outside the tx).
+            if ( $photo_new_key !== '' ) {
+                App::clinician_photo_service()->delete_key( $clinic_id, $photo_new_key );
+            }
             if ( $provisioned !== null ) {
                 UserCacheRollback::invalidate( [ $provisioned ] );
             }
@@ -856,6 +913,9 @@ final class ClinicianAdminPage
         } catch ( \RuntimeException $e ) {
             // Any other failure: the boundary already rolled back; same cache
             // hygiene for a provisioned account, then the operator notice.
+            if ( $photo_new_key !== '' ) {
+                App::clinician_photo_service()->delete_key( $clinic_id, $photo_new_key );
+            }
             if ( $provisioned !== null ) {
                 UserCacheRollback::invalidate( [ $provisioned ] );
             }
@@ -1296,6 +1356,79 @@ final class ClinicianAdminPage
         } catch (ScopeRequiredException|AuthorizationException) {
             return null;
         }
+    }
+
+    /**
+     * متنِ راهنمای محدودیت‌های عکس — یک منبع برای هر دو فرم (ایجاد و ویرایش).
+     */
+    private static function photo_help_text(): string {
+        return 'فقط JPEG، PNG یا WebP — حجم حداکثر ۲ مگابایت و ابعاد بین ۱۰۰ تا ۴۰۰۰ پیکسل. '
+            . 'نوع فایل از محتوای آن تشخیص داده می‌شود، نه از پسوند یا نوع اعلام‌شدهٔ مرورگر.';
+    }
+
+    /**
+     * نشانِ عکسِ پزشک: عکسِ گرد یا دایرهٔ حرفِ اول.
+     *
+     * عکس از مسیرِ عمومیِ فقط-خواندنی می‌آید (same-origin، بدونِ توکن). آن مسیر
+     * برای پزشکِ غیرفعال ۴۰۴ می‌دهد، پس برای پزشکِ غیرفعال همان دایرهٔ حرف
+     * نمایش داده می‌شود و تصویرِ شکسته ساخته نمی‌شود؛ خودِ عکس ذخیره‌شده باقی
+     * می‌ماند و با فعال‌سازی دوباره دیده می‌شود.
+     *
+     * @param array<string, mixed> $clinician ردیفِ پزشک (id, full_name, photo_key, is_active)
+     */
+    private static function photo_avatar( int $clinic_id, array $clinician, string $size = 'sm' ): string {
+        $id      = (int) ( $clinician['id'] ?? 0 );
+        $name    = (string) ( $clinician['full_name'] ?? '' );
+        $has_key = trim( (string) ( $clinician['photo_key'] ?? '' ) ) !== '';
+        $active  = (int) ( $clinician['is_active'] ?? 0 ) === 1;
+        $class   = 'cpms-photo cpms-photo--' . ( $size === 'lg' ? 'lg' : 'sm' );
+
+        if ( $has_key && $active && $id > 0 && $clinic_id > 0 ) {
+            $px = $size === 'lg' ? 96 : 40;
+
+            return sprintf(
+                '<span class="%1$s"><img class="cpms-photo__img" src="%2$s" alt="%3$s" width="%4$d" height="%4$d" loading="lazy" decoding="async"></span>',
+                esc_attr( $class ),
+                esc_url( ClinicianPhotoService::photo_url( $clinic_id, $id ) ),
+                esc_attr( 'عکس ' . $name ),
+                $px
+            );
+        }
+
+        return sprintf(
+            '<span class="%1$s cpms-photo--letter" aria-hidden="true">%2$s</span>',
+            esc_attr( $class ),
+            esc_html( ClinicianPhotoService::initial( $name ) )
+        );
+    }
+
+    /**
+     * قصدِ عکس از فرمِ ارسال‌شده: نگه‌داشتن، جایگزینی یا برداشتن.
+     *
+     * تنها مسیرِ نوشتن روی دیسک همین‌جاست و پیش از هر نوشتنِ ردیف اجرا می‌شود؛
+     * اعتبارسنجیِ محتوا در `ClinicianPhotoService` است (غیرفعال بودنِ فایل = پیامِ
+     * فارسی و بدونِ هیچ نوشتنی).
+     *
+     * @return array{status: string, key: string, error: string} status: keep|stored|removed|rejected
+     */
+    private static function prepare_photo( int $clinic_id ): array {
+        // nonce در authorizeAdminWrite() پیش از این متد بررسی شده است.
+        $remove = ! empty( $_POST['cpms_photo_remove'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified in authorizeAdminWrite().
+        $file   = $_FILES['cpms_photo'] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified in authorizeAdminWrite().
+
+        if ( ! is_array( $file ) ) {
+            return [ 'status' => $remove ? 'removed' : 'keep', 'key' => '', 'error' => '' ];
+        }
+
+        $result = App::clinician_photo_service()->store_upload( $clinic_id, $file );
+        if ( $result['status'] === 'rejected' ) {
+            return [ 'status' => 'rejected', 'key' => '', 'error' => 'خطا: ' . (string) $result['error'] ];
+        }
+        if ( $result['status'] === 'stored' ) {
+            return [ 'status' => 'stored', 'key' => (string) $result['key'], 'error' => '' ];
+        }
+
+        return [ 'status' => $remove ? 'removed' : 'keep', 'key' => '', 'error' => '' ];
     }
 
     /**

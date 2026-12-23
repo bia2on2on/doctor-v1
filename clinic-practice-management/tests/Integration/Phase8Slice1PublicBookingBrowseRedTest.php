@@ -265,6 +265,9 @@ final class Phase8Slice1PublicBookingBrowseRedTest extends WP_UnitTestCase
         '/clinic/v1/health',
         '/clinic/v1/otp/request',
         '/clinic/v1/otp/verify',
+        // D10 (doctor photo): the single public, image-only read route. It carries
+        // no booking affordance; the census guard still catches anything else.
+        '/clinic/v1/public/clinics/(?P<clinic_id>\d+)/clinicians/(?P<id>\d+)/photo',
     ];
 
     /** T19 — affordances this slice must NOT offer. */
@@ -982,8 +985,8 @@ final class Phase8Slice1PublicBookingBrowseRedTest extends WP_UnitTestCase
             $expected,
             $anonymous,
             'Out of this slice: NO new REST endpoint. The anonymously reachable `clinic/v1` census '
-            . 'must remain exactly the existing public set (A1 availability, A4 booking/quote, health, '
-            . 'otp/request, otp/verify) — the public booking surface must ride the EXISTING A1/A4 '
+            . 'must remain exactly the declared public set (A1 availability, A4 booking/quote, health, '
+            . 'otp/request, otp/verify, plus the D10 doctor-photo read route) — the public booking surface rides the EXISTING A1/A4 '
             . 'contracts. Unexpected: ' . implode(', ', array_diff($anonymous, $expected))
             . ' | Missing: ' . implode(', ', array_diff($expected, $anonymous))
         );

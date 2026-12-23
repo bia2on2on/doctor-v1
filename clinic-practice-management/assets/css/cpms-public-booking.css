@@ -943,3 +943,64 @@
 		align-items: stretch;
 	}
 }
+
+/* ==================== عکس پزشک (D10) ==================== */
+
+/*
+ * دکمهٔ پزشک یک شبکهٔ دوستونه است: عکس در ستون اول، نام/تخصص/روزها در ستون دوم.
+ * چیدمانِ ستونیِ قدیمی جای خود را به همین شبکه می‌دهد تا کارت روی ۳۹۰ پیکسل هم
+ * یک‌خطی و خوانا بماند.
+ */
+.cpms-public-booking__clinician {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: 10px;
+	row-gap: 2px;
+	align-items: center;
+}
+
+.cpms-public-booking__clinician-photo {
+	grid-column: 1;
+	grid-row: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 48px;
+	block-size: 48px;
+	border-radius: 50%;
+	overflow: hidden;
+	background: var(--cpms-pb-accent-soft);
+	color: var(--cpms-pb-text-soft);
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1;
+	flex: 0 0 auto;
+}
+
+.cpms-public-booking__clinician-photo--letter {
+	border: 1px solid var(--cpms-pb-border);
+}
+
+.cpms-public-booking__clinician-photo-img {
+	display: block;
+	inline-size: 100%;
+	block-size: 100%;
+	object-fit: cover;
+	border-radius: 50%;
+}
+
+.cpms-public-booking__clinician-name,
+.cpms-public-booking__clinician-specialty,
+.cpms-public-booking__clinician-days,
+.cpms-public-booking__clinician-hint {
+	grid-column: 2;
+	min-inline-size: 0;
+}
+
+@media (max-width: 480px) {
+	.cpms-public-booking__clinician-photo {
+		inline-size: 40px;
+		block-size: 40px;
+		font-size: 16px;
+	}
+}

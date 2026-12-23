@@ -122,7 +122,7 @@ final class PublicClinicDirectory {
 	 * Clinics explicitly opted in to public listing, with their clinicians.
 	 *
 	 * @return array{
-	 *   clinics: list<array{id:int,name:string,timezone:string,clinicians:list<array{id:int,name:string,specialty:string,weekdays:list<int>}>}>,
+	 *   clinics: list<array{id:int,name:string,timezone:string,clinicians:list<array{id:int,name:string,specialty:string,weekdays:list<int>,has_photo:bool}>}>,
 	 *   specialties: list<string>
 	 * }
 	 */
@@ -194,7 +194,7 @@ final class PublicClinicDirectory {
 	 * participation). The renderer must authorize the Clinic before calling this
 	 * internal data lookup.
 	 *
-	 * @return list<array{id:int,name:string,specialty:string,weekdays:list<int>}>
+	 * @return list<array{id:int,name:string,specialty:string,weekdays:list<int>,has_photo:bool}>
 	 */
 	public function clinicians_for_clinic( int $clinic_id ): array {
 		if ( $clinic_id <= 0 ) {
@@ -451,7 +451,7 @@ final class PublicClinicDirectory {
 	 * A shared clinician's home-Clinic identity is never published.
 	 *
 	 * @param list<int> $clinic_ids
-	 * @return array<int, list<array{id:int,name:string,specialty:string,weekdays:list<int>}>>
+	 * @return array<int, list<array{id:int,name:string,specialty:string,weekdays:list<int>,has_photo:bool}>>
 	 */
 	private function clinicians_by_clinic( array $clinic_ids ): array {
 		if ( $clinic_ids === [] ) {
@@ -463,7 +463,7 @@ final class PublicClinicDirectory {
 		$args         = array_map( 'intval', $clinic_ids );
 
 		$home = $db->fetchAll(
-			'SELECT c.id, c.clinic_id, c.full_name, c.specialty'
+			'SELECT c.id, c.clinic_id, c.full_name, c.specialty, c.photo_key'
 			. ' FROM ' . $db->table( 'cpms_clinicians' ) . ' c'
 			. ' WHERE c.is_active = 1 AND c.clinic_id IN (' . $placeholders . ')'
 			. ' ORDER BY c.full_name ASC, c.id ASC',
@@ -471,7 +471,7 @@ final class PublicClinicDirectory {
 		);
 
 		$shared = self::PUBLIC_SHARED_CLINICIAN_LISTING ? $db->fetchAll(
-			'SELECT c.id, m.clinic_id, c.full_name, c.specialty'
+			'SELECT c.id, m.clinic_id, c.full_name, c.specialty, c.photo_key'
 			. ' FROM ' . $db->table( 'cpms_clinicians' ) . ' c'
 			. ' INNER JOIN ' . $db->table( 'cpms_clinic_memberships' ) . ' m'
 			. '   ON m.wp_user_id = c.wp_user_id AND m.status = \'active\''
@@ -509,6 +509,10 @@ final class PublicClinicDirectory {
 					'name'      => $name,
 					'specialty' => trim( (string) ( $row['specialty'] ?? '' ) ),
 					'weekdays'  => $weekdays[ $clinic_id ][ $clinician_id ] ?? [],
+					// D10 — only the FACT of a photo is published; the storage key is
+					// read by the photo route from the row itself and does not leave the
+					// database here.
+					'has_photo' => trim( (string) ( $row['photo_key'] ?? '' ) ) !== '',
 				];
 			}
 		}
