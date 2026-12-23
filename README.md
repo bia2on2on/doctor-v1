@@ -7,7 +7,7 @@
 ## فناوری‌ها و پیش‌نیازها
 
 - WordPress — سه نسخهٔ اصلیِ پایدارِ آخر: **7.1، 7.0، 6.9** (حداقلِ پشتیبانی‌شده: `Requires at least: 6.9`)
-- PHP 8.1 یا بالاتر (ماتریس CI: نسخه‌های 8.1 تا 8.4)
+- PHP 8.1 یا بالاتر (ماتریس CI: نسخه‌های 8.1 تا 8.4)؛ افزونهٔ PHP sodium لازم نیست. در نبود آن، بررسی امضای لایسنس از `sodium_compat` همراه WordPress استفاده می‌کند؛ روی WordPress 6.9 و 7.1 کار می‌کند. برای mirror اختیاری S3، نسخهٔ داخلی حدود 0.22 MB/s در هر جهت اندازه‌گیری شد (1 MiB حدود 4.6 ثانیه، 16 MiB حدود 74 ثانیه، 64 MiB حدود 5 دقیقه؛ اوج حافظه 10–12 MB). اگر میزبان افزونهٔ sodium را فراهم کند، سریع‌تر است.
 - MySQL 8
 - Composer 2 برای نصب وابستگی‌ها و اجرای ابزارهای توسعه
 
@@ -24,7 +24,7 @@
 | `docs/adr/` | تصمیم‌های معماری ثبت‌شده (ADR) |
 | `.github/workflows/` | گردش‌کارهای CI و پذیرش |
 
-برای نقشهٔ مستندات، به [`docs/README.md`](docs/README.md) و برای اطلاعات فنی نصب/CLI به [`clinic-practice-management/README.md`](clinic-practice-management/README.md) مراجعه کنید.
+برای نقشهٔ مستندات، به [`docs/README.md`](docs/README.md) و برای اطلاعات فنی نصب/CLI به [`clinic-practice-management/README.md`](clinic-practice-management/README.md) مراجعه کنید. فهرست مواردِ به‌تعویق‌افتادهٔ نسخهٔ 1.1: [`docs/v1.1-backlog.md`](docs/v1.1-backlog.md).
 
 > **وضعیتِ جاری (راستی‌آزماییِ مستندات ۲۰۲۶-۱۰-۱۳):** مرجعِ واحدِ «وضعیت فعلی»، چک‌پوینتِ
 > [`docs/project-current-state.md` — Custom Role current state](docs/project-current-state.md#custom-role-current-state-2026-10-13) است

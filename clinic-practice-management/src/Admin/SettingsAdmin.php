@@ -11,7 +11,8 @@ use ClinicCore\Domain\Time\Jalali;
 use ClinicCore\Domain\Time\PersianDigits;
 
 /**
- * صفحه «CPMS (فنی و لاگ)» در wp-admin — فقط برای cpms_config (فنی).
+ * صفحه «تنظیمات» در wp-admin — هابِ برگه‌دار (عمومی و لاگ / پیامک / کدهای کوتاه)
+ * برای cpms_config؛ هر برگه همان مجوزِ صفحهٔ مستقلِ خودش را می‌سنجد.
  *
  * هیچ داده پزشکی اینجا نمایش داده نمی‌شود (ADR-0002).
  * V1: وضعیت + تنظیمات کلیدی؛ فرم کامل تنظیمات در F2+.
@@ -37,19 +38,140 @@ final class SettingsAdmin
     {
         add_submenu_page(
             CpmsAdminMenu::parent_slug(),
-            'فنی و لاگ',
-            'فنی و لاگ',
+            // برچسبِ زیرمنو همان برچسب رَجیستری است: «تنظیمات» هابِ برگه‌دار است،
+            // نه صفحهٔ فنیِ پیشین.
+            'تنظیمات',
+            'تنظیمات',
             'cpms_config',
             'cpms-settings',
             [self::class, 'render']
         );
     }
 
+    /** برگه‌های هابِ تنظیمات (کلید => برچسب). */
+    public const TABS = array(
+        'general'    => 'عمومی و لاگ',
+        'sms'        => 'پیامک و اعلان‌ها',
+        'shortcodes' => 'کدهای کوتاه',
+    );
+
+    /** برگهٔ فعال هنگام رندرِ بدنه داخلِ هاب ('' یعنی صفحهٔ مستقلِ قدیمی). */
+    private static string $active_tab = '';
+
+    /**
+     * هابِ «تنظیمات» روی همان اسلاگِ cpms-settings — یک سرفصل، یک نوارِ برگه.
+     *
+     * مجوز برابر است با همان مجوزِ صفحهٔ قدیمی (cpms_config) برای ورود، و برای
+     * هر برگه همان مجوزی که صفحهٔ قدیمیِ آن برگه می‌سنجید.
+     */
     public static function render(): void
     {
         if (!current_user_can('cpms_config')) {
             wp_die('دسترسی ندارید');
         }
+
+        $tabs = self::allowed_tabs();
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط انتخابِ نمایشیِ برگه؛ هیچ مقداری ذخیره نمی‌شود
+        $requested = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';
+        if ( ! isset( $tabs[ $requested ] ) ) {
+            $requested = (string) array_key_first( $tabs );
+        }
+
+        echo '<div class="wrap" dir="rtl">';
+        echo '<h1>تنظیمات</h1>';
+        echo '<h2 class="nav-tab-wrapper" id="cpms-settings-tabs">';
+        foreach ( $tabs as $key => $label ) {
+            printf(
+                '<a href="%s" class="nav-tab%s">%s</a>',
+                esc_url( self::tab_url( (string) $key ) ),
+                $key === $requested ? ' nav-tab-active' : '',
+                esc_html( $label )
+            );
+        }
+        echo '</h2>';
+
+        self::$active_tab = $requested;
+        if ( 'sms' === $requested ) {
+            SmsSettingsPage::render_body();
+        } elseif ( 'shortcodes' === $requested ) {
+            PublicShortcodeAdminPage::render_body();
+        } else {
+            self::render_body();
+        }
+        self::$active_tab = '';
+
+        echo '</div>';
+    }
+
+    /**
+     * برگه‌های مجاز برای کاربر جاری — همان شرطِ صفحه‌های قدیمی.
+     *
+     * @return array<string, string>
+     */
+    public static function allowed_tabs(): array {
+        $tabs = array( 'general' => self::TABS['general'] );
+
+        if ( current_user_can( RolesAndCapabilities::SMS_CONFIG ) ) {
+            $choices = AdminClinicSelector::choices( (int) get_current_user_id(), RolesAndCapabilities::SMS_CONFIG );
+            if ( array() !== $choices ) {
+                $tabs['sms'] = self::TABS['sms'];
+            }
+        }
+
+        if ( current_user_can( 'manage_options' ) ) {
+            $tabs['shortcodes'] = self::TABS['shortcodes'];
+        }
+
+        return $tabs;
+    }
+
+    /** URL یک برگه در هاب. */
+    public static function tab_url( string $tab ): string {
+        return add_query_arg(
+            array(
+                'page' => 'cpms-settings',
+                'tab'  => $tab,
+            ),
+            admin_url( 'admin.php' )
+        );
+    }
+
+    /**
+     * مقصدِ فرم/لینکِ یک بدنه: برگهٔ هاب وقتی داخلِ هاب رندر می‌شود، وگرنه
+     * همان صفحهٔ مستقلِ قدیمی (رفتار قبلی بدون تغییر).
+     */
+    public static function body_page_url( string $legacy_slug, string $tab ): string {
+        if ( '' !== self::$active_tab ) {
+            return self::tab_url( $tab );
+        }
+
+        return add_query_arg( array( 'page' => $legacy_slug ), admin_url( 'admin.php' ) );
+    }
+
+    /** اسلاگِ صفحه براى انتخابگرهای Clinic داخلِ بدنه‌ها. */
+    public static function body_page_slug( string $legacy_slug ): string {
+        return '' !== self::$active_tab ? 'cpms-settings' : $legacy_slug;
+    }
+
+    /**
+     * فیلدهای پنهانِ اضافی برای انتخابگرهای Clinic داخلِ بدنه‌ها: داخلِ هاب،
+     * برگه باید حفظ شود؛ در صفحهٔ مستقل چیزی لازم نیست.
+     *
+     * @return array<string, string>
+     */
+    public static function body_extra_hidden( string $tab ): array {
+        return '' !== self::$active_tab ? array( 'tab' => $tab ) : array();
+    }
+
+    /** برگهٔ فعال ('' هنگام رندرِ صفحهٔ مستقل). */
+    public static function active_tab(): string {
+        return self::$active_tab;
+    }
+
+    /**
+     * بدنهٔ برگهٔ «عمومی و لاگ» — بدونِ wrapper و بدونِ سرفصل.
+     */
+    public static function render_body(): void {
         $version = App::migrations()->currentVersion();
         $tables = self::tableCount();
         $queue = App::queueHealth();
@@ -78,8 +200,6 @@ final class SettingsAdmin
         $selected_clinic_id  = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
         $settings            = $selected_clinic_id > 0 ? App::settingsFactory()->forClinic( $selected_clinic_id ) : null;
         ?>
-        <div class="wrap" dir="rtl">
-            <h1>CPMS — وضعیت فنی</h1>
             <?php if ( null !== $queue_diagnosis && 'healthy' !== (string) $queue_diagnosis['state'] ) : ?>
                 <div class="notice <?php echo esc_attr( QueueDiagnosis::severity_is_blocking( (string) $queue_diagnosis['severity'] ) ? 'notice-error' : 'notice-warning' ); ?> cpms-queue-state" data-cpms-queue-state="<?php echo esc_attr( (string) $queue_diagnosis['state'] ); ?>">
                     <p><strong><?php echo esc_html( (string) $queue_diagnosis['label'] ); ?></strong></p>
@@ -207,7 +327,6 @@ final class SettingsAdmin
                 یادآوری: این بخش صرفاً فنی است. دسترسی به PHI/Audit نیازمند Capability صریح
                 (cpms_medical_read / cpms_audit_read) روی کاربر خاص است — نه صرفاً نقش مدیر وردپرس.
             </p>
-        </div>
         <?php
     }
 

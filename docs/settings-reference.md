@@ -148,7 +148,7 @@ Manual SMS audit actor_role records the active clinic membership role_key, not t
 > «🧪 DEVELOPMENT» در Admin). فقط مکانیسم صریح — هیچ تشخیص خودکارِ
 > environment/دامنه/localhost برای دور زدن مجوز وجود ندارد (ADR-0023).
 >
-> **پنجره‌های فعال‌سازی (نه Setting):** شروع و نوع پنجره (`fresh` ۷ روز /
+> **پنجره‌های فعال‌سازی (نه Setting):** شروع و نوع پنجره (`fresh` ۳۰ روز /
 > `migration` ۳۰ روز) در `cpms_license_install` (Migration 0008) persist
 > می‌شود — کلید تنظیمی ندارد و UI قابلیت Reset ندارد (تصمیم کارفرما 2026-09-06).
 

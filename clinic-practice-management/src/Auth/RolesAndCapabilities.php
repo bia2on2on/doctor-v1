@@ -24,6 +24,17 @@ final class RolesAndCapabilities
     /** نقش مدیر کلینیک (V1 — چ. G): مدیریت ستادی/عملیاتی؛ بدون دسترسی بالینی/یادداشت خصوصی. */
     public const ROLE_MANAGER = 'cpms_manager';
 
+    /**
+     * برچسب‌های پیش‌فرضی که این کلاس **پیش‌تر** منتشر کرده است.
+     *
+     * فقط نامی که با یکی از این‌ها برابر باشد «متنِ کهنهٔ رابط» است و می‌تواند
+     * به برچسبِ فعلی به‌روز شود؛ هر نامِ دیگری انتخابِ مدیرِ سایت است و
+     * دست‌نخورده می‌ماند. (اسلاگ و Capabilityها در هر حال تغییر نمی‌کنند.)
+     */
+    private const LEGACY_ROLE_LABELS = [
+        self::ROLE_MANAGER => [ 'مدیر کلینیک' ],
+    ];
+
     // ===== Patient / Profile =====
     public const PATIENT_READ = 'cpms_patient_read';
     public const PATIENT_CREATE = 'cpms_patient_create';
@@ -192,7 +203,8 @@ final class RolesAndCapabilities
         self::registerRole(self::ROLE_SECRETARY, 'منشی مطب', self::capsMap(self::ROLE_SECRETARY));
         self::registerRole(self::ROLE_DOCTOR, 'پزشک', self::capsMap(self::ROLE_DOCTOR));
         self::registerRole(self::ROLE_ACCOUNTANT, 'حسابدار', self::capsMap(self::ROLE_ACCOUNTANT));
-        self::registerRole(self::ROLE_MANAGER, 'مدیر کلینیک', self::capsMap(self::ROLE_MANAGER));
+        // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket -- sibling registrations use the same spacing.
+        self::registerRole(self::ROLE_MANAGER, 'مدیر درمانگاه', self::capsMap(self::ROLE_MANAGER));
 
         // Administrator وردپرس: فقط فنی — بدون Medical/Audit/Export (P-3)
         $admin = get_role('administrator');
@@ -239,6 +251,23 @@ final class RolesAndCapabilities
         foreach (array_keys($existing->capabilities) as $cap) {
             if (is_string($cap) && str_starts_with($cap, 'cpms_') && !array_key_exists($cap, $caps)) {
                 $existing->remove_cap($cap);
+            }
+        }
+
+        // برچسب نمایشیِ نقش در سایتِ ارتقایافته به‌روز می‌شود — فقط «نام»، بدونِ
+        // هیچ تغییری در اسلاگ یا Capabilityها (idempotent؛ نامِ نقش همان جایی
+        // ذخیره است که وردپرس نگه می‌دارد: option نقش‌ها). نامی که مدیرِ سایت
+        // خودش انتخاب کرده است حفظ می‌شود؛ تنها برچسبِ پیش‌فرضِ قدیمی تازه
+        // می‌شود و اگر چیزی عوض نشود هیچ نوشتنی رخ نمی‌دهد.
+        $roles = wp_roles();
+        if ( $roles->use_db && isset( $roles->role_names[ $role ] ) ) {
+            $stored = (string) $roles->role_names[ $role ];
+            if ( $stored !== $label && in_array( $stored, self::LEGACY_ROLE_LABELS[ $role ] ?? [], true ) ) {
+                $roles->role_names[ $role ] = $label;
+                if ( isset( $roles->roles[ $role ]['name'] ) ) {
+                    $roles->roles[ $role ]['name'] = $label;
+                }
+                update_option( $roles->role_key, $roles->roles );
             }
         }
     }

@@ -14,6 +14,7 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Db\DatabaseCompatibilityGate;
 use ClinicCore\Infrastructure\Logging\OpLogger;
 use ClinicCore\Infrastructure\Storage\LocalFileStorage;
+use ClinicCore\Infrastructure\Storage\PrivateStorageLocation;
 use ClinicCore\Settings\InstallationSettings;
 use ClinicCore\Settings\Settings;
 
@@ -165,7 +166,7 @@ final class SystemHealthService
     /**
      * @return array{checks: list<array{key:string,label:string,status:string,detail:string}>, host: array{status:string, issues:list<string>}}
      */
-    public function run(): array
+    public function run( bool $allow_probe = false ): array
     {
         $checks = [];
         $add = function (string $key, string $label, string $status, string $detail = '') use (&$checks): void {
@@ -175,12 +176,18 @@ final class SystemHealthService
         // ---------- PHP ----------
         $phpOk = version_compare(PHP_VERSION, '8.1.0', '>=');
         $add('php.version', 'PHP نسخه', $phpOk ? self::PASS : self::FAIL, PHP_VERSION);
-        $add(
-            'php.sodium',
-            'PHP ext/sodium',
-            extension_loaded('sodium') ? self::PASS : self::WARNING,
-            extension_loaded('sodium') ? 'امضای مجوز/انتشار در دسترس است' : 'غایب — تأیید امضای اسناد مجوز/انتشار ممکن نیست (fail-closed)'
-        );
+        // امضای اسناد فقط به وجودِ تابعِ تأیید وابسته است: وقتی ext/sodium غایب
+        // باشد، وردپرس نسخهٔ داخلیِ خود (sodium_compat) را بار می‌کند و همان تابع
+        // را تعریف می‌کند — این حالت سالم است، نه هشدار.
+        $sodium_verify = function_exists( 'sodium_crypto_sign_verify_detached' );
+        if ( $sodium_verify && extension_loaded( 'sodium' ) ) {
+            $sodium_detail = 'امضای مجوز/انتشار در دسترس است';
+        } elseif ( $sodium_verify ) {
+            $sodium_detail = 'از نسخهٔ داخلی وردپرس استفاده می‌شود';
+        } else {
+            $sodium_detail = 'غایب — تأیید امضای اسناد مجوز/انتشار ممکن نیست (fail-closed)';
+        }
+        $add( 'php.sodium', 'PHP ext/sodium', $sodium_verify ? self::PASS : self::WARNING, $sodium_detail );
         $mem = (int) ini_get('memory_limit');
         $add('php.memory', 'PHP memory_limit', $mem <= 0 || $mem >= 128 ? self::PASS : self::WARNING, ini_get('memory_limit') ?: '?');
 
@@ -248,6 +255,16 @@ final class SystemHealthService
         // می‌شود) و سلامت سیستم باید صادقانه FAIL گزارش دهد.
         $backups_storage = $this->storage_status( $this->backups->store()->basePath() );
         $add( 'storage.backups', 'Storage بکاپ', $backups_storage['status'], $backups_storage['detail'] );
+
+        // D2 (STORAGE) — «بیرون از ABSPATH» با «بیرون از وب» یکی نیست: روی هاست
+        // اشتراکی ریشهٔ خصوصی کنار public_html/<domain> می‌نشیند، یعنی داخلِ
+        // پوشهٔ عمومی حساب. این ردیف فقط با مدرک سبز می‌شود.
+        // Part B (C6): بررسی فقط از صفحهٔ سلامت آغاز می‌شود؛ داشبورد و راه‌اندازی
+        // فقط پاسخِ کش‌شده را نشان می‌دهند و بدونِ کش هیچ ردیفی اضافه نمی‌کنند.
+        $private_root = $this->private_root_status( $allow_probe );
+        if ( null !== $private_root ) {
+            $add( 'storage.private.root', 'پوشهٔ خصوصی پرونده‌ها', $private_root['status'], $private_root['detail'] );
+        }
 
         // ---------- License (ADR-0023) ----------
         $state = $this->licenses->currentState();
@@ -1000,6 +1017,62 @@ final class SystemHealthService
 
         // بیرون از DocumentRoot — گارد وب‌سرور فقط لایهٔ مکمل است.
         return [ 'status' => self::PASS, 'detail' => $path ];
+    }
+
+    /**
+     * D2 — ردیفِ «پوشهٔ خصوصی» با سه حالتِ صادقانه.
+     *
+     * بررسی فقط در ساختنِ صفحهٔ سلامت (پنل مدیریت یا REST سلامت) اجرا می‌شود،
+     * نه در صفحه‌های عمومی؛ نتیجه هم یک ساعت کش می‌شود.
+     *
+     * با `$allow_probe = false` هیچ درخواستی ساخته نمی‌شود: اگر پاسخِ کش‌شده
+     * باشد همان برگردانده می‌شود و اگر نباشد `null` (یعنی ردیف ساخته نشود).
+     *
+     * @return array{status:string,detail:string}|null
+     */
+    private function private_root_status( bool $allow_probe ): ?array {
+        try {
+            $document_root = null;
+            if ( isset( $_SERVER['DOCUMENT_ROOT'] ) ) {
+                $document_root = sanitize_text_field( wp_unslash( (string) $_SERVER['DOCUMENT_ROOT'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized on this line.
+            }
+
+            $reachability = new PrivateStorageReachability(
+                PrivateStorageLocation::root(),
+                function_exists( 'home_url' ) ? (string) home_url( '/' ) : '',
+                defined( 'ABSPATH' ) ? (string) ABSPATH : '',
+                $document_root
+            );
+            if ( ! $allow_probe ) {
+                $cached = $reachability->cached();
+                if ( null === $cached ) {
+                    return null;
+                }
+
+                return [
+                    'status' => PrivateStorageReachability::health_status( (string) $cached['state'] ),
+                    'detail' => (string) $cached['detail'],
+                ];
+            }
+
+            $result = $reachability->inspect();
+
+            return [
+                'status' => PrivateStorageReachability::health_status( (string) $result['state'] ),
+                'detail' => (string) $result['detail'],
+            ];
+        } catch ( \Throwable $e ) {
+            if ( ! $allow_probe ) {
+                // صفحه‌ای که اجازهٔ بررسی ندارد، هشدارِ بی‌مدرک هم نمی‌سازد.
+                return null;
+            }
+
+            // مدرکِ نامشخص ⇒ «نامشخص» (هشدار)، هرگز سبز.
+            return [
+                'status' => self::WARNING,
+                'detail' => 'نامشخص — بررسیِ دسترسیِ پوشهٔ خصوصی از اینترنت انجام نشد: ' . $e->getMessage(),
+            ];
+        }
     }
 
     /**

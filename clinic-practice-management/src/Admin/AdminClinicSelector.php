@@ -114,13 +114,15 @@ final class AdminClinicSelector {
      * Render the explicit Clinic selector (GET form, no default selection).
      *
      * @param list<array{clinic_id:int, clinic_name:string}> $choices
+     * @param array<string, string> $extra_hidden Extra hidden GET fields (e.g. a settings-hub tab).
      */
     public static function render_selector(
         string $page_slug,
         string $element_id,
         array $choices,
         int $selected_clinic_id,
-        string $label
+        string $label,
+        array $extra_hidden = array()
     ): void {
         if ( [] === $choices ) {
             return;
@@ -128,6 +130,9 @@ final class AdminClinicSelector {
         ?>
         <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="cpms-clinic-selector" data-cpms-clinic-selector="<?php echo esc_attr( $page_slug ); ?>">
             <input type="hidden" name="page" value="<?php echo esc_attr( $page_slug ); ?>">
+            <?php foreach ( $extra_hidden as $hidden_name => $hidden_value ) : ?>
+                <input type="hidden" name="<?php echo esc_attr( (string) $hidden_name ); ?>" value="<?php echo esc_attr( (string) $hidden_value ); ?>">
+            <?php endforeach; ?>
             <label for="<?php echo esc_attr( $element_id ); ?>"><?php echo esc_html( $label ); ?></label>
             <select id="<?php echo esc_attr( $element_id ); ?>" name="clinic_id" required>
                 <option value="">انتخاب مطب</option>

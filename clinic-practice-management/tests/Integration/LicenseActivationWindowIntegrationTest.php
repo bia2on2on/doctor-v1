@@ -14,7 +14,7 @@ use WP_UnitTestCase;
 
 /**
  * F10 — سیاست پنجرهٔ فعال‌سازی (تصمیم کارفرما) روی مسیر واقعی:
- *  - نصب تازه: ACTIVATION_PENDING تا ۷ روز → بدون سند = RESTRICTED
+ *  - نصب تازه: ACTIVATION_PENDING تا ۳۰ روز → بدون سند = RESTRICTED
  *  - نصب pre-F10: ACTIVATION_GRACE تا ۳۰ روز → بدون سند = RESTRICTED
  *  - فعال‌سازی موفق در پنجره/آفلاین امضاشده
  *  - anti-reset: deactivate/reactivate/reinstall پنجره را از نو شروع نمی‌کند
@@ -78,16 +78,35 @@ final class LicenseActivationWindowIntegrationTest extends WP_UnitTestCase
         $this->assertFalse($this->gate()->isReadOnly());
     }
 
-    public function testFreshInstallInsideSevenDaysPermitted(): void
+    public function testFreshInstallInsideThirtyDaysPermitted(): void
     {
-        $this->setWindow(time() - 6 * 86400, 'fresh');
+        $this->setWindow(time() - 20 * 86400, 'fresh');
         $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $this->service()->currentState()['status']);
         $this->assertTrue($this->gate()->assert(LicenseGate::OP_PATIENT_CREATE)->allowed);
     }
 
-    public function testFreshInstallAfterSevenDaysWithoutLicenseIsRestricted(): void
+    public function testFreshInstallTenDaysOldHasTwentyDaysLeft(): void
     {
-        $this->setWindow(time() - 8 * 86400, 'fresh');
+        $this->setWindow(time() - 10 * 86400, 'fresh');
+        $state = $this->service()->currentState();
+        $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $state['status']);
+        $this->assertNotNull($state['expires_at']);
+        $this->assertSame(20, (int) round(($state['expires_at'] - time()) / 86400), 'start 10 days ago must leave 20 days inside a 30-day window');
+        $this->assertTrue($this->gate()->assert(LicenseGate::OP_PATIENT_CREATE)->allowed);
+    }
+
+    public function testFreshInstallTwentyNineDaysOldIsStillInside(): void
+    {
+        $this->setWindow(time() - 29 * 86400, 'fresh');
+        $state = $this->service()->currentState();
+        $this->assertSame(LicenseStatus::ACTIVATION_PENDING, $state['status']);
+        $this->assertSame('activation_pending', $state['reason']);
+        $this->assertTrue($this->gate()->assert(LicenseGate::OP_INVOICE_CREATE)->allowed);
+    }
+
+    public function testFreshInstallAfterThirtyDaysWithoutLicenseIsRestricted(): void
+    {
+        $this->setWindow(time() - 31 * 86400, 'fresh');
         $state = $this->service()->currentState();
         $this->assertSame(LicenseStatus::RESTRICTED, $state['status']);
         $this->assertSame('activation_window_expired', $state['reason']);

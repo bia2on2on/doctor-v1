@@ -118,7 +118,7 @@ final class SystemPage
             $health = $health_override;
         } else {
             try {
-                $health = App::system_health_service()->run();
+                $health = App::system_health_service()->run( true );
             } catch ( ScopeRequiredException ) {
                 // Multi-Clinic install: some health probes read Clinic configuration.
                 // No Clinic is inferred; the rest of the page stays available.
@@ -224,7 +224,7 @@ final class SystemPage
                 <?php if (($lic['activation_window_type'] ?? null) !== null && ($lic['configured'] ?? true) === false) : ?>
                     <?php
                     $window_label = 'migration' === $lic['activation_window_type']
-                        ? 'مهاجرت (۳۰ روز)' : 'نصب تازه (۷ روز)';
+                        ? 'مهاجرت (۳۰ روز)' : 'نصب تازه (۳۰ روز)';
                     ?>
                     <tr>
                         <th>پنجرهٔ فعال‌سازی</th>
@@ -958,7 +958,7 @@ final class SystemPage
 
         $ok = in_array($status, [SystemHealthService::PASS], true);
         $entries = [
-            'wp.version'         => [
+            'wp.version'           => [
                 'what'   => 'نسخهٔ وردپرس این سایت کهنه‌تر از کهن‌ترین نسخهٔ پشتیبانی‌شده است، پس روی نسخه‌ای اجرا می‌شود که دیگر آزمایش و پشتیبانی نمی‌شود.',
                 'impact' => 'ممکن است خطاها/هشدارهای PHP، ناسازگاری با افزونه‌های دیگر یا حفره‌های امنیتی حل‌نشدهٔ خودِ وردپرس روی سایت باقی بماند. این وضعیت دسترسی به داده را محدود نمی‌کند: پرونده‌های بیماران، نوبت‌ها، سوابق مالی، خروجی‌ها و بکاپ/بازیابی مثل قبل در دسترس‌اند.',
                 'action' => 'ابتدا یک بکاپ کامل بگیرید، سپس وردپرس را به آخرین نسخهٔ پایدار به‌روز کنید (پیشخوان → «به‌روزرسانی‌ها» → «به‌روزرسانی خودکار» یا دستی). اگر پیشخوان در دسترس نیست، از پنل هاست یا WP-CLI با دستور «wp core update» استفاده کنید. تا پیش از ارتقا هیچ بخشی از افزونه قفل نمی‌شود و هیچ داده‌ای حذف یا پنهان نمی‌گردد.',
@@ -969,9 +969,9 @@ final class SystemPage
                 'action' => 'با هاست خود هماهنگ کنید و PHP را به 8.1 یا بالاتر ارتقا دهید.',
             ],
             'php.sodium' => [
-                'what' => 'افزونهٔ PHP ext/sodium در دسترس نیست.',
+                'what'   => 'تابعِ تأیید امضای اسناد نه از ext/sodium و نه از نسخهٔ داخلی وردپرس در دسترس نیست.',
                 'impact' => 'تأیید امضای اسناد مجوز و انتشار ممکن نیست (fail-closed) — ممکن است فعال‌سازی مجوز مسدود شود.',
-                'action' => 'در PHP میزبان، افزونهٔ sodium را فعال کنید (یا از هاست بخواهید فعالش کند).',
+                'action' => 'اگر ext/sodium قابل فعال‌سازی است آن را فعال کنید؛ وگرنه هستهٔ وردپرس را به نسخه‌ای به‌روز کنید که نسخهٔ داخلی (sodium_compat) را همراه دارد.',
             ],
             'php.memory' => [
                 'what' => 'محدودیت حافظهٔ PHP (memory_limit) کمتر از ۱۲۸M است.',
@@ -1007,6 +1007,11 @@ final class SystemPage
                 'what'   => 'ریشهٔ فعالِ ذخیرهٔ بکاپ وجود ندارد، داخل DocumentRoot است، یا برای وب‌سرور قابل‌نوشتن نیست. این الزامی است، نه اختیاری.',
                 'impact' => 'ساخت/بازیابی بکاپ ممکن نیست (ریسک از دست رفتن داده در خرابی).',
                 'action' => 'دکمهٔ «راه‌اندازی ریشهٔ ذخیره‌سازی» را بزنید؛ اگر شکست خورد، مسیر `backup.storage_path` را به مسیری بیرون از DocumentRoot با مجوز نوشتن برای وب‌سرور اصلاح کنید.',
+            ],
+            'storage.private.root' => [
+                'what'   => 'پوشهٔ خصوصی پرونده‌ها و بکاپ‌ها از اینترنت بسته نیست، یا بررسیِ بسته‌بودن انجام نشد. اگر این پوشه داخل پوشهٔ عمومی سایت باشد، پروندهٔ بیماران با یک نشانی قابل دانلود است.',
+                'impact' => 'با باز بودنِ پوشه، هر کسی که نشانی فایل را داشته باشد می‌تواند آن را دانلود کند؛ نامِ تصادفی فایل جلوی دانلود را نمی‌گیرد.',
+                'action' => 'پوشهٔ خصوصی را بیرون از پوشهٔ عمومی سایت (مثلاً کنار public_html) ببرید و در wp-config.php خط define( \'CPMS_PRIVATE_STORAGE_DIR\', \'/مسیر/دقیق\' ); را بگذارید؛ بعد همین صفحه را باز کنید تا بررسی تکرار شود. دادهٔ موجود جابه‌جا نمی‌شود.',
             ],
             'license.state' => [
                 'what' => 'وضعیت مجوز فعال/معتبر نیست.',
@@ -1084,7 +1089,7 @@ final class SystemPage
             LicenseStatus::EXPIRING => '⚠️ نزدیک انقضا',
             LicenseStatus::GRACE => '⚠️ مهلت تمدید',
             LicenseStatus::RESTRICTED => '⛔ محدود',
-            LicenseStatus::ACTIVATION_PENDING => '⏳ پنجرهٔ فعال‌سازی ۷ روزه',
+            LicenseStatus::ACTIVATION_PENDING => '⏳ پنجرهٔ فعال‌سازی ۳۰ روزه',
             LicenseStatus::ACTIVATION_GRACE => '⏳ مهلت مهاجرت ۳۰ روزه',
             LicenseStatus::DEVELOPMENT => '🧪 حالت توسعه/تست',
             LicenseStatus::NOT_CONFIGURED => '➖ پیکربندی نشده',

@@ -47,7 +47,7 @@ final class PatientIdentityService {
      */
     public function create_identity( int $organization_id, ?string $mobile = null ): int {
         if ( ! $this->identities->organization_exists( $organization_id ) ) {
-            throw PatientIdentityException::not_found( __( 'سازمان', 'cpms' ), $organization_id );
+            throw PatientIdentityException::not_found( __( 'ساختمان پزشکان', 'cpms' ), $organization_id );
         }
 
         $normalized = null;

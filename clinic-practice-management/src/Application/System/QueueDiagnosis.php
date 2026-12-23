@@ -140,7 +140,7 @@ final class QueueDiagnosis {
                 'Jobهای شکست‌خورده در صف',
                 'failed=' . $failed . ' | queued=' . $queued
                     . ' | آخرین tick: ' . self::heartbeat_text( $last_tick_at, $age, $source ),
-                'ردیف‌های failed را در «فنی و لاگ» ببینید؛ برای هر Job علتِ آخرین خطا ثبت شده است. '
+                'ردیف‌های failed را در «تنظیمات → عمومی و لاگ» ببینید؛ برای هر Job علتِ آخرین خطا ثبت شده است. '
                     . 'صف در حال اجراست و این وضعیت به‌تنهایی نشانهٔ توقف نیست.',
                 false
             );

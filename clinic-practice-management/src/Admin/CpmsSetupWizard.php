@@ -574,7 +574,7 @@ final class CpmsSetupWizard
 				<strong><?php echo esc_html( $users_fa ); ?></strong>
 			</p>
             <ul>
-                <li><strong>نقش‌های پیش‌فرض:</strong> مدیر کلینیک (cpms_config)، منشی، پزشک، بیمار.</li>
+                <li><strong>نقش‌های پیش‌فرض:</strong> مدیر درمانگاه (cpms_config)، منشی، پزشک، بیمار.</li>
                 <li>مجوزهای پیش‌فرض انسانی و قابل‌فهم هستند؛ مجوزهای پیشرفته به‌صورت جمع‌شده و با توضیح فارسی است.</li>
                 <li>ایجاد/مدیریت پرسنل از صفحهٔ «کاربران و دسترسی‌ها» انجام می‌شود؛ نقش administrator قابل انتساب نیست (جلوگیری از ارتقاء غیرمجاز).</li>
                 <li>هیچ تغییر مجوزی بدون ثبت در Audit انجام نمی‌شود.</li>
@@ -875,10 +875,10 @@ final class CpmsSetupWizard
                 <p>
                     <strong>ساختمان پزشکی با چند مطب مستقل:</strong>
                     این ویزارد فقط همین کلینیکِ دارای محدودهٔ صریح و مجاز را پیکربندی می‌کند و درمانگاه مستقلِ جدید نمی‌سازد؛ هیچ محدودهٔ مستأجری از اینجا حدس زده نمی‌شود.
-                    ایجاد هر کلینیک جدید (اتمی، با ممیزی) فقط با اختیار مدیر سازمان و انتخاب صریح سازمان در «سازمان‌ها → مدیریت سازمان و درمانگاه‌ها» انجام می‌شود.
+                    ایجاد هر کلینیک جدید (اتمی، با ممیزی) فقط با اختیار مدیر ساختمان پزشکان و انتخاب صریح ساختمان پزشکان در «ساختمان‌های پزشکان → مدیریت ساختمان پزشکان و درمانگاه‌ها» انجام می‌شود.
                     پس از ایجاد، پیکربندی هر کلینیک با انتخاب صریح همان کلینیک و عضویت معتبر در آن ادامه می‌یابد؛ تکمیل راه‌اندازی ساختمان پزشکی در این ویزارد عمداً مسدود و امن باقی می‌ماند.
                 </p>
-                <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">رفتن به «مدیریت سازمان و درمانگاه‌ها»</a></p>
+                <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">رفتن به «مدیریت ساختمان پزشکان و درمانگاه‌ها»</a></p>
             </div>
         <?php endif; ?>
         <div class="card">
@@ -954,7 +954,7 @@ final class CpmsSetupWizard
             <?php elseif ( $facility_chosen && ! $facility_type_valid ) : ?>
                 <p style="color:#b26b00;" data-cpms-facility-config-unverified="1" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ تنظیم نوع مرکز ذخیره‌شده قابل تأیید نیست؛ آمادگی جریان فعلی اعلام نمی‌شود. لطفاً تنظیم را بررسی و دوباره ذخیره کنید.<?php echo esc_html( $unverified_stale ); ?></p>
             <?php elseif ( $facility_chosen && ! $supports_flow ) : ?>
-                <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ تکمیل راه‌اندازی برای ساختمان/مجتمع پزشکی در این ویزارد به‌شکل ایمن مسدود است؛ ایجاد درمانگاه مستقل فقط از طریق اختیار صریح مدیر سازمان انجام می‌شود.<?php echo esc_html( $stale_note ); ?></p>
+                <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ تکمیل راه‌اندازی برای ساختمان/مجتمع پزشکی در این ویزارد به‌شکل ایمن مسدود است؛ ایجاد درمانگاه مستقل فقط از طریق اختیار صریح مدیر ساختمان پزشکان انجام می‌شود.<?php echo esc_html( $stale_note ); ?></p>
             <?php elseif ( $facility_chosen && $missing_now !== [] ) : ?>
                 <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ پیش‌نیازهای الزامی جریان فعلی برآورده نشده است: <?php echo esc_html( implode( '، ', $missing_now ) ); ?>.<?php echo esc_html( $stale_note ); ?></p>
                 <?php self::render_prerequisite_links( $clinic_name, $doctor_count ); ?>
@@ -1477,10 +1477,10 @@ final class CpmsSetupWizard
                 <div class="notice notice-warning inline" data-cpms-inpatient-unsupported="1"><p>بخش بستری و سامانهٔ جامع بیمارستانی پشتیبانی نمی‌شود؛ این راه‌اندازی فقط درمانگاه‌ها و فرایندهای سرپایی را پوشش می‌دهد.</p></div>
             <?php endif; ?>
             <?php if ( $flow === 'medical_building' ) : ?>
-                <div class="notice notice-info inline" data-cpms-multi-clinic-blocked="1"><p>ایجاد درمانگاه مستقل فقط با عضویت صریح مدیر سازمان و در محدودهٔ همان سازمان مجاز است؛ این اختیار دسترسی بالینی یا مالی ایجاد نمی‌کند. ایجاد درمانگاه: <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">مدیریت سازمان و درمانگاه‌ها</a>. این ویزارد فقط همین کلینیک را پیکربندی می‌کند؛ ساخت و پیکربندی درمانگاه‌های مستقل در راه‌اندازی سازمانی انجام می‌شود.</p></div>
+                <div class="notice notice-info inline" data-cpms-multi-clinic-blocked="1"><p>ایجاد درمانگاه مستقل فقط با عضویت صریح مدیر ساختمان پزشکان و در محدودهٔ همان ساختمان پزشکان مجاز است؛ این اختیار دسترسی بالینی یا مالی ایجاد نمی‌کند. ایجاد درمانگاه: <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">مدیریت ساختمان پزشکان و درمانگاه‌ها</a>. این ویزارد فقط همین کلینیک را پیکربندی می‌کند؛ ساخت و پیکربندی درمانگاه‌های مستقل در راه‌اندازی ساختمان پزشکان انجام می‌شود.</p></div>
             <?php endif; ?>
             <?php if ( in_array( $flow, FacilitySetupService::FLOWS, true ) ) : ?>
-                <div class="notice notice-info inline" data-cpms-org-facility-journey="1"><p>راه‌اندازی سازمانیِ چنددرمانگاهی (ساختمان‌ها، درمانگاه‌ها، مدیر هر درمانگاه، اتاق‌ها، پزشکان، برنامهٔ هفتگی، سیاست رزرو، بازبینی و فعال‌سازی) با اختیار صریح مدیر سازمان انجام می‌شود: <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . FacilitySetupPage::PAGE ) ); ?>">راه‌اندازی مرکز چنددرمانگاهی</a></p></div>
+                <div class="notice notice-info inline" data-cpms-org-facility-journey="1"><p>راه‌اندازی چنددرمانگاهیِ ساختمان پزشکان (ساختمان‌ها، درمانگاه‌ها، مدیر هر درمانگاه، اتاق‌ها، پزشکان، برنامهٔ هفتگی، سیاست رزرو، بازبینی و فعال‌سازی) با اختیار صریح مدیر ساختمان پزشکان انجام می‌شود: <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . FacilitySetupPage::PAGE ) ); ?>">راه‌اندازی مرکز چنددرمانگاهی</a></p></div>
             <?php endif; ?>
         </div>
         <?php
@@ -2178,7 +2178,7 @@ final class CpmsSetupWizard
                 return 'تنظیم نوع مرکز ذخیره‌شده قابل تأیید نیست؛ پیش‌نیازهای راه‌اندازی بررسی نشد.';
             }
             if ( ! FacilityTypeCatalog::flow_supports_provisioning( self::current_flow() ) ) {
-                return 'این مرحلهٔ ویزارد هنوز درمانگاه‌های مستقل را به‌صورت تطبیقی راه‌اندازی نمی‌کند. مدیر سازمانِ دارای عضویت صریح می‌تواند درمانگاه را از صفحهٔ «سازمان‌ها و درمانگاه‌ها» ایجاد کند؛ برای ادامهٔ پیکربندی هر درمانگاه، انتخاب صریح محدوده لازم است.';
+                return 'این مرحلهٔ ویزارد هنوز درمانگاه‌های مستقل را به‌صورت تطبیقی راه‌اندازی نمی‌کند. مدیر ساختمان پزشکانِ دارای عضویت صریح می‌تواند درمانگاه را از صفحهٔ «ساختمان‌های پزشکان و درمانگاه‌ها» ایجاد کند؛ برای ادامهٔ پیکربندی هر درمانگاه، انتخاب صریح محدوده لازم است.';
             }
             $missing = self::missing_required_steps( $settings );
             if ( $missing !== [] ) {

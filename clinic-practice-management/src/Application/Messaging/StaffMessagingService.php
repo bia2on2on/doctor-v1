@@ -365,7 +365,7 @@ final class StaffMessagingService {
             [$clinic_id]
         );
         if ( $organization_id <= 0 ) {
-            throw MessagingException::of( 'CLINIC_SCOPE_REQUIRED', 'سازمان مطب قابل شناسایی نیست', 400 );
+            throw MessagingException::of( 'CLINIC_SCOPE_REQUIRED', 'ساختمان پزشکان مطب قابل شناسایی نیست', 400 );
         }
 
         return [

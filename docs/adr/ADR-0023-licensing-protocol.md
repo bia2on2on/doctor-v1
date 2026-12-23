@@ -132,7 +132,10 @@ Distinct states, stored + exposed:
 
 **Pre-activation states (employer decision — never conflate with normal license GRACE):**
 - `NOT_CONFIGURED` — defensive only: no install/window row exists yet (pre-migration or broken env). Open, but Health/Admin flag it.
-- `ACTIVATION_PENDING` — fresh commercial install inside its **activation window (default 7 days)** from first CPMS initialization. Setup + launch activity permitted; if no valid signed license document exists by window end → `RESTRICTED`.
+- `ACTIVATION_PENDING` — fresh commercial install inside its **activation window (default 30 days)** from first CPMS initialization. Setup + launch activity permitted; if no valid signed license document exists by window end → `RESTRICTED`.
+> The activation window is measured from that stored start; no end date is stored, so an existing install that is
+> already inside the window picks up the longer 30-day window on upgrade without a migration or rewrite.
+
 - `ACTIVATION_GRACE` — pre-F10 installation upgraded to the licensing system gets a **migration grace (default 30 days)** from the first licensing migration; migration never disrupts historical data or in-progress workflows; after 30 days without a valid license → `RESTRICTED`.
 - `DEVELOPMENT` — explicit, documented dev/test mode only: `CPMS_DEV_MODE` constant (wp-config.php) or `cpms_license_dev_mode` filter. **No** automatic environment/domain/localhost detection, no hidden or universal developer license in the production package; while active it is clearly visible in Admin (`🧪 DEVELOPMENT`) and the constant is documented.
 
@@ -341,7 +344,8 @@ Recorded rules that already hold: network unreachable ≠ invalid; a signature/a
 
 #### 7.7 SECURITY / PRIVACY invariants
 
-- **Ed25519 signed state.** Verification is local and Ed25519-only (`sodium_crypto_sign_verify_detached`); missing sodium ⇒ fail-closed (`false`), never an open gate.
+- **Ed25519 signed state.** Verification is local and Ed25519-only (`sodium_crypto_sign_verify_detached`). The PHP sodium extension is optional: when absent, license signature verification uses WordPress-bundled `sodium_compat`; this path works on WordPress 6.9 and 7.1. The health page text is «از نسخهٔ داخلی وردپرس استفاده می‌شود».
+- **Backup encryption and sodium performance.** Local backup artifacts are plaintext. The optional S3 mirror encrypts each object with the envelope. Bundled-copy throughput for the S3 mirror measured about 0.22 MB/s per direction (1 MiB: about 4.6 s; 16 MiB: about 74 s; 64 MiB: about 5 min), with 10–12 MB peak memory. The host extension is faster when available; the envelope format remains compatible with the bundled implementation.
 - **Private keys stay outside CPMS**, outside the repository, outside the plugin package, outside the database, and outside the license payload. CPMS ships **public verification material only**; the repository's production value is a deliberate placeholder and the v2 trusted ring is intentionally empty — real release keys remain a commercialization/release blocker.
 - **Public-key rotation is delivered** through v2 `key_id` + the CPMS-configured trusted ring (`LicenseKeys::TRUSTED_PUBLIC_KEYS_B64` / `cpms_license_public_keys`, bounded to 32 keys). Old and new keys may be trusted concurrently during rotation. **No remote key fetching, no TOFU**: the ring comes only from CPMS configuration, never from a request parameter or from a license document, and there is no fallback from v2 verification to the legacy key.
 - **No PHI / no clinical payload on the control plane.** The vendor-bound allowlist is metadata-only (ADR-0028 §2) and is asserted by test.
@@ -403,7 +407,7 @@ Verified against the working tree, not against memory:
 
 | Concept | Trigger | Effect while it lasts | Ends how |
 |---|---|---|---|
-| **ACTIVATION_PENDING** | Fresh install, no signed doc yet, inside 7-day window (from migration 0008) | Setup/launch allowed; Admin/Health show countdown | Signed doc stored, or window ends → RESTRICTED |
+| **ACTIVATION_PENDING** | Fresh install, no signed doc yet, inside 30-day window (from migration 0008) | Setup/launch allowed; Admin/Health show countdown | Signed doc stored, or window ends → RESTRICTED |
 | **ACTIVATION_GRACE** | pre-F10 install upgraded to licensing, no doc yet, inside 30-day migration grace | Uninterrupted operation (no sudden disruption of existing customer) | Signed doc stored, or grace ends → RESTRICTED |
 | **GRACE (license)** | Valid cached doc *expired* within 7-day renewal grace | New business allowed with persistent warning (renewal path) | Renewed doc, or grace ends → RESTRICTED |
 | **UNREACHABLE** | Vendor server unreachable **after** a valid cached doc | Cached signed state governs (bounded 3-day post-expiry window), then explicit UNREACHABLE; network failure ≠ invalid | Server reachable again / doc refresh |

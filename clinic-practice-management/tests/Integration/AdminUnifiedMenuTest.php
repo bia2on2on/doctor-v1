@@ -447,7 +447,7 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
             'ترتیب و مجموعهٔ زیرمنوی CPMS باید دقیقاً همان بخش‌های رَجیستری باشد'
         );
 
-        foreach (['cpms-handwriting', 'cpms-prescription-print', 'cpms-first-practice-setup', 'cpms-finance-delegation', 'cpms-custom-roles', 'cpms-shortcodes', 'cpms-organization-manager-bootstrap', 'cpms-organization-managers', 'cpms-facility-setup', 'cpms-clinic-management'] as $hidden) {
+        foreach (['cpms-handwriting', 'cpms-prescription-print', 'cpms-first-practice-setup', 'cpms-finance-delegation', 'cpms-custom-roles', 'cpms-shortcodes', 'cpms-organization-manager-bootstrap', 'cpms-organization-managers', 'cpms-facility-setup', 'cpms-clinic-management', 'cpms-sms', 'cpms-organizations'] as $hidden) {
             self::assertNotContains($hidden, $visible, "صفحهٔ جزئی {$hidden} نباید زیرمنوی تخت بسازد");
             self::assertArrayHasKey(
                 get_plugin_page_hookname( $hidden, CpmsAdminMenu::parent_slug() ),
@@ -738,6 +738,85 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
     }
 
     /**
+     * کارتِ «ناوبری بخش‌ها» عمداً حذف شده است: هیچ هوکی آن را چاپ نمی‌کند، متدش
+     * وجود ندارد و هیچ فایلِ محصولی markup آن را ندارد. منوی کناری تنها مسیرِ
+     * ناوبری است؛ ردیف‌های پنهان با URL مستقیم در دسترس می‌مانند.
+     */
+    public function testTheSectionNavigationCardIsGone(): void
+    {
+        self::assertFalse(
+            has_action('in_admin_header', [CpmsAdminMenu::class, 'render_section_nav']),
+            'in_admin_header نباید کارتِ ناوبری را چاپ کند'
+        );
+        self::assertFalse(method_exists(CpmsAdminMenu::class, 'render_section_nav'), 'متدِ کارت باید حذف شده باشد');
+
+        $root = dirname(__DIR__, 2) . '/src';
+        foreach (glob($root . '/Admin/*.php') ?: [] as $file) {
+            self::assertStringNotContainsString('cpms-sectionnav', (string) file_get_contents($file), basename($file));
+        }
+
+        $this->signInWithAllCapabilities();
+        $_GET['page'] = 'cpms-clinicians';
+        ob_start();
+        CpmsAdminMenu::render_demo_notice();
+        $html = (string) ob_get_clean();
+        unset($_GET['page']);
+
+        self::assertStringNotContainsString('cpms-sectionnav', $html, 'بالای صفحهٔ پزشکان هیچ کارتِ لینکی چاپ نمی‌شود');
+    }
+
+    /**
+     * «سازمان‌ها» ردیفی با capabilityِ read است و پیش‌تر برای هر نقشِ پیش‌فرض در
+     * زیرمنو دیده می‌شد. اکنون پنهان است اما ثبت‌شده و با URL مستقیم در دسترس.
+     */
+    public function testOrganisationsAndSmsAreHiddenFromDefaultRoleSubmenus(): void
+    {
+        RolesAndCapabilities::register();
+        foreach ([
+            RolesAndCapabilities::ROLE_MANAGER,
+            RolesAndCapabilities::ROLE_SECRETARY,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            RolesAndCapabilities::ROLE_ACCOUNTANT,
+        ] as $role) {
+            wp_set_current_user((int) self::factory()->user->create(['role' => $role]));
+            $this->registerEveryCpmsPage(false);
+            $visible = $this->submenuSlugs(CpmsAdminMenu::parent_slug());
+
+            self::assertNotContains('cpms-organizations', $visible, "{$role}: «سازمان‌ها» نباید در زیرمنو باشد");
+            self::assertNotContains('cpms-sms', $visible, "{$role}: پیامک نباید در زیرمنو باشد");
+            self::assertArrayHasKey(
+                get_plugin_page_hookname('cpms-organizations', CpmsAdminMenu::parent_slug()),
+                $GLOBALS['_registered_pages'],
+                "{$role}: صفحهٔ سازمان‌ها باید ثبت‌شده بماند (دسترسی از URL مستقیم)"
+            );
+        }
+    }
+
+    /** ترتیبِ زیرمنو همان ترتیبِ اعلام‌شده در رَجیستری است. */
+    public function testVisibleSubmenuFollowsTheDeclaredOrder(): void
+    {
+        $this->registerEveryCpmsPage();
+        $visible = array_values(array_filter(
+            $this->submenuSlugs(CpmsAdminMenu::parent_slug()),
+            static fn (string $slug): bool => isset(CpmsAdminMenu::PAGES[$slug])
+        ));
+
+        $expected = [
+            'cpms-dashboard', 'cpms-queue', 'cpms-doctor', 'cpms-patients', 'cpms-patient-csv-import',
+            'cpms-finance', 'cpms-reports', 'cpms-clinicians', 'cpms-staff', 'cpms-roles',
+            'cpms-locations', 'cpms-settings', 'cpms-system', 'cpms-wizard',
+        ];
+        self::assertSame(
+            array_values(array_intersect($visible, $expected)),
+            $visible,
+            'زیرمنو فقط از ردیف‌های قابل‌نمایش و به همان ترتیبِ اعلام‌شده ساخته می‌شود'
+        );
+        foreach (['cpms-organizations', 'cpms-sms', 'cpms-shortcodes', 'cpms-custom-roles'] as $hidden) {
+            self::assertNotContains($hidden, $visible, "{$hidden} نباید در زیرمنو باشد");
+        }
+        self::assertSame('تنظیمات', (string) CpmsAdminMenu::PAGES['cpms-settings'][0], 'برچسبِ صفحهٔ تنظیمات');
+    }
+    /**
      * @return list<list<string>> آرگومان‌های هر فراخوانی
      */
     private function callArguments(string $source, string $function): array
@@ -784,7 +863,6 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
 
         return $calls;
     }
-
     private function resolveCapability(string $argument): ?string
     {
         if (preg_match('/^RolesAndCapabilities::(\w+)$/', $argument, $match)) {
@@ -807,48 +885,5 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
         }
 
         return null;
-    }
-
-    // ------------------------------------------------------------------
-    // 5) ناوبری بخش‌ها (کشفِ صفحات جزئی)
-    // ------------------------------------------------------------------
-
-    public function testSectionNavigationLinksEveryAccessiblePageInRtlOnce(): void
-    {
-        $this->signInWithAllCapabilities();
-        $_GET['page'] = 'cpms-dashboard';
-        ob_start();
-        CpmsAdminMenu::render_section_nav();
-        $html = (string) ob_get_clean();
-        unset($_GET['page']);
-
-        self::assertStringContainsString('dir="rtl"', $html, 'ناوبری باید RTL باشد');
-        self::assertStringContainsString('aria-label=', $html, 'ناوبری باید accessible باشد');
-        self::assertStringContainsString('aria-current="page"', $html, 'صفحهٔ جاری باید علامت‌گذاری شود');
-
-        foreach (array_keys(CpmsAdminMenu::PAGES) as $slug) {
-            self::assertSame(
-                1,
-                substr_count($html, 'admin.php?page=' . $slug . '"'),
-                "صفحهٔ {$slug} باید دقیقاً یک لینک در ناوبری بخش‌ها داشته باشد"
-            );
-        }
-    }
-
-    public function testSectionNavigationRespectsCapabilities(): void
-    {
-        $secretary = (int) self::factory()->user->create(['role' => RolesAndCapabilities::ROLE_SECRETARY]);
-        wp_set_current_user($secretary);
-
-        $_GET['page'] = 'cpms-queue';
-        ob_start();
-        CpmsAdminMenu::render_section_nav();
-        $html = (string) ob_get_clean();
-        unset($_GET['page']);
-
-        self::assertStringContainsString('admin.php?page=cpms-queue', $html, 'منشی صف را می‌بیند');
-        self::assertStringContainsString('admin.php?page=cpms-patients', $html, 'منشی بیماران را می‌بیند');
-        self::assertStringNotContainsString('admin.php?page=cpms-system', $html, 'منشی سیستم را نمی‌بیند');
-        self::assertStringNotContainsString('admin.php?page=cpms-settings', $html, 'منشی تنظیمات فنی را نمی‌بیند');
     }
 }

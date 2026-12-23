@@ -38,11 +38,14 @@ final class PublicShortcodeAdminPageTest extends TestCase {
 	 * حفظ کند — وگرنه صفحه با انتخابِ خالی برمی‌گردد و کد کوتاه تولید نمی‌شود.
 	 */
 	public function testFormPostsBackToTheCanonicalPageAndKeepsTheClinicSelector(): void {
+		// مقصدِ فرم از هاب می‌آید: بیرون از هاب همان صفحهٔ قدیمی، داخلِ هاب برگهٔ
+		// «کدهای کوتاه» — رفتارِ صفحهٔ مستقل تغییر نکرده است.
 		self::assertStringContainsString(
-			"admin_url( 'admin.php?page=' . self::PAGE_SLUG )",
+			"SettingsAdmin::body_page_url( self::PAGE_SLUG, 'shortcodes' )",
 			$this->source,
-			'form action must be the canonical CPMS page URL'
+			'form action must go through the canonical page URL helper'
 		);
+		self::assertStringNotContainsString( "admin_url( 'tools.php' )", $this->source );
 		self::assertStringNotContainsString( "admin_url( 'tools.php' )", $this->source );
 		self::assertStringContainsString( 'type="hidden" name="page"', $this->source );
 	}

@@ -118,7 +118,7 @@ final class FirstPracticeSetupPage {
 
         echo '<h2>' . esc_html__( '۱. تأیید هویت مطب', 'cpms' ) . '</h2>';
         echo '<table class="form-table" role="presentation"><tbody>';
-        echo '<tr><th scope="row">' . esc_html__( 'سازمان', 'cpms' ) . '</th><td>' . esc_html( $candidate['organization_name'] ) . '</td></tr>';
+        echo '<tr><th scope="row">' . esc_html__( 'ساختمان پزشکان', 'cpms' ) . '</th><td>' . esc_html( $candidate['organization_name'] ) . '</td></tr>';
         echo '<tr><th scope="row">' . esc_html__( 'مطب', 'cpms' ) . '</th><td>' . esc_html( $candidate['clinic_name'] ) . ' (' . esc_html( $candidate['clinic_slug'] ) . ')</td></tr>';
         echo '<tr><th scope="row">' . esc_html__( 'تأیید', 'cpms' ) . '</th><td><label>';
         echo '<input type="checkbox" name="confirm_identity" value="1" required /> ';
@@ -164,7 +164,7 @@ final class FirstPracticeSetupPage {
 
         echo '<h2>' . esc_html__( '۱. تأیید هویت مطب', 'cpms' ) . '</h2>';
         echo '<table class="form-table" role="presentation"><tbody>';
-        echo '<tr><th scope="row">' . esc_html__( 'سازمان', 'cpms' ) . '</th><td>' . esc_html( $candidate['organization_name'] ) . '</td></tr>';
+        echo '<tr><th scope="row">' . esc_html__( 'ساختمان پزشکان', 'cpms' ) . '</th><td>' . esc_html( $candidate['organization_name'] ) . '</td></tr>';
         echo '<tr><th scope="row">' . esc_html__( 'مطب', 'cpms' ) . '</th><td>' . esc_html( $candidate['clinic_name'] ) . '</td></tr>';
         echo '<tr><th scope="row">' . esc_html__( 'تأیید', 'cpms' ) . '</th><td><label>';
         echo '<input type="checkbox" name="confirm_recovery" value="1" required /> ';

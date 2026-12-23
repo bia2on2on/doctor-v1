@@ -10,7 +10,7 @@
 - **Allowed fields:** `name` (1–190, Persian RTL), `address` (≤255 nullable), `phone` (≤32 nullable). `organization_id`, `slug`, `timezone`, `created_at`, `status` are preserved. Validation is atomic — any validation failure = zero partial mutation.
 - **Concurrency & idempotency:** Organization + Clinic row locks serialize concurrent edits. Idempotent retry with identical payload returns `noop: true` without a second audit event. Audit failure rolls back the profile mutation in the same transaction.
 - **Audit:** `CLINIC_PROFILE_UPDATED` hash-chained event with actor, org, before/after, clinic as authority clinic. No secrets stored.
-- **Admin UX:** Menu *سازمان‌ها → مدیریت درمانگاه‌ها* lists organizations explicitly (no implicit first selection). After selecting an Organization, clinics are listed with explicit Clinic selector. RTL Classic form with nonce, server re-check, Persian success/error notices.
+- **Admin UX:** Menu *ساختمان پزشکان → مدیریت درمانگاه‌ها* lists organizations explicitly (no implicit first selection). After selecting an Organization, clinics are listed with explicit Clinic selector. RTL Classic form with nonce, server re-check, Persian success/error notices.
 
 ### 1.2 Clinic lifecycle — deactivate / reactivate
 - **Authority:** `cpms_org_clinic_lifecycle` (Organization-scoped, `DENY > GRANT > Organization-Manager preset`), independent of `cpms_org_clinic_create` / `cpms_org_clinic_update`.
@@ -36,7 +36,7 @@
 
 ### 1.4 Role / membership management
 - Reuses existing layers:
-  - **Organization managers:** `سازمان‌ها → مدیران سازمان` (Org-scoped, last-active-manager protection, row lock, audit).
+  - **Organization managers:** `ساختمان پزشکان → مدیران ساختمان پزشکان` (Org-scoped, last-active-manager protection, row lock, audit).
   - **Clinic staff:** `کاربران و دسترسی‌ها` (`StaffManagementPage`) and `نقش‌های سفارشی Clinic-local` (`CustomRoleDefinitionsPage`) — Clinic-scoped, `AuthorizationService` DENY>GRANT>preset. Staff and custom-role assignment/definition operations require the Clinic selector explicitly; a sole membership never supplies an implicit default. Assignment remains a membership-only reassignment for suspended members.
 - No WP Administrator clinical authority: Administrator status is not an `AuthorizationService` bypass; explicit DENY in either layer wins.
 - Cross-Clinic PHI: Clinic isolation preserved — Clinic A never reads Clinic B medical records (`canForObject` owner check, 404 on ownership mismatch).
@@ -146,7 +146,7 @@ $db->fetchAll('SELECT * FROM cpms_clinics WHERE id = %d', [$clinicId]); // statu
 App::audit()->verifyChain(1000)['ok'] // true
 ```
 
-Admin: *سازمان‌ها → مدیریت درمانگاه‌ها* (explicit Org selector → clinic table → per-clinic update form → lifecycle buttons). All forms are Classic RTL, accessible, keyboard navigable.
+Admin: *ساختمان پزشکان → مدیریت درمانگاه‌ها* (explicit Org selector → clinic table → per-clinic update form → lifecycle buttons). Forms are Classic RTL, accessible, keyboard navigable.
 
 ## Clinic suspension — enforced boundaries (implemented)
 
@@ -265,7 +265,7 @@ Results for any later head are reported on PR #253.
 
 - **Organization-level top-down journey.** The wizard does not yet offer this journey: hospital outpatient
   identity, repeatable Clinic creation inside the wizard, medical-building provisioning inside the wizard,
-  and a consolidated multi-Clinic review. Clinics are still created through «مدیریت سازمان و درمانگاه‌ها»
+  and a consolidated multi-Clinic review. Clinics are still created through «مدیریت ساختمان پزشکان و درمانگاه‌ها»
   (`OrganizationClinicProvisioningService`). Each created Clinic can then be configured through the wizard
   with explicit selection.
 - **No browser journey yet.** None of the new multi-Clinic screens has a dedicated browser journey. The

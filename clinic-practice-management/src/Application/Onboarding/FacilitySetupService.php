@@ -247,7 +247,7 @@ final class FacilitySetupService {
                     ];
                 } else {
                     if ( (string) $plan['flow'] !== $flow && [] !== $plan['clinics'] ) {
-                        throw new FacilitySetupException( 'flow_locked', 'پس از ایجاد نخستین درمانگاه، نوع جریان این سازمان تغییر نمی‌کند؛ تاریخچهٔ پیکربندی بازنویسی نمی‌شود.' );
+                        throw new FacilitySetupException( 'flow_locked', 'پس از ایجاد نخستین درمانگاه، نوع جریان این ساختمان پزشکان تغییر نمی‌کند؛ تاریخچهٔ پیکربندی بازنویسی نمی‌شود.' );
                     }
                     if ( (string) $plan['flow'] !== $flow ) {
                         $plan['outpatient_ack_by'] = 0;
@@ -428,7 +428,7 @@ final class FacilitySetupService {
         } catch ( RuntimeException $e ) {
             $failure = $e->getMessage();
             if ( 'organization provisioning denied' === $failure ) {
-                throw new FacilitySetupException( 'denied', 'ایجاد درمانگاه انجام نشد؛ دسترسی سازمانی یا وضعیت سازمان معتبر نیست و تغییری ثبت نشد.' );
+                throw new FacilitySetupException( 'denied', 'ایجاد درمانگاه انجام نشد؛ دسترسی ساختمان پزشکان یا وضعیت ساختمان پزشکان معتبر نیست و تغییری ثبت نشد.' );
             }
             if ( 'held clinic readback failed' === $failure ) {
                 throw self::hold_failure();
@@ -449,7 +449,7 @@ final class FacilitySetupService {
                 throw new FacilitySetupException( 'conflict', 'شناسهٔ این درمانگاه در دسترس نیست؛ چیزی ایجاد نشد.' );
             }
             if ( 'suspended' !== (string) $row['status'] ) {
-                throw new FacilitySetupException( 'hold_failed', 'درمانگاهی با شناسهٔ همین درخواست وجود دارد و فعال است؛ به‌عنوان درمانگاه نگه‌داشته پذیرفته نشد و تغییری ثبت نشد. آن را در «سازمان‌ها» مدیریت کنید.' );
+                throw new FacilitySetupException( 'hold_failed', 'درمانگاهی با شناسهٔ همین درخواست وجود دارد و فعال است؛ به‌عنوان درمانگاه نگه‌داشته پذیرفته نشد و تغییری ثبت نشد. آن را در «ساختمان‌های پزشکان» مدیریت کنید.' );
             }
             $clinic_id   = (int) $row['id'];
             $location_id = (int) ( $this->db->fetchValue(
@@ -530,7 +530,7 @@ final class FacilitySetupService {
                 throw new FacilitySetupException( 'membership_exists', 'این کاربر از قبل عضویتی (با نقش یا وضعیت دیگر) در این درمانگاه دارد؛ عضویت موجود بازنویسی نمی‌شود و باید در «کاربران و دسترسی‌ها» همان درمانگاه بررسی شود.' );
             }
             if ( 'organization clinic manager designation denied' === $failure || 'clinic not found in organization' === $failure ) {
-                throw new FacilitySetupException( 'denied', 'تعیین مدیر درمانگاه مجاز نیست (اختیار سازمانی cpms_org_clinic_manager_assign لازم است؛ DENY صریح اولویت دارد).' );
+                throw new FacilitySetupException( 'denied', 'تعیین مدیر درمانگاه مجاز نیست (اختیار ساختمان پزشکان cpms_org_clinic_manager_assign لازم است؛ DENY صریح اولویت دارد).' );
             }
             // Any other failure (database, audit, rollback) surfaces as itself: it is
             // never re-labelled as a refusal.
@@ -586,7 +586,7 @@ final class FacilitySetupService {
                     return $plan;
                 }
 
-                throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این سازمان نیست.' );
+                throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این ساختمان پزشکان نیست.' );
             }
         );
 
@@ -610,7 +610,7 @@ final class FacilitySetupService {
             [ $clinic_id, $organization_id ]
         );
         if ( null === $clinic ) {
-            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده دیگر به این سازمان تعلق ندارد؛ چیزی ایجاد نشد.' );
+            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده دیگر به این ساختمان پزشکان تعلق ندارد؛ چیزی ایجاد نشد.' );
         }
         $timezone = (string) $clinic['timezone'];
         $slug     = 'room-' . substr( hash( 'sha256', $clinic_id . ':' . $request_key ), 0, 12 );
@@ -727,14 +727,14 @@ final class FacilitySetupService {
             [ $organization_id ]
         );
         if ( null === $organization || 'active' !== (string) $organization['status'] ) {
-            throw new FacilitySetupException( 'denied', 'برای این سازمان اختیار سازمانی لازم را ندارید؛ نقش مدیر وردپرس به‌تنهایی کافی نیست.' );
+            throw new FacilitySetupException( 'denied', 'برای این ساختمان پزشکان اختیار ساختمان پزشکان لازم را ندارید؛ نقش مدیر وردپرس به‌تنهایی کافی نیست.' );
         }
         $owner = $this->db->fetchRowForUpdate(
             'SELECT id, organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d LIMIT 1',
             [ $clinic_id ]
         );
         if ( null === $owner || (int) $owner['organization_id'] !== $organization_id ) {
-            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این سازمان نیست.' );
+            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این ساختمان پزشکان نیست.' );
         }
 
         // Existing membership state first — before any write. A suspended (or any
@@ -758,7 +758,7 @@ final class FacilitySetupService {
                 [ (int) $profile['clinic_id'] ]
             ) ?? 0 );
             if ( $home_org !== $organization_id ) {
-                throw new FacilitySetupException( 'cross_organization', 'پروفایل حرفه‌ای این کاربر به سازمان دیگری تعلق دارد؛ اشتراک میان سازمان‌ها پشتیبانی نمی‌شود.' );
+                throw new FacilitySetupException( 'cross_organization', 'پروفایل حرفه‌ای این کاربر به ساختمان پزشکان دیگری تعلق دارد؛ اشتراک میان ساختمان‌های پزشکان پشتیبانی نمی‌شود.' );
             }
         } elseif ( '' === $full_name ) {
             throw new FacilitySetupException( 'invalid_clinician', 'نام کامل پزشک برای ساخت پروفایل حرفه‌ای الزامی است.' );
@@ -972,7 +972,7 @@ final class FacilitySetupService {
                     [ $clinic_id ]
                 );
                 if ( null === $owner || (int) $owner['organization_id'] !== $organization_id ) {
-                    throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این سازمان نیست.' );
+                    throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این ساختمان پزشکان نیست.' );
                 }
                 $existing = $this->db->fetchRowForUpdate(
                     'SELECT id, role_key, scope_mode, status FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' WHERE clinic_id = %d AND wp_user_id = %d LIMIT 1',
@@ -1306,7 +1306,7 @@ final class FacilitySetupService {
                 [ 'active', $clinic_id ]
             );
             if ( null === $row || (int) $row['organization_id'] !== $organization_id ) {
-                $blocking[] = 'یکی از درمانگاه‌های این راه‌اندازی دیگر به این سازمان تعلق ندارد.';
+                $blocking[] = 'یکی از درمانگاه‌های این راه‌اندازی دیگر به این ساختمان پزشکان تعلق ندارد.';
                 continue;
             }
             $summary   = $this->clinic_summary( $clinic_id );
@@ -1370,7 +1370,7 @@ final class FacilitySetupService {
                     [ $organization_id ]
                 );
                 if ( null === $organization || 'active' !== (string) $organization['status'] ) {
-                    throw new FacilitySetupException( 'denied', 'سازمان فعال نیست؛ فعال‌سازی انجام نشد.' );
+                    throw new FacilitySetupException( 'denied', 'ساختمان پزشکان فعال نیست؛ فعال‌سازی انجام نشد.' );
                 }
 
                 $review = $this->review( $actor_id, $organization_id );
@@ -1384,10 +1384,10 @@ final class FacilitySetupService {
                         $this->provisioning->set_clinic_status( $actor_id, $organization_id, (int) $clinic['clinic_id'], true );
                     } catch ( RuntimeException $e ) {
                         if ( 'organization clinic lifecycle denied' === $e->getMessage() ) {
-                            throw new FacilitySetupException( 'denied', 'فعال‌سازی درمانگاه مجاز نیست (اختیار سازمانی چرخهٔ عمر لازم است).' );
+                            throw new FacilitySetupException( 'denied', 'فعال‌سازی درمانگاه مجاز نیست (اختیار ساختمان پزشکان چرخهٔ عمر لازم است).' );
                         }
                         if ( 'clinic not found in organization' === $e->getMessage() ) {
-                            throw new FacilitySetupException( 'not_found', 'یکی از درمانگاه‌های راه‌اندازی دیگر به این سازمان تعلق ندارد؛ هیچ درمانگاهی فعال نشد.' );
+                            throw new FacilitySetupException( 'not_found', 'یکی از درمانگاه‌های راه‌اندازی دیگر به این ساختمان پزشکان تعلق ندارد؛ هیچ درمانگاهی فعال نشد.' );
                         }
                         // Database, audit, readback and transaction failures are
                         // operational failures, not authorization refusals.
@@ -1533,14 +1533,14 @@ final class FacilitySetupService {
      */
     private function assert_organization( int $actor_id, int $organization_id, string $permission ): void {
         if ( $actor_id <= 0 || $organization_id <= 0 ) {
-            throw new FacilitySetupException( 'denied', 'سازمان باید صریحاً انتخاب شود.' );
+            throw new FacilitySetupException( 'denied', 'ساختمان پزشکان باید صریحاً انتخاب شود.' );
         }
         $status = $this->db->fetchValue(
             'SELECT status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
             [ $organization_id ]
         );
         if ( 'active' !== (string) $status || ! $this->provisioning->can( $actor_id, $organization_id, $permission ) ) {
-            throw new FacilitySetupException( 'denied', 'برای این سازمان اختیار سازمانی لازم را ندارید؛ نقش مدیر وردپرس به‌تنهایی کافی نیست.' );
+            throw new FacilitySetupException( 'denied', 'برای این ساختمان پزشکان اختیار ساختمان پزشکان لازم را ندارید؛ نقش مدیر وردپرس به‌تنهایی کافی نیست.' );
         }
     }
 
@@ -1552,7 +1552,7 @@ final class FacilitySetupService {
             $scope = ( new TrustedClinicEstablisher( $this->db, $this->membership_rows ) )->establish( $actor_id, $clinic_id );
             $this->authz->authorize( $actor_id, $clinic_id, RolesAndCapabilities::CONFIG );
         } catch ( ScopeRequiredException | AuthorizationException $e ) {
-            throw new FacilitySetupException( 'clinic_denied', 'این بخش فقط با عضویت فعال و مجوز پیکربندی در همین درمانگاه انجام می‌شود (مثلاً مدیر تعیین‌شدهٔ همان درمانگاه). اختیار سازمانی به‌تنهایی دسترسی درمانگاه نمی‌دهد.' );
+            throw new FacilitySetupException( 'clinic_denied', 'این بخش فقط با عضویت فعال و مجوز پیکربندی در همین درمانگاه انجام می‌شود (مثلاً مدیر تعیین‌شدهٔ همان درمانگاه). اختیار ساختمان پزشکان به‌تنهایی دسترسی درمانگاه نمی‌دهد.' );
         }
 
         return $scope;
@@ -1572,7 +1572,7 @@ final class FacilitySetupService {
      */
     private function assert_clinic_step( int $actor_id, int $organization_id, string $clinic_key ): int {
         if ( $actor_id <= 0 || $organization_id <= 0 ) {
-            throw new FacilitySetupException( 'denied', 'سازمان باید صریحاً انتخاب شود.' );
+            throw new FacilitySetupException( 'denied', 'ساختمان پزشکان باید صریحاً انتخاب شود.' );
         }
         // Organization LIFECYCLE still applies (a suspended Organization can host no
         // new configuration), but Organization AUTHORITY is neither required nor
@@ -1583,7 +1583,7 @@ final class FacilitySetupService {
             [ $organization_id ]
         );
         if ( 'active' !== (string) $status ) {
-            throw new FacilitySetupException( 'denied', 'سازمان فعال نیست؛ تغییری ثبت نشد.' );
+            throw new FacilitySetupException( 'denied', 'ساختمان پزشکان فعال نیست؛ تغییری ثبت نشد.' );
         }
         $entry     = $this->clinic_entry( $organization_id, $clinic_key );
         $clinic_id = (int) $entry['clinic_id'];
@@ -1624,7 +1624,7 @@ final class FacilitySetupService {
 
     private function room_refusal( LocationException $e ): FacilitySetupException {
         if ( in_array( $e->getErrorCode(), [ LocationException::PERMISSION_DENIED, LocationException::AUTH_REQUIRED, LocationException::SCOPE_REQUIRED ], true ) ) {
-            return new FacilitySetupException( 'clinic_denied', 'ساخت اتاق/مکان فقط با عضویت فعال و مجوز پیکربندی در همین درمانگاه ممکن است؛ اختیار سازمانی به‌تنهایی کافی نیست.' );
+            return new FacilitySetupException( 'clinic_denied', 'ساخت اتاق/مکان فقط با عضویت فعال و مجوز پیکربندی در همین درمانگاه ممکن است؛ اختیار ساختمان پزشکان به‌تنهایی کافی نیست.' );
         }
         if ( LocationException::VALIDATION === $e->getErrorCode() ) {
             return new FacilitySetupException( 'invalid_room', 'مشخصات اتاق/مکان معتبر نیست؛ چیزی ایجاد نشد.' );
@@ -1673,14 +1673,14 @@ final class FacilitySetupService {
         $plan  = self::require_plan( $this->read_plan( $organization_id ) );
         $entry = self::find_clinic_entry( $plan, $clinic_key );
         if ( null === $entry ) {
-            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این سازمان نیست.' );
+            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این ساختمان پزشکان نیست.' );
         }
         $owner = $this->db->fetchValue(
             'SELECT organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d LIMIT 1',
             [ (int) $entry['clinic_id'] ]
         );
         if ( (int) $owner !== $organization_id ) {
-            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این سازمان نیست.' );
+            throw new FacilitySetupException( 'not_found', 'درمانگاه انتخاب‌شده در راه‌اندازی این ساختمان پزشکان نیست.' );
         }
 
         return $entry;
@@ -1747,7 +1747,7 @@ final class FacilitySetupService {
      */
     private static function require_plan( ?array $plan ): array {
         if ( null === $plan ) {
-            throw new FacilitySetupException( 'no_plan', 'ابتدا نوع مرکز و هویت سازمان را در گام نخست ثبت کنید.' );
+            throw new FacilitySetupException( 'no_plan', 'ابتدا نوع مرکز و هویت ساختمان پزشکان را در گام نخست ثبت کنید.' );
         }
 
         return $plan;
@@ -1801,7 +1801,7 @@ final class FacilitySetupService {
                         [ $organization_id ]
                     );
                     if ( null === $organization || 'active' !== (string) $organization['status'] ) {
-                        throw new FacilitySetupException( 'denied', 'سازمان فعال نیست؛ تغییری ثبت نشد.' );
+                        throw new FacilitySetupException( 'denied', 'ساختمان پزشکان فعال نیست؛ تغییری ثبت نشد.' );
                     }
                     $before             = $this->read_plan( $organization_id, true );
                     $plan               = $change( $before );

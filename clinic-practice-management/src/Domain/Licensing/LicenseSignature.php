@@ -14,8 +14,9 @@ namespace ClinicCore\Domain\Licensing;
  * شده (k-sort بازگشتی) JSON می‌کنند و روی همان رشته امضا/تأیید می‌کنند —
  * ترتیب کلیدها هرگز امضا را نمی‌شکند.
  *
- * اگر sodium در دسترس نباشد → امضا «تأییدشدنی نیست» (false) = fail-closed
- * (فعال‌سازی/refresh رد می‌شود و Health کمبود capability را هشدار می‌دهد).
+ * اگر تابعِ تأیید امضا در دسترس نباشد (نه extension و نه نسخهٔ داخلیِ وردپرس)
+ * → امضا «تأییدشدنی نیست» (false) = fail-closed (فعال‌سازی/refresh رد می‌شود و
+ * Health کمبود capability را هشدار می‌دهد).
  */
 final class LicenseSignature
 {
@@ -23,7 +24,10 @@ final class LicenseSignature
 
     public static function available(): bool
     {
-        return extension_loaded('sodium') && function_exists('sodium_crypto_sign_verify_detached');
+        // فقط وجودِ تابع کافی است: وقتی ext/sodium غایب باشد، وردپرس نسخهٔ
+        // داخلیِ خود (wp-includes/sodium_compat) را بار می‌کند و همین تابع را
+        // تعریف می‌کند؛ گیت نباید به حضورِ extension وابسته باشد.
+        return function_exists( 'sodium_crypto_sign_verify_detached' );
     }
 
     /**

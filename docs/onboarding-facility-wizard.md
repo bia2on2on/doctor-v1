@@ -6,11 +6,11 @@ Receipt: 2026-10-15T07:22:10Z. Base: 08c64134a8547b967ba889d59d5e0eca0981f5b5. N
 - تنها ورودی قابل مشاهده: ویزارد `cpms-wizard`. نخستین صفحه (پیش از bootstrap و پس از آن گام «نوع مرکز») می‌پرسد: «چه نوع مرکز یا مجموعه درمانی می‌خواهید راه‌اندازی کنید؟» و هر ۱۲ نوع مصوب را فارسی نشان می‌دهد (`FacilityTypeCatalog`).
 - نوع مرکز فقط انتخاب نمایشی/پیکربندی است؛ مجوز نیست و مرز مستأجر (Organization → Clinic → Location) را تعریف نمی‌کند.
 - انتخاب پیش از bootstrap فقط در user-meta همان مدیر وردپرس (POST + nonce + `manage_options`) ذخیره می‌شود؛ هیچ Clinic/عضویت/داده‌ای ساخته نمی‌شود. پس از bootstrap همان انتخاب در گام ویزارد با `setup.facility_type` (Clinic-scoped Settings، با احراز Clinic-local CONFIG) ذخیره و از user-meta قابل ازسرگیری است. GET هیچ نوشتنی ندارد.
-- جریان‌ها: مطب ساده (نام، مکان اصلی/بیشتر، پزشک، منشی اختیاری، برنامه، رزرو، بازبینی)؛ درمانگاه چندپزشکه (هویت، تعداد پزشکان، مکان‌ها، پذیرش/مالی، برنامه، رزرو، بازبینی)؛ ساختمان پزشکی (هویت، مطب‌های مستقل، مدیریت مستقل، مرز درمانگاه، انتساب کارکنان، مکان‌ها، محدوده جداگانه)؛ بیمارستان/شبکه (ساختار سازمان، درمانگاه‌های سرپایی، مدیران مجاز، مکان‌ها، فرایندهای سرپایی).
+- جریان‌ها: مطب ساده (نام، مکان اصلی/بیشتر، پزشک، منشی اختیاری، برنامه، رزرو، بازبینی)؛ درمانگاه چندپزشکه (هویت، تعداد پزشکان، مکان‌ها، پذیرش/مالی، برنامه، رزرو، بازبینی)؛ ساختمان پزشکی (هویت، مطب‌های مستقل، مدیریت مستقل، مرز درمانگاه، انتساب کارکنان، مکان‌ها، محدوده جداگانه)؛ بیمارستان/شبکه (ساختار ساختمان پزشکان، درمانگاه‌های سرپایی، مدیران مجاز، مکان‌ها، فرایندهای سرپایی).
 - گام «مکان‌ها» به مدیریت مکان موجود پیوند می‌دهد و منطقهٔ زمانی IANA صریح برای هر مکان را الزام می‌داند (بدون پیش‌فرض، بدون fallback ردیف اول).
 
 ## محدودیت‌های صریح (blocker)
-- ساخت چند Clinic مستقل: هیچ مدل اختیار سازمانیِ مصوب/منجمدی در مخزن یافت نشد؛ بنابراین ویزارد با اختیار مدیر وردپرس چند Clinic نمی‌سازد و این جریان با پیام `data-cpms-multi-clinic-blocked` مسدود و شفاف اعلام می‌شود. Bootstrap موجود فقط تک‌Clinic، یک‌باره، با تأیید صریح، nonce، قفل ردیف، audit اتمیک و بدون هویت پزشک خودکار است.
+- ساخت چند Clinic مستقل: هیچ مدل اختیار ساختمان پزشکانِ مصوب/منجمدی در مخزن یافت نشد؛ بنابراین ویزارد با اختیار مدیر وردپرس چند Clinic نمی‌سازد و این جریان با پیام `data-cpms-multi-clinic-blocked` مسدود و شفاف اعلام می‌شود. Bootstrap موجود فقط تک‌Clinic، یک‌باره، با تأیید صریح، nonce، قفل ردیف، audit اتمیک و بدون هویت پزشک خودکار است.
 - بیمارستان: بخش بستری و HIS پشتیبانی نمی‌شود (`data-cpms-inpatient-unsupported`)؛ فقط فرایندهای سرپایی موجود پوشش داده می‌شود. ماژول ساختگی ساخته نشده است.
 
 ## امنیت
@@ -29,8 +29,8 @@ The Classic wizard links multi-Clinic users to Organization Manager provisioning
 
 Facility growth no longer requires reinstalling the plugin or restarting the wizard:
 
-- **Another Clinic** (a treatment center adding a Clinic): *سازمان‌ها → مدیریت سازمان و درمانگاه‌ها* — Organization Manager authority, atomic Clinic + primary Location.
-- **Clinic settings / disable / reactivate**: *سازمان‌ها → مدیریت درمانگاه‌ها* — Organization Manager authority resolved **per operation** (`cpms_org_clinic_create` / `cpms_org_clinic_update` / `cpms_org_clinic_lifecycle`, each `DENY > GRANT > Organization-Manager preset`); the Organization selector admits an Organization for which the actor holds **any** of the three, and profile/lifecycle controls are rendered only for the capabilities the actor actually holds. Explicit Organization and Clinic selectors, no first-row default. Suspension preserves medical, financial, audit and backup history: `TrustedClinicEstablisher` deliberately does **not** gate on `cpms_clinics.status` (an earlier blanket `clinic_suspended` scope block was reverted), so existing care/finance/export/backup continuity survives while **new demand** is refused operation-by-operation (hold, confirm, reschedule — patient and staff, staff-created appointment, patient self-enrollment and enrollment destination offers, slot generation, public availability/quote/shortcode advertisement, reception slot advertising, booking-selection OTP).
+- **Another Clinic** (a treatment center adding a Clinic): *ساختمان‌های پزشکان → مدیریت ساختمان پزشکان و درمانگاه‌ها* — Organization Manager authority, atomic Clinic + primary Location.
+- **Clinic settings / disable / reactivate**: *ساختمان‌های پزشکان → مدیریت درمانگاه‌ها* — Organization Manager authority resolved **per operation** (`cpms_org_clinic_create` / `cpms_org_clinic_update` / `cpms_org_clinic_lifecycle`, each `DENY > GRANT > Organization-Manager preset`); the Organization selector admits an Organization where the actor holds **at least one** of the three, and profile/lifecycle controls are rendered only for the capabilities the actor actually holds. Explicit Organization and Clinic selectors, no first-row default. Suspension preserves medical, financial, audit and backup history: `TrustedClinicEstablisher` deliberately does **not** gate on `cpms_clinics.status` (an earlier blanket `clinic_suspended` scope block was reverted), so existing care/finance/export/backup continuity survives while **new demand** is refused operation-by-operation (hold, confirm, reschedule — patient and staff, staff-created appointment, patient self-enrollment and enrollment destination offers, slot generation, public availability/quote/shortcode advertisement, reception slot advertising, booking-selection OTP).
 - **Another Location** (a doctor adding a second practice): *مدیریت مطب → شعبه‌ها* — Clinic-scoped `cpms_config` with an explicitly selected authorized Clinic.
 
 Schema head is now `2026_10_18_0029_clinic_lifecycle.php` (adds `cpms_clinics.status`, `status_updated_at`, `status_updated_by_wp_user_id`). The twelve-type catalogue is unchanged and facility-type transitions remain unsupported (see [`post-onboarding-clinic-location-management.md`](post-onboarding-clinic-location-management.md)).
@@ -54,7 +54,7 @@ Receipt: 2026-10-18T18:26:38Z. Head before batch: `13bf677` (26/26 checks green)
   - Intended-clinician input `min` now matches server validation: 2 for multi-provider flows, 1 for the dedicated doctor-practice flow (secretary/users stay optional).
   - **Contradictory required-users semantics fixed by making it explicitly optional** (not by inventing staff requirements): `users` is removed from `flow_required_step_ids('multi_doctor_clinic')`, the flow summary says «کارکنان پذیرش و مالی (اختیاری)», and the step renders `data-cpms-users-step-optional` — an informational link step is never a fake "required" gate.
   - **Hospital outpatient-only made explicit and enforced in-flow:** the hospital `health` step is conditional — it renders the inpatient/HIS disclosure plus an explicit acknowledgment checkbox persisted Clinic-scoped (`setup.outpatient_only_ack`); `step_is_complete('health')` and `save_health()` require it for `hospital_network` only. Non-hospital/legacy flows keep the informational health step unchanged. (Superseded by the corrective batch below: the acknowledgment must now be freshly affirmed on every health-step submission and is reset on any type/structure change or progress restart — rejected submissions still never destroy stored history.)
-  - **Medical-building handoff:** the review step renders an explicit Organization Manager provisioning handoff card (`data-cpms-building-handoff`): the wizard configures only the explicitly-scoped authorized Clinic, never creates or infers tenants, and Clinic creation happens only at «سازمان‌ها → مدیریت سازمان و درمانگاه‌ها». Finish stays fail-closed.
+  - **Medical-building handoff:** the review step renders an explicit Organization Manager provisioning handoff card (`data-cpms-building-handoff`): the wizard configures only the explicitly-scoped authorized Clinic, and does not create or infer tenants, and Clinic creation happens only at «ساختمان‌های پزشکان → مدیریت ساختمان پزشکان و درمانگاه‌ها». Finish stays fail-closed.
 - **Cross-admin resumability fixed:** `selected_facility_type()` now falls back to the persisted Clinic-scoped `setup.facility_type` (same pattern as structure). A second authorized admin with explicit membership and fresh ScopeContext sees the checked radio, the flow summary and the hospital/medical-building disclosures in real rendered HTML; GET still performs zero writes (settings and user-meta), and zero-membership actors get no inferred Clinic (TrustedClinicEstablisher `no_membership` throw is test-pinned).
 - **Evolution semantics (corrected documentation):** cross-flow facility/structure evolution after completion is **ALLOWED and non-destructive** — it is the sanctioned acceptance journey (`admin.multi.facility_resumes`). Writes are limited to Clinic-scoped config keys + acting-admin user-meta; tenant rows and the completion marker are never touched; invalid input is rejected preserving previously stored non-empty configuration.
 - **Tests:** `FacilityAdaptiveFlowEvolutionTest` expanded to 16 DB-backed methods, including real-HTML positive controls for cross-admin continuation, denied post-bootstrap writes for a membership-less administrator, zero-inference scope establishment, exact `missing_required_steps` after cross-flow evolution (`['سلامت سیستم']` → `[]` after the real acknowledgment), per-type adaptive inputs/validation (dental `min="2"`, rejected count writes nothing), explicit-optional users step, and non-destructive preservation snapshots. Unit contract extended (guidance key, users-optional for every flow).
@@ -244,11 +244,11 @@ The two paragraphs above in this same document (the ones headed "an activation r
 **Single-Clinic installs** behave exactly as before.
 
 **Organization-level journey:** see the next section. The per-Clinic wizard links hospital and medical-building flows
-to it (`data-cpms-org-facility-journey="1"`). Existing markers and the «مدیریت سازمان و درمانگاه‌ها» entry point stay.
+to it (`data-cpms-org-facility-journey="1"`). Existing markers and the «مدیریت ساختمان پزشکان و درمانگاه‌ها» entry point stay.
 
 ### Top-down Organization facility setup — hospital outpatient network and medical building (PR #253)
 
-Page: «سازمان‌ها ← راه‌اندازی مرکز چنددرمانگاهی» (`admin.php?page=cpms-facility-setup`), service:
+Page: «ساختمان‌های پزشکان ← راه‌اندازی مرکز چنددرمانگاهی» (`admin.php?page=cpms-facility-setup`), service:
 `FacilitySetupService`. The facility type is chosen first and adapts the remaining steps:
 
 | Step | Hospital (outpatient only) | Medical building | Authority |
@@ -286,7 +286,7 @@ Page: «سازمان‌ها ← راه‌اندازی مرکز چنددرمان�
   status `suspended` (it needs both `cpms_org_clinic_create` and `cpms_org_clinic_lifecycle`, DENY > GRANT > preset,
   under the Organization row lock; the status is read back before commit and recorded in the provisioning audit
   row). The row never exists as `active`, not even inside the creating transaction. Post-onboarding provisioning
-  on «سازمان‌ها» (`provision`) is unchanged and still creates an active Clinic.
+  on «ساختمان‌های پزشکان» (`provision`) is unchanged and still creates an active Clinic.
 - Any failure while creating (Clinic, primary Location, audit, plan write, plan audit) rolls the whole step back:
   no Clinic, Location, audit row or plan entry is committed. A retry adopts an existing Clinic with the request's
   deterministic slug only when it is still suspended; an active one is refused (`hold_failed`) and is never

@@ -51,7 +51,7 @@ final class CpmsAdminMenu {
 		'operations' => 'عملیات مطب',
 		'patients'   => 'بیماران',
 		'finance'    => 'مالی و تسویه',
-		'org'        => 'سازمان و درمانگاه',
+		'org'        => 'ساختمان پزشکان و درمانگاه',
 		'staff'      => 'کاربران و دسترسی',
 		'tools'      => 'پیامک و ابزارها',
 		'system'     => 'سیستم و راه‌اندازی',
@@ -70,35 +70,30 @@ final class CpmsAdminMenu {
 		'cpms-dashboard'                      => array( 'داشبورد', 'home', RolesAndCapabilities::CONFIG, true ),
 		'cpms-queue'                          => array( 'صف امروز', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
 		'cpms-doctor'                         => array( 'امروز پزشک', 'operations', RolesAndCapabilities::QUEUE_READ, true ),
-		'cpms-reports' => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- keep new entries unaligned.
-		'cpms-handwriting'                    => array( 'دست‌خط', 'operations', RolesAndCapabilities::NOTE_CREATE, false ),
-		'cpms-prescription-print'             => array( 'چاپ نسخه', 'operations', RolesAndCapabilities::RX_READ, false ),
 		'cpms-patients'                       => array( 'بیماران', 'patients', RolesAndCapabilities::PATIENT_READ, true ),
-		'cpms-patient-csv-import'             => array(
-			'درون‌ریزی بیماران',
-			'patients',
-			RolesAndCapabilities::PATIENT_CREATE,
-			true,
-		),
+		'cpms-patient-csv-import'             => array( 'درون‌ریزی بیماران', 'patients', RolesAndCapabilities::PATIENT_CREATE, true ),
 		'cpms-finance'                        => array( 'مالی و تسویه', 'finance', RolesAndCapabilities::FINANCE_READ, true ),
-		'cpms-finance-delegation'             => array( 'واگذاری مالی حساس', 'finance', 'read', false ),
-		'cpms-organizations'                  => array( 'سازمان‌ها', 'org', 'read', true ),
-		'cpms-clinic-management'              => array( 'مدیریت درمانگاه‌ها', 'org', 'read', false ),
-		'cpms-organization-managers'          => array( 'مدیران سازمان', 'org', 'read', false ),
-		'cpms-organization-manager-bootstrap' => array( 'فعال‌سازی مدیر اولیهٔ سازمان', 'org', 'manage_options', false ),
-		'cpms-facility-setup'                 => array( 'راه‌اندازی مرکز چنددرمانگاهی', 'org', 'read', false ),
-		'cpms-locations'                      => array( 'شعبه‌ها و محل‌ها', 'org', RolesAndCapabilities::CONFIG, true ),
-		'cpms-staff'                          => array( 'کاربران و دسترسی‌ها', 'staff', RolesAndCapabilities::CONFIG, true ),
+		'cpms-reports'                        => array( 'گزارش‌ها', 'operations', RolesAndCapabilities::REPORT_READ, true ),
 		'cpms-clinicians'                     => array( 'پزشکان و برنامه کاری', 'staff', RolesAndCapabilities::CONFIG, true ),
+		'cpms-staff'                          => array( 'کاربران و دسترسی‌ها', 'staff', RolesAndCapabilities::CONFIG, true ),
 		'cpms-roles'                          => array( 'مجوزهای پیشرفته', 'staff', 'manage_options', true ),
 		'cpms-custom-roles'                   => array( 'نقش‌های سفارشی', 'staff', 'read', false ),
-		'cpms-reception-recovery'             => array( 'بازیابی پذیرش', 'operations', RolesAndCapabilities::CONFIG, false ),
-		'cpms-sms'                            => array( 'پیامک و اعلان‌ها', 'tools', RolesAndCapabilities::SMS_CONFIG, true ),
-		'cpms-shortcodes'                     => array( 'کدهای کوتاه و نمایش در سایت', 'tools', 'manage_options', false ),
+		'cpms-locations'                      => array( 'شعبه‌ها و محل‌ها', 'org', RolesAndCapabilities::CONFIG, true ),
+		'cpms-settings'                       => array( 'تنظیمات', 'system', RolesAndCapabilities::CONFIG, true ),
 		'cpms-system'                         => array( 'سلامت سیستم', 'system', RolesAndCapabilities::CONFIG, true ),
-		'cpms-settings'                       => array( 'فنی و لاگ', 'system', RolesAndCapabilities::CONFIG, true ),
 		'cpms-wizard'                         => array( 'راه‌اندازی', 'system', RolesAndCapabilities::CONFIG, true ),
+		'cpms-sms'                            => array( 'پیامک و اعلان‌ها', 'tools', RolesAndCapabilities::SMS_CONFIG, false ),
+		'cpms-shortcodes'                     => array( 'کدهای کوتاه و نمایش در سایت', 'tools', 'manage_options', false ),
+		'cpms-organizations'                  => array( 'ساختمان‌های پزشکان', 'org', 'read', false ),
+		'cpms-clinic-management'              => array( 'مدیریت درمانگاه‌ها', 'org', 'read', false ),
+		'cpms-organization-managers'          => array( 'مدیران ساختمان پزشکان', 'org', 'read', false ),
+		'cpms-organization-manager-bootstrap' => array( 'فعال‌سازی مدیر اولیهٔ ساختمان پزشکان', 'org', 'manage_options', false ),
+		'cpms-facility-setup'                 => array( 'راه‌اندازی مرکز چنددرمانگاهی', 'org', 'read', false ),
 		'cpms-first-practice-setup'           => array( 'راه‌اندازی مطب من', 'system', 'manage_options', false ),
+		'cpms-reception-recovery'             => array( 'بازیابی پذیرش', 'operations', RolesAndCapabilities::CONFIG, false ),
+		'cpms-finance-delegation'             => array( 'واگذاری مالی حساس', 'finance', 'read', false ),
+		'cpms-handwriting'                    => array( 'دست‌خط', 'operations', RolesAndCapabilities::NOTE_CREATE, false ),
+		'cpms-prescription-print'             => array( 'چاپ نسخه', 'operations', RolesAndCapabilities::RX_READ, false ),
 	);
 
 	/**
@@ -145,7 +140,7 @@ final class CpmsAdminMenu {
 		// در انتهای خود user_can_access_admin_page() را اجرا می‌کند و اگر صفحه اصلاً در
 		// menu ثبت نشده باشد wp_die(403) می‌دهد — این کار قبل از admin_init اتفاق می‌افتد.
 		add_action( 'admin_menu', array( self::class, 'redirect_legacy' ), 5 );
-		add_action( 'in_admin_header', array( self::class, 'render_section_nav' ), 20 );
+		add_action( 'in_admin_header', array( self::class, 'render_demo_notice' ), 20 );
 		add_filter( 'plugin_action_links_' . self::basename(), array( self::class, 'action_links' ) );
 		add_action( 'admin_notices', array( self::class, 'onboarding_notice' ) );
 	}
@@ -230,7 +225,7 @@ final class CpmsAdminMenu {
 	 *
 	 * چرا: صفحات جزئی باید زیر «مدیریت مطب» ثبت شوند تا WordPress مجوز و
 	 * hookname درست را بسازد، اما فهرست زیرمنو نباید بیست‌وچند آیتم تخت شود.
-	 * کشفِ آن‌ها از طریق «ناوبری بخش‌ها» و URL مستقیم است.
+	 * کشفِ آن‌ها از طریق URL مستقیم است.
 	 *
 	 * نکتهٔ امنیتی: حذف از آرایهٔ زیرمنو فقط نمایش است؛ مجوز صفحه همان capability
 	 * ثبت‌شدهٔ خودش است و `$_registered_pages` دست‌نخورده می‌ماند.
@@ -315,6 +310,25 @@ final class CpmsAdminMenu {
 	 * آخرین مرحلهٔ admin_menu تا همهٔ ثبت‌کننده‌ها (اولویت پیش‌فرض 10) اجرا شده
 	 * باشند. ثبت‌های ناشناخته (افزونهٔ سوم) حفظ می‌شوند و انتهای فهرست می‌آیند.
 	 */
+	/**
+	 * آیا این ردیف باید در زیرمنو دیده شود؟
+	 *
+	 * ستون چهارمِ رَجیستری، به‌علاوهٔ یک استثنای پویا: «راه‌اندازی» فقط تا وقتی
+	 * setup کامل نشده نمایش داده می‌شود (ردیف ثبت‌شده باقی می‌ماند و با URL
+	 * مستقیم در دسترس است).
+	 */
+	public static function is_visible_in_submenu( string $slug ): bool {
+		if ( ! isset( self::PAGES[ $slug ] ) || empty( self::PAGES[ $slug ][3] ) ) {
+			return false;
+		}
+
+		if ( CpmsSetupWizard::PAGE_SLUG === $slug ) {
+			return true !== self::setup_completed_flag();
+		}
+
+		return true;
+	}
+
 	public static function order_submenu(): void {
 		$parent = self::parent_slug();
 		if ( ! isset( $GLOBALS['submenu'][ $parent ] ) || ! is_array( $GLOBALS['submenu'][ $parent ] ) ) {
@@ -353,6 +367,14 @@ final class CpmsAdminMenu {
 		}
 
 		$GLOBALS['submenu'][ $parent ] = $ordered; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- ordering a core menu registry has no core API; display order only, no capability change.
+
+		// ردیف‌هایی که رَجیستری «پنهان» اعلام می‌کند از زیرمنو حذف نمایشی می‌شوند
+		// (در `admin_head`، پس از بررسیِ دسترسیِ هسته). ثبت/مجوز دست‌نخورده است.
+		foreach ( array_keys( self::PAGES ) as $slug ) {
+			if ( ! self::is_visible_in_submenu( $slug ) ) {
+				self::hide_from_submenu( $slug );
+			}
+		}
 	}
 
 	/**
@@ -362,11 +384,9 @@ final class CpmsAdminMenu {
 	 */
 	public static function visible_slugs(): array {
 		$slugs = array();
-		foreach ( self::SECTIONS as $section => $label ) {
-			foreach ( self::PAGES as $slug => $page ) {
-				if ( $section === $page[1] && ! empty( $page[3] ) ) {
-					$slugs[] = $slug;
-				}
+		foreach ( array_keys( self::PAGES ) as $slug ) {
+			if ( self::is_visible_in_submenu( $slug ) ) {
+				$slugs[] = $slug;
 			}
 		}
 
@@ -419,43 +439,20 @@ final class CpmsAdminMenu {
 	}
 
 	/**
-	 * ناوبری بخش‌ها — بالای هر صفحهٔ CPMS رندر می‌شود.
+	 * Notice آزمایشی (Demo) — بالای صفحه‌های CPMS، مستقل از ناوبری.
 	 *
-	 * چرا اینجا و نه در هر صفحه: صفحات CPMS بیست‌وچهارتاست و تکرار یک فراخوانی در
-	 * همهٔ آن‌ها ناسازگاری می‌سازد؛ یک هوک، یک رفتار.
+	 * نوارِ لینک‌های «ناوبری بخش‌ها» عمداً حذف شده است (منوی کناری تنها مسیر
+	 * ناوبری است)؛ اما پیامِ حالت Demo یک اعلانِ محصولی است و می‌ماند.
 	 */
-	public static function render_section_nav(): void {
+	public static function render_demo_notice(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط تشخیص صفحهٔ نمایشی
 		$current = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
 
-		// معیار «صفحهٔ CPMS» رَجیستریِ همین کلاس است، نه allowlistِ assets:
-		// دو صفحهٔ مدیریت سازمان عمداً از آن allowlist بیرون‌اند (قرارداد
-		// IranGeographyAddressFormsTest) اما باید ناوبری بخش‌ها را هم داشته باشند.
 		if ( '' === $current || ! isset( self::PAGES[ $current ] ) ) {
 			return;
 		}
 
 		\ClinicCore\Application\Licensing\DemoNotice::render();
-		$groups = self::accessible_sections();
-		if ( array() === $groups ) {
-			return;
-		}
-
-		echo '<nav class="cpms-sectionnav" dir="rtl" aria-label="' . esc_attr( 'ناوبری بخش‌های مدیریت مطب' ) . '">';
-		foreach ( $groups as $section => $pages ) {
-			echo '<div class="cpms-sectionnav__group">';
-			echo '<span class="cpms-sectionnav__title">' . esc_html( (string) ( self::SECTIONS[ $section ] ?? $section ) ) . '</span>';
-			echo '<span class="cpms-sectionnav__links">';
-			foreach ( $pages as $slug => $label ) {
-				$is_current = $slug === $current;
-				echo '<a class="cpms-sectionnav__link' . ( $is_current ? ' is-current' : '' ) . '"'
-					. ( $is_current ? ' aria-current="page"' : '' )
-					. ' href="' . esc_url( admin_url( 'admin.php?page=' . $slug ) ) . '">'
-					. esc_html( $label ) . '</a>';
-			}
-			echo '</span></div>';
-		}
-		echo '</nav>';
 	}
 
 	/**

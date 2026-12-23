@@ -120,7 +120,7 @@ final class PatientIdentityActivator {
         if ( $organization_id === null || $organization_id <= 0 ) {
             throw PatientIdentityException::of(
                 'CLINIC_PATIENT_IDENTITY_ORG_UNRESOLVED',
-                __( 'سازمانِ این کلینیک قابل تشخیص نیست؛ ثبت بیمار انجام نشد.', 'cpms' ),
+                __( 'ساختمان پزشکانِ این کلینیک قابل تشخیص نیست؛ ثبت بیمار انجام نشد.', 'cpms' ),
                 500,
                 [ 'clinic_id' => $clinic_id ]
             );

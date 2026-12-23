@@ -2345,7 +2345,7 @@ final class App
      * (فقط Job refresh شبکه می‌رود).
      *
      * نصب بدون سند معتبر → پنجرهٔ فعال‌سازی (تصمیم کارفرما): نصب تازه
-     * ACTIVATION_PENDING (۷ روز) / نصب pre-F10 ACTIVATION_GRACE (۳۰ روز)؛
+     * ACTIVATION_PENDING (۳۰ روز) / نصب pre-F10 ACTIVATION_GRACE (۳۰ روز)؛
      * پایان پنجره بدون سند → RESTRICTED. حالت توسعه فقط صریح (CPMS_DEV_MODE
      * یا فیلتر cpms_license_dev_mode). ایمنی بیمار هرگز قفل نمی‌شود (§1).
      */

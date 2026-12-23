@@ -774,7 +774,7 @@ class WorkflowContractTests(unittest.TestCase):
         ):
             self.assertIn(f'("{slug}"', script, slug)
         # Persian RTL, overflow, keyboard and role-denial assertions must exist.
-        for needle in ('rtl', "scrollWidth", "keyboard-reaches-section-nav", "ROLE_MATRIX"):
+        for needle in ('rtl', "scrollWidth", "keyboard-reaches-menu-nav", "ROLE_MATRIX"):
             self.assertIn(needle, script)
         self.assertIn("FAIL admin narrow RTL acceptance", script)
 

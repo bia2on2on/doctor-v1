@@ -65,7 +65,7 @@ final class PatientIdentityException extends DomainException {
     public static function clinic_not_in_organization( int $clinic_id, int $organization_id ): self {
         return self::of(
             'CLINIC_PATIENT_IDENTITY_ORG_MISMATCH',
-            __( 'کلینیک به این سازمان تعلق ندارد.', 'cpms' ),
+            __( 'کلینیک به این ساختمان پزشکان تعلق ندارد.', 'cpms' ),
             422,
             [
                 'clinic_id'       => $clinic_id,

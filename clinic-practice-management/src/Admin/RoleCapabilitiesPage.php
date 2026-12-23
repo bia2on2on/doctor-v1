@@ -39,7 +39,8 @@ final class RoleCapabilitiesPage
         RolesAndCapabilities::ROLE_SECRETARY => 'منشی مطب (cpms_secretary)',
         RolesAndCapabilities::ROLE_DOCTOR => 'پزشک (cpms_doctor)',
         RolesAndCapabilities::ROLE_ACCOUNTANT => 'حسابدار (cpms_accountant)',
-        RolesAndCapabilities::ROLE_MANAGER => 'مدیر کلینیک (cpms_manager)',
+        // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the whole array keeps its historical arrow columns.
+        RolesAndCapabilities::ROLE_MANAGER => 'مدیر درمانگاه (cpms_manager)',
     ];
 
     /** نشانگر Cap حساس (P-11) — در UI با ⚠️ مشخص می‌شود. */

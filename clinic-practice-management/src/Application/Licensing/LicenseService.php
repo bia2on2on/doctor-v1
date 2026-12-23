@@ -90,7 +90,7 @@ final class LicenseService implements LicenseStateProvider
         }
 
         // بدون سند معتبر → وضعیتِ پنجرهٔ فعال‌سازی (تصمیم کارفرما):
-        //   fresh (نصب تازه، ۷ روز) → ACTIVATION_PENDING → RESTRICTED
+        //   fresh (نصب تازه، ۳۰ روز) → ACTIVATION_PENDING → RESTRICTED
         //   migration (pre-F10، ۳۰ روز) → ACTIVATION_GRACE → RESTRICTED
         // هرگز UNREACHABLE نیست — «قطع شبکه با داشتن سند» جای خودش است.
         return $this->activationWindowState(time());

@@ -622,6 +622,54 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
                     <ul data-role="slots-list" class="cpms-doc-queue-list"></ul>
                 </section>
 
+                <section class="cpms-doc-appointments cpms-doc-weekly" data-role="weekly-section" hidden>
+                    <div class="cpms-doc-section-head">
+                        <h2>برنامهٔ هفتگی من</h2>
+                        <span class="cpms-doc-count" data-role="weekly-count"></span>
+                    </div>
+                    <div class="cpms-doc-slots-tools" style="flex-wrap:wrap">
+                        <button type="button" class="cpms-doc-btn cpms-doc-btn--primary" data-role="weekly-add">افزودن</button>
+                    </div>
+                    <p class="cpms-doc-success" data-role="weekly-success" role="status" aria-live="polite" hidden></p>
+                    <p class="cpms-doc-error" data-role="weekly-error" role="alert" hidden></p>
+                    <div data-role="weekly-empty" class="cpms-doc-empty" hidden>هنوز برنامه‌ای ثبت نشده است. با دکمهٔ «افزودن» یک روز و ساعت کاری اضافه کنید.</div>
+                    <ul data-role="weekly-list" class="cpms-doc-queue-list"></ul>
+                    <form class="cpms-doc-weekly-form" data-role="weekly-form" hidden>
+                        <h3 data-role="weekly-form-title">افزودن برنامه</h3>
+                        <input type="hidden" data-role="weekly-id" value="">
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+                            <label>روز
+                                <select data-role="weekly-day">
+                                    <option value="0">شنبه</option>
+                                    <option value="1">یکشنبه</option>
+                                    <option value="2">دوشنبه</option>
+                                    <option value="3">سه‌شنبه</option>
+                                    <option value="4">چهارشنبه</option>
+                                    <option value="5">پنجشنبه</option>
+                                    <option value="6">جمعه</option>
+                                </select>
+                            </label>
+                            <label>شعبه
+                                <select data-role="weekly-location"></select>
+                            </label>
+                            <label>از ساعت
+                                <input type="time" data-role="weekly-start" autocomplete="off" required>
+                            </label>
+                            <label>تا ساعت
+                                <input type="time" data-role="weekly-end" autocomplete="off" required>
+                            </label>
+                            <label>مدت هر نوبت (دقیقه)
+                                <input type="number" min="5" max="240" step="5" data-role="weekly-duration" value="20" autocomplete="off">
+                            </label>
+                        </div>
+                        <p class="cpms-doc-error" data-role="weekly-form-error" role="alert" hidden></p>
+                        <div class="cpms-doc-slots-tools" style="flex-wrap:wrap;padding-inline:0">
+                            <button type="submit" class="cpms-doc-btn cpms-doc-btn--primary" data-role="weekly-save">ذخیره</button>
+                            <button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-role="weekly-cancel">انصراف</button>
+                        </div>
+                    </form>
+                </section>
+
                 <section class="cpms-doc-no-data" data-role="no-data" hidden>
                     <h3>داده‌ای برای نمایش وجود ندارد</h3>
                     <p>هیچ شعبه فعالی برای این مطب یافت نشد یا هنوز انتخاب انجام نشده است.</p>
@@ -691,7 +739,11 @@ var state = {
     slotRows: [],
     slotDate: null,
     slotBusy: false,
-    slotDaySeq: 0
+    slotDaySeq: 0,
+    weeklyRows: [],
+    weeklyLocations: [],
+    weeklyConfirmId: null,
+    weeklyFormOpen: false
 };
 
 function apiUrl(path){
@@ -2747,6 +2799,7 @@ document.addEventListener('change', function(ev){
         resetSlotDay();
         renderLocationSelector();
         renderSelectedContext();
+        loadWeeklySchedule();
         if ( state.selectedClinicId ) {
             var requestedClinic = state.selectedClinicId;
             loadLocations(requestedClinic).then(function(){
@@ -3007,10 +3060,259 @@ function bindSlotDay(){
     if ( picker ) picker.addEventListener('change', function(){ loadSlotDay(picker.value, false); });
 }
 
+// ================= D8 — the doctor's own weekly schedule =================
+// This screen reads and writes /doctor/portal/schedules. The Clinic travels in
+// the scope headers; the server derives the doctor from the logged-in user, so
+// no clinician id is ever sent from this page.
+var WEEKDAY_NAMES = ['شنبه','یکشنبه','دوشنبه','سه‌شنبه','چهارشنبه','پنجشنبه','جمعه'];
+
+function weeklyDigits(value){ return cpmsFaDigits(String(value == null ? '' : value)); }
+
+function weeklyNotice(kind, text){
+    var ok = qs('[data-role="weekly-success"]');
+    var err = qs('[data-role="weekly-error"]');
+    var formErr = qs('[data-role="weekly-form-error"]');
+    if ( ok ) { ok.textContent=''; hide(ok); }
+    if ( err ) { err.textContent=''; hide(err); }
+    if ( formErr ) { formErr.textContent=''; hide(formErr); }
+    if ( !text ) return;
+    var target = ( kind === 'error' ) ? ( state.weeklyFormOpen && formErr ? formErr : err ) : ok;
+    if ( !target ) return;
+    target.textContent = String(text);
+    show(target);
+}
+
+function weeklyRange(row){
+    return weeklyDigits(row.start_time) + ' تا ' + weeklyDigits(row.end_time);
+}
+
+function weeklyRowActions(row, pending){
+    var id = esc(row.id);
+    var edit = '<button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-action="weekly-edit" data-schedule-id="' + id + '">ویرایش</button>';
+    if ( pending ) {
+        return edit +
+            '<button type="button" class="cpms-doc-btn cpms-doc-btn--primary" data-action="weekly-delete-yes" data-schedule-id="' + id + '">تأیید حذف</button>' +
+            '<button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-action="weekly-delete-no" data-schedule-id="' + id + '">انصراف</button>';
+    }
+    return edit + '<button type="button" class="cpms-doc-btn cpms-doc-btn--ghost" data-action="weekly-delete" data-schedule-id="' + id + '">حذف</button>';
+}
+
+function renderWeeklySchedule(){
+    var sec = qs('[data-role="weekly-section"]');
+    var list = qs('[data-role="weekly-list"]');
+    var empty = qs('[data-role="weekly-empty"]');
+    var count = qs('[data-role="weekly-count"]');
+    if ( !sec || !list ) return;
+    if ( !state.selectedClinicId ) { hide(sec); list.innerHTML=''; return; }
+    show(sec);
+    var rows = (state.weeklyRows || []).slice().sort(function(a,b){
+        var da = parseInt(a.day_of_week,10), db = parseInt(b.day_of_week,10);
+        if ( da !== db ) return da - db;
+        return String(a.start_time).localeCompare(String(b.start_time));
+    });
+    list.innerHTML = rows.map(function(row){
+        var pending = state.weeklyConfirmId === parseInt(row.id,10);
+        var meta = [];
+        if ( row.location_name ) meta.push(esc(row.location_name));
+        if ( row.appointment_duration_min ) meta.push(weeklyDigits(row.appointment_duration_min) + ' دقیقه');
+        if ( row.is_active === false ) meta.push('غیرفعال');
+        var warning = ( pending && parseInt(row.booked_ahead,10) > 0 )
+            ? '<span class="cpms-doc-error">این روز ' + weeklyDigits(row.booked_ahead) + ' نوبت ثبت‌شده دارد؛ نوبت‌ها حذف نمی‌شوند ولی ساعت‌های آزاد این روز بسته می‌شود.</span>'
+            : '';
+        return '<li class="cpms-doc-queue-item" data-role="weekly-item" data-schedule-id="' + esc(row.id) + '">' +
+            '<div class="cpms-doc-queue-main"><strong class="cpms-doc-appt-time">' + esc(WEEKDAY_NAMES[parseInt(row.day_of_week,10)] || '') + ' — ' + esc(weeklyRange(row)) + '</strong>' +
+            ( meta.length ? '<span class="cpms-doc-slot-label">' + meta.join(' • ') + '</span>' : '' ) + warning + '</div>' +
+            '<div class="cpms-doc-queue-aside" style="display:flex;flex-wrap:wrap;gap:6px">' + weeklyRowActions(row, pending) + '</div></li>';
+    }).join('');
+    if ( count ) count.textContent = weeklyDigits(rows.length) + ' روز';
+    if ( empty ) { if ( rows.length ) hide(empty); else show(empty); }
+    weeklyFillLocations();
+}
+
+function weeklyFillLocations(){
+    var sel = qs('[data-role="weekly-location"]');
+    if ( !sel ) return;
+    var locs = (state.weeklyLocations && state.weeklyLocations.length) ? state.weeklyLocations : state.locations;
+    var current = sel.value;
+    sel.innerHTML = (locs || []).map(function(loc){
+        return '<option value="' + esc(loc.id) + '">' + esc(loc.name) + '</option>';
+    }).join('');
+    if ( current ) sel.value = current;
+    else if ( state.selectedLocationId ) sel.value = String(state.selectedLocationId);
+}
+
+function loadWeeklySchedule(){
+    if ( !state.selectedClinicId ) {
+        state.weeklyRows = [];
+        state.weeklyLocations = [];
+        state.weeklyConfirmId = null;
+        renderWeeklySchedule();
+        return Promise.resolve(false);
+    }
+    return api('GET','/doctor/portal/schedules',null,scopeHeaders()).then(function(r){
+        var body = r.body || {};
+        if ( r.status !== 200 ) {
+            weeklyNotice('error', body.message || 'برنامهٔ هفتگی بارگذاری نشد.');
+            return false;
+        }
+        var payload = (body && body.data) || body || {};
+        state.weeklyRows = Array.isArray(payload.schedules) ? payload.schedules : [];
+        state.weeklyLocations = Array.isArray(payload.locations) ? payload.locations : [];
+        state.weeklyConfirmId = null;
+        renderWeeklySchedule();
+        return true;
+    }).catch(function(){
+        weeklyNotice('error','خطای شبکه هنگام بارگذاری برنامهٔ هفتگی.');
+        return false;
+    });
+}
+
+function weeklyOpenForm(row){
+    var form = qs('[data-role="weekly-form"]');
+    var title = qs('[data-role="weekly-form-title"]');
+    if ( !form ) return;
+    state.weeklyFormOpen = true;
+    state.weeklyConfirmId = null;
+    weeklyNotice('', '');
+    var idEl = qs('[data-role="weekly-id"]');
+    var dayEl = qs('[data-role="weekly-day"]');
+    var locEl = qs('[data-role="weekly-location"]');
+    var startEl = qs('[data-role="weekly-start"]');
+    var endEl = qs('[data-role="weekly-end"]');
+    var durEl = qs('[data-role="weekly-duration"]');
+    if ( row ) {
+        if ( idEl ) idEl.value = String(row.id);
+        if ( dayEl ) { dayEl.value = String(parseInt(row.day_of_week,10)); dayEl.disabled = true; }
+        if ( locEl ) { locEl.value = String(parseInt(row.location_id,10)); locEl.disabled = true; }
+        if ( startEl ) startEl.value = String(row.start_time || '');
+        if ( endEl ) endEl.value = String(row.end_time || '');
+        if ( durEl ) durEl.value = String(parseInt(row.appointment_duration_min,10) || 20);
+        if ( title ) title.textContent = 'ویرایش برنامه';
+    } else {
+        if ( idEl ) idEl.value = '';
+        if ( dayEl ) dayEl.disabled = false;
+        if ( locEl ) locEl.disabled = false;
+        if ( startEl ) startEl.value = '';
+        if ( endEl ) endEl.value = '';
+        if ( durEl ) durEl.value = '20';
+        if ( title ) title.textContent = 'افزودن برنامه';
+    }
+    weeklyFillLocations();
+    show(form);
+    renderWeeklySchedule();
+    if ( startEl ) startEl.focus();
+}
+
+function weeklyCloseForm(){
+    var form = qs('[data-role="weekly-form"]');
+    state.weeklyFormOpen = false;
+    if ( form ) hide(form);
+    var dayEl = qs('[data-role="weekly-day"]');
+    var locEl = qs('[data-role="weekly-location"]');
+    if ( dayEl ) dayEl.disabled = false;
+    if ( locEl ) locEl.disabled = false;
+    weeklyNotice('', '');
+}
+
+function weeklySubmit(){
+    var idEl = qs('[data-role="weekly-id"]');
+    var id = idEl ? parseInt(idEl.value, 10) : 0;
+    var startEl = qs('[data-role="weekly-start"]');
+    var endEl = qs('[data-role="weekly-end"]');
+    var durEl = qs('[data-role="weekly-duration"]');
+    var dayEl = qs('[data-role="weekly-day"]');
+    var locEl = qs('[data-role="weekly-location"]');
+    var payload = {
+        start_time: startEl ? String(startEl.value || '') : '',
+        end_time: endEl ? String(endEl.value || '') : '',
+        appointment_duration_min: durEl ? (parseInt(durEl.value, 10) || 20) : 20
+    };
+    if ( !id ) {
+        payload.day_of_week = dayEl ? parseInt(dayEl.value, 10) : 0;
+        payload.location_id = locEl ? parseInt(locEl.value, 10) : 0;
+    }
+    var method = id ? 'PUT' : 'POST';
+    var path = id ? '/doctor/portal/schedules/' + encodeURIComponent(String(id)) : '/doctor/portal/schedules';
+    var save = qs('[data-role="weekly-save"]');
+    if ( save ) save.disabled = true;
+    return api(method, path, payload, scopeHeaders()).then(function(r){
+        if ( save ) save.disabled = false;
+        var body = r.body || {};
+        if ( r.status !== 200 ) {
+            weeklyNotice('error', body.message || 'برنامه ذخیره نشد.');
+            return false;
+        }
+        weeklyCloseForm();
+        return loadWeeklySchedule().then(function(){
+            weeklyNotice('success', id ? 'برنامهٔ این روز ویرایش شد.' : 'برنامهٔ این روز اضافه شد.');
+            return true;
+        });
+    }).catch(function(){
+        if ( save ) save.disabled = false;
+        weeklyNotice('error','خطای شبکه هنگام ذخیرهٔ برنامه.');
+        return false;
+    });
+}
+
+function weeklyDelete(id){
+    var scheduleId = parseInt(id, 10);
+    if ( !scheduleId ) return Promise.resolve(false);
+    return api('DELETE','/doctor/portal/schedules/' + encodeURIComponent(String(scheduleId)), null, scopeHeaders()).then(function(r){
+        var body = r.body || {};
+        if ( r.status !== 200 ) {
+            weeklyNotice('error', body.message || 'برنامه حذف نشد.');
+            return false;
+        }
+        state.weeklyConfirmId = null;
+        return loadWeeklySchedule().then(function(){
+            weeklyNotice('success','برنامهٔ این روز حذف شد.');
+            return true;
+        });
+    }).catch(function(){
+        weeklyNotice('error','خطای شبکه هنگام حذف برنامه.');
+        return false;
+    });
+}
+
+function weeklyFindRow(id){
+    var target = parseInt(id, 10);
+    var rows = state.weeklyRows || [];
+    for ( var i = 0; i < rows.length; i += 1 ) {
+        if ( parseInt(rows[i].id, 10) === target ) return rows[i];
+    }
+    return null;
+}
+
+function bindWeeklySchedule(){
+    var sec = qs('[data-role="weekly-section"]');
+    if ( sec ) {
+        sec.addEventListener('click', function(ev){
+            var node = ev.target;
+            if ( !node || typeof node.getAttribute !== 'function' ) return;
+            var action = node.getAttribute('data-action');
+            var id = node.getAttribute('data-schedule-id');
+            if ( !action ) return;
+            if ( action === 'weekly-edit' ) { var row = weeklyFindRow(id); if ( row ) weeklyOpenForm(row); return; }
+            if ( action === 'weekly-delete' ) { state.weeklyConfirmId = parseInt(id,10); weeklyNotice('', ''); renderWeeklySchedule(); return; }
+            if ( action === 'weekly-delete-no' ) { state.weeklyConfirmId = null; renderWeeklySchedule(); return; }
+            if ( action === 'weekly-delete-yes' ) { weeklyDelete(id); }
+        });
+    }
+    var add = qs('[data-role="weekly-add"]');
+    if ( add ) add.addEventListener('click', function(){ weeklyOpenForm(null); });
+    var cancel = qs('[data-role="weekly-cancel"]');
+    if ( cancel ) cancel.addEventListener('click', function(){ state.weeklyConfirmId = null; weeklyCloseForm(); });
+    var form = qs('[data-role="weekly-form"]');
+    if ( form ) form.addEventListener('submit', function(ev){ ev.preventDefault(); weeklySubmit(); });
+}
+
+
 function start(){
     if ( !CFG.is_doctor ) return;
     bindSlotDay();
+    bindWeeklySchedule();
     loadContext().then(function(){
+        loadWeeklySchedule();
         if ( state.pollPaused && document.visibilityState === 'hidden' ) return;
         state.timer = setInterval(pollQueue, 5000);
     });

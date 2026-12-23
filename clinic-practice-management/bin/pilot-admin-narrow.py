@@ -42,11 +42,23 @@ SLUGS = [
     ("cpms-sms", "پیامک و اعلان‌ها"),
     ("cpms-custom-roles", "نقش‌های سفارشی"),
     ("cpms-finance-delegation", "واگذاری مالی حساس"),
-    ("cpms-organizations", "سازمان‌ها"),
-    ("cpms-organization-managers", "مدیران سازمان"),
-    ("cpms-organization-manager-bootstrap", "فعال‌سازی مدیر اولیهٔ سازمان"),
+    ("cpms-organizations", "ساختمان‌های پزشکان"),
+    ("cpms-organization-managers", "مدیران ساختمان پزشکان"),
+    ("cpms-organization-manager-bootstrap", "فعال‌سازی مدیر اولیهٔ ساختمان پزشکان"),
     ("cpms-shortcodes", "کدهای کوتاه"),
 ]
+
+# صفحاتی که ستونِ «نمایش در زیرمنو» در رَجیستریِ CpmsAdminMenu برایشان false است:
+# هیچ لینکی در زیرمنوی «مدیریت مطب» ندارند و مسیرشان فقط URLِ مستقیم است.
+SUBMENU_HIDDEN = {
+    "cpms-sms",
+    "cpms-custom-roles",
+    "cpms-finance-delegation",
+    "cpms-organizations",
+    "cpms-organization-managers",
+    "cpms-organization-manager-bootstrap",
+    "cpms-shortcodes",
+}
 
 # نقش‌ها و انتظارِ دسترسیِ مستقیم (B-3: role-appropriate access + denial).
 # (user, pass, slug, allowed)
@@ -163,33 +175,49 @@ def check_page(page, slug, label, width):
         ",".join(metrics["wide"]),
     )
 
-    # ناوبریِ بخش‌ها: لینکِ همان صفحه باید aria-current داشته باشد و قابلِ کلیک باشد.
+    # ناوبری: تنها مسیرِ ناوبریِ پنل، زیرمنوی واحدِ «مدیریت مطب» است (نوارِ
+    # «ناوبری بخش‌ها» در همین انتشار حذف شد). صفحهٔ جاری باید در همان زیرمنو
+    # نشانه‌گذاری شود؛ صفحه‌ای که رَجیستری عمداً از زیرمنو پنهانش می‌کند
+    # (ستونِ «نمایش در زیرمنو» = false، یعنی دسترسی فقط با URLِ مستقیم) نباید
+    # هیچ لینکی در زیرمنو داشته باشد.
     nav = page.evaluate(
-        """() => {
-            const nav = document.querySelector('.cpms-sectionnav');
-            if (!nav) return { present: false };
-            const current = nav.querySelector('.cpms-sectionnav__link[aria-current="page"]');
-            const links = nav.querySelectorAll('a.cpms-sectionnav__link');
+        """(title) => {
+            const menu = document.querySelector('#adminmenu');
+            if (!menu) return { present: false, reason: 'no-adminmenu' };
+            const parent = Array.from(menu.querySelectorAll('.menu-top > a'))
+                .find((a) => ((a.querySelector('.wp-menu-name') || a).textContent || '').trim() === title);
+            if (!parent) return { present: false, reason: 'no-unified-menu' };
+            const wrap = parent.closest('li.menu-top') || parent.parentElement;
+            const links = Array.from(wrap.querySelectorAll('.wp-submenu a'));
+            const current = links.find((a) => a.classList.contains('current'));
             return {
                 present: true,
                 links: links.length,
+                hrefs: links.map((a) => a.getAttribute('href') || ''),
                 current: current ? (current.getAttribute('href') || '') : '',
-                label: nav.getAttribute('aria-label') || '',
+                label: ((parent.querySelector('.wp-menu-name') || parent).textContent || '').trim(),
             };
-        }"""
+        }""",
+        MENU_TITLE,
     )
-    page_visible = False
-    if slug in ("cpms-organization-managers", "cpms-organization-manager-bootstrap"):
-        # این دو صفحه عمداً بیرونِ allowlistِ assets عمومی‌اند (قرارداد
-        # IranGeographyAddressFormsTest) و CSS اختصاصیِ خودشان را دارند؛
-        # ناوبریِ بخش‌ها در آن‌ها هم باید حاضر باشد.
-        page_visible = nav["present"]
+    own_param = re.compile(r"[?&]page=" + re.escape(slug) + r"(?:&|$)")
+    own_links = [href for href in (nav.get("hrefs") or []) if own_param.search(href)]
+    record(
+        bool(nav.get("present")) and int(nav.get("links", 0)) > 0,
+        f"{prefix} menu-nav",
+        f"links={nav.get('links', 0)} reason={nav.get('reason', '')}",
+    )
+    record(nav.get("label") == MENU_TITLE, f"{prefix} menu-nav-name", str(nav.get("label", "")))
+    if slug in SUBMENU_HIDDEN:
+        # پیمانِ چیدمان: صفحهٔ عمداً‌پنهان در زیرمنو پیشنهاد نمی‌شود.
+        record(not own_links, f"{prefix} menu-nav-hidden", f"count={len(own_links)}")
     else:
-        page_visible = nav["present"] and nav["links"] > 0
-    record(page_visible, f"{prefix} section-nav", f"links={nav.get('links', 0)}")
-    if nav.get("present"):
-        record(slug in (nav.get("current") or ""), f"{prefix} section-nav-current", nav.get("current", ""))
-        record(bool(nav.get("label")), f"{prefix} section-nav-aria-label", nav.get("label", ""))
+        record(len(own_links) == 1, f"{prefix} menu-nav-link-unique", f"count={len(own_links)}")
+        record(
+            bool(own_param.search(str(nav.get("current", "")))),
+            f"{prefix} menu-nav-current",
+            str(nav.get("current", "")),
+        )
 
     # سایدبار در عرضِ باریک: تاگلِ منو باید وجود داشته باشد و منو را باز کند،
     # و آیتمِ منوی واحد «مدیریت مطب» باید در #adminmenu موجود باشد.
@@ -229,44 +257,56 @@ def check_page(page, slug, label, width):
     else:
         record(True, f"{prefix} sidebar-toggle-opens", "no toggle needed")
 
-    # Keyboard accessibility: focus body, Tab until a section-nav link is reached,
-    # then explicitly focus the unique link of this page (page=<slug> in its href)
-    # and activate it with Enter. Substring matching on href is not enough:
-    # `page=cpms-organizations` is a substring of `page=cpms-organization-managers`,
-    # so the page query param is matched exactly.
+    # Keyboard accessibility: from the body, Tab must reach the unified
+    # navigation — the «مدیریت مطب» item or one of its submenu links. Substring
+    # matching on href is not enough: `page=cpms-organizations` is a substring of
+    # `page=cpms-organization-managers`, so the page query param is matched
+    # exactly below.
     page.evaluate("() => { document.body.setAttribute('tabindex', '-1'); document.body.focus(); }")
     reached = False
     for _ in range(80):
         page.keyboard.press("Tab")
         reached = page.evaluate(
-            "() => { const el = document.activeElement; return !!(el && el.classList && el.classList.contains('cpms-sectionnav__link')); }"
+            "() => { const el = document.activeElement; return !!(el && el.tagName === 'A' && el.closest('#adminmenu')); }"
         )
         if reached:
             break
-    record(reached, f"{prefix} keyboard-reaches-section-nav")
+    record(reached, f"{prefix} keyboard-reaches-menu-nav")
 
-    # Resolve the unique target link: the section-nav link whose page query param
-    # is exactly this page's slug. The page param is parsed with a fixed regex and
-    # compared by value (slug === m[1]) so slugs are never interpolated into a JS
-    # regular expression (no escaping pitfalls, e.g. cpms-organizations vs
-    # cpms-organization-managers).
+    # Resolve the unique target to activate with the keyboard: the submenu link
+    # whose page query param is exactly this page's slug. The page param is
+    # parsed with a fixed regex and compared by value (slug === m[1]) so slugs
+    # are not interpolated into a JS regular expression (no escaping pitfalls,
+    # e.g. cpms-organizations vs cpms-organization-managers). A page the menu
+    # deliberately hides has no such link, so the unified parent item itself is
+    # the keyboard-activated target.
+    TARGET_JS = """(args) => {
+        const slug = args[0];
+        const title = args[1];
+        const parentMode = args[2];
+        const re = /[?&]page=([^&]*)/;
+        const menu = document.querySelector('#adminmenu');
+        if (!menu) return null;
+        const parent = Array.from(menu.querySelectorAll('.menu-top > a'))
+            .find((a) => ((a.querySelector('.wp-menu-name') || a).textContent || '').trim() === title);
+        if (!parent) return null;
+        if (parentMode) return parent;
+        const wrap = parent.closest('li.menu-top') || parent.parentElement;
+        return Array.from(wrap.querySelectorAll('.wp-submenu a')).find((el) => {
+            const m = (el.getAttribute('href') || '').match(re);
+            return m && m[1] === slug;
+        }) || null;
+    }"""
     target = page.evaluate(
-        """(slug) => {
-            const re = /[?&]page=([^&]*)/;
-            const links = Array.from(document.querySelectorAll('a.cpms-sectionnav__link'));
-            const matches = links.filter((el) => {
-                const m = (el.getAttribute('href') || '').match(re);
-                return m && m[1] === slug;
-            });
-            return { count: matches.length, href: matches[0] ? matches[0].getAttribute('href') || '' : '' };
-        }""",
-        slug,
+        "(args) => { const el = (" + TARGET_JS + ")(args);"
+        " return { count: el ? 1 : 0, href: el ? (el.getAttribute('href') || '') : '' }; }",
+        [slug, MENU_TITLE, slug in SUBMENU_HIDDEN],
     )
     target_count = int(target.get("count", 0)) if isinstance(target, dict) else 0
     target_href = str(target.get("href", "")) if isinstance(target, dict) else ""
     record(
         target_count == 1,
-        f"{prefix} section-nav-link-unique",
+        f"{prefix} keyboard-target-unique",
         f"count={target_count} href={target_href.split(BASE)[-1][:80] if target_href else ''}",
     )
 
@@ -275,18 +315,11 @@ def check_page(page, slug, label, width):
     target_locator = None
     if target_count == 1:
         focused_target = page.evaluate(
-            """(slug) => {
-                const re = /[?&]page=([^&]*)/;
-                const el = Array.from(document.querySelectorAll('a.cpms-sectionnav__link')).find((el) => {
-                    const m = (el.getAttribute('href') || '').match(re);
-                    return m && m[1] === slug;
-                });
-                if (el) { el.focus(); return true; }
-                return false;
-            }""",
-            slug,
+            "(args) => { const el = (" + TARGET_JS + ")(args); if (!el) return false; el.focus();"
+            " return document.activeElement === el; }",
+            [slug, MENU_TITLE, slug in SUBMENU_HIDDEN],
         )
-        target_locator = page.locator('a.cpms-sectionnav__link[href="' + target_href + '"]').first
+        target_locator = page.locator('#adminmenu a[href="' + target_href + '"]').first
 
     # Enter activates a focused link in a real browser. Playwright's synthetic
     # key events dispatch keydown/keyup but do NOT perform default browser
@@ -311,9 +344,7 @@ def check_page(page, slug, label, width):
         except Exception:  # noqa: BLE001 - if the navigation event is missed, URL/DOM decide
             nav_committed = False
         try:
-            page.wait_for_url(
-                re.compile(r"[?&]page=" + re.escape(slug) + r"(?:&|$)"), timeout=15000
-            )
+            page.wait_for_url(re.compile(r"[?&]page="), timeout=15000)
         except Exception:  # noqa: BLE001 - target URL may be pending; the criterion below decides
             pass
         try:
@@ -322,55 +353,77 @@ def check_page(page, slug, label, width):
             pass
         url_after = page.url
 
-    current_ok = page.evaluate(
-        """(slug) => {
-            const re = /[?&]page=([^&]*)/;
-            const cur = document.querySelector('.cpms-sectionnav__link[aria-current="page"]');
-            if (!cur) return false;
-            const m = (cur.getAttribute('href') || '').match(re);
-            return m && m[1] === slug;
-        }""",
-        slug,
-    )
-    url_matches = re.search(r"[?&]page=" + re.escape(slug) + r"(?:&|$)", url_after) is not None
-    activated = nav_committed or (url_after != before_url and url_matches)
-
-    if target_count == 1 and focused_target:
+    if slug in SUBMENU_HIDDEN:
+        # Enter on the unified parent opens the first page of its own menu; a
+        # real navigation inside that menu is what the keyboard proves here.
+        inside_menu = re.search(r"[?&]page=", url_after) is not None
+        activated = nav_committed or (url_after != before_url and inside_menu)
         record(
-            activated and url_matches and current_ok,
-            f"{prefix} keyboard-activates-link",
-            f"nav_committed={int(nav_committed)} url_matches={int(url_matches)} current_ok={int(current_ok)}",
+            activated,
+            f"{prefix} keyboard-activates-menu",
+            f"nav_committed={int(nav_committed)} url={url_after.split(BASE)[-1][:80]}",
         )
-        if not (activated and url_matches and current_ok):
-            active = page.evaluate(
-                "() => { const el = document.activeElement; return el ? el.tagName + '.' + String(el.className) + ' [href=' + el.getAttribute('href') + ']' : '(none)'; }"
-            )
-            print(
-                "DIAG "
-                + prefix
-                + " keyboard: url_before="
-                + before_url
-                + " url_after="
-                + url_after
-                + " nav_committed="
-                + str(int(nav_committed))
-                + " url_matches="
-                + str(int(url_matches))
-                + " current_ok="
-                + str(int(current_ok))
-                + " sectionnav_present="
-                + str(bool(nav.get("present")))
-                + " target_count="
-                + str(target_count)
-                + " activeElement="
-                + active
-            )
+        # The remaining checks describe the page under test, not the landing page.
+        page.goto(url, wait_until="domcontentloaded")
+        page.wait_for_timeout(120)
     else:
-        record(
-            False,
-            f"{prefix} keyboard-activates-link",
-            f"target not unique/focused (count={target_count} focused={int(focused_target)})",
+        current_ok = page.evaluate(
+            """(args) => {
+                const slug = args[0];
+                const title = args[1];
+                const re = /[?&]page=([^&]*)/;
+                const menu = document.querySelector('#adminmenu');
+                if (!menu) return false;
+                const parent = Array.from(menu.querySelectorAll('.menu-top > a'))
+                    .find((a) => ((a.querySelector('.wp-menu-name') || a).textContent || '').trim() === title);
+                if (!parent) return false;
+                const wrap = parent.closest('li.menu-top') || parent.parentElement;
+                const cur = Array.from(wrap.querySelectorAll('.wp-submenu a.current'))[0] || null;
+                if (!cur) return false;
+                const m = (cur.getAttribute('href') || '').match(re);
+                return !!m && m[1] === slug;
+            }""",
+            [slug, MENU_TITLE],
         )
+        url_matches = re.search(r"[?&]page=" + re.escape(slug) + r"(?:&|$)", url_after) is not None
+        activated = nav_committed or (url_after != before_url and url_matches)
+
+        if target_count == 1 and focused_target:
+            record(
+                activated and url_matches and current_ok,
+                f"{prefix} keyboard-activates-link",
+                f"nav_committed={int(nav_committed)} url_matches={int(url_matches)} current_ok={int(current_ok)}",
+            )
+            if not (activated and url_matches and current_ok):
+                active = page.evaluate(
+                    "() => { const el = document.activeElement; return el ? el.tagName + '.' + String(el.className) + ' [href=' + el.getAttribute('href') + ']' : '(none)'; }"
+                )
+                print(
+                    "DIAG "
+                    + prefix
+                    + " keyboard: url_before="
+                    + before_url
+                    + " url_after="
+                    + url_after
+                    + " nav_committed="
+                    + str(int(nav_committed))
+                    + " url_matches="
+                    + str(int(url_matches))
+                    + " current_ok="
+                    + str(int(current_ok))
+                    + " menu_nav_present="
+                    + str(bool(nav.get("present")))
+                    + " target_count="
+                    + str(target_count)
+                    + " activeElement="
+                    + active
+                )
+        else:
+            record(
+                False,
+                f"{prefix} keyboard-activates-link",
+                f"target not unique/focused (count={target_count} focused={int(focused_target)})",
+            )
 
     # کنترل‌های فرم/دکمه: ارتفاعِ لمسی ≥ 32px برای دکمه‌های اصلی (WCAG 2.2 AA در حدِ این گیت).
     touch = page.evaluate(

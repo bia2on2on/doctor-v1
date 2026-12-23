@@ -121,7 +121,7 @@ Reference شناسهٔ محل custody است، نه مقدارِ secret. catalog
 
 برای رسیدن به `reconstructAndPreflight()` لازم است:
 
-- CPMS با کدِ Slice 2D و autoload/dependencyهای production موجود، در WordPressی که به‌طور عادی bootstrap شده اجرا شود؛ PHP حداقل `8.1`، runtime شصت‌وچهاربیتی، Sodium و AWS SDK موجود باشند.
+- CPMS با کدِ Slice 2D و autoload/dependencyهای production موجود، در WordPressی که به‌طور عادی bootstrap شده اجرا شود؛ PHP حداقل `8.1`، runtime شصت‌وچهاربیتی و AWS SDK لازم‌اند. افزونهٔ PHP sodium لازم نیست: نسخهٔ داخلی `sodium_compat` همراه WordPress استفاده می‌شود؛ اگر افزونهٔ میزبان حاضر باشد سریع‌تر است. در نبود افزونه، throughput نسخهٔ داخلی برای mirror حدود 0.22 MB/s در هر جهت اندازه‌گیری شد (1 MiB حدود 4.6 ثانیه، 16 MiB حدود 74 ثانیه، 64 MiB حدود 5 دقیقه؛ اوج حافظه 10–12 MB).
 - خودِ بکاپِ محلیِ مبدأ روی میزبانِ ازدست‌رفته برای این مرحله لازم نیست: payload از S3 بازسازی می‌شود. بااین‌حال، فرایند به WordPress/CPMS bootstrapped و MySQL قابل‌دسترسی نیاز دارد: `App::backupService()` وابستگی‌های موجود را می‌سازد و restore preflight در پایان فقط probeِ اتصالِ DB (`SELECT 1`) را انجام می‌دهد؛ این به‌تنهایی DBِ مقصدِ restore را آماده یا دادهٔ SQL را import نمی‌کند.
 - ثابت‌های deploymentِ جدول بالا هنگام اجرای PHP حاضر باشند؛ `CPMS_S3_PREFIX` همان مقدارِ نرمال‌شده، و ثابتِ کلید از reference/version بیرونیِ دقیق provision شده باشد. میزبان باید دسترسی HTTPS/TLS به endpoint داشته باشد و credential باید اجازهٔ خواندنِ آبجکت‌های همان مقصد را بدهد.
 - دایرکتوریِ موقتِ سیستم برای ساختِ stage قابل‌نوشتن و دارای فضای کافی برای این آینه باشد (سقفِ aggregate کد 8 GiB). کد stage یکتا با مجوز owner-only `0700` می‌سازد و مسیر زیرِ webroot، ریشهٔ بکاپ یا ریشهٔ بالینیِ فعال را رد می‌کند.
