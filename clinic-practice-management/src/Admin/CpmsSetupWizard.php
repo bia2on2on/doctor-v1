@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Clinic\ClinicProfileException;
+use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Onboarding\FacilitySetupService;
 use ClinicCore\Application\Onboarding\FacilityTypeCatalog;
 use ClinicCore\Application\Scope\ScopeContext;
@@ -619,6 +620,7 @@ final class CpmsSetupWizard
         $min_clinicians           = self::flow_min_clinicians();
         $is_multi_doctor          = $min_clinicians >= 2;
         $doctor_specialty_prefill = (string) ( App::settings()->get( 'practice.specialty', '' ) ?? '' );
+        $doctor_locations         = self::active_locations_in_order( (int) App::scope()->clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
         $intended_display         = max( $min_clinicians, self::intended_clinicians( App::settings() ) );
         ?>
         <div class="card">
@@ -636,6 +638,18 @@ final class CpmsSetupWizard
                     </td>
                 </tr>
             </table>
+            <?php if ( count( $doctor_locations ) > 1 ) : ?>
+                <fieldset>
+                    <legend>این <?php echo esc_html( $facility_profile['clinician'] ); ?> در کدام مکان‌ها بیماران را می‌بیند؟</legend>
+                    <?php foreach ( $doctor_locations as $location ) : ?>
+                        <label style="display:block;padding:8px;min-height:44px;box-sizing:border-box;">
+                            <input type="checkbox" name="doctor_location_ids[]" value="<?php echo esc_attr( (string) ( $location['id'] ?? 0 ) ); ?>" <?php checked( (int) ( $location['is_primary'] ?? 0 ) === 1 ); ?>>
+                            <?php echo esc_html( (string) ( $location['name'] ?? '' ) ); ?><?php echo (int) ( $location['is_primary'] ?? 0 ) === 1 ? ' (اصلی)' : ''; ?>
+                        </label>
+                    <?php endforeach; ?>
+                    <p class="description">دست‌کم یک مکان را انتخاب کنید؛ انتخاب پیش‌فرض مکان اصلی است.</p>
+                </fieldset>
+            <?php endif; ?>
             <p class="description">با ثبت نام، <?php echo esc_html( $facility_profile['clinician'] ); ?> در همین <?php echo esc_html( $facility_profile['unit'] ); ?> ساخته می‌شود؛ حساب ورود به سیستم در همین فرم ساخته نمی‌شود و از «کاربران و نقش‌ها» پیوند می‌خورد.</p>
             <p>
                 <label for="cpms_intended_clinicians">تعداد <?php echo esc_html( $facility_profile['clinicians'] ); ?> موردنظر</label>
@@ -1432,18 +1446,29 @@ final class CpmsSetupWizard
         if ( $doctor_specialty === '' ) {
             $doctor_specialty = (string) ( $settings->get( 'practice.specialty', '' ) ?? '' );
         }
+        $raw_location_ids    = $post['doctor_location_ids'] ?? [];
+        $doctor_location_ids = [];
+        if ( is_array( $raw_location_ids ) ) {
+            foreach ( $raw_location_ids as $candidate ) {
+                if ( is_scalar( $candidate ) && (int) $candidate > 0 ) {
+                    $doctor_location_ids[] = (int) $candidate;
+                }
+            }
+        }
 
         // The clinician row and the intended count are one transition: a refusal
         // or a failure rolls back whatever part of the step already ran, so a
         // half-saved doctors step is not reported as saved.
         try {
             App::db()->transactional(
-                function () use ( $updated_by, $settings, $doctor_name, $doctor_specialty, $intended ): void {
+                function () use ( $updated_by, $settings, $doctor_name, $doctor_specialty, $intended, $doctor_location_ids ): void {
                     $result = App::management_portal_service()->register_clinician(
                         $updated_by,
                         $settings->clinicId(),
                         $doctor_name,
-                        $doctor_specialty
+                        $doctor_specialty,
+                        0,
+                        $doctor_location_ids
                     );
                     if ( ! (bool) ( $result['ok'] ?? false ) ) {
                         throw new \RuntimeException( (string) ( $result['message'] ?? '' ) );
@@ -1768,20 +1793,199 @@ final class CpmsSetupWizard
         return '';
     }
 
+    /** بیشترین تعداد مکانی که این گام می‌سازد؛ بیش از آن از صفحهٔ مکان‌ها مدیریت می‌شود. */
+    private const MAX_WIZARD_LOCATIONS = 5;
+
+    /**
+     * مکان‌های همین مرکز، اصلی اول. فقط مکان‌های فعال شمرده می‌شوند تا شمارهٔ
+     * جایگاه‌ها با آنچه کاربر می‌بیند یکی باشد.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function active_locations_in_order( int $clinic_id ): array {
+        $active = [];
+        foreach ( App::location_repository()->listForClinic( $clinic_id ) as $location ) {
+            if ( (int) ( $location['is_active'] ?? 0 ) === 1 ) {
+                $active[] = $location;
+            }
+        }
+        usort(
+            $active,
+            static function ( array $a, array $b ): int {
+                $primary = (int) ( $b['is_primary'] ?? 0 ) <=> (int) ( $a['is_primary'] ?? 0 );
+                if ( $primary !== 0 ) {
+                    return $primary;
+                }
+
+                return (int) ( $a['id'] ?? 0 ) <=> (int) ( $b['id'] ?? 0 );
+            }
+        );
+
+        return $active;
+    }
+
     private static function render_locations(): void {
         $can = ClinicianAdminPage::can_current_user_access_page();
         ?>
         <div class="card">
             <h2>مکان‌ها</h2>
-            <p>مکان اصلی را مشخص کنید و در صورت نیاز مکان‌های بیشتر اضافه کنید. برای هر مکان، منطقهٔ زمانی دقیق باید صریح انتخاب شود و مقدار پیش‌فرض خودکار وجود ندارد.</p>
+            <p>چند مکان دارید؟ تعداد را بنویسید و نام هر مکان را همین‌جا وارد کنید. مکان اصلی فقط نامش تغییر می‌کند و فعال می‌ماند.</p>
             <?php if ( $can ) : ?>
-                <p><a class="button" href="<?php echo esc_url( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-locations' ) ) ); ?>">رفتن به مدیریت مکان‌ها</a></p>
+                <p><a class="button" href="<?php echo esc_url( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-locations' ) ) ); ?>">مدیریت کامل مکان‌ها، آدرس و منطقهٔ زمانی</a></p>
             <?php else : ?>
-                <div class="notice notice-warning inline"><p>برای مدیریت مکان‌ها، عضویت فعال در همین مرکز و مجوز پیکربندی لازم است؛ فرم بدون مجوز نمایش داده نمی‌شود.</p></div>
+                <div class="notice notice-warning inline"><p>برای ثبت مکان‌ها، عضویت فعال در همین مرکز و مجوز پیکربندی لازم است؛ فرم بدون مجوز نمایش داده نمی‌شود.</p></div>
             <?php endif; ?>
         </div>
         <?php
-        self::form_tag( 'locations', 'ادامه' );
+        if ( ! $can ) {
+            return;
+        }
+        ?>
+        <?php
+        $clinic_id = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        $existing  = self::active_locations_in_order( $clinic_id );
+        $count     = max( 1, min( self::MAX_WIZARD_LOCATIONS, count( $existing ) ) );
+        $timezone  = self::clinic_timezone_for_new_locations( $existing );
+        self::open_step_form( 'locations' );
+        ?>
+        <div class="card">
+            <p>
+                <label for="cpms_locations_count">تعداد مکان‌ها</label>
+                <input type="number" id="cpms_locations_count" name="locations_count" min="1" max="<?php echo esc_attr( (string) self::MAX_WIZARD_LOCATIONS ); ?>" value="<?php echo esc_attr( (string) $count ); ?>" style="max-width:100%;">
+            </p>
+            <p class="description">تا <?php echo esc_html( PersianDigits::format_int( self::MAX_WIZARD_LOCATIONS ) ); ?> مکان از همین‌جا ساخته می‌شود؛ برای بیشتر از آن از صفحهٔ مکان‌ها استفاده کنید. مکان‌های تازه با منطقهٔ زمانی «<?php echo esc_html( $timezone ); ?>» ساخته می‌شوند و آدرس و تلفن آن‌ها بعداً در صفحهٔ مکان‌ها کامل می‌شود.</p>
+            <?php for ( $slot = 1; $slot <= self::MAX_WIZARD_LOCATIONS; $slot++ ) : ?>
+                <?php $current = $existing[ $slot - 1 ] ?? null; ?>
+                <p>
+                    <label for="cpms_location_name_<?php echo esc_attr( (string) $slot ); ?>">
+                        نام مکان <?php echo esc_html( PersianDigits::format_int( $slot ) ); ?><?php echo $slot === 1 ? ' (اصلی)' : ''; ?>
+                    </label>
+                    <input type="text" id="cpms_location_name_<?php echo esc_attr( (string) $slot ); ?>" name="location_name[<?php echo esc_attr( (string) $slot ); ?>]" class="regular-text" maxlength="190" value="<?php echo esc_attr( (string) ( $current['name'] ?? '' ) ); ?>">
+                </p>
+            <?php endfor; ?>
+            <p class="description">فقط مکان‌های ۱ تا «تعداد مکان‌ها» ذخیره می‌شوند و نام‌های خالی نادیده گرفته می‌شوند؛ ذخیرهٔ دوباره با همین تعداد، مکان تکراری نمی‌سازد.</p>
+            <?php self::submit_step_form( 'locations', 'ذخیره و ادامه' ); ?>
+        </div>
+        <?php
+        self::close_step_form();
+    }
+
+    /**
+     * منطقهٔ زمانی مکان‌های تازه: همان منطقهٔ مکان اصلی، و اگر نبود منطقهٔ زمانی
+     * همین مرکز. انتخاب صریح در صفحهٔ مکان‌ها می‌ماند.
+     *
+     * @param list<array<string, mixed>> $existing
+     */
+    private static function clinic_timezone_for_new_locations( array $existing ): string {
+        foreach ( $existing as $location ) {
+            $tz = (string) ( $location['timezone'] ?? '' );
+            if ( $tz !== '' && in_array( $tz, timezone_identifiers_list(), true ) ) {
+                return $tz;
+            }
+        }
+        try {
+            $tz = App::settings()->clinicTimezone();
+            if ( in_array( $tz, timezone_identifiers_list(), true ) ) {
+                return $tz;
+            }
+        } catch ( \Throwable ) {
+            // بدون پیکربندی خواندنی، منطقهٔ زمانی پیش‌فرض پایین به کار می‌رود.
+            $tz = '';
+        }
+
+        return 'Asia/Tehran';
+    }
+
+    /**
+     * ذخیرهٔ گام مکان‌ها: جایگاه‌ها به ترتیب به مکان‌های موجود نگاشت می‌شوند
+     * (تغییر نام) و مقدار اضافه با LocationService::createLocation ساخته می‌شود.
+     * همهٔ نوشتن‌ها یک تراکنش‌اند؛ خطا هیچ‌کدام را باقی نمی‌گذارد.
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function save_locations( Settings $settings, array $post, int $updated_by ): string {
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+            return 'برای ذخیره در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $raw_count = $post['locations_count'] ?? null;
+        if ( ! is_scalar( $raw_count ) || trim( (string) $raw_count ) === '' ) {
+            return 'تعداد مکان‌ها را مشخص کنید.';
+        }
+        $count = (int) $raw_count;
+        if ( $count < 1 || $count > self::MAX_WIZARD_LOCATIONS ) {
+            return 'تعداد مکان‌ها باید بین ۱ تا ' . PersianDigits::format_int( self::MAX_WIZARD_LOCATIONS ) . ' باشد.';
+        }
+        $raw_names = $post['location_name'] ?? [];
+        if ( ! is_array( $raw_names ) ) {
+            return 'نام مکان‌ها نامعتبر است.';
+        }
+        $wanted = [];
+        for ( $slot = 1; $slot <= $count; $slot++ ) {
+            $name = isset( $raw_names[ $slot ] ) && is_scalar( $raw_names[ $slot ] ) ? trim( (string) $raw_names[ $slot ] ) : '';
+            if ( $name === '' ) {
+                return 'نام مکان ' . PersianDigits::format_int( $slot ) . ' الزامی است.';
+            }
+            if ( mb_strlen( $name ) > 190 ) {
+                return 'نام مکان ' . PersianDigits::format_int( $slot ) . ' حداکثر ۱۹۰ کاراکتر است.';
+            }
+            $wanted[ $slot ] = $name;
+        }
+
+        try {
+            $scope     = ScopeContext::tryGet() ?? App::scope();
+            $clinic_id = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        } catch ( \Throwable ) {
+            return 'زمینهٔ مرکز معتبر یافت نشد.';
+        }
+        if ( $clinic_id <= 0 ) {
+            return 'زمینهٔ مرکز نامعتبر است.';
+        }
+
+        $existing = self::active_locations_in_order( $clinic_id );
+        $timezone = self::clinic_timezone_for_new_locations( $existing );
+
+        try {
+            App::db()->transactional(
+                static function () use ( $wanted, $existing, $clinic_id, $updated_by, $timezone ): void {
+                    $next_suffix = count( $existing ) + 1;
+                    foreach ( $wanted as $slot => $name ) {
+                        $current = $existing[ $slot - 1 ] ?? null;
+                        if ( $current !== null ) {
+                            App::location_service()->rename_location_name( $updated_by, $clinic_id, (int) ( $current['id'] ?? 0 ), $name );
+                            continue;
+                        }
+                        $slug = 'place-' . $next_suffix;
+                        while ( App::location_repository()->findBySlug( $clinic_id, $slug ) !== null ) {
+                            $next_suffix++;
+                            $slug = 'place-' . $next_suffix;
+                        }
+                        $next_suffix++;
+                        App::location_service()->createLocation(
+                            $updated_by,
+                            $clinic_id,
+                            [
+                                'name'     => $name,
+                                'slug'     => $slug,
+                                'timezone' => $timezone,
+                            ]
+                        );
+                    }
+                }
+            );
+        } catch ( LocationException $e ) {
+            $fields = $e->getData()['fields'] ?? [];
+            if ( is_array( $fields ) && $fields !== [] ) {
+                $first = reset( $fields );
+
+                return is_string( $first ) ? $first : 'ذخیرهٔ مکان‌ها انجام نشد.';
+            }
+
+            return $e->getMessage() !== '' ? $e->getMessage() : 'ذخیرهٔ مکان‌ها انجام نشد.';
+        } catch ( \Throwable ) {
+            return 'ذخیرهٔ مکان‌ها انجام نشد؛ هیچ تغییری ثبت نشد.';
+        }
+
+        return '';
     }
 
     // ================= Save / actions =================
@@ -1843,6 +2047,9 @@ final class CpmsSetupWizard
                     break;
                 case 'clinic':
                     $error = self::saveClinic( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                    break;
+                case 'locations':
+                    $error = self::save_locations( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
                     break;
                 case 'doctors':
                     $error = self::save_doctors( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- fields revalidated in save_doctors
