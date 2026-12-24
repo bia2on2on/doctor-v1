@@ -93,6 +93,7 @@
 | `sms.last_test` | `{}` | JSON | `{status: ok\|failed, at, provider, message}` — برای وضعیت `VERIFIED`/`ERROR` (بدون Secret). |
 | `rt.poll_sec_secretary` | `3` | ثانیه | بازه Polling داشبورد منشی. |
 | `rt.poll_sec_doctor` | `5` | ثانیه | بازه Polling داشبورد پزشک. |
+| `practice.specialty` | (خالی) | برچسب فهرست تخصص یا متن آزاد | تخصص مطب؛ در گام «اطلاعات کلینیک» ویزارد از `MedicalSpecialtyCatalog::resolve_submitted()` ذخیره می‌شود و تخصص پیشنهادی پزشک در گام «پزشکان» است. |
 
 Manual SMS audit actor_role records the active clinic membership role_key, not the first global WordPress role; message text is omitted from audit metadata. From code reading, not asserted by a test: disabled non-OTP events return SUPPRESSED before SMS-row insertion; confirmation, reschedule and cancellation notifications originate in booking actions, with no replay triggered by enabling an event; appointment and follow-up reminders use periodic scans, so a reminder still due after re-enable can be sent by a later scan.
 

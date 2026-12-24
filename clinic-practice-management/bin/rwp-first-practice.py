@@ -1097,9 +1097,9 @@ with sync_playwright() as p:
                 form.locator('button[type="submit"]').click()
             shot(admin_page, "admin-after-claim")
             landed = parse_qs(urlparse(admin_page.url).query)
-            check("admin.claim.redirect_staff",
-                  landed.get("page") == ["cpms-staff"] and landed.get("cpms_first_setup") == ["done"],
-                  "admin-post redirected to staff with done marker")
+            check("admin.claim.redirect_wizard_next_step",
+                  landed.get("page") == ["cpms-wizard"] and landed.get("step") == ["clinic"],
+                  "admin-post continued inside the wizard at the step after the type question")
             check("admin.claim.success_notice",
                   body_has(admin_page.content(), "با موفقیت راه‌اندازی شد")
                   or query_page(admin_page.url) == "cpms-staff",

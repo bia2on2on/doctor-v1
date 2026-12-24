@@ -238,9 +238,13 @@ final class FirstPracticeSetupPage {
 
         self::push_notice(
             'success',
-            __( 'راه‌اندازی مطب کامل شد و مدیریت مجاز شما برقرار شد. اکنون می‌توانید پزشک و منشی اضافه کنید.', 'cpms' )
+            __( 'راه‌اندازی مطب کامل شد و مدیریت مجاز شما برقرار شد. ادامهٔ راه‌اندازی را در ویزارد پیش می‌بریم.', 'cpms' )
         );
-        wp_safe_redirect( admin_url( 'admin.php?page=cpms-staff&cpms_first_setup=done' ) );
+        // The pre-claim type choice is committed to the claimed Clinic now (no
+        // setup.* key was written before the claim), so the wizard continues
+        // with the step after the facility question.
+        CpmsSetupWizard::persist_first_claim_selection( $clinic_id, $actor );
+        wp_safe_redirect( CpmsSetupWizard::first_claim_redirect_url() );
         exit;
     }
 
@@ -294,13 +298,15 @@ final class FirstPracticeSetupPage {
             'success',
             sprintf(
                 /* translators: %s: practice name. */
-                __( 'مطب «%s» با موفقیت راه‌اندازی شد و مدیریت مجاز شما برقرار شد. اکنون می‌توانید پزشک و منشی اضافه کنید.', 'cpms' ),
+                __( 'مطب «%s» با موفقیت راه‌اندازی شد و مدیریت مجاز شما برقرار شد. ادامهٔ راه‌اندازی را در ویزارد پیش می‌بریم.', 'cpms' ),
                 $name
             )
         );
 
-        // Continue to existing staff management (product contract step 5).
-        wp_safe_redirect( admin_url( 'admin.php?page=cpms-staff&cpms_first_setup=done' ) );
+        // Continue inside the wizard, next step after the facility question:
+        // the type chosen before the claim is saved on the claimed Clinic here.
+        CpmsSetupWizard::persist_first_claim_selection( (int) ( $result['clinic_id'] ?? $clinic_id ), $actor );
+        wp_safe_redirect( CpmsSetupWizard::first_claim_redirect_url() );
         exit;
     }
 
