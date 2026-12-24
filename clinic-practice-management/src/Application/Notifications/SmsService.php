@@ -1201,10 +1201,9 @@ final class SmsService
 
         $items = [];
         foreach ($rows as $r) {
-            $items[] = [
+            $item = [
                 'id' => (int) $r['id'],
                 'event' => (string) $r['event'],
-                'recipient' => MobileValidator::mask((string) $r['recipient']),
                 'message' => mb_substr((string) $r['message'], 0, 120),
                 'provider' => (string) ($r['provider'] ?? ''),
                 'status' => (string) $r['status'],
@@ -1213,6 +1212,10 @@ final class SmsService
                 'failure_code' => $r['failure_code'],
                 'created_at' => (string) $r['created_at'],
             ];
+            // Archive (v1.1): the recipient is shown in full. The masking helper stays
+            // in place for audit surfaces; this list is the clinic's own outbox.
+            $item['recipient'] = (string) $r['recipient'];
+            $items[]           = $item;
         }
 
         return ['items' => $items, 'total' => $total, 'page' => $page, 'per_page' => $perPage];

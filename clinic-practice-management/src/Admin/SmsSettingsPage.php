@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Admin;
 
 use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Domain\Sms\SmsMessageStatus;
 
 /**
  * صفحه تنظیمات پیامک — Settings → SMS/پیامک (ADR-0025، الزام §26).
@@ -97,6 +98,14 @@ final class SmsSettingsPage
             'nonce' => wp_create_nonce('wp_rest'),
             // Selector فقط زمینهٔ درخواست است؛ سرور عضویت/مجوز را دوباره می‌سنجد.
             'clinic_id' => $selected_clinic_id,
+        ];
+        // بایگانی (v1.1): برچسب‌های فارسی وضعیت و فهرست وضعیت‌های قابل‌فیلتر از یک منبع
+        // می‌آیند (SmsMessageStatus) تا گزینه‌های فیلتر و سلول جدول هرگز از هم جدا نشوند.
+        $config += [
+            'status_labels'  => SmsMessageStatus::status_labels(),
+            'status_options' => SmsMessageStatus::filterable(),
+            'logs_page'      => 1,
+            'logs_status'    => '',
         ];
         ?>
         <?php
@@ -213,18 +222,33 @@ final class SmsSettingsPage
 
     <div class="card" style="max-width:980px; margin-top:12px">
         <h2>گزارش ارسال (Log)</h2>
-        <table class="widefat striped" id="cpms-sms-logs" dir="ltr">
-            <thead>
-            <tr>
-                <th>شناسه</th><th>رویداد</th><th>گیرنده</th><th>متن پیام</th><th>ارائه‌دهنده</th>
-                <th>وضعیت</th><th>تلاش‌ها</th><th>شناسهٔ پیام ارائه‌دهنده</th><th>خطا</th><th>زمان ثبت</th>
-            </tr>
-            </thead>
-            <tbody></tbody>
-        </table>
+        <p class="description" id="cpms-sms-logs-help">آخرین پیامک‌های این مطب اینجا دیده می‌شود. شمارهٔ گیرنده کامل نمایش داده می‌شود و متن پیام ممکن است نام بیمار را داشته باشد؛ این صفحه فقط برای مدیر درمانگاه و مدیر سایت باز است.</p>
+        <p>
+            <label for="cpms-sms-logs-status">وضعیت</label>
+            <select id="cpms-sms-logs-status">
+                <option value="">همهٔ وضعیت‌ها</option>
+                <?php foreach ( SmsMessageStatus::filterable() as $cpms_status_key ) : ?>
+                    <option value="<?php echo esc_attr( $cpms_status_key ); ?>"><?php echo esc_html( SmsMessageStatus::status_labels()[ $cpms_status_key ] ?? $cpms_status_key ); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </p>
+        <div style="overflow-x:auto" dir="ltr">
+            <table class="widefat striped" id="cpms-sms-logs" dir="ltr" style="min-width:900px">
+                <thead>
+                <tr>
+                    <th>شناسه</th><th>رویداد</th><th>گیرنده</th><th>متن پیام</th><th>ارائه‌دهنده</th>
+                    <th>وضعیت</th><th>تلاش‌ها</th><th>شناسهٔ پیام ارائه‌دهنده</th><th>خطا</th><th>زمان ثبت</th>
+                </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
         <p>
             <button type="button" class="button" id="cpms-sms-logs-refresh">تازه‌سازی</button>
             <span class="description" id="cpms-sms-logs-count"></span>
+            <button type="button" class="button" id="cpms-sms-logs-prev" disabled>قبلی</button>
+            <span id="cpms-sms-logs-page">صفحهٔ ۱</span>
+            <button type="button" class="button" id="cpms-sms-logs-next">بعدی</button>
         </p>
     </div>
 
@@ -511,16 +535,50 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
     }
 
     function loadLogs() {
-        api('GET', 'logs?per_page=20').then(function (r) {
+        // بایگانی (v1.1): صفحه و فیلتر وضعیت در همان روترِ موجود می‌نشینند؛ پایهٔ
+        // رشته دقیقاً 'logs?per_page=20' می‌ماند و پارامترها بعد از آن اضافه می‌شوند.
+        var cfg = (typeof window !== 'undefined' && window.CPMS_SMS) ? window.CPMS_SMS : {};
+        var page = parseInt(cfg.logs_page, 10) || 1;
+        var status = cfg.logs_status || '';
+        var route = 'logs?per_page=20';
+        if (page > 1) { route += '&page=' + page; }
+        if (status) { route += '&status=' + encodeURIComponent(status); }
+
+        // گره‌های صفحه‌بندی اختیاری‌اند: اگر نبودند، فقط جدول و شمارش به‌روز می‌شود.
+        function setText(id, text) {
+            try {
+                var node = el(id);
+                if (node) { node.textContent = text; }
+            } catch (e) { /* no such node on this surface */ }
+        }
+        function setDisabled(id, on) {
+            try {
+                var node = el(id);
+                if (node) { node.disabled = !!on; }
+            } catch (e) { /* no such node on this surface */ }
+        }
+
+        api('GET', route).then(function (r) {
+            var labels = cfg.status_labels || {};
+            var items = r.items || [];
             var tbody = el('cpms-sms-logs').querySelector('tbody');
-            tbody.innerHTML = r.items.map(function (m) {
-                return '<tr><td>' + m.id + '</td><td>' + esc(m.event) + '</td><td>' + esc(m.recipient) +
-                    '</td><td>' + esc(m.message) + '</td><td>' + esc(m.provider) + '</td><td>' + esc(m.status) +
+            tbody.innerHTML = items.map(function (m) {
+                return '<tr><td>' + esc(String(parseInt(m.id, 10) || 0)) + '</td><td>' + esc(m.event) +
+                    '</td><td>' + esc(m.recipient) +
+                    '</td><td>' + esc(m.message) + '</td><td>' + esc(m.provider) +
+                    '</td><td>' + esc(labels[m.status] || m.status) +
                     '</td><td>' + esc(displayDigits(m.attempts)) + '</td><td>' +
                     esc(m.provider_msg_id || '') + '</td><td>' +
                     esc(m.failure_code || '') + '</td><td>' + esc(smsTime(m.created_at)) + '</td></tr>';
             }).join('') || '<tr><td colspan="10">موردی نیست.</td></tr>';
             el('cpms-sms-logs-count').textContent = 'مجموع: ' + displayDigits(r.total);
+
+            // پاسخ REST مجموع را دارد؛ اگر نداشت، «بعدی» با پر بودن صفحه روشن می‌شود.
+            var total = parseInt(r.total, 10);
+            var hasNext = isNaN(total) ? (items.length >= 20) : (page * 20 < total);
+            setText('cpms-sms-logs-page', 'صفحهٔ ' + displayDigits(page));
+            setDisabled('cpms-sms-logs-prev', page <= 1);
+            setDisabled('cpms-sms-logs-next', !hasNext);
         }).catch(function () { });
     }
 
@@ -556,6 +614,33 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
     };
 
     el('cpms-sms-logs-refresh').onclick = loadLogs;
+
+    // فیلتر وضعیت: هر تغییر به صفحهٔ ۱ برمی‌گردد.
+    var logsStatus = el('cpms-sms-logs-status');
+    if (logsStatus) {
+        logsStatus.onchange = function () {
+            CFG.logs_status = logsStatus.value || '';
+            CFG.logs_page = 1;
+            loadLogs();
+        };
+    }
+    var logsPrev = el('cpms-sms-logs-prev');
+    if (logsPrev) {
+        logsPrev.onclick = function () {
+            var p = parseInt(CFG.logs_page, 10) || 1;
+            if (p <= 1) { return; }
+            CFG.logs_page = p - 1;
+            loadLogs();
+        };
+    }
+    var logsNext = el('cpms-sms-logs-next');
+    if (logsNext) {
+        logsNext.onclick = function () {
+            var p = parseInt(CFG.logs_page, 10) || 1;
+            CFG.logs_page = p + 1;
+            loadLogs();
+        };
+    }
 
     el('cpms-sms-save').onclick = function () {
         var body = {

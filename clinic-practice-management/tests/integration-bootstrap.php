@@ -302,10 +302,6 @@ tests_add_filter(
                 return $query;
             }
         }
-        // The test wrapper holds an open transaction; the server rejects isolation changes inside it.
-        if ( preg_match( '/\ASET\s+TRANSACTION\s+ISOLATION\s+LEVEL\s/i', $q_nocomments ) ) {
-            return 'SELECT 1';
-        }
         if ( ! str_starts_with( $q, '/*cpms*/' ) ) {
             return $query;
         }
