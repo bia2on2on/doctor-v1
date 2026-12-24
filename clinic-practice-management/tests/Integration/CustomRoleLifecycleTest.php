@@ -53,11 +53,34 @@ final class CustomRoleLifecycleTest extends WP_UnitTestCase
 
     private bool $previousSuppression = false;
 
+    /** @var \WP_Hook|null filter registry captured before the real-transaction window. */
+    private ?\WP_Hook $queryHooks = null;
+
+    /** @var list<int> Clinics created by this class (durable, must be removed). */
+    private array $createdClinics = [];
+
+    /** @var list<int> users created by this class (durable, must be removed). */
+    private array $createdUsers = [];
+
+    /** Clinic count before any fixture; cleanup must restore it. */
+    private int $clinicCountBefore = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
         App::migrations()->migrate();
         App::resetScope();
+
+        // A server with innodb_snapshot_isolation=ON refuses the product's READ
+        // COMMITTED opt-in inside an open transaction, and the WordPress test
+        // harness keeps this connection inside one while rewriting the product's
+        // /*cpms*/ verbs into SAVEPOINTs. This class therefore runs outside that
+        // wrapper with the product's real transaction control and deletes every
+        // row it commits in tearDown (the CustomRoleSnapshotIsolationTest pattern).
+        $this->clinicCountBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_clinics')
+        );
+        $this->enterRealTransactionWindow();
 
         global $wpdb;
         $organizationId = (int) $wpdb->get_var(
@@ -85,8 +108,10 @@ final class CustomRoleLifecycleTest extends WP_UnitTestCase
     protected function tearDown(): void
     {
         $this->restoreAuditInserts();
+        $this->exitRealTransactionWindow();
         wp_set_current_user(0);
         App::resetScope();
+        $this->removeDurableFixtures();
         parent::tearDown();
     }
 
@@ -1182,15 +1207,138 @@ final class CustomRoleLifecycleTest extends WP_UnitTestCase
             $now,
             $now
         ));
+        $clinicId = (int) $wpdb->insert_id;
+        if ($clinicId > 0) {
+            $this->createdClinics[] = $clinicId;
+        }
 
-        return (int) $wpdb->insert_id;
+        return $clinicId;
     }
 
     private function makeUser(string $login, string $role = 'subscriber'): int
     {
         $id = self::factory()->user->create(['user_login' => $login, 'role' => $role]);
         self::assertGreaterThan(0, $id);
+        $this->createdUsers[] = (int) $id;
 
         return (int) $id;
+    }
+
+    // ---------------------------------------------------------------------
+    // Real-transaction window and durable fixture removal.
+    // ---------------------------------------------------------------------
+
+    /**
+     * Ends the harness wrapping transaction, restores autocommit and stops the
+     * test-only /*cpms*\/ verb rewrite so the product's own START TRANSACTION /
+     * COMMIT / ROLLBACK and its SET TRANSACTION ISOLATION LEVEL READ COMMITTED
+     * reach the server as real transaction control. The product is untouched: on a
+     * server with innodb_snapshot_isolation=ON the statement is still sent and the
+     * server still accepts or refuses it.
+     */
+    private function enterRealTransactionWindow(): void
+    {
+        global $wpdb;
+        self::assertNotFalse(
+            $wpdb->query('COMMIT'), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            'the harness wrapping transaction must be closable before a real transaction can start'
+        );
+        self::assertNotFalse(
+            $wpdb->query('SET autocommit = 1'), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            'autocommit must be restorable, otherwise any statement opens an implicit transaction'
+        );
+        $this->queryHooks = $GLOBALS['wp_filter']['query'] ?? null;
+        remove_all_filters('query');
+    }
+
+    private function exitRealTransactionWindow(): void
+    {
+        global $wpdb;
+        $wpdb->query('SET autocommit = 0'); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        if ($this->queryHooks !== null) {
+            $GLOBALS['wp_filter']['query'] = $this->queryHooks;
+            $this->queryHooks = null;
+        }
+    }
+
+    /**
+     * Removes exactly the rows this class committed and commits the removal, then
+     * proves nothing of its own survived (a later suite shares this database).
+     */
+    private function removeDurableFixtures(): void
+    {
+        global $wpdb;
+        $db = App::db();
+
+        if (!function_exists('wp_delete_user')) {
+            require_once ABSPATH . 'wp-admin/includes/user.php';
+        }
+        foreach ($this->createdUsers as $userId) {
+            if (get_userdata($userId) !== false) {
+                wp_delete_user($userId);
+            }
+        }
+
+        foreach ($this->createdClinics as $clinicId) {
+            $db->query('DELETE FROM ' . $db->table('cpms_audit_logs') . ' WHERE clinic_id = %d', [$clinicId]);
+            $db->query(
+                'DELETE FROM ' . $db->table('cpms_custom_role_capabilities')
+                . ' WHERE role_def_id IN (SELECT id FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d)',
+                [$clinicId]
+            );
+            $db->query('DELETE FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d', [$clinicId]);
+            $memberships = $db->fetchAll(
+                'SELECT id FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE clinic_id = %d',
+                [$clinicId]
+            );
+            foreach ($memberships as $membership) {
+                $membershipId = (int) ($membership['id'] ?? 0);
+                if ($membershipId <= 0) {
+                    continue;
+                }
+                $db->query('DELETE FROM ' . $db->table('cpms_membership_capabilities') . ' WHERE membership_id = %d', [$membershipId]);
+                $db->query('DELETE FROM ' . $db->table('cpms_membership_locations') . ' WHERE membership_id = %d', [$membershipId]);
+                $db->query('DELETE FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE id = %d', [$membershipId]);
+            }
+            $db->query('DELETE FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]);
+        }
+
+        if ($wpdb->query('COMMIT') === false) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            self::fail('durable fixture removal must be committed (the harness teardown rolls back)');
+        }
+
+        self::assertSame(
+            $this->clinicCountBefore,
+            (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics')),
+            'the class must leave the shared database with the same number of Clinics it found'
+        );
+        self::assertSame([], $this->ownedRowsLeft(), 'no Clinic-owned row may outlive the class');
+    }
+
+    /** @return list<string> */
+    private function ownedRowsLeft(): array
+    {
+        $db = App::db();
+        $left = [];
+        foreach ($this->createdClinics as $clinicId) {
+            $counts = [
+                'audit:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_audit_logs') . ' WHERE clinic_id = %d', [$clinicId]),
+                'defs:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d', [$clinicId]),
+                'memberships:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE clinic_id = %d', [$clinicId]),
+                'clinic:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]),
+            ];
+            foreach ($counts as $label => $count) {
+                if ($count !== 0) {
+                    $left[] = $label . '=' . $count;
+                }
+            }
+        }
+        foreach ($this->createdUsers as $userId) {
+            if (get_userdata($userId) !== false) {
+                $left[] = 'user:' . $userId;
+            }
+        }
+
+        return $left;
     }
 }

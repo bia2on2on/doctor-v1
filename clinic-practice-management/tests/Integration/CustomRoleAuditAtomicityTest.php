@@ -49,12 +49,35 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
     /** @var bool وضعیت قبلی suppress_errors برای بازگردانی دقیق */
     private bool $previousSuppression = false;
 
+    /** @var \WP_Hook|null رجیستری فیلترهای query پیش از پنجرهٔ تراکنش واقعی */
+    private ?\WP_Hook $queryHooks = null;
+
+    /** @var list<int> باشگاه‌هایی که این کلاس ساخته است (برای پاک‌سازیِ قابلِ‌اتکا) */
+    private array $createdClinics = [];
+
+    /** @var list<int> کاربرانی که این کلاس ساخته است */
+    private array $createdUsers = [];
+
+    /** شمارشِ باشگاه‌ها پیش از Fixtureها؛ پاک‌سازی باید همین را برگرداند. */
+    private int $clinicCountBefore = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
         App::migrations()->migrate();
         \ClinicCore\Settings\Settings::flushCache();
         App::resetScope();
+
+        // A server with innodb_snapshot_isolation=ON refuses the READ COMMITTED
+        // opt-in inside an open transaction, and the WordPress test harness keeps
+        // this connection inside one (and rewrites the product's /*cpms*/ verbs
+        // into SAVEPOINTs). This class therefore runs outside that wrapper, with
+        // the product's own transactions, and removes every row it commits in
+        // tearDown — the pattern CustomRoleSnapshotIsolationTest already uses.
+        $this->clinicCountBefore = (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_clinics')
+        );
+        $this->enterRealTransactionWindow();
 
         global $wpdb;
         $orgId = (int) $wpdb->get_var('SELECT organization_id FROM ' . $wpdb->prefix . 'cpms_clinics LIMIT 1'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -74,7 +97,9 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
     protected function tearDown(): void
     {
         $this->restoreAuditInserts();
+        $this->exitRealTransactionWindow();
         App::resetScope();
+        $this->removeDurableFixtures();
         parent::tearDown();
     }
 
@@ -229,6 +254,11 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
         }
 
         self::assertNotNull($thrown, 'a failed audit persistence during a rename must fail the call');
+        self::assertStringContainsString(
+            'audit',
+            strtolower($thrown->getMessage()),
+            'a rename must fail because the audit event could not be persisted — not because transaction control or validation failed'
+        );
 
         $stored = (new CustomRoleRepository(App::db()))->definition_for($this->clinicA, 'crat_name');
         self::assertNotNull($stored);
@@ -336,6 +366,133 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
         );
     }
 
+    // ================= real-transaction window + durable cleanup =================
+
+    /**
+     * End the WordPress test harness' wrapping transaction and stop the test-only
+     * /*cpms*\/ verb rewrite, so the product's own START TRANSACTION / COMMIT /
+     * ROLLBACK reach the server as real transaction control. Without this, a
+     * server whose innodb_snapshot_isolation is ON refuses the READ COMMITTED
+     * opt-in: "Transaction characteristics can't be changed while a transaction
+     * is in progress" (error raised by CpmsDb::tx_control()).
+     *
+     * The product is not changed: it still sends the isolation-level statement and
+     * the server still enforces it.
+     */
+    private function enterRealTransactionWindow(): void
+    {
+        global $wpdb;
+        self::assertNotFalse(
+            $wpdb->query('COMMIT'), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            'the harness wrapping transaction must be closable before a real transaction can start'
+        );
+        // The harness also switches the connection to autocommit=0, under which any
+        // SELECT opens an implicit transaction; the product's isolation-level
+        // statement is only legal when no transaction is open, so autocommit has to
+        // be restored for the duration of the window.
+        self::assertNotFalse(
+            $wpdb->query('SET autocommit = 1'), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            'autocommit must be restorable, otherwise no statement can start a clean transaction'
+        );
+        $this->queryHooks = $GLOBALS['wp_filter']['query'] ?? null;
+        remove_all_filters('query');
+    }
+
+    private function exitRealTransactionWindow(): void
+    {
+        if ($this->queryHooks === null) {
+            return;
+        }
+        global $wpdb;
+        $wpdb->query('SET autocommit = 0'); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $GLOBALS['wp_filter']['query'] = $this->queryHooks;
+        $this->queryHooks = null;
+    }
+
+    /**
+     * Deletes exactly the rows this class committed (by the keys it created) and
+     * commits the removal, so no Clinic, user, membership, definition, capability
+     * or audit row outlives the class.
+     */
+    private function removeDurableFixtures(): void
+    {
+        global $wpdb;
+        $db = App::db();
+
+        if ($this->createdUsers !== []) {
+            if (!function_exists('wp_delete_user')) {
+                require_once ABSPATH . 'wp-admin/includes/user.php';
+            }
+            foreach ($this->createdUsers as $userId) {
+                if (get_userdata($userId) !== false) {
+                    wp_delete_user($userId);
+                }
+            }
+        }
+
+        foreach ($this->createdClinics as $clinicId) {
+            $db->query('DELETE FROM ' . $db->table('cpms_audit_logs') . ' WHERE clinic_id = %d', [$clinicId]);
+            $db->query(
+                'DELETE FROM ' . $db->table('cpms_custom_role_capabilities')
+                . ' WHERE role_def_id IN (SELECT id FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d)',
+                [$clinicId]
+            );
+            $db->query('DELETE FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d', [$clinicId]);
+            $memberships = $db->fetchAll(
+                'SELECT id FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE clinic_id = %d',
+                [$clinicId]
+            );
+            foreach ($memberships as $membership) {
+                $membershipId = (int) ($membership['id'] ?? 0);
+                if ($membershipId <= 0) {
+                    continue;
+                }
+                $db->query('DELETE FROM ' . $db->table('cpms_membership_capabilities') . ' WHERE membership_id = %d', [$membershipId]);
+                $db->query('DELETE FROM ' . $db->table('cpms_membership_locations') . ' WHERE membership_id = %d', [$membershipId]);
+                $db->query('DELETE FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE id = %d', [$membershipId]);
+            }
+            $db->query('DELETE FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]);
+        }
+
+        if ($wpdb->query('COMMIT') === false) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+            self::fail('durable fixture removal must be committed (the harness teardown rolls back)');
+        }
+
+        self::assertSame(
+            $this->clinicCountBefore,
+            (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics')),
+            'the class must leave the shared database with the same number of Clinics it found'
+        );
+        self::assertSame([], $this->ownedRowsLeft(), 'no Clinic-owned row may outlive the class');
+    }
+
+    /** @return list<string> */
+    private function ownedRowsLeft(): array
+    {
+        $db = App::db();
+        $left = [];
+        foreach ($this->createdClinics as $clinicId) {
+            $counts = [
+                'audit:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_audit_logs') . ' WHERE clinic_id = %d', [$clinicId]),
+                'defs:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_custom_role_defs') . ' WHERE clinic_id = %d', [$clinicId]),
+                'memberships:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinic_memberships') . ' WHERE clinic_id = %d', [$clinicId]),
+                'clinic:' . $clinicId => (int) $db->fetchValue('SELECT COUNT(*) FROM ' . $db->table('cpms_clinics') . ' WHERE id = %d', [$clinicId]),
+            ];
+            foreach ($counts as $label => $count) {
+                if ($count !== 0) {
+                    $left[] = $label . '=' . $count;
+                }
+            }
+        }
+        foreach ($this->createdUsers as $userId) {
+            if (get_userdata($userId) !== false) {
+                $left[] = 'user:' . $userId;
+            }
+        }
+
+        return $left;
+    }
+
     // ================= fault injection =================
 
     /**
@@ -409,7 +566,12 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
             $now
         ));
 
-        return (int) $wpdb->insert_id;
+        $clinicId = (int) $wpdb->insert_id;
+        if ($clinicId > 0) {
+            $this->createdClinics[] = $clinicId;
+        }
+
+        return $clinicId;
     }
 
     private function makeUser(string $login, string $role = 'subscriber'): int
@@ -420,6 +582,7 @@ final class CustomRoleAuditAtomicityTest extends WP_UnitTestCase
         if ($user !== false) {
             $user->set_role($role);
         }
+        $this->createdUsers[] = $userId;
 
         return $userId;
     }
