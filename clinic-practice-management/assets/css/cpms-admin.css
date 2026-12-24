@@ -72,6 +72,29 @@ body.cpms-admin .cpms-card h2 { font-size: 14px; margin: 0 0 8px; color: var(--c
 body.cpms-admin .cpms-card .cpms-big { font-size: 30px; font-weight: 700; margin: 6px 0; line-height: 1.1; }
 body.cpms-admin .cpms-card p { margin: 6px 0; }
 
+/* ---------- Setup wizard: three primary facility cards ---------- */
+body.cpms-admin .cpms-facility-cards { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+body.cpms-admin .cpms-facility-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 44px;
+  box-sizing: border-box;
+  border: 2px solid var(--cpms-border);
+}
+body.cpms-admin .cpms-facility-card input[type="radio"] { margin: 0 0 2px; }
+body.cpms-admin .cpms-facility-card-title { font-size: 18px; font-weight: 700; color: var(--cpms-text); }
+body.cpms-admin .cpms-facility-card-hint { font-size: 13px; line-height: 1.7; color: var(--cpms-text); }
+body.cpms-admin .cpms-facility-card:focus-within { border-color: var(--cpms-primary, #2271b1); }
+body.cpms-admin .cpms-facility-card:has(input[type="radio"]:checked),
+body.cpms-admin .cpms-facility-card.is-selected { border-color: var(--cpms-primary, #2271b1); box-shadow: 0 0 0 1px var(--cpms-primary, #2271b1); }
+body.cpms-admin .cpms-facility-more { margin-top: 12px; }
+body.cpms-admin .cpms-facility-more summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; }
+@media (max-width: 782px) {
+  body.cpms-admin .cpms-facility-cards { grid-template-columns: 1fr; }
+}
+
 /* ---------- Badges / status ---------- */
 body.cpms-admin .cpms-badge {
   display: inline-flex;

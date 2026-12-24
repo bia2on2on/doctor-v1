@@ -1408,12 +1408,30 @@ final class CpmsSetupWizard
                 ?>
                 <fieldset>
                     <legend class="screen-reader-text">چه نوع مرکز یا مجموعه درمانی می‌خواهید راه‌اندازی کنید؟</legend>
-                    <?php foreach ( FacilityTypeCatalog::all() as $t ) : ?>
-                        <label style="display:block;padding:10px;border:1px solid #dcdcde;margin:6px 0;min-height:44px;box-sizing:border-box;">
-                            <input type="radio" name="facility_type" value="<?php echo esc_attr( $t['id'] ); ?>" required <?php checked( self::selected_facility_type(), $t['id'] ); ?>>
-                            <?php echo esc_html( $t['label'] ); ?>
-                        </label>
-                    <?php endforeach; ?>
+                    <div class="cpms-cards cpms-facility-cards">
+                        <?php foreach ( self::primary_facility_choices() as $primary ) : ?>
+                            <?php
+                            $primary_selected = self::selected_facility_type() === $primary['facility_type']
+                                && self::selected_structure() === $primary['structure'];
+                            $primary_type     = FacilityTypeCatalog::find( $primary['facility_type'] );
+                            ?>
+                            <label class="cpms-card cpms-facility-card" data-cpms-facility-card="<?php echo esc_attr( $primary['key'] ); ?>" data-cpms-facility-type="<?php echo esc_attr( $primary['facility_type'] ); ?>" data-cpms-facility-structure="<?php echo esc_attr( $primary['structure'] ); ?>">
+                                <input type="radio" name="facility_type" value="<?php echo esc_attr( $primary['facility_type'] ); ?>" required <?php checked( $primary_selected ); ?>>
+                                <span class="cpms-facility-card-title"><?php echo esc_html( $primary['title'] ); ?></span>
+                                <span class="screen-reader-text cpms-facility-card-label"><?php echo esc_html( $primary_type !== null ? $primary_type['label'] : '' ); ?></span>
+                                <span class="cpms-facility-card-hint"><?php echo esc_html( $primary['hint'] ); ?></span>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                    <details class="cpms-facility-more">
+                        <summary>انواع دیگر</summary>
+                        <?php foreach ( self::secondary_facility_types() as $t ) : ?>
+                            <label style="display:block;padding:10px;border:1px solid #dcdcde;margin:6px 0;min-height:44px;box-sizing:border-box;">
+                                <input type="radio" name="facility_type" value="<?php echo esc_attr( $t['id'] ); ?>" required <?php checked( self::selected_facility_type(), $t['id'] ); ?>>
+                                <?php echo esc_html( $t['label'] ); ?>
+                            </label>
+                        <?php endforeach; ?>
+                    </details>
                 </fieldset>
                 <p><label for="cpms_structure">ساختار مجموعه</label>
                 <select id="cpms_structure" name="structure" style="max-width:100%;" data-cpms-structure-policy="<?php echo esc_attr( (string) wp_json_encode( $policy ) ); ?>">
@@ -1440,14 +1458,81 @@ final class CpmsSetupWizard
                 });
                 var current = sel.options[sel.selectedIndex];
                 if (current && current.disabled) { sel.value = ''; }
+                Array.prototype.forEach.call(document.querySelectorAll('.cpms-facility-card'), function (card) {
+                    card.classList.toggle('is-selected', !!card.querySelector('input[name="facility_type"]:checked'));
+                });
             }
             Array.prototype.forEach.call(document.querySelectorAll('input[name="facility_type"]'), function (radio) {
-                radio.addEventListener('change', applyPolicy);
+                radio.addEventListener('change', function () {
+                    var card = radio.closest('.cpms-facility-card');
+                    if (card) {
+                        // کارتِ اصلی ساختارِ خودش را انتخاب می‌کند (ساختمان پزشکان = medical_building).
+                        sel.value = card.getAttribute('data-cpms-facility-structure') || '';
+                    } else {
+                        // انتخاب از «انواع دیگر» ساختار را به «متناسب با نوع مرکز» برمی‌گرداند.
+                        sel.value = '';
+                    }
+                    applyPolicy();
+                });
             });
             applyPolicy();
         }());
         </script>
         <?php
+    }
+
+    /**
+     * سه انتخابِ نخستِ ویزارد: مطب، درمانگاه، ساختمان پزشکان.
+     *
+     * Presentation only: این فهرست نه مجوز می‌دهد و نه مرز مجموعه را عوض می‌کند.
+     * نگاشت به کاتالوگ: مطب = doctor_practice، درمانگاه = general_clinic،
+     * ساختمان پزشکان = other با ساختار medical_building (تنها ساختاری که جریان
+     * ساختمان پزشکان را فعال می‌کند).
+     *
+     * @return list<array{key:string,title:string,hint:string,facility_type:string,structure:string}>
+     */
+    private static function primary_facility_choices(): array {
+        return [
+            [
+                'key'           => 'practice',
+                'title'         => 'مطب',
+                'hint'          => 'اگر خودتان — تنها یا با یک همکار — بیماران را در مطب ویزیت می‌کنید.',
+                'facility_type' => 'doctor_practice',
+                'structure'     => '',
+            ],
+            [
+                'key'           => 'clinic',
+                'title'         => 'درمانگاه',
+                'hint'          => 'اگر چند پزشک در یک درمانگاه مشترک ویزیت می‌کنند و پذیرش و منشی دارید.',
+                'facility_type' => 'general_clinic',
+                'structure'     => '',
+            ],
+            [
+                'key'           => 'building',
+                'title'         => 'ساختمان پزشکان',
+                'hint'          => 'اگر چند مطب مستقل در یک ساختمان کار می‌کنند و هر مطب مدیریت خودش را دارد.',
+                'facility_type' => 'other',
+                'structure'     => 'medical_building',
+            ],
+        ];
+    }
+
+    /**
+     * باقیِ انواع کاتالوگ برای بخش «انواع دیگر»؛ همان ۱۲ رادیوی قبلی بدون تکرار.
+     *
+     * @return list<array{id:string,label:string,flow:string}>
+     */
+    private static function secondary_facility_types(): array {
+        $primary_ids = array_column( self::primary_facility_choices(), 'facility_type' );
+        $rest        = [];
+        foreach ( FacilityTypeCatalog::all() as $type ) {
+            if ( in_array( $type['id'], $primary_ids, true ) ) {
+                continue;
+            }
+            $rest[] = $type;
+        }
+
+        return $rest;
     }
 
     private static function render_flow_summary(): void {
