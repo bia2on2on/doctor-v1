@@ -775,8 +775,11 @@ final class FirstPracticeSetupTest extends WP_UnitTestCase
         $redirectAfterBootstrap = $this->captureRedirect(static function (): void {
             FirstPracticeSetupPage::handle();
         });
-        self::assertStringContainsString('page=' . StaffManagementPage::PAGE_SLUG, $redirectAfterBootstrap);
-        self::assertStringContainsString('cpms_first_setup=done', $redirectAfterBootstrap);
+        // Pack 2 (INSTALLER3-WIZ-2, item B): the claim continues inside the
+        // wizard at the step after the facility question instead of handing
+        // off to the staff screen.
+        self::assertStringContainsString('page=' . CpmsSetupWizard::PAGE_SLUG, $redirectAfterBootstrap);
+        self::assertStringContainsString('step=' . CpmsSetupWizard::steps()[1]['id'], $redirectAfterBootstrap);
 
         // Active cpms_manager membership created atomically with marker, profile, and audit.
         $membership = App::membership_service()->membership_for($clinicId, $actor);

@@ -11,6 +11,7 @@ use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
+use ClinicCore\Domain\Clinical\MedicalSpecialtyCatalog;
 use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Domain\Geography\IranProvinceCityCatalog;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
@@ -131,16 +132,14 @@ final class CpmsSetupWizard
         // checked before any Clinic-scoped Settings access because the
         // actor has zero memberships in that state. Rendering only.
         if ( current_user_can( 'manage_options' ) && self::onboarding_panel_applies() ) {
-            if ( self::selected_facility_type() === '' ) {
-                // First screen = facility question, with the embedded
-                // first-practice bootstrap panel below it (single journey;
-                // the existing browser acceptance requires the bootstrap
-                // form to stay embedded in the wizard).
-                self::render_facility_first_screen();
-                FirstPracticeSetupPage::render();
-                return;
+            // One journey: the type cards stay on the first-run screen, the
+            // saved choice is the checked card after a reload, and the
+            // first-practice bootstrap panel stays embedded below it (the
+            // existing browser acceptance requires the embedded form).
+            self::render_facility_first_screen();
+            if ( self::selected_facility_type() !== '' ) {
+                self::render_flow_summary();
             }
-            self::render_flow_summary();
             FirstPracticeSetupPage::render();
             return;
         }
@@ -483,6 +482,8 @@ final class CpmsSetupWizard
             $canonical = null;
         }
 
+        $practice_specialty = (string) ( $settings->get( 'practice.specialty', '' ) ?? '' );
+
         if (is_array($canonical)) {
             $name = (string) ($canonical['name'] ?? '');
             $address = (string) ($canonical['address'] ?? '');
@@ -503,6 +504,13 @@ final class CpmsSetupWizard
                 <tr>
                     <th><label for="cname"><?php echo esc_html( $facility_profile['name_label'] ); ?></label></th>
                     <td><input type="text" id="cname" name="clinic_name" class="regular-text" required value="<?php echo esc_attr($name); ?>"></td>
+                </tr>
+                <tr>
+                    <th><label for="cpms_practice_specialty">تخصص <?php echo esc_html( $facility_profile['unit'] ); ?></label></th>
+                    <td>
+                        <?php SpecialtySelectorField::render( $practice_specialty, 'cpms_practice', 'practice_specialty' ); ?>
+                        <p class="description">تخصص اصلی <?php echo esc_html( $facility_profile['unit'] ); ?>؛ همین مقدار در گام بعد برای <?php echo esc_html( $facility_profile['clinician'] ); ?> پیشنهاد می‌شود و بعداً قابل تغییر است.</p>
+                    </td>
                 </tr>
                 <tr>
                     <th><label for="caddr">آدرس</label></th>
@@ -608,11 +616,27 @@ final class CpmsSetupWizard
         </div>
         <?php self::open_step_form( 'doctors' ); ?>
         <?php
-        $min_clinicians   = self::flow_min_clinicians();
-        $is_multi_doctor  = $min_clinicians >= 2;
-        $intended_display = max( $min_clinicians, self::intended_clinicians( App::settings() ) );
+        $min_clinicians           = self::flow_min_clinicians();
+        $is_multi_doctor          = $min_clinicians >= 2;
+        $doctor_specialty_prefill = (string) ( App::settings()->get( 'practice.specialty', '' ) ?? '' );
+        $intended_display         = max( $min_clinicians, self::intended_clinicians( App::settings() ) );
         ?>
         <div class="card">
+            <h2><?php echo esc_html( $facility_profile['clinician'] ); ?> اول</h2>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th><label for="cpms_doctor_name">نام و نام خانوادگی <?php echo esc_html( $facility_profile['clinician'] ); ?></label></th>
+                    <td><input type="text" id="cpms_doctor_name" name="doctor_name" class="regular-text" maxlength="190" autocomplete="off"></td>
+                </tr>
+                <tr>
+                    <th><label for="cpms_doctor_specialty">تخصص <?php echo esc_html( $facility_profile['clinician'] ); ?></label></th>
+                    <td>
+                        <?php SpecialtySelectorField::render( $doctor_specialty_prefill, 'cpms_doctor', 'doctor_specialty' ); ?>
+                        <p class="description">از تخصص <?php echo esc_html( $facility_profile['unit'] ); ?> پیشنهاد شده است؛ اگر تخصص این <?php echo esc_html( $facility_profile['clinician'] ); ?> چیز دیگری است عوضش کنید.</p>
+                    </td>
+                </tr>
+            </table>
+            <p class="description">با ثبت نام، <?php echo esc_html( $facility_profile['clinician'] ); ?> در همین <?php echo esc_html( $facility_profile['unit'] ); ?> ساخته می‌شود؛ حساب ورود به سیستم در همین فرم ساخته نمی‌شود و از «کاربران و نقش‌ها» پیوند می‌خورد.</p>
             <p>
                 <label for="cpms_intended_clinicians">تعداد <?php echo esc_html( $facility_profile['clinicians'] ); ?> موردنظر</label>
                 <input type="number" id="cpms_intended_clinicians" name="intended_clinicians" min="<?php echo esc_attr( (string) $min_clinicians ); ?>" max="200" style="max-width:100%;" value="<?php echo esc_attr( (string) $intended_display ); ?>">
@@ -1072,6 +1096,66 @@ final class CpmsSetupWizard
     }
 
     /**
+     * «ساختمان پزشکان» تنها راه رسیدن به نوع other است: فهرست «انواع دیگر» نوع
+     * other را نشان نمی‌دهد، پس هر ارسالِ other از همان کارت می‌آید و ساختارش
+     * medical_building است. مرورگرِ بدون JavaScript مقدار select را عوض نمی‌کند،
+     * بنابراین همین قاعده سمت سرور اعمال می‌شود تا مقدار ذخیره‌شده با کارت یکی باشد.
+     */
+    private static function normalize_facility_structure( string $facility, string $structure ): string {
+        if ( $facility === 'other' && $structure === '' ) {
+            return 'medical_building';
+        }
+
+        return $structure;
+    }
+
+    /**
+     * Pre-claim the choice lives in user meta only (no setup.* write). After the
+     * first claim it is copied into that Clinic's configuration, so the wizard
+     * continues with the next step instead of asking the type again.
+     */
+    public static function persist_first_claim_selection( int $clinic_id, int $updated_by ): bool {
+        if ( $clinic_id <= 0 || $updated_by <= 0 ) {
+            return false;
+        }
+        $facility = (string) get_user_meta( $updated_by, 'cpms_onboarding_facility_type', true );
+        if ( ! FacilityTypeCatalog::is_valid( $facility ) ) {
+            return false;
+        }
+        $structure = (string) get_user_meta( $updated_by, 'cpms_onboarding_structure', true );
+        if ( $structure !== '' && ! isset( FacilityTypeCatalog::structures()[ $structure ] ) ) {
+            $structure = '';
+        }
+        if ( $structure !== '' && ! FacilityTypeCatalog::structure_is_compatible( $facility, $structure ) ) {
+            $structure = '';
+        }
+        $structure = self::normalize_facility_structure( $facility, $structure );
+        try {
+            App::settingsFactory()->forClinic( $clinic_id )->set_many(
+                [
+                    'setup.facility_type'      => $facility,
+                    'setup.facility_structure' => $structure,
+                ],
+                $updated_by
+            );
+        } catch ( \Throwable ) {
+            // The claim itself stays committed; the wizard then shows the
+            // facility step once instead of continuing.
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Where the wizard continues after the first claim: the step after the
+     * facility question in the flow the claim just fixed.
+     */
+    public static function first_claim_redirect_url(): string {
+        return self::step_url( self::nextStepId( 'facility' ) );
+    }
+
+    /**
      * Whether a facility selection is in effect or a Clinic-scoped row exists.
      * Only a successfully absent row keeps the legacy completion semantics;
      * invalid or unreadable configuration must not open that fallback.
@@ -1317,24 +1401,63 @@ final class CpmsSetupWizard
         $flow_min   = self::flow_min_clinicians();
         $clinicians = self::current_facility_profile()['clinicians'];
         $raw        = $post['intended_clinicians'] ?? null;
+        $intended   = 0;
         if ( $raw === null || ! is_scalar( $raw ) || trim( (string) $raw ) === '' ) {
             if ( $flow_min >= 2 ) {
                 return 'تعداد ' . $clinicians . ' موردنظر را مشخص کنید.';
             }
-            $settings->set( 'setup.intended_clinicians', 1, $updated_by );
+            $intended = 1;
+        } else {
+            $intended = (int) $raw;
+            if ( $intended < 1 || $intended > 200 ) {
+                return 'تعداد ' . $clinicians . ' باید بین ۱ تا ۲۰۰ باشد.';
+            }
+            if ( $intended < $flow_min ) {
+                return self::current_flow() === 'hospital_network'
+                    ? 'بیمارستان (فقط محدودهٔ سرپایی) یک جریان چندارائه‌دهنده است: تعداد ' . $clinicians . ' موردنظر باید دست‌کم ۲ باشد.'
+                    : 'برای درمانگاه چندپزشکه، تعداد ' . $clinicians . ' موردنظر باید دست‌کم ۲ باشد.';
+            }
+        }
+
+        $doctor_name = trim( (string) ( $post['doctor_name'] ?? '' ) );
+        if ( $doctor_name === '' ) {
+            $settings->set( 'setup.intended_clinicians', $intended, $updated_by );
 
             return '';
         }
-        $intended = (int) $raw;
-        if ( $intended < 1 || $intended > 200 ) {
-            return 'تعداد ' . $clinicians . ' باید بین ۱ تا ۲۰۰ باشد.';
+        if ( mb_strlen( $doctor_name ) > 190 ) {
+            return 'نام ' . self::current_facility_profile()['clinician'] . ' حداکثر ۱۹۰ کاراکتر است.';
         }
-        if ( $intended < $flow_min ) {
-            return self::current_flow() === 'hospital_network'
-                ? 'بیمارستان (فقط محدودهٔ سرپایی) یک جریان چندارائه‌دهنده است: تعداد ' . $clinicians . ' موردنظر باید دست‌کم ۲ باشد.'
-                : 'برای درمانگاه چندپزشکه، تعداد ' . $clinicians . ' موردنظر باید دست‌کم ۲ باشد.';
+        $doctor_specialty = trim( (string) ( $post['doctor_specialty'] ?? '' ) );
+        if ( $doctor_specialty === '' ) {
+            $doctor_specialty = (string) ( $settings->get( 'practice.specialty', '' ) ?? '' );
         }
-        $settings->set( 'setup.intended_clinicians', $intended, $updated_by );
+
+        // The clinician row and the intended count are one transition: a refusal
+        // or a failure rolls back whatever part of the step already ran, so a
+        // half-saved doctors step is not reported as saved.
+        try {
+            App::db()->transactional(
+                function () use ( $updated_by, $settings, $doctor_name, $doctor_specialty, $intended ): void {
+                    $result = App::management_portal_service()->register_clinician(
+                        $updated_by,
+                        $settings->clinicId(),
+                        $doctor_name,
+                        $doctor_specialty
+                    );
+                    if ( ! (bool) ( $result['ok'] ?? false ) ) {
+                        throw new \RuntimeException( (string) ( $result['message'] ?? '' ) );
+                    }
+                    $settings->set( 'setup.intended_clinicians', $intended, $updated_by );
+                }
+            );
+        } catch ( \Throwable $e ) {
+            $message = trim( $e->getMessage() );
+
+            return $message !== ''
+                ? $message
+                : 'ثبت ' . self::current_facility_profile()['clinician'] . ' انجام نشد؛ هیچ تغییری ثبت نشد.';
+        }
 
         return '';
     }
@@ -1355,6 +1478,7 @@ final class CpmsSetupWizard
         if ( $structure !== '' && ! isset( FacilityTypeCatalog::structures()[ $structure ] ) ) {
             wp_die( 'ساختار نامعتبر است', 400 );
         }
+        $structure = self::normalize_facility_structure( $facility, $structure );
         if ( ! FacilityTypeCatalog::structure_is_compatible( $facility, $structure ) ) {
             wp_die( esc_html( FacilityTypeCatalog::structure_incompatibility_message( $facility, $structure ) ), 400 );
         }
@@ -1599,6 +1723,7 @@ final class CpmsSetupWizard
         if ( $structure !== '' && ! isset( FacilityTypeCatalog::structures()[ $structure ] ) ) {
             return 'ساختار مجموعه نامعتبر است.';
         }
+        $structure = self::normalize_facility_structure( $facility, $structure );
         // Compatibility policy (same source of truth as the picker UI):
         // a hospital can never be downgraded to a flow that would skip the
         // outpatient-only disclosure/health step/acknowledgment, and the
@@ -1900,6 +2025,20 @@ final class CpmsSetupWizard
             return 'تلفن حداکثر ۳۲ کاراکتر است.';
         }
 
+        // Practice specialty: validated by the catalogue before the first write,
+        // so a refused label leaves no half-saved clinic step behind. Only
+        // callers that actually post the field write it.
+        $specialty_submitted = array_key_exists( 'practice_specialty', $post );
+        $specialty           = '';
+        if ( $specialty_submitted ) {
+            $raw_specialty = trim( (string) ( $post['practice_specialty'] ?? '' ) );
+            try {
+                $specialty = (string) ( MedicalSpecialtyCatalog::resolve_submitted( $raw_specialty !== '' ? $raw_specialty : null, null ) ?? '' );
+            } catch ( \InvalidArgumentException $e ) {
+                return $e->getMessage();
+            }
+        }
+
         // Resolve trusted clinicId — no raw payload clinic_id, no fixed IDs, no first-clinic fallback
         try {
             $scope = ScopeContext::tryGet() ?? App::scope();
@@ -1950,6 +2089,20 @@ final class CpmsSetupWizard
             return 'خطا: ' . $e->getMessage();
         } catch (\Throwable $e) {
             return 'خطای غیرمنتظره: ' . $e->getMessage();
+        }
+
+        // Practice specialty (presentation/config only; the canonical clinic
+        // profile stays cpms_clinics). A failed write surfaces as a controlled
+        // error instead of a silent partial save.
+        if ( $specialty_submitted ) {
+            $stored_specialty = (string) ( $settings->get( 'practice.specialty', '' ) ?? '' );
+            if ( $stored_specialty !== $specialty ) {
+                try {
+                    $settings->set( 'practice.specialty', $specialty, $updated_by );
+                } catch ( \Throwable ) {
+                    return 'تخصص ذخیره نشد؛ دوباره تلاش کنید.';
+                }
+            }
         }
 
         // Intentionally NOT writing to setup.clinic.name/address/phone/timezone
