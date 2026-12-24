@@ -278,7 +278,7 @@ final class SetupWizardPackTwoTest extends WP_UnitTestCase {
         self::assertStringContainsString( 'name="practice_specialty"', $html );
         self::assertStringContainsString( 'name="clinic_name"', $html, 'the practice name field stays in the clinic step' );
 
-        $error = CpmsSetupWizard::saveClinic(
+        $error = CpmsSetupWizard::save_clinic(
             App::settings(),
             [
                 'clinic_name'        => 'مطب دکتر پک دو',
@@ -300,7 +300,7 @@ final class SetupWizardPackTwoTest extends WP_UnitTestCase {
     public function testClinicStepRefusesAnUnusablePracticeSpecialtyWithoutWriting(): void {
         $uid = $this->authorize();
         App::settings()->set( 'practice.specialty', 'پزشکی عمومی', $uid );
-        $error = CpmsSetupWizard::saveClinic(
+        $error = CpmsSetupWizard::save_clinic(
             App::settings(),
             [
                 'clinic_name'        => 'مطب دکتر پک دو',

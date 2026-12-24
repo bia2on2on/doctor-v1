@@ -565,14 +565,10 @@ final class Phase10DoctorPortalTodayLiveQueueRedTest extends WP_UnitTestCase
         self::assertSame($fx['clinician'], (int)$todayA['queue'][0]['clinician_id']);
 
         $rW = $this->dispatch('GET', '/'.self::REST_NS.'/queue', ['clinician_id'=>$clinicianB], ['X-CPMS-Clinic-Id'=>'1']);
-        self::assertSame(200, $rW->get_status(), 'D: widen attempt still 200 but scoped');
+        self::assertSame(404, $rW->get_status(), 'D: another doctor\'s id is refused');
         $payload = $this->payload($rW);
         $queue = $payload['queue'] ?? [];
-        if ($queue !== []) {
-            foreach ($queue as $row) {
-                self::assertSame($fx['clinician'], (int)($row['clinician_id'] ?? 0), 'D: clinician_id param must NOT widen for doctor');
-            }
-        }
+        self::assertSame([], $queue, 'D: a refused request carries no queue rows');
 
         $multi = $this->makeMultiClinic('D2');
         $sharedUser = $this->makeUser('d_shared', RolesAndCapabilities::ROLE_DOCTOR);

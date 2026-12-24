@@ -35,7 +35,7 @@ final class DoctorDashboardPage
             CpmsAdminMenu::parent_slug(),
             'امروز پزشک',
             'امروز پزشک',
-            RolesAndCapabilities::QUEUE_READ,
+            CpmsAdminMenu::doctor_page_capability( RolesAndCapabilities::QUEUE_READ ),
             'cpms-doctor',
             [self::class, 'render']
         );
@@ -62,7 +62,7 @@ final class DoctorDashboardPage
 
     public static function render(): void
     {
-        if (!current_user_can(RolesAndCapabilities::QUEUE_READ)) {
+        if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::QUEUE_READ ) ) {
             wp_die('دسترسی ندارید', 403);
         }
 
@@ -85,12 +85,12 @@ final class DoctorDashboardPage
             'clinician_name'  => DoctorDisplayName::with_title_or_fallback( $clinician['name'] ),
             'visit_id' => $visitId,
             'base_url' => admin_url('admin.php?page=cpms-doctor'),
-            'can_call' => current_user_can(RolesAndCapabilities::QUEUE_CALL),
-            'can_start' => current_user_can(RolesAndCapabilities::CONSULT_START),
-            'can_complete' => current_user_can(RolesAndCapabilities::CONSULT_COMPLETE),
-            'can_upload' => current_user_can(RolesAndCapabilities::FILE_UPLOAD),
-            'can_handwriting' => current_user_can(RolesAndCapabilities::NOTE_CREATE),
-            'can_rx' => current_user_can(RolesAndCapabilities::RX_READ),
+            'can_call'        => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::QUEUE_CALL ),
+            'can_start'       => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::CONSULT_START ),
+            'can_complete'    => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::CONSULT_COMPLETE ),
+            'can_upload'      => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::FILE_UPLOAD ),
+            'can_handwriting' => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::NOTE_CREATE ),
+            'can_rx'          => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::RX_READ ),
             'print_url' => admin_url('admin.php?page=cpms-prescription-print'), // ADR-0031 — چاپ نسخه
         ];
         ?>

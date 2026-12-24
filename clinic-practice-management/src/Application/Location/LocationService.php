@@ -320,6 +320,88 @@ final class LocationService
     }
 
     /**
+     * Rename one Location and nothing else: the name is the only column written,
+     * so the seeded primary Location keeps is_primary/is_active/slug/timezone and
+     * stays usable. Same Clinic lock, same audit transaction as the other writes.
+     *
+     * @return array{location_id:int, clinic_id:int, name:string, slug:string, address:?string, phone:?string, timezone:string, is_primary:int, is_active:int, created_at:string, updated_at:string, noop:bool}
+     * @throws LocationException
+     */
+    public function rename_location_name( int $actor_user_id, int $trusted_clinic_id, int $location_id, string $name ): array {
+        $this->assert_settings_writable();
+        $this->guard_actor_and_scope( $actor_user_id, $trusted_clinic_id );
+
+        try {
+            return $this->db->transactional(
+                function () use ( $actor_user_id, $trusted_clinic_id, $location_id, $name ): array {
+                    $this->lock_clinic_context( $trusted_clinic_id );
+                    $this->guard_actor_and_scope( $actor_user_id, $trusted_clinic_id );
+
+                    $current = $location_id > 0 ? $this->locations->find_for_update( $location_id, $trusted_clinic_id ) : null;
+                    if ( $current === null ) {
+                        // Missing and cross-Clinic identifiers have identical output.
+                        throw LocationException::of( LocationException::NOT_FOUND, 'محل موردنظر یافت نشد', 404 );
+                    }
+
+                    $name = trim( $name );
+                    if ( $name === '' ) {
+                        throw LocationException::of( LocationException::VALIDATION, 'اعتبارسنجی محل انجام نشد', 422, [ 'fields' => [ 'name' => 'نام شعبه الزامی است' ] ] );
+                    }
+                    if ( mb_strlen( $name ) > 190 ) {
+                        throw LocationException::of( LocationException::VALIDATION, 'اعتبارسنجی محل انجام نشد', 422, [ 'fields' => [ 'name' => 'نام شعبه حداکثر ۱۹۰ کاراکتر است' ] ] );
+                    }
+                    if ( (string) ( $current['name'] ?? '' ) === $name ) {
+                        return $this->result_row( $current, true );
+                    }
+
+                    $changed = $this->locations->update_profile_for_clinic(
+                        $location_id,
+                        $trusted_clinic_id,
+                        $name,
+                        self::nullable_value( $current['address'] ?? null ),
+                        self::nullable_value( $current['phone'] ?? null ),
+                        (string) ( $current['timezone'] ?? '' ),
+                        $this->db->nowUtcSql()
+                    );
+                    if ( $changed !== 1 ) {
+                        throw LocationException::of( LocationException::QUERY_FAILED, 'تغییرات محل ثبت نشد.', 409 );
+                    }
+
+                    $row = $this->read_back( $location_id );
+                    if ( (int) ( $row['clinic_id'] ?? 0 ) !== $trusted_clinic_id
+                        || (string) ( $row['slug'] ?? '' ) !== (string) ( $current['slug'] ?? '' )
+                        || (int) ( $row['is_primary'] ?? 0 ) !== (int) ( $current['is_primary'] ?? 0 )
+                        || (int) ( $row['is_active'] ?? 0 ) !== (int) ( $current['is_active'] ?? 0 )
+                        || (string) ( $row['created_at'] ?? '' ) !== (string) ( $current['created_at'] ?? '' )
+                        || (string) ( $row['timezone'] ?? '' ) !== (string) ( $current['timezone'] ?? '' )
+                        || (string) ( $row['name'] ?? '' ) !== $name
+                    ) {
+                        throw LocationException::of( LocationException::QUERY_FAILED, 'ستون‌های محل پس از تغییر نام با انتظار سازگار نبودند.', 500 );
+                    }
+
+                    $this->audit->log(
+                        'LOCATION_UPDATED',
+                        [ 'wp_user_id' => $actor_user_id ],
+                        'location',
+                        $location_id,
+                        null,
+                        [ 'name' => (string) ( $current['name'] ?? '' ) ],
+                        [ 'name' => $name ],
+                        [ 'op' => 'location_rename' ],
+                        $trusted_clinic_id
+                    );
+
+                    return $this->result_row( $row, false );
+                }
+            );
+        } catch ( LocationException $e ) {
+            throw $e;
+        } catch ( \Throwable $e ) {
+            throw LocationException::of( LocationException::QUERY_FAILED, 'خطای پایگاه داده هنگام تغییر نام محل', 500, [ 'reason' => $e->getMessage() ] );
+        }
+    }
+
+    /**
      * Change active state without deleting history. The Clinic lock serializes
      * lifecycle writes and protects the final-active-Location invariant.
      * The primary Location cannot be deactivated.

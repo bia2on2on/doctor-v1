@@ -99,6 +99,9 @@ final class StaffMessagingService {
             if ( ! $this->counterpart_location_allowed( $ctx['clinic_id'], $counterpart_id, $row['location_id'] ) ) {
                 continue;
             }
+            if ( ! $this->own_thread_subject( $ctx['clinic_id'], $actor_user_id, $row ) ) {
+                continue;
+            }
             $last      = $this->messages->last_message( (int) $row['id'] );
             $threads[] = [
                 'id'                   => (int) $row['id'],
@@ -377,15 +380,27 @@ final class StaffMessagingService {
 
     private function staff_class_for( int $user_id, int $clinic_id ): string {
         $auth = App::authorization_service();
-        if ( $auth->can( $user_id, $clinic_id, self::DOCTOR_CAP ) ) {
+        // A practising manager keeps the class that the membership gave before.
+        if ( $auth->is_practising_manager( $user_id, $clinic_id ) ) {
+            $own = $this->classify( array( $auth, 'can_from_membership' ), $user_id, $clinic_id );
+            if ( '' !== $own ) {
+                return $own;
+            }
+        }
+
+        return $this->classify( array( $auth, 'can' ), $user_id, $clinic_id );
+    }
+
+    private function classify( callable $can, int $user_id, int $clinic_id ): string {
+        if ( $can( $user_id, $clinic_id, self::DOCTOR_CAP ) ) {
             return 'doctor';
         }
-        if ( $auth->can( $user_id, $clinic_id, self::RECEPTIONIST_CAP ) ) {
+        if ( $can( $user_id, $clinic_id, self::RECEPTIONIST_CAP ) ) {
             return 'receptionist';
         }
-        if ( $auth->can( $user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ )
-            && ( $auth->can( $user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CREATE )
-                || $auth->can( $user_id, $clinic_id, RolesAndCapabilities::INVOICE_CREATE ) )
+        if ( $can( $user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ )
+            && ( $can( $user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CREATE )
+                || $can( $user_id, $clinic_id, RolesAndCapabilities::INVOICE_CREATE ) )
         ) {
             return 'finance';
         }
@@ -481,6 +496,17 @@ final class StaffMessagingService {
     }
 
     /**
+     * A thread about a patient is for the doctor who treats that patient.
+     *
+     * @param array<string, mixed> $thread Thread row with patient_id.
+     */
+    private function own_thread_subject( int $clinic_id, int $actor_user_id, array $thread ): bool {
+        $patient_id = (int) ( $thread['patient_id'] ?? 0 );
+
+        return $patient_id <= 0 || App::doctor_patient_scope()->allows_patient( $actor_user_id, $clinic_id, $patient_id );
+    }
+
+    /**
      * @param array{clinic_id: int, organization_id: int, staff_class: string} $ctx
      * @return array<string, mixed>
      */
@@ -491,6 +517,7 @@ final class StaffMessagingService {
             || (int) $thread['clinic_id'] !== $ctx['clinic_id']
             || (int) $thread['organization_id'] !== $ctx['organization_id']
             || $this->messages->participant( $thread_id, $actor_user_id ) === null
+            || ! $this->own_thread_subject( $ctx['clinic_id'], $actor_user_id, $thread )
         ) {
             throw MessagingException::of( 'CLINIC_NOT_FOUND', 'گفتگو یافت نشد', 404 );
         }
@@ -538,6 +565,7 @@ final class StaffMessagingService {
                 if ( $this->memberships->find_active( $ctx['clinic_id'], $counterpart_id ) === null
                     || $this->recipient_class( $ctx['clinic_id'], $counterpart_id ) === ''
                     || ! $this->counterpart_location_allowed( $ctx['clinic_id'], $counterpart_id, $row['location_id'] )
+					|| ! $this->own_thread_subject( $ctx['clinic_id'], $actor_user_id, $row )
                 ) {
                     continue;
                 }

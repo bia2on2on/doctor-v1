@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Infrastructure\Repository;
 
+use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 
@@ -369,7 +370,7 @@ final class PatientRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function search(int $clinicId, string $q, int $limit = 25): array
+    public function search( int $clinicId, string $q, int $limit = 25, ?int $own_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $nid  = NationalIdValidator::exact_ascii_digits( $q );
         $like = '%' . $this->db->esc_like( $q ) . '%';
@@ -381,10 +382,18 @@ final class PatientRepository
             $params[] = $nid;
         }
 
+        $own = '';
+        if ( null !== $own_clinician_id ) {
+            list( $condition, $condition_params ) = App::doctor_patient_scope()->patient_condition( $own_clinician_id, $clinicId, 'p.id' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+
+            $own    = ' AND ' . $condition;
+            $params = array_merge( $params, $condition_params );
+        }
+
         return $this->db->fetchAll(
             'SELECT id, mrn, first_name, last_name, mobile, national_id, birth_date, gender, status
-             FROM ' . $this->db->table('cpms_patients') . '
-             WHERE clinic_id = %d AND status = %s AND (' . $where . ')
+             FROM ' . $this->db->table( 'cpms_patients' ) . ' p
+             WHERE clinic_id = %d AND status = %s AND (' . $where . ')' . $own . '
              ORDER BY last_name, first_name
              LIMIT ' . (int) $limit,
             array_merge( [ $clinicId, 'active' ], $params ), // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- in-file legacy camelCase parameter kept for consistency with the pre-existing signature.
@@ -396,19 +405,29 @@ final class PatientRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function export_page( int $clinic_id, int $after_id, int $limit ): array {
+    public function export_page( int $clinic_id, int $after_id, int $limit, ?int $own_clinician_id = null ): array {
         if ( $clinic_id <= 0 ) {
             return [];
         }
         $after_id = max( 0, $after_id );
         $limit    = max( 1, min( 500, $limit ) );
 
+        $own    = '';
+        $params = [ $clinic_id, 'active', $after_id ];
+        if ( null !== $own_clinician_id ) {
+            list( $condition, $condition_params ) = App::doctor_patient_scope()->patient_condition( $own_clinician_id, $clinic_id, 'p.id' );
+
+            $own    = ' AND ' . $condition;
+            $params = array_merge( $params, $condition_params );
+        }
+        $params[] = $limit;
+
         return $this->db->fetchAll(
             'SELECT id, first_name, last_name, national_id, mobile'
-            . ' FROM ' . $this->db->table( 'cpms_patients' )
-            . ' WHERE clinic_id = %d AND status = %s AND id > %d'
+            . ' FROM ' . $this->db->table( 'cpms_patients' ) . ' p'
+            . ' WHERE clinic_id = %d AND status = %s AND id > %d' . $own
             . ' ORDER BY id ASC LIMIT %d',
-            [ $clinic_id, 'active', $after_id, $limit ]
+            $params
         );
     }
 

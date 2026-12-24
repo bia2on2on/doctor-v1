@@ -6,8 +6,13 @@ namespace ClinicCore\Admin;
 
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Clinical\ClinicalException;
+use ClinicCore\Application\Scope\ScopeContext;
+use ClinicCore\Application\Scope\ScopeRequiredException;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Time\PersianDigits;
+use ClinicCore\Infrastructure\Repository\MembershipRepository;
+use ClinicCore\Infrastructure\Repository\VisitRepository;
 
 /**
  * صفحه «چاپ نسخه» — مخفی (بدون آیتم منو)؛ URL: admin.php?page=cpms-prescription-print&visit_id=…
@@ -32,7 +37,7 @@ final class PrescriptionPrintPage
             CpmsAdminMenu::parent_slug(),
             'چاپ نسخه',
             'چاپ نسخه',
-            RolesAndCapabilities::RX_READ,
+            CpmsAdminMenu::doctor_page_capability( RolesAndCapabilities::RX_READ ),
             'cpms-prescription-print',
             [self::class, 'render']
         );
@@ -41,20 +46,47 @@ final class PrescriptionPrintPage
 
     public static function render(): void
     {
-        if (!current_user_can(RolesAndCapabilities::RX_READ)) {
+        if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::RX_READ ) ) {
             wp_die('دسترسی ندارید', 403);
         }
 
-        $visitId = isset($_GET['visit_id']) ? absint($_GET['visit_id']) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET فقط-خواندن؛ مجوز/مالکیت سمت سرویس؛ تغییرات اینجا نیست
-        $rxId = isset($_GET['rx']) ? absint($_GET['rx']) : null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-        if ($visitId <= 0) {
+        $visit_id = isset( $_GET['visit_id'] ) ? absint( $_GET['visit_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET فقط-خواندن؛ مجوز/مالکیت سمت سرویس؛ تغییرات اینجا نیست
+        $rx_id    = isset( $_GET['rx'] ) ? absint( $_GET['rx'] ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        if ( $visit_id <= 0 ) {
             wp_die('شناسه ویزیت نامعتبر است.', 400);
         }
 
+        // F5 (access review 011): bind the verified Clinic of the visit around the
+        // service call, so the capability gate inside runs on the CPMS membership —
+        // the doctor preset of a practising manager included — instead of the
+        // WordPress role. An actor without a verified membership keeps the earlier
+        // behaviour: no binding, and the service refuses through its own gates.
+        $previous_scope = ScopeContext::tryGet();
+        $scope_bound    = false;
+        if ( $previous_scope === null ) {
+            $visit        = ( new VisitRepository( App::db() ) )->find( $visit_id );
+            $visit_clinic = null === $visit ? 0 : (int) ( $visit['clinic_id'] ?? 0 );
+            if ( $visit_clinic > 0 ) {
+                try {
+                    ScopeContext::set(
+                        ( new TrustedClinicEstablisher( App::db(), new MembershipRepository( App::db() ) ) )
+                            ->establish( (int) get_current_user_id(), $visit_clinic )
+                    );
+                    $scope_bound = true;
+                } catch ( ScopeRequiredException ) {
+                    $scope_bound = false;
+                }
+            }
+        }
+
         try {
-            $data = App::clinicalService()->prescriptionForPrint(get_current_user_id(), $visitId, $rxId);
+            $data = App::clinicalService()->prescriptionForPrint( get_current_user_id(), $visit_id, $rx_id );
         } catch (ClinicalException $e) {
             wp_die(esc_html($e->getMessage()), $e->httpStatus);
+        } finally {
+            if ( $scope_bound ) {
+                ScopeContext::clear();
+            }
         }
 
         $rx = $data['prescription'];

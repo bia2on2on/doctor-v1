@@ -356,7 +356,7 @@ final class FirstPracticeSetupService {
         'setup.started_at',
         'setup.current_step',
         'setup.completed',
-        // Exact keys written by the pre-Phase4 wizard's saveClinic().
+        // Exact keys written by the pre-Phase4 wizard's save_clinic().
         // Historical evidence only: never restore a second writable profile,
         // accept a wildcard, or relax the single-administrator continuity gate.
         'setup.clinic.name',

@@ -224,9 +224,12 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
     {
         $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_ACCOUNTANT, 'allowed');
     }
-    public function testFinance_manager_Denied(): void
+    public function testFinance_manager_Allowed(): void
     {
-        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'denied');
+        // Owner decision 2026-12-24: the manager reads the Clinic's income. The
+        // refusal of finance writes for the same role is pinned in
+        // RoleManagementGTest and in ReleaseRoleAuthorizationMatrixTest.
+        $this->assertCell('/finance/summary', 'GET', RolesAndCapabilities::ROLE_MANAGER, 'allowed');
     }
 
     public function testReports_anonymous_Denied(): void
@@ -337,6 +340,11 @@ final class RoleRouteAccessMatrixTest extends WP_UnitTestCase
             if ($role !== 'patient') {
                 $this->actorId = $actorId;
                 $membershipId = App::membership_service()->create_membership($this->clinicId, $actorId, $role);
+                if (RolesAndCapabilities::ROLE_DOCTOR === $role) {
+                    // The doctor of this matrix is the fixture clinician.
+                    global $wpdb;
+                    $wpdb->update($wpdb->prefix . 'cpms_clinicians', ['wp_user_id' => $actorId], ['id' => $this->clinicianId]);
+                }
                 self::assertGreaterThan(
                     0,
                     (int) $membershipId,

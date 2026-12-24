@@ -166,9 +166,11 @@ final class ClassicV1CriticalRemediationTest extends WP_UnitTestCase
         self::assertSame(200, $this->record($this->visit, null)->get_status());
         $wideDoctor = $this->iv1_user(RolesAndCapabilities::ROLE_DOCTOR, 'classic_wide');
         $this->iv1_membership($wideDoctor, $this->clinic, RolesAndCapabilities::ROLE_DOCTOR);
-        $this->iv1_clinician($this->clinic, $wideDoctor);
+        $wideClinician = $this->iv1_clinician($this->clinic, $wideDoctor);
         wp_set_current_user($wideDoctor);
-        $foreignVisit = $this->iv1_visit($this->clinic, $this->locationB, $this->patient, $this->clinician, 'in_consultation');
+        // A doctor reads their own Visits; the Visit of another doctor is not found.
+        $foreignVisit = $this->iv1_visit($this->clinic, $this->locationB, $this->patient, $wideClinician, 'in_consultation');
+        self::assertSame(404, $this->record($this->visit, null)->get_status(), 'another doctor\'s Visit');
         self::assertSame(200, $this->record($foreignVisit, null)->get_status(), 'ADR-0031 clinic-wide membership intentionally spans its Clinic Locations.');
         self::assertSame(404, $this->record($foreignVisit, $this->locationA)->get_status(), 'An explicit selector must match the persisted Visit.');
     }

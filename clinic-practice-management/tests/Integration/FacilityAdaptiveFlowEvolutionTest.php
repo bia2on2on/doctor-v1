@@ -286,7 +286,7 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
  public function testMissingRequiredStepsAccurateAfterCrossFlowEvolutionWithRealData(): void {
   $uid = $this->authorize(); $clinicId = (int) App::scope()->clinicId; global $wpdb;
   self::assertSame('', CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'doctor_practice','structure'=>'single'],$uid));
-  self::assertSame('', CpmsSetupWizard::saveClinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid));
+  self::assertSame('', CpmsSetupWizard::save_clinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid));
   $locs = App::location_repository()->listForClinic($clinicId);
   if ($locs===[]) { App::location_repository()->create($clinicId,'مکان اصلی','main-'.wp_generate_password(6,false,false),'Asia/Tehran', gmdate('Y-m-d H:i:s')); $locs = App::location_repository()->listForClinic($clinicId); }
   $locationId = (int) $locs[0]['id'];
@@ -484,7 +484,7 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
   $uid = $this->authorize(); $clinicId = (int) App::scope()->clinicId; global $wpdb;
   // Build a genuinely completed doctor-practice setup with real data.
   self::assertSame('', CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'doctor_practice','structure'=>'single'],$uid));
-  self::assertSame('', CpmsSetupWizard::saveClinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid));
+  self::assertSame('', CpmsSetupWizard::save_clinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid));
   $locs = App::location_repository()->listForClinic($clinicId);
   if ($locs===[]) { App::location_repository()->create($clinicId,'مکان اصلی','main-'.wp_generate_password(6,false,false),'Asia/Tehran', gmdate('Y-m-d H:i:s')); $locs = App::location_repository()->listForClinic($clinicId); }
   $wpdb->query('SET FOREIGN_KEY_CHECKS=0'); $wpdb->query('DELETE FROM '.$wpdb->prefix.'cpms_clinicians WHERE clinic_id='.$clinicId); $wpdb->query('SET FOREIGN_KEY_CHECKS=1');

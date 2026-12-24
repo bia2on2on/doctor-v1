@@ -163,12 +163,16 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
      */
     private const MANAGER_ALLOWED = [
         'cpms_config', 'cpms_sms_config', 'cpms_patient_read', 'cpms_report_read', 'cpms_search',
+        // Owner decision 2026-12-24: the manager reads the Clinic's income. Read
+        // only — the finance writes stay in MANAGER_DENIED below.
+        'cpms_finance_read',
     ];
 
     /**
-     * Clinic Manager — denied actions. Every finance capability is the naive
-     * trap: permission-matrix.md:282 keeps the manager on explicit delegation
-     * only, and the clinical/private set is refused by item 4.
+     * Clinic Manager — denied actions. A finance WRITE is the naive trap:
+     * permission-matrix.md:282 keeps the manager on explicit delegation only, and
+     * the clinical/private set is refused by item 4. cpms_finance_read moved to
+     * MANAGER_ALLOWED by the 2026-12-24 owner decision; the writes below did not.
      *
      * @var list<string>
      */
@@ -185,7 +189,6 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_file_upload', 'cpms_file_read',
         'cpms_invoice_read', 'cpms_invoice_create', 'cpms_invoice_adjust', 'cpms_invoice_void',
         'cpms_payment_create', 'cpms_payment_void', 'cpms_payment_refund',
-        'cpms_finance_read',
         'cpms_export', 'cpms_audit_read',
     ];
 
@@ -220,13 +223,15 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         self::assertSame('cpms_accountant', RolesAndCapabilities::ROLE_ACCOUNTANT);
         self::assertSame('cpms_manager', RolesAndCapabilities::ROLE_MANAGER);
 
-        // phase0.5-target-model.md:192-193 — doctor 33 / secretary 25 / accountant 11 / manager 5.
+        // phase0.5-target-model.md:192-193 — doctor 33 / secretary 25 / accountant 11 / manager 6
+        // (6 = the five capabilities of the release matrix plus cpms_finance_read,
+        // owner decision 2026-12-24: the manager reads the Clinic's income).
         // Secretary is 23 today: the 2026-10-15 policy removed cpms_payment_void and
         // cpms_payment_refund from the preset (permission-matrix.md:279) — 25 - 2 = 23.
         self::assertCount(33, RolesAndCapabilities::DOCTOR_CAPS, 'doctor preset size');
         self::assertCount(23, RolesAndCapabilities::SECRETARY_CAPS, 'secretary preset size (post 2026-10-15)');
         self::assertCount(11, RolesAndCapabilities::ACCOUNTANT_CAPS, 'accountant preset size');
-        self::assertCount(5, RolesAndCapabilities::MANAGER_CAPS, 'manager preset size');
+        self::assertCount(6, RolesAndCapabilities::MANAGER_CAPS, 'manager preset size (finance read added 2026-12-24)');
 
         // P-5 — the patient preset is empty (permission-matrix.md:28, :168).
         self::assertSame([], RolesAndCapabilities::capsMap(RolesAndCapabilities::ROLE_PATIENT), 'patient holds no capability');
@@ -264,7 +269,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         self::assertSame(
             $this->sorted(self::MANAGER_ALLOWED),
             $this->sorted(RolesAndCapabilities::MANAGER_CAPS),
-            'manager design set must equal MANAGER_CAPS exactly (phase0.5-target-model.md:193)'
+            'manager design set must equal MANAGER_CAPS exactly (phase0.5-target-model.md:193 + owner decision 2026-12-24)'
         );
 
         // Least privilege both ways: no design-denied action may sit in the preset.

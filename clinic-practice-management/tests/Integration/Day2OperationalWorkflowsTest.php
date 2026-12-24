@@ -342,6 +342,7 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         ]);
 
         $this->insertFinalizedPrescription($clinicA, $priorVisitC2, $patient, $c2, 'Losartan');
+        $this->insertFinalizedPrescription($clinicA, $priorVisitC1, $patient, $c1, 'Metformin');
 
         $headers = ['X-CPMS-Clinic-Id' => (string) $clinicA, 'X-CPMS-Location-Id' => (string) $locA];
 
@@ -359,10 +360,11 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         $rawJson = (string) wp_json_encode($payload, JSON_UNESCAPED_UNICODE);
 
         self::assertStringContainsString('یادداشت خصوصی دکتر اول', $rawJson);
-        self::assertStringContainsString('تشخیص قابل مشاهده دکتر دوم', $rawJson);
+        self::assertStringNotContainsString('تشخیص قابل مشاهده دکتر دوم', $rawJson);
         self::assertStringNotContainsString('یادداشت محرمانه دکتر دوم', $rawJson, 'another clinician doctor_private note must never leak');
-        self::assertStringContainsString('Losartan', $rawJson);
-        self::assertStringContainsString('کنترل فشار خون', $rawJson);
+        self::assertStringNotContainsString('Losartan', $rawJson);
+        self::assertStringNotContainsString('کنترل فشار خون', $rawJson);
+        self::assertStringContainsString('Metformin', $rawJson);
         self::assertGreaterThan(0, $this->auditCount('MEDICAL_RECORD_VIEWED', $currentVisit));
 
         // 3. Denying RX_READ hides prescriptions while preserving notes/follow-ups.
@@ -370,6 +372,7 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         $noRx = $this->dispatch('GET', '/clinic/v1/doctor/portal/visits/' . $currentVisit . '/medical-history', [], $headers);
         self::assertSame(200, $noRx->get_status());
         self::assertStringNotContainsString('Losartan', (string) wp_json_encode($this->payload($noRx), JSON_UNESCAPED_UNICODE));
+        self::assertStringNotContainsString('Metformin', (string) wp_json_encode($this->payload($noRx), JSON_UNESCAPED_UNICODE));
     }
 
     public function testFinanceReconciliationEnforcesSubscriberAccountantLocationScopeAndZeroPhi(): void
@@ -595,6 +598,8 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         ]);
 
         $this->insertFinalizedPrescription($clinicA, $priorVisitC2, $patientA, $c2, 'Atorvastatin');
+        $this->insertFinalizedPrescription($clinicA, $priorVisitC1, $patientA, $c1, 'Metformin');
+        $this->insertFinalizedPrescription($clinicA, $priorVisitCV, $patientA, $cVisit, 'Amlodipine');
         $this->insertFinalizedPrescription($clinicB, $foreignVisit, $patientB, $cForeign, 'Warfarin');
 
         $headersA = ['X-CPMS-Clinic-Id' => (string) $clinicA, 'X-CPMS-Location-Id' => (string) $locA];
@@ -608,8 +613,9 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         self::assertSame(200, $res1->get_status());
         $json1 = (string) wp_json_encode($this->payload($res1), JSON_UNESCAPED_UNICODE);
         self::assertStringContainsString('یادداشت خصوصی پزشک مشترک ۱', $json1);
-        self::assertStringContainsString('یادداشت عمومی پزشک مشترک ۲', $json1);
-        self::assertStringContainsString('Atorvastatin', $json1);
+        self::assertStringNotContainsString('یادداشت عمومی پزشک مشترک ۲', $json1);
+        self::assertStringNotContainsString('Atorvastatin', $json1);
+        self::assertStringContainsString('Metformin', $json1);
         self::assertStringNotContainsString('یادداشت محرمانه پزشک مشترک ۲', $json1);
         self::assertStringNotContainsString('یادداشت خصوصی پزشک مهمان', $json1);
         self::assertStringNotContainsString('یادداشت کلینیک بیگانه ب', $json1);
@@ -621,8 +627,9 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         self::assertSame(200, $resNoPriv->get_status());
         $jsonNoPriv = (string) wp_json_encode($this->payload($resNoPriv), JSON_UNESCAPED_UNICODE);
         self::assertStringNotContainsString('یادداشت خصوصی پزشک مشترک ۱', $jsonNoPriv);
-        self::assertStringContainsString('یادداشت عمومی پزشک مشترک ۲', $jsonNoPriv);
-        self::assertStringContainsString('Atorvastatin', $jsonNoPriv);
+        self::assertStringNotContainsString('یادداشت عمومی پزشک مشترک ۲', $jsonNoPriv);
+        self::assertStringNotContainsString('Atorvastatin', $jsonNoPriv);
+        self::assertStringContainsString('Metformin', $jsonNoPriv);
 
         // 3. Explicit scoped GRANTs on custom role (`visiting_physician`) enable own doctor_private + RX_READ,
         //    and subsequent explicit DENY overrides GRANT (`DENY > GRANT`).
@@ -630,9 +637,10 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         $baseVisitRes = $this->dispatch('GET', '/clinic/v1/doctor/portal/visits/' . $activeVisitV . '/medical-history', [], $headersA);
         self::assertSame(200, $baseVisitRes->get_status());
         $baseJson = (string) wp_json_encode($this->payload($baseVisitRes), JSON_UNESCAPED_UNICODE);
-        self::assertStringContainsString('یادداشت عمومی پزشک مشترک ۲', $baseJson);
+        self::assertStringNotContainsString('یادداشت عمومی پزشک مشترک ۲', $baseJson);
         self::assertStringNotContainsString('یادداشت خصوصی پزشک مهمان', $baseJson);
         self::assertStringNotContainsString('Atorvastatin', $baseJson);
+        self::assertStringNotContainsString('Amlodipine', $baseJson);
 
         App::membership_service()->set_capability($visitingMem, RolesAndCapabilities::PRIVATE_NOTE_READ, 'grant');
         App::membership_service()->set_capability($visitingMem, RolesAndCapabilities::RX_READ, 'grant');
@@ -640,7 +648,8 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         self::assertSame(200, $grantedRes->get_status());
         $grantedJson = (string) wp_json_encode($this->payload($grantedRes), JSON_UNESCAPED_UNICODE);
         self::assertStringContainsString('یادداشت خصوصی پزشک مهمان', $grantedJson);
-        self::assertStringContainsString('Atorvastatin', $grantedJson);
+        self::assertStringNotContainsString('Atorvastatin', $grantedJson);
+        self::assertStringContainsString('Amlodipine', $grantedJson);
         self::assertStringNotContainsString('یادداشت خصوصی پزشک مشترک ۱', $grantedJson);
 
         App::membership_service()->set_capability($visitingMem, RolesAndCapabilities::PRIVATE_NOTE_READ, 'deny');
@@ -650,6 +659,7 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         $deniedOverrideJson = (string) wp_json_encode($this->payload($deniedOverrideRes), JSON_UNESCAPED_UNICODE);
         self::assertStringNotContainsString('یادداشت خصوصی پزشک مهمان', $deniedOverrideJson);
         self::assertStringNotContainsString('Atorvastatin', $deniedOverrideJson);
+        self::assertStringNotContainsString('Amlodipine', $deniedOverrideJson);
 
         App::membership_service()->set_capability($visitingMem, RolesAndCapabilities::MEDICAL_READ, 'deny');
         $deniedMedical = $this->dispatch('GET', '/clinic/v1/doctor/portal/visits/' . $activeVisitV . '/medical-history', [], $headersA);

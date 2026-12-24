@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Clinic\ClinicProfileException;
+use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Onboarding\FacilitySetupService;
 use ClinicCore\Application\Onboarding\FacilityTypeCatalog;
+use ClinicCore\Application\Patients\PatientAccountPolicy;
+use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Auth\RolesAndCapabilities;
@@ -15,6 +18,7 @@ use ClinicCore\Domain\Clinical\MedicalSpecialtyCatalog;
 use ClinicCore\Domain\Time\PersianDigits;
 use ClinicCore\Domain\Geography\IranProvinceCityCatalog;
 use ClinicCore\Infrastructure\Repository\MembershipRepository;
+use ClinicCore\Infrastructure\UserCacheRollback;
 use ClinicCore\Settings\Settings;
 
 /**
@@ -38,7 +42,7 @@ use ClinicCore\Settings\Settings;
  * Phase4 — Clinic Profile Canonicalization:
  *  - منبع canonical برای name/address/phone: cpms_clinics
  *  - setup.clinic.* دیگر second writable canonical نیست (تاریخی حذف نمی‌شود)
- *  - saveClinic از مسیر canonical یکسان با سرویس ClinicProfileService استفاده می‌کند
+ *  - save_clinic از مسیر canonical یکسان با سرویس ClinicProfileService استفاده می‌کند
  *  - timezone از این گام حذف شد — حقیقت عملیاتی از Location است، بدون sync
  */
 final class CpmsSetupWizard
@@ -49,6 +53,19 @@ final class CpmsSetupWizard
     public const COMPLETE_KEY = 'setup.completed';
 
     private const NOTICE_KEY = 'cpms_wizard_notice';
+
+    /**
+     * The one-time password of an account created from the wizard is kept for
+     * the acting manager alone: a site-wide notice would hand the plain
+     * password to whoever opens the page first.
+     */
+    private const PASSWORD_NOTICE_PREFIX = 'cpms_wizard_password_';
+
+    /** Owner of the wizard notice, so a notice written for one manager is not shown to another. */
+    private const NOTICE_OWNER_KEY = 'cpms_wizard_notice_for';
+
+    /** Days of the Persian week, 0 = Saturday (the value the schedule service stores). */
+    private const WEEK_DAYS = [ 0 => 'شنبه', 1 => 'یکشنبه', 2 => 'دوشنبه', 3 => 'سه‌شنبه', 4 => 'چهارشنبه', 5 => 'پنجشنبه', 6 => 'جمعه' ];
 
     /**
      * @return list<array{id:string,title:string,icon:string,required:bool}>
@@ -120,9 +137,16 @@ final class CpmsSetupWizard
             return;
         }
 
-        $notice = get_transient(self::NOTICE_KEY);
-        if ($notice !== false) {
-            delete_transient(self::NOTICE_KEY);
+        // A notice written for one manager is shown to that manager alone; the
+        // owner is written next to the message (owner-less legacy notices stay
+        // visible as they were).
+        $notice       = get_transient( self::NOTICE_KEY );
+        $notice_owner = get_transient( self::NOTICE_OWNER_KEY );
+        if ( $notice_owner !== false && (int) $notice_owner !== (int) get_current_user_id() ) {
+            $notice = false;
+        } elseif ( $notice !== false ) {
+            delete_transient( self::NOTICE_KEY );
+            delete_transient( self::NOTICE_OWNER_KEY );
         }
 
         // Single visible onboarding journey: an eligible first run (fresh
@@ -619,6 +643,7 @@ final class CpmsSetupWizard
         $min_clinicians           = self::flow_min_clinicians();
         $is_multi_doctor          = $min_clinicians >= 2;
         $doctor_specialty_prefill = (string) ( App::settings()->get( 'practice.specialty', '' ) ?? '' );
+        $doctor_locations         = self::active_locations_in_order( (int) App::scope()->clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
         $intended_display         = max( $min_clinicians, self::intended_clinicians( App::settings() ) );
         ?>
         <div class="card">
@@ -636,6 +661,18 @@ final class CpmsSetupWizard
                     </td>
                 </tr>
             </table>
+            <?php if ( count( $doctor_locations ) > 1 ) : ?>
+                <fieldset>
+                    <legend>این <?php echo esc_html( $facility_profile['clinician'] ); ?> در کدام مکان‌ها بیماران را می‌بیند؟</legend>
+                    <?php foreach ( $doctor_locations as $location ) : ?>
+                        <label style="display:block;padding:8px;min-height:44px;box-sizing:border-box;">
+                            <input type="checkbox" name="doctor_location_ids[]" value="<?php echo esc_attr( (string) ( $location['id'] ?? 0 ) ); ?>" <?php checked( (int) ( $location['is_primary'] ?? 0 ) === 1 ); ?>>
+                            <?php echo esc_html( (string) ( $location['name'] ?? '' ) ); ?><?php echo (int) ( $location['is_primary'] ?? 0 ) === 1 ? ' (اصلی)' : ''; ?>
+                        </label>
+                    <?php endforeach; ?>
+                    <p class="description">دست‌کم یک مکان را انتخاب کنید؛ انتخاب پیش‌فرض مکان اصلی است.</p>
+                </fieldset>
+            <?php endif; ?>
             <p class="description">با ثبت نام، <?php echo esc_html( $facility_profile['clinician'] ); ?> در همین <?php echo esc_html( $facility_profile['unit'] ); ?> ساخته می‌شود؛ حساب ورود به سیستم در همین فرم ساخته نمی‌شود و از «کاربران و نقش‌ها» پیوند می‌خورد.</p>
             <p>
                 <label for="cpms_intended_clinicians">تعداد <?php echo esc_html( $facility_profile['clinicians'] ); ?> موردنظر</label>
@@ -651,19 +688,215 @@ final class CpmsSetupWizard
         </div>
         <?php
         self::close_step_form();
+        self::render_doctor_accounts_panel();
+    }
+
+    /**
+     * Pack 4 — the login account of a doctor who is already registered without
+     * one. Each doctor gets its own small form, so nothing is nested inside the
+     * doctors form and the step still works without JavaScript.
+     */
+    private static function render_doctor_accounts_panel(): void {
+        $clinic_profile  = self::current_facility_profile();
+        $clinic_id       = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        $clinicians      = App::clinicianRepository()->listAll( $clinic_id, false );
+        $password_notice = self::take_password_notice();
+        ?>
+        <div class="card">
+            <h2>حساب ورود <?php echo esc_html( $clinic_profile['clinician'] ); ?></h2>
+            <?php if ( $password_notice !== '' ) : ?>
+                <div class="notice notice-success inline" data-cpms-wizard-password="1"><p><?php echo esc_html( $password_notice ); ?></p></div>
+            <?php endif; ?>
+            <?php if ( $clinicians === [] ) : ?>
+                <p>هنوز <?php echo esc_html( $clinic_profile['clinician'] ); ?>ای ثبت نشده است؛ ابتدا نام او را در فرم بالا ثبت کنید.</p>
+            <?php else : ?>
+                <?php foreach ( $clinicians as $clinician ) : ?>
+                    <?php
+                    $clinician_id   = (int) ( $clinician['id'] ?? 0 );
+                    $linked_user_id = (int) ( $clinician['wp_user_id'] ?? 0 );
+                    $doctor_name    = (string) ( $clinician['full_name'] ?? '' );
+                    $login_name     = (string) ( $clinician['wp_user_login'] ?? '' );
+                    ?>
+                    <div class="cpms-doctor-account" style="border:1px solid #dcdcde;border-radius:6px;padding:10px;margin:10px 0;">
+                        <p><strong><?php echo esc_html( $doctor_name ); ?></strong>
+                            <?php if ( $linked_user_id > 0 ) : ?>
+                                — حساب ورود: <code><?php echo esc_html( $login_name !== '' ? $login_name : '#' . $linked_user_id ); ?></code>
+                            <?php else : ?>
+                                — بدون حساب ورود
+                            <?php endif; ?>
+                        </p>
+                        <?php if ( $linked_user_id <= 0 ) : ?>
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:6px 0;">
+                                <?php wp_nonce_field( 'cpms_wizard_save', '_wpnonce' ); ?>
+                                <input type="hidden" name="action" value="cpms_wizard_save">
+                                <input type="hidden" name="step" value="doctors">
+                                <input type="hidden" name="wizard_doctor_action" value="self">
+                                <input type="hidden" name="clinician_id" value="<?php echo esc_attr( (string) $clinician_id ); ?>">
+                                <?php self::render_explicit_clinic_field(); ?>
+                                <button type="submit" class="button" name="cpms_doctor_self" value="1">این پزشک خودم هستم</button>
+                            </form>
+                            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:6px 0;">
+                                <?php wp_nonce_field( 'cpms_wizard_save', '_wpnonce' ); ?>
+                                <input type="hidden" name="action" value="cpms_wizard_save">
+                                <input type="hidden" name="step" value="doctors">
+                                <input type="hidden" name="wizard_doctor_action" value="account">
+                                <input type="hidden" name="clinician_id" value="<?php echo esc_attr( (string) $clinician_id ); ?>">
+                                <?php self::render_explicit_clinic_field(); ?>
+                                <fieldset>
+                                    <legend>ساخت حساب ورود برای <?php echo esc_html( $doctor_name ); ?></legend>
+                                    <p>
+                                        <label for="cpms_account_username_<?php echo esc_attr( (string) $clinician_id ); ?>">نام کاربری</label>
+                                        <input type="text" id="cpms_account_username_<?php echo esc_attr( (string) $clinician_id ); ?>" name="account_username" class="regular-text" autocomplete="off" dir="ltr">
+                                    </p>
+                                    <p>
+                                        <label for="cpms_account_display_<?php echo esc_attr( (string) $clinician_id ); ?>">نام نمایشی</label>
+                                        <input type="text" id="cpms_account_display_<?php echo esc_attr( (string) $clinician_id ); ?>" name="account_display_name" class="regular-text" value="<?php echo esc_attr( $doctor_name ); ?>">
+                                    </p>
+                                    <p>
+                                        <label for="cpms_account_email_<?php echo esc_attr( (string) $clinician_id ); ?>">ایمیل</label>
+                                        <input type="email" id="cpms_account_email_<?php echo esc_attr( (string) $clinician_id ); ?>" name="account_email" class="regular-text" autocomplete="off" dir="ltr">
+                                    </p>
+                                    <p class="description">رمز یک‌باره پس از ساخت به شما نشان داده می‌شود؛ همان را به <?php echo esc_html( $clinic_profile['clinician'] ); ?> بدهید.</p>
+                                </fieldset>
+                                <button type="submit" class="button button-primary" name="cpms_doctor_account" value="1">ساخت حساب ورود</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        </div>
+        <?php
     }
 
     private static function renderSchedules(): void
     {
-        $can_manage_clinicians = ClinicianAdminPage::can_current_user_access_page();
         $schedule_profile      = self::current_facility_profile();
+        $clinic_id             = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        $clinicians            = App::clinicianRepository()->listAll( $clinic_id, false );
+        $locations             = self::active_locations_in_order( $clinic_id );
+        $can_manage_clinicians = ClinicianAdminPage::can_current_user_access_page();
+        $rows                  = 6;
         ?>
         <div class="card">
             <h2>برنامه کاری هفتگی</h2>
-            <p>برنامهٔ هفتگی هر <?php echo esc_html( $schedule_profile['clinician'] ); ?> (۷ روز) و استثناها (تعطیلی/مرخصی) از صفحهٔ «پزشکان و برنامه کاری» تنظیم می‌شود.</p>
+            <p>برنامهٔ هفتگی هر <?php echo esc_html( $schedule_profile['clinician'] ); ?> را برای هر مکان و هر روز (شنبه تا جمعه) همین‌جا وارد کنید. چند شیفت در یک روز مجاز است؛ هر شیفت مدت نوبت و ظرفیت خودش را دارد. اصلاح و حذف شیفت‌های ثبت‌شده و استثناها (تعطیلی/مرخصی) در صفحهٔ «پزشکان و برنامه کاری» است.</p>
             <?php if ( $can_manage_clinicians ) : ?>
                 <p><a class="button" data-cpms-wizard-action="clinicians" href="<?php echo esc_url( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-clinicians' ) ) ); ?>">رفتن به تنظیم برنامه</a></p>
             <?php endif; ?>
+        </div>
+        <?php if ( $clinicians === [] || $locations === [] ) : ?>
+            <div class="notice notice-warning inline"><p>برای ثبت برنامه، دست‌کم یک <?php echo esc_html( $schedule_profile['clinician'] ); ?> فعال و یک مکان فعال لازم است.</p></div>
+            <?php
+            self::form_tag( 'schedules', 'ادامه' );
+
+            return;
+        endif;
+
+        $saved = [];
+        foreach ( $clinicians as $clinician ) {
+            $clinician_id = (int) ( $clinician['id'] ?? 0 );
+            try {
+                $previous_scope = ScopeContext::tryGet();
+                ScopeContext::set( ClinicScope::forClinic( $clinic_id ) );
+                try {
+                    $saved[ $clinician_id ] = App::scheduleService()->list( $clinician_id );
+                } finally {
+                    if ( $previous_scope === null ) {
+                        ScopeContext::clear();
+                    } else {
+                        ScopeContext::set( $previous_scope );
+                    }
+                }
+            } catch ( \Throwable ) {
+                $saved[ $clinician_id ] = [];
+            }
+        }
+        $location_names = [];
+        foreach ( $locations as $location ) {
+            $location_names[ (int) ( $location['id'] ?? 0 ) ] = (string) ( $location['name'] ?? '' );
+        }
+        ?>
+        <div class="card">
+            <h2>شیفت‌های ثبت‌شده</h2>
+            <?php
+            $has_saved = false;
+            foreach ( $saved as $clinician_id => $shifts ) {
+                if ( $shifts !== [] ) {
+                    $has_saved = true;
+                }
+            }
+            ?>
+            <?php if ( ! $has_saved ) : ?>
+                <p>هنوز شیفتی ثبت نشده است.</p>
+            <?php else : ?>
+                <table class="widefat striped" data-cpms-wizard-saved-shifts="1"><thead><tr>
+                    <th><?php echo esc_html( $schedule_profile['clinician'] ); ?></th><th>روز</th><th>مکان</th><th>شروع</th><th>پایان</th><th>مدت نوبت (دقیقه)</th><th>ظرفیت</th>
+                </tr></thead><tbody>
+                <?php foreach ( $clinicians as $clinician ) : ?>
+                    <?php $clinician_id = (int) ( $clinician['id'] ?? 0 ); ?>
+                    <?php foreach ( $saved[ $clinician_id ] ?? [] as $shift ) : ?>
+                        <tr>
+                            <td><?php echo esc_html( (string) ( $clinician['full_name'] ?? '' ) ); ?></td>
+                            <td><?php echo esc_html( self::WEEK_DAYS[ (int) ( $shift['day_of_week'] ?? 0 ) ] ?? '' ); ?></td>
+                            <td><?php echo esc_html( $location_names[ (int) ( $shift['location_id'] ?? 0 ) ] ?? '' ); ?></td>
+                            <td><?php echo esc_html( (string) ( $shift['start_time'] ?? '' ) ); ?></td>
+                            <td><?php echo esc_html( (string) ( $shift['end_time'] ?? '' ) ); ?></td>
+                            <td><?php echo esc_html( PersianDigits::format_int( (int) ( $shift['appointment_duration_min'] ?? 0 ) ) ); ?></td>
+                            <td><?php echo esc_html( PersianDigits::format_int( (int) ( $shift['slot_capacity'] ?? 0 ) ) ); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endforeach; ?>
+                </tbody></table>
+            <?php endif; ?>
+        </div>
+        <?php
+        self::open_step_form( 'schedules' );
+        ?>
+        <input type="hidden" name="wizard_shift_action" value="schedule_save">
+        <div class="card">
+            <h2>افزودن شیفت هفتگی</h2>
+            <p class="description">ردیف‌های خالی نادیده گرفته می‌شوند. مدت نوبت پیش‌فرض ۲۰ دقیقه و ظرفیت پیش‌فرض یک بیمار است.</p>
+            <!-- select size: the day, the doctor and the place are chosen on the server; nothing here needs JavaScript. -->
+            <table class="widefat striped"><thead><tr>
+                <th><?php echo esc_html( $schedule_profile['clinician'] ); ?></th><th>مکان</th><th>روز</th><th>شروع</th><th>پایان</th><th>مدت نوبت (دقیقه)</th><th>ظرفیت</th>
+            </tr></thead><tbody>
+            <?php for ( $i = 0; $i < $rows; $i++ ) : ?>
+                <tr>
+                    <td>
+                        <select name="shifts[<?php echo (int) $i; ?>][clinician_id]" aria-label="<?php echo esc_attr( $schedule_profile['clinician'] ); ?>">
+                            <?php foreach ( $clinicians as $clinician ) : ?>
+                                <option value="<?php echo esc_attr( (string) (int) ( $clinician['id'] ?? 0 ) ); ?>"><?php echo esc_html( (string) ( $clinician['full_name'] ?? '' ) ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                    <td>
+                        <select name="shifts[<?php echo (int) $i; ?>][location_id]" aria-label="مکان">
+                            <?php foreach ( $locations as $location ) : ?>
+                                <option value="<?php echo esc_attr( (string) (int) ( $location['id'] ?? 0 ) ); ?>"><?php echo esc_html( (string) ( $location['name'] ?? '' ) ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                    <td>
+                        <select name="shifts[<?php echo (int) $i; ?>][day_of_week]" aria-label="روز">
+                            <?php foreach ( self::WEEK_DAYS as $day_value => $day_label ) : ?>
+                                <option value="<?php echo esc_attr( (string) $day_value ); ?>"><?php echo esc_html( $day_label ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </td>
+                    <td><input type="time" name="shifts[<?php echo (int) $i; ?>][start_time]" value="" aria-label="ساعت شروع" dir="ltr"></td>
+                    <td><input type="time" name="shifts[<?php echo (int) $i; ?>][end_time]" value="" aria-label="ساعت پایان" dir="ltr"></td>
+                    <td><input type="number" name="shifts[<?php echo (int) $i; ?>][appointment_duration_min]" min="5" max="240" step="5" value="20" aria-label="مدت نوبت" style="max-width:8em;" dir="ltr"></td>
+                    <td><input type="number" name="shifts[<?php echo (int) $i; ?>][slot_capacity]" min="1" max="50" step="1" value="1" aria-label="ظرفیت" style="max-width:6em;" dir="ltr"></td>
+                </tr>
+            <?php endfor; ?>
+            </tbody></table>
+            <?php self::submit_step_form( 'schedules', 'ذخیرهٔ شیفت‌ها' ); ?>
+        </div>
+        <?php
+        self::close_step_form();
+        ?>
+        <div class="card">
+            <p class="description">پس از ثبت شیفت‌های هفته، با دکمهٔ زیر به گام بعد بروید.</p>
         </div>
         <?php
         self::form_tag( 'schedules', 'ادامه' );
@@ -1432,18 +1665,29 @@ final class CpmsSetupWizard
         if ( $doctor_specialty === '' ) {
             $doctor_specialty = (string) ( $settings->get( 'practice.specialty', '' ) ?? '' );
         }
+        $raw_location_ids    = $post['doctor_location_ids'] ?? [];
+        $doctor_location_ids = [];
+        if ( is_array( $raw_location_ids ) ) {
+            foreach ( $raw_location_ids as $candidate ) {
+                if ( is_scalar( $candidate ) && (int) $candidate > 0 ) {
+                    $doctor_location_ids[] = (int) $candidate;
+                }
+            }
+        }
 
         // The clinician row and the intended count are one transition: a refusal
         // or a failure rolls back whatever part of the step already ran, so a
         // half-saved doctors step is not reported as saved.
         try {
             App::db()->transactional(
-                function () use ( $updated_by, $settings, $doctor_name, $doctor_specialty, $intended ): void {
+                function () use ( $updated_by, $settings, $doctor_name, $doctor_specialty, $intended, $doctor_location_ids ): void {
                     $result = App::management_portal_service()->register_clinician(
                         $updated_by,
                         $settings->clinicId(),
                         $doctor_name,
-                        $doctor_specialty
+                        $doctor_specialty,
+                        0,
+                        $doctor_location_ids
                     );
                     if ( ! (bool) ( $result['ok'] ?? false ) ) {
                         throw new \RuntimeException( (string) ( $result['message'] ?? '' ) );
@@ -1768,31 +2012,534 @@ final class CpmsSetupWizard
         return '';
     }
 
+    /** بیشترین تعداد مکانی که این گام می‌سازد؛ بیش از آن از صفحهٔ مکان‌ها مدیریت می‌شود. */
+    private const MAX_WIZARD_LOCATIONS = 5;
+
+    /**
+     * مکان‌های همین مرکز، اصلی اول. فقط مکان‌های فعال شمرده می‌شوند تا شمارهٔ
+     * جایگاه‌ها با آنچه کاربر می‌بیند یکی باشد.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function active_locations_in_order( int $clinic_id ): array {
+        $active = [];
+        foreach ( App::location_repository()->listForClinic( $clinic_id ) as $location ) {
+            if ( (int) ( $location['is_active'] ?? 0 ) === 1 ) {
+                $active[] = $location;
+            }
+        }
+        usort(
+            $active,
+            static function ( array $a, array $b ): int {
+                $primary = (int) ( $b['is_primary'] ?? 0 ) <=> (int) ( $a['is_primary'] ?? 0 );
+                if ( $primary !== 0 ) {
+                    return $primary;
+                }
+
+                return (int) ( $a['id'] ?? 0 ) <=> (int) ( $b['id'] ?? 0 );
+            }
+        );
+
+        return $active;
+    }
+
     private static function render_locations(): void {
         $can = ClinicianAdminPage::can_current_user_access_page();
         ?>
         <div class="card">
             <h2>مکان‌ها</h2>
-            <p>مکان اصلی را مشخص کنید و در صورت نیاز مکان‌های بیشتر اضافه کنید. برای هر مکان، منطقهٔ زمانی دقیق باید صریح انتخاب شود و مقدار پیش‌فرض خودکار وجود ندارد.</p>
+            <p>چند مکان دارید؟ تعداد را بنویسید و نام هر مکان را همین‌جا وارد کنید. مکان اصلی فقط نامش تغییر می‌کند و فعال می‌ماند.</p>
             <?php if ( $can ) : ?>
-                <p><a class="button" href="<?php echo esc_url( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-locations' ) ) ); ?>">رفتن به مدیریت مکان‌ها</a></p>
+                <p><a class="button" href="<?php echo esc_url( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-locations' ) ) ); ?>">مدیریت کامل مکان‌ها، آدرس و منطقهٔ زمانی</a></p>
             <?php else : ?>
-                <div class="notice notice-warning inline"><p>برای مدیریت مکان‌ها، عضویت فعال در همین مرکز و مجوز پیکربندی لازم است؛ فرم بدون مجوز نمایش داده نمی‌شود.</p></div>
+                <div class="notice notice-warning inline"><p>برای ثبت مکان‌ها، عضویت فعال در همین مرکز و مجوز پیکربندی لازم است؛ فرم بدون مجوز نمایش داده نمی‌شود.</p></div>
             <?php endif; ?>
         </div>
         <?php
-        self::form_tag( 'locations', 'ادامه' );
+        if ( ! $can ) {
+            // The step keeps a way forward: the save is refused server-side, and
+            // the manager passes the step instead of meeting a dead end.
+            self::form_tag( 'locations', 'ادامه' );
+            return;
+        }
+        ?>
+        <?php
+        $clinic_id = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        $existing  = self::active_locations_in_order( $clinic_id );
+        $count     = max( 1, min( self::MAX_WIZARD_LOCATIONS, count( $existing ) ) );
+        $timezone  = self::clinic_timezone_for_new_locations( $existing );
+        self::open_step_form( 'locations' );
+        ?>
+        <div class="card">
+            <p>
+                <label for="cpms_locations_count">تعداد مکان‌ها</label>
+                <input type="number" id="cpms_locations_count" name="locations_count" min="1" max="<?php echo esc_attr( (string) self::MAX_WIZARD_LOCATIONS ); ?>" value="<?php echo esc_attr( (string) $count ); ?>" style="max-width:100%;">
+            </p>
+            <p class="description">تا <?php echo esc_html( PersianDigits::format_int( self::MAX_WIZARD_LOCATIONS ) ); ?> مکان از همین‌جا ساخته می‌شود؛ برای بیشتر از آن از صفحهٔ مکان‌ها استفاده کنید. مکان‌های تازه با منطقهٔ زمانی «<?php echo esc_html( $timezone ); ?>» ساخته می‌شوند و آدرس و تلفن آن‌ها بعداً در صفحهٔ مکان‌ها کامل می‌شود.</p>
+            <?php for ( $slot = 1; $slot <= self::MAX_WIZARD_LOCATIONS; $slot++ ) : ?>
+                <?php $current = $existing[ $slot - 1 ] ?? null; ?>
+                <p>
+                    <label for="cpms_location_name_<?php echo esc_attr( (string) $slot ); ?>">
+                        نام مکان <?php echo esc_html( PersianDigits::format_int( $slot ) ); ?><?php echo $slot === 1 ? ' (اصلی)' : ''; ?>
+                    </label>
+                    <input type="text" id="cpms_location_name_<?php echo esc_attr( (string) $slot ); ?>" name="location_name[<?php echo esc_attr( (string) $slot ); ?>]" class="regular-text" maxlength="190" value="<?php echo esc_attr( (string) ( $current['name'] ?? '' ) ); ?>">
+                </p>
+            <?php endfor; ?>
+            <p class="description">فقط مکان‌های ۱ تا «تعداد مکان‌ها» ذخیره می‌شوند و نام‌های خالی نادیده گرفته می‌شوند؛ ذخیرهٔ دوباره با همین تعداد، مکان تکراری نمی‌سازد.</p>
+            <?php self::submit_step_form( 'locations', 'ذخیره و ادامه' ); ?>
+        </div>
+        <?php
+        self::close_step_form();
+    }
+
+    /**
+     * منطقهٔ زمانی مکان‌های تازه: همان منطقهٔ مکان اصلی، و اگر نبود منطقهٔ زمانی
+     * همین مرکز. انتخاب صریح در صفحهٔ مکان‌ها می‌ماند.
+     *
+     * @param list<array<string, mixed>> $existing
+     */
+    private static function clinic_timezone_for_new_locations( array $existing ): string {
+        foreach ( $existing as $location ) {
+            $tz = (string) ( $location['timezone'] ?? '' );
+            if ( $tz !== '' && in_array( $tz, timezone_identifiers_list(), true ) ) {
+                return $tz;
+            }
+        }
+        try {
+            $tz = App::settings()->clinicTimezone();
+            if ( in_array( $tz, timezone_identifiers_list(), true ) ) {
+                return $tz;
+            }
+        } catch ( \Throwable ) {
+            // بدون پیکربندی خواندنی، منطقهٔ زمانی پیش‌فرض پایین به کار می‌رود.
+            $tz = '';
+        }
+
+        return 'Asia/Tehran';
+    }
+
+    /**
+     * ذخیرهٔ گام مکان‌ها: جایگاه‌ها به ترتیب به مکان‌های موجود نگاشت می‌شوند
+     * (تغییر نام) و مقدار اضافه با LocationService::createLocation ساخته می‌شود.
+     * همهٔ نوشتن‌ها یک تراکنش‌اند؛ خطا هیچ‌کدام را باقی نمی‌گذارد.
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function save_locations( Settings $settings, array $post, int $updated_by ): string {
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+            return 'برای ذخیره در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $raw_count = $post['locations_count'] ?? null;
+        if ( ! is_scalar( $raw_count ) || trim( (string) $raw_count ) === '' ) {
+            return 'تعداد مکان‌ها را مشخص کنید.';
+        }
+        $count = (int) $raw_count;
+        if ( $count < 1 || $count > self::MAX_WIZARD_LOCATIONS ) {
+            return 'تعداد مکان‌ها باید بین ۱ تا ' . PersianDigits::format_int( self::MAX_WIZARD_LOCATIONS ) . ' باشد.';
+        }
+        $raw_names = $post['location_name'] ?? [];
+        if ( ! is_array( $raw_names ) ) {
+            return 'نام مکان‌ها نامعتبر است.';
+        }
+        $wanted = [];
+        for ( $slot = 1; $slot <= $count; $slot++ ) {
+            $name = isset( $raw_names[ $slot ] ) && is_scalar( $raw_names[ $slot ] ) ? trim( (string) $raw_names[ $slot ] ) : '';
+            if ( $name === '' ) {
+                return 'نام مکان ' . PersianDigits::format_int( $slot ) . ' الزامی است.';
+            }
+            if ( mb_strlen( $name ) > 190 ) {
+                return 'نام مکان ' . PersianDigits::format_int( $slot ) . ' حداکثر ۱۹۰ کاراکتر است.';
+            }
+            $wanted[ $slot ] = $name;
+        }
+
+        try {
+            $scope     = ScopeContext::tryGet() ?? App::scope();
+            $clinic_id = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
+        } catch ( \Throwable ) {
+            return 'زمینهٔ مرکز معتبر یافت نشد.';
+        }
+        if ( $clinic_id <= 0 ) {
+            return 'زمینهٔ مرکز نامعتبر است.';
+        }
+
+        $existing = self::active_locations_in_order( $clinic_id );
+        $timezone = self::clinic_timezone_for_new_locations( $existing );
+
+        try {
+            App::db()->transactional(
+                static function () use ( $wanted, $existing, $clinic_id, $updated_by, $timezone ): void {
+                    $next_suffix = count( $existing ) + 1;
+                    foreach ( $wanted as $slot => $name ) {
+                        $current = $existing[ $slot - 1 ] ?? null;
+                        if ( $current !== null ) {
+                            App::location_service()->rename_location_name( $updated_by, $clinic_id, (int) ( $current['id'] ?? 0 ), $name );
+                            continue;
+                        }
+                        $slug = 'place-' . $next_suffix;
+                        while ( App::location_repository()->findBySlug( $clinic_id, $slug ) !== null ) {
+                            $next_suffix++;
+                            $slug = 'place-' . $next_suffix;
+                        }
+                        $next_suffix++;
+                        App::location_service()->createLocation(
+                            $updated_by,
+                            $clinic_id,
+                            [
+                                'name'     => $name,
+                                'slug'     => $slug,
+                                'timezone' => $timezone,
+                            ]
+                        );
+                    }
+                }
+            );
+        } catch ( LocationException $e ) {
+            $fields = $e->getData()['fields'] ?? [];
+            if ( is_array( $fields ) && $fields !== [] ) {
+                $first = reset( $fields );
+
+                return is_string( $first ) ? $first : 'ذخیرهٔ مکان‌ها انجام نشد.';
+            }
+
+            return $e->getMessage() !== '' ? $e->getMessage() : 'ذخیرهٔ مکان‌ها انجام نشد.';
+        } catch ( \Throwable ) {
+            return 'ذخیرهٔ مکان‌ها انجام نشد؛ هیچ تغییری ثبت نشد.';
+        }
+
+        return '';
     }
 
     // ================= Save / actions =================
 
-    public static function save(): void
-    {
-        if (!current_user_can(RolesAndCapabilities::CONFIG)
-            || !isset($_POST['_wpnonce'])
-            || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'cpms_wizard_save')
+    /**
+     * Pack 4 — the login account of a doctor who is already registered.
+     *
+     * Two actions, both linking the EXISTING clinician row without adding a
+     * second one: «این پزشک خودم هستم» links the acting manager (the id is read
+     * on the server, not from the form) and writes no role or membership,
+     * and «ساخت حساب ورود» creates one cpms_doctor account through the same
+     * account path the doctors page uses and links it. A repeat submit changes
+     * nothing; a refusal leaves the row it refused untouched.
+     *
+     * @return string empty string on success, a Persian message otherwise
+     */
+    public static function save_doctor_account( Settings $settings, array $post, int $updated_by ): string { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+        if ( self::license_settings_write_blocked() ) {
+            return self::LICENSE_BLOCKED_MESSAGE;
+        }
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+            return 'برای ساخت حساب ورود در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $action = isset( $post['wizard_doctor_action'] ) && is_scalar( $post['wizard_doctor_action'] ) ? (string) $post['wizard_doctor_action'] : '';
+        if ( ! in_array( $action, [ 'self', 'account' ], true ) ) {
+            return 'نوع درخواست حساب ورود نامعتبر است.';
+        }
+        $clinician_id = isset( $post['clinician_id'] ) && is_scalar( $post['clinician_id'] ) ? (int) $post['clinician_id'] : 0;
+        if ( $clinician_id <= 0 ) {
+            return 'این مورد برای حساب ورود معتبر نیست.';
+        }
+        $clinic_id = (int) $settings->clinicId();
+        $label     = self::current_facility_profile()['clinician'];
+        $clinician = App::clinicianRepository()->findForClinic( $clinician_id, $clinic_id );
+        if ( $clinician === null ) {
+            return 'این ' . $label . ' در همین مطب یافت نشد.';
+        }
+        if ( (int) ( $clinician['is_active'] ?? 0 ) !== 1 ) {
+            return 'این ' . $label . ' غیرفعال است؛ حساب ورود برای ردیف غیرفعال ساخته نمی‌شود.';
+        }
+        $linked_user_id = (int) ( $clinician['wp_user_id'] ?? 0 );
+
+        if ( $action === 'self' ) {
+            if ( $linked_user_id > 0 ) {
+                return $linked_user_id === $updated_by ? '' : 'این ' . $label . ' قبلاً به حساب دیگری متصل است.';
+            }
+            if ( $updated_by <= 0 || PatientAccountPolicy::is_patient_account( $updated_by ) ) {
+                return 'حساب کاربری شما برای این پیوند قابل استفاده نیست.';
+            }
+            try {
+                App::db()->transactional(
+                    static function () use ( $clinician_id, $clinic_id, $updated_by ): void {
+                        App::clinicianRepository()->updateForClinic( $clinician_id, $clinic_id, [ 'wp_user_id' => $updated_by ], true );
+                        App::audit()->log(
+                            'CLINICIAN_UPDATED',
+                            [
+                                'wp_user_id' => $updated_by,
+                                'role'       => 'clinic_admin',
+                            ],
+                            'clinician',
+                            $clinician_id,
+                            null,
+                            null,
+                            [
+                                'op'         => 'clinician_self_link',
+                                'wp_user_id' => $updated_by,
+                            ],
+                            [],
+                            $clinic_id
+                        );
+                    }
+                );
+            } catch ( \Throwable ) {
+                return 'پیوند حساب انجام نشد؛ هیچ تغییری ثبت نشد.';
+            }
+
+            return '';
+        }
+
+        if ( $linked_user_id > 0 ) {
+            return 'این ' . $label . ' قبلاً حساب ورود دارد.';
+        }
+        $username = isset( $post['account_username'] ) && is_scalar( $post['account_username'] ) ? sanitize_user( (string) $post['account_username'], true ) : '';
+        if ( $username === '' || ! validate_username( $username ) ) {
+            return 'نام کاربری معتبر الزامی است (حروف، اعداد، _ و -).';
+        }
+        $display_name = isset( $post['account_display_name'] ) && is_scalar( $post['account_display_name'] ) ? trim( (string) $post['account_display_name'] ) : '';
+        if ( $display_name === '' ) {
+            $display_name = trim( (string) ( $clinician['full_name'] ?? '' ) );
+        }
+        if ( $display_name === '' ) {
+            return 'نام نمایشی الزامی است.';
+        }
+        $email = isset( $post['account_email'] ) && is_scalar( $post['account_email'] ) ? sanitize_email( (string) $post['account_email'] ) : '';
+        if ( $email === '' || ! is_email( $email ) ) {
+            return 'ایمیل معتبر الزامی است.';
+        }
+        if ( get_user_by( 'login', $username ) instanceof \WP_User ) {
+            return 'این نام کاربری قبلاً استفاده شده است.';
+        }
+        if ( get_user_by( 'email', $email ) instanceof \WP_User ) {
+            return 'این ایمیل قبلاً برای حساب دیگری استفاده شده است.';
+        }
+
+        $generated   = '';
+        $provisioned = null;
+        try {
+            App::db()->transactional(
+                static function () use ( $clinic_id, $clinician_id, $updated_by, $username, $display_name, $email, &$generated, &$provisioned ): void {
+                    $created = StaffManagementPage::upsertUser(
+                        [
+                            'mode'         => 'create',
+                            'clinic_id'    => $clinic_id,
+                            'username'     => $username,
+                            'display_name' => $display_name,
+                            'email'        => $email,
+                            'role'         => RolesAndCapabilities::ROLE_DOCTOR,
+                            'password'     => '',
+                        ],
+                        $updated_by
+                    );
+                    if ( (string) ( $created['error'] ?? '' ) !== '' ) {
+                        throw new \RuntimeException( (string) $created['error'] );
+                    }
+                    $user_id = (int) ( $created['user_id'] ?? 0 );
+                    if ( $user_id <= 0 ) {
+                        throw new \RuntimeException( 'ساخت حساب ورود انجام نشد؛ هیچ تغییری ثبت نشد.' );
+                    }
+                    $generated   = (string) ( $created['generated'] ?? '' );
+                    $provisioned = [
+                        'id'    => $user_id,
+                        'login' => $username,
+                        'email' => $email,
+                    ];
+                    try {
+                        App::clinicianRepository()->updateForClinic( $clinician_id, $clinic_id, [ 'wp_user_id' => $user_id ], true );
+                    } catch ( \RuntimeException ) {
+                        throw new \RuntimeException( 'این کاربر وردپرس قبلاً به پزشک دیگری متصل است؛ هیچ حسابی ساخته نشد.' );
+                    }
+                    App::audit()->log(
+                        'CLINICIAN_UPDATED',
+                        [
+                            'wp_user_id' => $updated_by,
+                            'role'       => 'clinic_admin',
+                        ],
+                        'clinician',
+                        $clinician_id,
+                        null,
+                        null,
+                        [
+                            'op'         => 'clinician_account_link',
+                            'wp_user_id' => $user_id,
+                        ],
+                        [],
+                        $clinic_id
+                    );
+                }
+            );
+        } catch ( \RuntimeException $e ) {
+            if ( is_array( $provisioned ) ) {
+                UserCacheRollback::invalidate( [ $provisioned ] );
+            }
+            $message = trim( $e->getMessage() );
+
+            return $message !== '' ? $message : 'ساخت حساب ورود انجام نشد؛ هیچ تغییری ثبت نشد.';
+        } catch ( \Throwable ) {
+            if ( is_array( $provisioned ) ) {
+                UserCacheRollback::invalidate( [ $provisioned ] );
+            }
+
+            return 'ساخت حساب ورود انجام نشد؛ هیچ تغییری ثبت نشد.';
+        }
+
+        if ( $generated !== '' ) {
+            set_transient(
+                self::PASSWORD_NOTICE_PREFIX . $updated_by,
+                'حساب ورود ساخته و به همین ' . $label . ' متصل شد. رمز یک‌بارهٔ حساب: ' . $generated
+                . ' (این رمز فقط همین حالا و فقط برای شما نمایش داده می‌شود — آن را به ' . $label . ' بدهید.)',
+                90
+            );
+        }
+
+        return '';
+    }
+
+    /** The one-time password written by save_doctor_account() for the acting manager, then removed. */
+    public static function take_password_notice(): string {
+        $user_id = (int) get_current_user_id();
+        if ( $user_id <= 0 ) {
+            return '';
+        }
+        $message = get_transient( self::PASSWORD_NOTICE_PREFIX . $user_id );
+        if ( $message === false ) {
+            return '';
+        }
+        delete_transient( self::PASSWORD_NOTICE_PREFIX . $user_id );
+
+        return is_string( $message ) ? $message : '';
+    }
+
+    /**
+     * Pack 4 — the weekly schedule of one or more doctors, entered inside the
+     * wizard: doctor, Location, day (0 = Saturday), start, end, visit duration
+     * and slot capacity. The whole submit runs in one transaction, so a refused
+     * shift leaves no half week.
+     *
+     * @return string empty string on success, a Persian message otherwise
+     */
+    public static function save_schedules( Settings $settings, array $post, int $updated_by ): string { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+        if ( self::license_settings_write_blocked() ) {
+            return self::LICENSE_BLOCKED_MESSAGE;
+        }
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+            return 'برای ذخیرهٔ برنامه در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $raw = $post['shifts'] ?? [];
+        if ( ! is_array( $raw ) ) {
+            return 'فهرست شیفت‌ها نامعتبر است.';
+        }
+        $clinic_id    = (int) $settings->clinicId();
+        $label        = self::current_facility_profile()['clinician'];
+        $active_by_id = [];
+        foreach ( self::active_locations_in_order( $clinic_id ) as $location ) {
+            $active_by_id[ (int) ( $location['id'] ?? 0 ) ] = (string) ( $location['name'] ?? '' );
+        }
+
+        $shifts = [];
+        $row_no = 0;
+        foreach ( $raw as $row ) {
+            ++$row_no;
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $clinician_id = isset( $row['clinician_id'] ) && is_scalar( $row['clinician_id'] ) ? (int) $row['clinician_id'] : 0;
+            $location_id  = isset( $row['location_id'] ) && is_scalar( $row['location_id'] ) ? (int) $row['location_id'] : 0;
+            $start        = isset( $row['start_time'] ) && is_scalar( $row['start_time'] ) ? trim( (string) $row['start_time'] ) : '';
+            $end          = isset( $row['end_time'] ) && is_scalar( $row['end_time'] ) ? trim( (string) $row['end_time'] ) : '';
+            // The day, the doctor and the place arrive from <select> elements,
+            // so they carry a value even in a row the manager left alone. A row
+            // nobody typed a time into is not a shift.
+            if ( $start === '' && $end === '' ) {
+                continue;
+            }
+            $row_fa = PersianDigits::format_int( $row_no );
+            if ( $start === '' || $end === '' ) {
+                return 'شیفت ' . $row_fa . ': ساعت شروع و پایان را کامل بنویسید.';
+            }
+            if ( $clinician_id <= 0 ) {
+                return 'شیفت ' . $row_fa . ': ' . $label . ' را انتخاب کنید.';
+            }
+            if ( App::clinicianRepository()->findForClinic( $clinician_id, $clinic_id ) === null ) {
+                return 'شیفت ' . $row_fa . ': این ' . $label . ' در همین مطب یافت نشد.';
+            }
+            if ( ! isset( $active_by_id[ $location_id ] ) ) {
+                return 'شیفت ' . $row_fa . ': مکان انتخاب‌شده فعال نیست.';
+            }
+            $day_raw = isset( $row['day_of_week'] ) && is_scalar( $row['day_of_week'] ) ? trim( (string) $row['day_of_week'] ) : '';
+            if ( $day_raw === '' || ! ctype_digit( $day_raw ) || (int) $day_raw < 0 || (int) $day_raw > 6 ) {
+                return 'شیفت ' . $row_fa . ': روز هفته را انتخاب کنید (شنبه تا جمعه).';
+            }
+            $time_pattern = '/^([01][0-9]|2[0-3]):[0-5][0-9]$/';
+            if ( preg_match( $time_pattern, $start ) !== 1 || preg_match( $time_pattern, $end ) !== 1 ) {
+                return 'شیفت ' . $row_fa . ': ساعت شروع و پایان را به شکل ۰۸:۰۰ بنویسید.';
+            }
+            if ( $end <= $start ) {
+                return 'شیفت ' . $row_fa . ': ساعت پایان باید بعد از شروع باشد.';
+            }
+            $duration_raw = isset( $row['appointment_duration_min'] ) && is_scalar( $row['appointment_duration_min'] ) ? trim( (string) $row['appointment_duration_min'] ) : '';
+            $duration     = $duration_raw === '' ? 20 : (int) $duration_raw;
+            if ( $duration < 5 || $duration > 240 ) {
+                return 'شیفت ' . $row_fa . ': مدت هر نوبت باید بین ۵ تا ۲۴۰ دقیقه باشد.';
+            }
+            $capacity_raw = isset( $row['slot_capacity'] ) && is_scalar( $row['slot_capacity'] ) ? trim( (string) $row['slot_capacity'] ) : '';
+            $capacity     = $capacity_raw === '' ? 1 : (int) $capacity_raw;
+            if ( $capacity < 1 || $capacity > 50 ) {
+                return 'شیفت ' . $row_fa . ': ظرفیت هر اسلات باید بین ۱ تا ۵۰ باشد.';
+            }
+            $shifts[] = [
+                'clinician_id'             => $clinician_id,
+                'location_id'              => $location_id,
+                'day_of_week'              => (int) $day_raw,
+                'start_time'               => $start,
+                'end_time'                 => $end,
+                'appointment_duration_min' => $duration,
+                'slot_capacity'            => $capacity,
+            ];
+        }
+        if ( $shifts === [] ) {
+            return 'دست‌کم یک شیفت هفتگی را پر کنید (روز، ساعت شروع و پایان).';
+        }
+
+        try {
+            App::db()->transactional(
+                static function () use ( $shifts, $clinic_id, $updated_by ): void {
+                    foreach ( $shifts as $shift ) {
+                        $result = App::management_portal_service()->create_schedule(
+                            $updated_by,
+                            $clinic_id,
+                            (int) $shift['clinician_id'],
+                            (int) $shift['location_id'],
+                            (int) $shift['day_of_week'],
+                            (string) $shift['start_time'],
+                            (string) $shift['end_time'],
+                            (int) $shift['appointment_duration_min'],
+                            (int) $shift['slot_capacity']
+                        );
+                        if ( ! (bool) ( $result['ok'] ?? false ) ) {
+                            throw new \RuntimeException( (string) ( $result['message'] ?? '' ) );
+                        }
+                    }
+                }
+            );
+        } catch ( \RuntimeException $e ) {
+            $message = trim( $e->getMessage() );
+            if ( $message !== '' && $message !== 'برنامهٔ هفتگی ثبت نشد.' ) {
+                return $message . ' هیچ شیفتی از این ذخیره ثبت نشد.';
+            }
+
+            return 'برنامه ثبت نشد؛ شیفت‌ها با برنامهٔ موجود همان ' . $label . ' هم‌پوشانی دارند یا اطلاعات معتبر نیست. هیچ شیفتی از این ذخیره ثبت نشد.';
+        } catch ( \Throwable ) {
+            return 'برنامه ثبت نشد؛ هیچ شیفتی از این ذخیره ثبت نشد.';
+        }
+
+        return '';
+    }
+
+    public static function save(): void {
+        if ( ! current_user_can( RolesAndCapabilities::CONFIG )
+            || ! isset( $_POST['_wpnonce'] )
+            || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'cpms_wizard_save' )
         ) {
-            wp_die('اعتبارسنجی ناموفق', 403);
+            wp_die( 'اعتبارسنجی ناموفق', 403 );
         }
 
         if ( ! self::bind_requested_clinic( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
@@ -1815,10 +2562,10 @@ final class CpmsSetupWizard
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
             exit;
         }
-        $step = trim((string) sanitize_key(wp_unslash($_POST['step'] ?? 'welcome'))); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-        $valid = array_column(self::steps(), 'id');
-        if (!in_array($step, $valid, true)) {
-            wp_die('گام نامعتبر', 400);
+        $step  = trim( (string) sanitize_key( wp_unslash( $_POST['step'] ?? 'welcome' ) ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        $valid = array_column( self::steps(), 'id' );
+        if ( ! in_array( $step, $valid, true ) ) {
+            wp_die( 'گام نامعتبر', 400 );
         }
 
         // Every wizard write (including mere progress) requires effective
@@ -1834,6 +2581,7 @@ final class CpmsSetupWizard
         $notice     = '';
         $location   = '';
         $step_saved = false;
+        $stay_here  = false;
         try {
             $error = '';
 
@@ -1842,10 +2590,24 @@ final class CpmsSetupWizard
                     $error = self::save_facility( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
                     break;
                 case 'clinic':
-                    $error = self::saveClinic( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                    $error = self::save_clinic( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                    break;
+                case 'locations':
+                    $error = self::save_locations( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
                     break;
                 case 'doctors':
-                    $error = self::save_doctors( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- fields revalidated in save_doctors
+                    if ( isset( $_POST['wizard_doctor_action'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
+                        $error     = self::save_doctor_account( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                        $stay_here = true;
+                    } else {
+                        $error = self::save_doctors( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- fields revalidated in save_doctors
+                    }
+                    break;
+                case 'schedules':
+                    if ( isset( $_POST['wizard_shift_action'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
+                        $error     = self::save_schedules( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                        $stay_here = true;
+                    }
                     break;
                 case 'booking':
                     $error = self::saveBooking( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
@@ -1871,6 +2633,11 @@ final class CpmsSetupWizard
             $step_saved = $error === '';
             if ( $error !== '' ) {
                 $notice   = 'خطا: ' . $error;
+                $location = self::step_url( $step );
+            } elseif ( $stay_here ) {
+                // A sub-action of a step (account, week) keeps the user on that
+                // step so the saved state and the one-time password stay visible.
+                $notice   = 'ذخیره شد.';
                 $location = self::step_url( $step );
             } elseif ( $step === 'finish' ) {
                 $notice   = 'راه‌اندازی تکمیل شد.';
@@ -1904,6 +2671,9 @@ final class CpmsSetupWizard
             $location = self::step_url( $step );
         }
         set_transient( self::NOTICE_KEY, $notice, 60 );
+        if ( $notice !== '' ) {
+            set_transient( self::NOTICE_OWNER_KEY, (int) get_current_user_id(), 60 );
+        }
         wp_safe_redirect( $location );
         exit;
     }
@@ -1933,13 +2703,12 @@ final class CpmsSetupWizard
         );
     }
 
-    public static function restart(): void
-    {
-        if (!current_user_can(RolesAndCapabilities::CONFIG)
-            || !isset($_POST['_wpnonce'])
-            || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['_wpnonce'])), 'cpms_wizard_restart')
+    public static function restart(): void {
+        if ( ! current_user_can( RolesAndCapabilities::CONFIG )
+            || ! isset( $_POST['_wpnonce'] )
+            || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'cpms_wizard_restart' )
         ) {
-            wp_die('اعتبارسنجی ناموفق', 403);
+            wp_die( 'اعتبارسنجی ناموفق', 403 );
         }
 
         if ( ! self::bind_requested_clinic( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified above
@@ -1964,7 +2733,7 @@ final class CpmsSetupWizard
             wp_safe_redirect( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-wizard' ) ) );
             exit;
         }
-        set_transient(self::NOTICE_KEY, 'راه‌اندازی از نو شروع شد.', 60);
+        set_transient( self::NOTICE_KEY, 'راه‌اندازی از نو شروع شد.', 60 );
         wp_safe_redirect( self::with_explicit_clinic( admin_url( 'admin.php?page=cpms-wizard' ) ) );
         exit;
     }
@@ -1983,9 +2752,8 @@ final class CpmsSetupWizard
      *
      * @return string '' = ok، یا متن پیام خطا
      */
-    public static function saveClinic(Settings $settings, array $post, int $updatedBy): string
-    {
-        if ( ! self::has_clinic_local_config( $updatedBy, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
+    public static function save_clinic( Settings $settings, array $post, int $updated_by ): string {
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) {
             // Keep profile-save denials generic: this guard also rejects actor,
             // Settings, and scope mismatches, not only missing membership or CONFIG.
             return 'دسترسی لازم را ندارید';
@@ -2012,16 +2780,16 @@ final class CpmsSetupWizard
         // an unknown/empty facility selection keeps the historical generic
         // "کلینیک" wording.
         $unit = self::current_facility_profile()['unit'];
-        if ($name === '') {
+        if ( $name === '' ) {
             return 'نام ' . $unit . ' الزامی است.';
         }
-        if (mb_strlen($name) > 190) {
+        if ( mb_strlen( $name ) > 190 ) {
             return 'نام ' . $unit . ' حداکثر ۱۹۰ کاراکتر است.';
         }
-        if (mb_strlen($address) > 255) {
+        if ( mb_strlen( $address ) > 255 ) {
             return 'آدرس حداکثر ۲۵۵ کاراکتر است.';
         }
-        if (mb_strlen($phone) > 32) {
+        if ( mb_strlen( $phone ) > 32 ) {
             return 'تلفن حداکثر ۳۲ کاراکتر است.';
         }
 
@@ -2041,9 +2809,9 @@ final class CpmsSetupWizard
 
         // Resolve trusted clinicId — no raw payload clinic_id, no fixed IDs, no first-clinic fallback
         try {
-            $scope = ScopeContext::tryGet() ?? App::scope();
+            $scope             = ScopeContext::tryGet() ?? App::scope();
             $trusted_clinic_id = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ScopeContext public property
-        } catch (\Throwable $e) {
+        } catch ( \Throwable $e ) {
             // Fail-closed: scope required
             return 'زمینه کلینیک معتبر یافت نشد: ' . $e->getMessage();
         }
@@ -2053,9 +2821,6 @@ final class CpmsSetupWizard
         }
 
         // Delegate to canonical service (same path as other product paths).
-        // The wizard's public signature keeps its legacy camelCase parameter;
-        // bind a snake_case local for the canonical service call.
-        $updated_by = $updatedBy; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy signature parameter.
         try {
             App::clinic_profile_service()->updateProfile(
                 $updated_by,
@@ -2066,28 +2831,28 @@ final class CpmsSetupWizard
                     'phone'   => $phone !== '' ? $phone : null,
                 ]
             );
-        } catch (ClinicProfileException $e) {
+        } catch ( ClinicProfileException $e ) {
             $code = $e->getErrorCode();
             $data = $e->getData();
-            if ($code === ClinicProfileException::VALIDATION) {
+            if ( $code === ClinicProfileException::VALIDATION ) {
                 $fields = $data['fields'] ?? [];
-                if (is_array($fields) && $fields !== []) {
-                    $first = reset($fields);
-                    return is_string($first) ? $first : 'اعتبارسنجی ناموفق';
+                if ( is_array( $fields ) && $fields !== [] ) {
+                    $first = reset( $fields );
+                    return is_string( $first ) ? $first : 'اعتبارسنجی ناموفق';
                 }
                 return $e->getMessage();
             }
-            if ($code === ClinicProfileException::PERMISSION_DENIED) {
+            if ( $code === ClinicProfileException::PERMISSION_DENIED ) {
                 return 'دسترسی لازم را ندارید';
             }
-            if ($code === ClinicProfileException::NOT_FOUND) {
+            if ( $code === ClinicProfileException::NOT_FOUND ) {
                 return 'کلینیک یافت نشد';
             }
-            if ($code === ClinicProfileException::QUERY_FAILED) {
+            if ( $code === ClinicProfileException::QUERY_FAILED ) {
                 return 'خطای پایگاه داده هنگام ذخیره';
             }
             return 'خطا: ' . $e->getMessage();
-        } catch (\Throwable $e) {
+        } catch ( \Throwable $e ) {
             return 'خطای غیرمنتظره: ' . $e->getMessage();
         }
 

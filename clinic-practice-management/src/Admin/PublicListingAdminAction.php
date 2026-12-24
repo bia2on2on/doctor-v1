@@ -13,8 +13,28 @@ use ClinicCore\Application\Clinic\PublicClinicDirectory;
 use ClinicCore\Bootstrap\App;
 use Throwable;
 
-/** The shortcode admin page is the sole caller of this form handler. */
+/** ذخیرهٔ رضایت انتشار برای مطب انتخابی. */
 final class PublicListingAdminAction {
+	public static function may_save( int $clinic, int $actor ): bool {
+		if ( $actor <= 0 || get_current_user_id() !== $actor || $clinic <= 0 ) {
+			return false;
+		}
+		$membership = App::membership_service()->active_membership_for( $clinic, $actor );
+		$refused    = array( 'cpms_doctor', 'cpms_secretary', 'assistant', 'cpms_assistant' );
+		if ( ! $membership || in_array( $membership['role_key'], $refused, true ) || array_intersect( wp_get_current_user()->roles, $refused ) || ! AdminClinicSelector::establish( $actor, $clinic, 'cpms_config' ) ) {
+			return false;
+		}
+		try {
+			$building = App::db()->fetch_all_strict(
+				'SELECT id FROM ' . App::db()->table( 'cpms_organization_memberships' ) . ' WHERE wp_user_id = %d AND role_key = %s AND status = %s LIMIT 1',
+				array( $actor, 'organization_manager', 'active' )
+			);
+			return array() === $building;
+		} catch ( Throwable ) {
+			return false;
+		}
+	}
+
 	/**
 	 * Save only for the Clinic the caller resolved from active memberships and CONFIG.
 	 *
@@ -25,7 +45,7 @@ final class PublicListingAdminAction {
 		if ( ! isset( $_POST['cpms_public_listing_save'] ) ) {
 			return null;
 		}
-		if ( $authorized_clinic_id <= 0 || $actor_user_id <= 0 || ! current_user_can( 'manage_options' ) ) {
+		if ( ! self::may_save( $authorized_clinic_id, $actor_user_id ) || \ClinicCore\Application\Backup\RestoreBarrierGate::blocked() ) {
 			return false;
 		}
 		$nonce = isset( $_POST['cpms_public_listing_nonce'] ) && is_string( $_POST['cpms_public_listing_nonce'] )

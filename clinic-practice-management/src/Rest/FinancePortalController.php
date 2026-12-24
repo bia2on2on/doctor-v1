@@ -362,7 +362,7 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows = $this->visits->awaiting_payment_finance_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1 );
+		$rows = $this->visits->awaiting_payment_finance_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
 
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
@@ -497,6 +497,10 @@ final class FinancePortalController extends RestBase {
 
 		$db = App::db();
 
+		// The clinician id is an integer from the server, so it is safe to inline.
+		$own_limit = App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id );
+		$own       = null === $own_limit ? '' : ' AND v.clinician_id = ' . (int) $own_limit;
+
 		// Aggregate captured payments in the Location-local window.
 		$payment_agg_rows = $db->fetchAll(
 			'SELECT p.method, COUNT(*) AS cnt,'
@@ -508,6 +512,7 @@ final class FinancePortalController extends RestBase {
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
 			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. $own
 			. ' AND p.created_at >= %s AND p.created_at < %s'
 			. ' GROUP BY p.method',
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end )
@@ -544,6 +549,7 @@ final class FinancePortalController extends RestBase {
 			. ' WHERE i.clinic_id = %d AND v.location_id = %d'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
 			. " AND i.status IN ('open', 'partial', 'paid') AND i.voided_at IS NULL"
+			. $own
 			. ' AND i.created_at >= %s AND i.created_at < %s',
 			array( $clinic_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
@@ -558,6 +564,7 @@ final class FinancePortalController extends RestBase {
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
 			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. $own
 			. ' AND p.created_at >= %s AND p.created_at < %s'
 			. ' ORDER BY p.created_at DESC, p.id DESC'
 			. ' LIMIT %d',
@@ -658,7 +665,7 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows     = $this->visits->invoice_eligible_consultation_completed( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1 );
+		$rows     = $this->visits->invoice_eligible_consultation_completed( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
 			$rows = array_slice( $rows, 0, self::RESULT_LIMIT );
@@ -731,7 +738,7 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows     = $this->visits->paid_checkout_ready_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1 );
+		$rows     = $this->visits->paid_checkout_ready_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
 			$rows = array_slice( $rows, 0, self::RESULT_LIMIT );
@@ -807,6 +814,7 @@ final class FinancePortalController extends RestBase {
 			null === $visit
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
+			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).
@@ -1034,6 +1042,7 @@ final class FinancePortalController extends RestBase {
 			null === $visit
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| (int) $current['location_id'] !== (int) ( $visit['location_id'] ?? 0 )
+			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
 		) {
 			return $this->error( 'CLINIC_NOT_FOUND', 404, 'ویزیت یافت نشد' );
 		}
@@ -1081,6 +1090,7 @@ final class FinancePortalController extends RestBase {
 			null === $visit
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
+			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).
@@ -1173,6 +1183,7 @@ final class FinancePortalController extends RestBase {
 			null === $visit
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
+			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).

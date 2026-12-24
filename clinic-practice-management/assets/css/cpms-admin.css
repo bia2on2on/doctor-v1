@@ -145,6 +145,17 @@ body.cpms-admin textarea {
   min-height: 32px;
   line-height: 1.6;
 }
+/*
+ * The setup wizard's «ساختار مجموعه» and the schedule tables are plain selects.
+ * WordPress draws the dropdown arrow as a background image at the inline end of
+ * the field; the shared padding rule above reserved only 8px there, so the arrow
+ * sat on top of the selected text. A symmetric inline reserve keeps the arrow
+ * clear of the label in both the LTR and the RTL admin locale.
+ */
+body.cpms-admin select {
+  padding-block: 4px;
+  padding-inline: 28px;
+}
 body.cpms-admin input:focus-visible,
 body.cpms-admin select:focus-visible,
 body.cpms-admin textarea:focus-visible,
@@ -606,3 +617,6 @@ body.cpms-admin .cpms-photo-field__controls {
   body.cpms-admin .cpms-photo { inline-size: 32px; block-size: 32px; font-size: 14px; }
   body.cpms-admin .cpms-photo--lg { inline-size: 72px; block-size: 72px; font-size: 26px; }
 }
+
+/* پیشخوان مدیر مطب */
+.cd-board{max-width:1120px;color:#193b3a;line-height:1.7}.cd-board .cd-hero{background:#134a49;color:#fff;border-radius:16px;padding:clamp(20px,4vw,44px);border-inline-start:6px solid #b9d582}.cd-board .cd-hero h1{color:inherit;font-weight:700;font-size:clamp(26px,4vw,38px);padding:0}.cd-hero p{color:#e1f2e8;margin:.45em 0}.cd-board .cd-panel{background:#fff;border:1px solid #d6e3df;border-radius:12px;padding:clamp(16px,2vw,28px);margin-block-start:16px;min-width:0}.cd-panel h2{margin:.2em 0 1em;color:#173e3b}.cd-label{color:#42625b;font-size:13px;font-weight:600}.cd-stats,.cd-columns{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}.cd-stats{margin:0}.cd-metric{background:#f0f6f3;padding:1em;border-radius:8px}.cd-metric dd{color:#15514b;font-size:2em;font-weight:700;margin:.15em 0;overflow-wrap:anywhere}.cd-metric small{color:#435e56}.cd-board .cd-link{display:block;width:fit-content;color:#105d54;padding:.45em 0;text-underline-offset:.25em}.cd-link:focus-visible{outline:2px solid #135f58;outline-offset:2px}.cd-panel progress{width:100%;accent-color:#267462}.cd-notice{border-inline-start:4px solid #9c671f;background:#fff7e6;padding:12px}

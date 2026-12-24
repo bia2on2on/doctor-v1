@@ -333,7 +333,7 @@ namespace ClinicCore\Tests\Unit {
                 $dummy(ServiceRepository::class),
                 new InvoiceRepository($db),
                 new PaymentRepository($db),
-                $dummy(VisitRepository::class),
+                new VisitRepository($db),
                 $dummy(VisitService::class),
                 $dummy(PatientRepository::class),
                 new AuditLogger($db, new OpLogger($db)),

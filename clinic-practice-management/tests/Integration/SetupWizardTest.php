@@ -64,7 +64,7 @@ final class SetupWizardTest extends WP_UnitTestCase
     public function testSaveClinicPersists(): void
     {
         $adminId = $this->authorizeConfigUser();
-        $err = CpmsSetupWizard::saveClinic(App::settings(), [
+        $err = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => 'کلینیک آزمایشی',
             'clinic_address' => 'خیابان آزادی',
             'clinic_phone' => '02112345678',
@@ -88,7 +88,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $before = App::clinicRepository()->find(App::scope()->clinicId);
         $beforeName = $before['name'] ?? '';
 
-        $err = CpmsSetupWizard::saveClinic(App::settings(), [
+        $err = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => '   ',
         ], $adminId);
 
@@ -100,7 +100,7 @@ final class SetupWizardTest extends WP_UnitTestCase
     public function testSaveClinicRejectsOverlongName(): void
     {
         $adminId = $this->authorizeConfigUser();
-        $err = CpmsSetupWizard::saveClinic(App::settings(), [
+        $err = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => str_repeat('ت', 200),
         ], $adminId);
 
@@ -114,7 +114,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $before = App::clinicRepository()->find(App::scope()->clinicId);
         $beforeTz = $before['timezone'] ?? 'Asia/Tehran';
 
-        CpmsSetupWizard::saveClinic(App::settings(), [
+        CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => 'کلینیک',
             'clinic_timezone' => 'invalid/tz',
         ], $adminId);
@@ -163,7 +163,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $this->resetClinicians();
         $this->createActiveClinician();
 
-        CpmsSetupWizard::saveClinic(App::settings(), ['clinic_name' => 'کلینیک آماده'], $adminId);
+        CpmsSetupWizard::save_clinic(App::settings(), ['clinic_name' => 'کلینیک آماده'], $adminId);
         $err = $this->invokeSaveFinish($adminId);
 
         $this->assertSame('', $err, 'وقتی پیش‌نیازها برقرار است نباید خطا بدهد');
@@ -174,7 +174,7 @@ final class SetupWizardTest extends WP_UnitTestCase
     {
         $adminId = $this->authorizeConfigUser();
         $this->resetClinicians();
-        CpmsSetupWizard::saveClinic(App::settings(), ['clinic_name' => 'کلینیک بدون پزشک'], $adminId);
+        CpmsSetupWizard::save_clinic(App::settings(), ['clinic_name' => 'کلینیک بدون پزشک'], $adminId);
 
         $err = $this->invokeSaveFinish($adminId);
 
@@ -288,7 +288,7 @@ final class SetupWizardTest extends WP_UnitTestCase
     {
         $adminId = $this->authorizeConfigUser();
         $this->createActiveClinician();
-        CpmsSetupWizard::saveClinic(App::settings(), ['clinic_name' => 'کلینیک نهایی'], $adminId);
+        CpmsSetupWizard::save_clinic(App::settings(), ['clinic_name' => 'کلینیک نهایی'], $adminId);
 
         $_POST = [
             '_wpnonce' => wp_create_nonce('cpms_wizard_save'),
@@ -480,7 +480,7 @@ final class SetupWizardTest extends WP_UnitTestCase
 
         $settings_b = App::settings();
         self::assertSame($clinic_b, $settings_b->clinicId());
-        self::assertSame('', CpmsSetupWizard::saveClinic($settings_b, ['clinic_name' => 'A-to-B hospital outpatient ' . $suffix], $user_id));
+        self::assertSame('', CpmsSetupWizard::save_clinic($settings_b, ['clinic_name' => 'A-to-B hospital outpatient ' . $suffix], $user_id));
         self::assertSame('', CpmsSetupWizard::saveBooking($settings_b, [
             'duration' => '20',
             'capacity' => '1',
@@ -931,7 +931,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $clinic_b_before = App::clinicRepository()->find($clinic_b);
         self::assertIsArray($clinic_b_before);
         $clinic_b_name_before = (string) $clinic_b_before['name'];
-        $clinic_profile_error = CpmsSetupWizard::saveClinic(App::settings(), [
+        $clinic_profile_error = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => 'Unauthorized Clinic B write',
         ], $user_id);
         self::assertSame(
@@ -1119,7 +1119,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $before = App::clinicRepository()->find($clinic_id);
         self::assertIsArray($before);
 
-        $error = CpmsSetupWizard::saveClinic(App::settings(), [
+        $error = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => 'Mismatched actor must not write',
         ], $other_user_id);
 
@@ -1172,7 +1172,7 @@ final class SetupWizardTest extends WP_UnitTestCase
 
         $clinic_before = App::clinicRepository()->find($clinic_id);
         self::assertIsArray($clinic_before);
-        $profile_error = CpmsSetupWizard::saveClinic($settings, [
+        $profile_error = CpmsSetupWizard::save_clinic($settings, [
             'clinic_name' => 'Denied Clinic-local CONFIG profile write',
         ], $user_id);
         self::assertSame('دسترسی لازم را ندارید', $profile_error, 'A Clinic-local CONFIG denial uses the existing generic profile-save contract.');
@@ -1295,7 +1295,7 @@ final class SetupWizardTest extends WP_UnitTestCase
         $clinicId = App::scope()->clinicId;
         $before = App::clinicRepository()->find($clinicId);
 
-        $error = CpmsSetupWizard::saveClinic(App::settings(), [
+        $error = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_address' => 'نشانی آزمایشی',
             'clinic_phone' => '02100000000',
         ], $adminId);

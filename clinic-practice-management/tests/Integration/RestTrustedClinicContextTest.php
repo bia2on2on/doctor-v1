@@ -1068,13 +1068,43 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
     // ================= Phase 1B B-01/B-02 — TEST-ONLY authorization contract =================
 
     /**
-     * Expected RED on the unmodified Phase 1B implementation: a Clinic doctor
-     * with the default private-note capability must not gain another doctor's
-     * private notes merely by reading the shared clinical record; no approved
-     * inter-doctor shared-care policy currently exists. The shared record read
-     * and patient-visible note remain available.
+     * A reader of the shared record who is not the doctor of the Visit: the
+     * patient-visible note is there and the private note is not.
      */
     public function testPhase1BSharedRecordReadHidesAnotherDoctorsPrivateNotes(): void
+    {
+        $owner = $this->makeStaff('cpms_doctor');
+        cpms_test_seed_membership($owner, $this->clinicA, 'cpms_doctor');
+        $ownerClinicianId = $this->insertClinician($this->clinicA, $owner, 'Dr Phase1B Shared Owner');
+        $assistant = $this->makeAssistant($this->clinicA);
+        $patientId = $this->insertPatient($this->clinicA, 'Phase1BShared');
+        $this->insertVisit($this->clinicA, $this->locA, $ownerClinicianId, $patientId);
+        $visitId = $this->lastVisitId($this->clinicA);
+
+        self::assertTrue(App::authorization_service()->can($assistant, $this->clinicA, RolesAndCapabilities::MEDICAL_READ));
+
+        wp_set_current_user($owner);
+        foreach (['doctor_private' => ['private_note', 'phase1b-assistant-private'], 'patient_visible' => ['chief_complaint', 'phase1b-assistant-shared']] as $visibility => [$category, $text]) {
+            $created = $this->dispatch('POST', self::NS . '/visits/' . $visitId . '/notes', [
+                'category' => $category,
+                'visibility' => $visibility,
+                'content_text' => $text,
+            ], ['X-CPMS-Clinic-Id' => (string) $this->clinicA]);
+            $this->assertSame(200, $created->get_status(), (string) json_encode($created->get_data(), JSON_UNESCAPED_UNICODE));
+        }
+
+        wp_set_current_user($assistant);
+        $record = $this->dispatch('GET', self::NS . '/visits/' . $visitId . '/record', [], [
+            'X-CPMS-Clinic-Id' => (string) $this->clinicA,
+        ]);
+        $this->assertSame(200, $record->get_status(), (string) json_encode($record->get_data(), JSON_UNESCAPED_UNICODE));
+        $contents = array_column($this->payload($record)['notes'] ?? [], 'content_text');
+        $this->assertContains('phase1b-assistant-shared', $contents);
+        $this->assertNotContains('phase1b-assistant-private', $contents);
+    }
+
+    /** Another doctor of the Clinic does not get the record of the Visit. */
+    public function testPhase1BAnotherDoctorGetsNoRecordOfTheVisit(): void
     {
         $owner = $this->makeStaff('cpms_doctor');
         $peer = $this->makeStaff('cpms_doctor');
@@ -1107,10 +1137,10 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
         $record = $this->dispatch('GET', self::NS . '/visits/' . $visitId . '/record', [], [
             'X-CPMS-Clinic-Id' => (string) $this->clinicA,
         ]);
-        $this->assertSame(200, $record->get_status(), 'MEDICAL_READ still permits shared clinical record reading');
+        $this->assertSame(404, $record->get_status(), 'the record of another doctor\'s Visit is not found');
         $notes = $this->payload($record)['notes'] ?? [];
         $contents = array_column($notes, 'content_text');
-        $this->assertContains('phase1b-shared-clinical-note', $contents);
+        $this->assertNotContains('phase1b-shared-clinical-note', $contents);
         $this->assertNotContains('phase1b-owner-only-private-note', $contents);
     }
 
@@ -1147,22 +1177,16 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
         $record = $this->dispatch('GET', self::NS . '/visits/' . $visitId . '/record', [], [
             'X-CPMS-Clinic-Id' => (string) $this->clinicA,
         ]);
-        $this->assertSame(200, $record->get_status(), 'denying private-note access must not disable shared MEDICAL_READ');
+        $this->assertSame(404, $record->get_status(), 'the record of another doctor\'s Visit is not found');
         $contents = array_column($this->payload($record)['notes'] ?? [], 'content_text');
         $this->assertNotContains('phase1b-medical-read-only-secret', $contents);
     }
 
     /**
-     * POSITIVE CONTROL (policy preserved, NOT a defect): same-Clinic note authoring
-     * by a scoped `cpms_note_create` holder stays authorized even when the Visit
-     * belongs to another clinician of the same Clinic. This is the accepted
-     * shared-care boundary (permission matrix §4.3 note rows + the existing
-     * ClinicalFilesScopedAuthorizationTest regressions); no narrower own-Visit rule
-     * for note creation is authorized by a current Product Decision, so none is
-     * invented here. The peer still must not see the owner's doctor_private notes
-     * (covered by the two private-note regressions above).
+     * Note authoring follows the own-Visit rule: a doctor holding
+     * `cpms_note_create` is refused on another doctor's Visit.
      */
-    public function testPhase1BSameClinicPeerNoteAuthoringRemainsAuthorized(): void
+    public function testPhase1BSameClinicPeerNoteAuthoringIsRefused(): void
     {
         $owner = $this->makeStaff('cpms_doctor');
         $peer = $this->makeStaff('cpms_doctor');
@@ -1182,8 +1206,8 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
         $attempt = $this->dispatch('POST', self::NS . '/visits/' . $visitId . '/notes', $body, [
             'X-CPMS-Clinic-Id' => (string) $this->clinicA,
         ]);
-        $this->assertSame(200, $attempt->get_status(), (string) json_encode($attempt->get_data(), JSON_UNESCAPED_UNICODE));
-        $this->assertSame(1, $this->clinicalNoteCount($this->clinicA, $visitId));
+        $this->assertSame(404, $attempt->get_status(), (string) json_encode($attempt->get_data(), JSON_UNESCAPED_UNICODE));
+        $this->assertSame(0, $this->clinicalNoteCount($this->clinicA, $visitId));
 
         // A peer without the scoped permission is still denied by the existing
         // capability boundary — the widened path above is permission-gated.
@@ -1381,7 +1405,7 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
             (string) json_encode($peerSearch->get_data(), JSON_UNESCAPED_UNICODE),
             'a same-Clinic peer must not retrieve another clinician\'s private-note content through search'
         );
-        $this->assertContains('phase1bsearchsharednote', $peerSnippets, 'patient-visible notes stay searchable for authorized same-Clinic readers');
+        $this->assertNotContains('phase1bsearchsharednote', $peerSnippets, 'notes of another doctor\'s Visit are not searchable');
 
         wp_set_current_user($secretary);
         $secretarySearch = $this->dispatch('POST', self::NS . '/search', ['q' => 'phase1bsearch', 'type' => 'note'], $headers);
@@ -1828,6 +1852,25 @@ final class RestTrustedClinicContextTest extends WP_UnitTestCase
     }
 
 
+
+    /** A custom role with no clinician profile: it keeps Clinic-wide record access. */
+    private function makeAssistant(int $clinicId): int
+    {
+        global $wpdb;
+        $roleKey = 'asst_' . bin2hex(random_bytes(3));
+        $now = App::db()->nowUtcSql();
+        $wpdb->insert($wpdb->prefix . 'cpms_custom_role_defs', ['clinic_id' => $clinicId, 'role_key' => $roleKey, 'status' => 'active', 'version' => 1, 'created_at' => $now, 'updated_at' => $now]);
+        self::assertSame('', $wpdb->last_error);
+        $defId = (int) $wpdb->insert_id;
+        foreach (['patient_read', 'visit_read', 'medical_read', 'file_read'] as $cap) {
+            $wpdb->insert($wpdb->prefix . 'cpms_custom_role_capabilities', ['role_def_id' => $defId, 'capability' => 'cpms_' . $cap, 'created_at' => $now]);
+            self::assertSame('', $wpdb->last_error);
+        }
+        $userId = $this->makeUser('asst', 'subscriber');
+        cpms_test_seed_membership($userId, $clinicId, $roleKey);
+
+        return $userId;
+    }
 
     private function makeStaff(string $role): int
     {

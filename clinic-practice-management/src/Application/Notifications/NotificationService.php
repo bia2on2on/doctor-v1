@@ -86,10 +86,15 @@ final class NotificationService
         array $vars,
         ?string $dedupeBase,
         string $capability,
-        int $excludeUserId = 0
+        int $excludeUserId = 0, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        ?callable $recipient = null
     ): int {
         $created = 0;
         foreach ($this->staffUsersWithCapability($clinic_id, $capability, $excludeUserId) as $userId) {
+            if ( null !== $recipient && ! $recipient( (int) $userId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                continue;
+            }
+
             if ($this->insertNotification(
                 $clinic_id,
                 ['recipient_wp_user_id' => $userId],

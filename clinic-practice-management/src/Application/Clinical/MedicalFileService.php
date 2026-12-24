@@ -102,6 +102,11 @@ final class MedicalFileService
         // Scoped authority (ACTIVE membership + cpms_file_upload in the durable
         // Clinic of the target) is established inside store(); no WordPress-global
         // capability is required here.
+        $clinic = $this->patientClinicId( $patientId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        if ( $clinic > 0 ) {
+            $this->assert_own_record( $actorUserId, $clinic, $patientId, $visitId, 'patient', $patientId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        }
+
         return $this->store($actorUserId, 'staff', $file, $patientId, $visitId, $category, $visibility);
     }
 
@@ -169,6 +174,7 @@ final class MedicalFileService
             'patient',
             $patientId
         );
+        $this->assert_own_record( $actorUserId, $durableClinicId, $patientId, null, 'patient', $patientId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
             // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established camelCase host variables
         $onlyVisible = ! $this->can_see_private( $actorUserId, $durableClinicId );
             // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
@@ -180,6 +186,9 @@ final class MedicalFileService
                 $rows,
                 function ( array $row ) use ( $actorUserId, $durableClinicId ): bool {
                     if ( (int) ( $row['clinic_id'] ?? 0 ) !== $durableClinicId ) {
+                        return false;
+                    }
+                    if ( ! $this->owns_record( $actorUserId, $durableClinicId, (int) $row['patient_id'], (int) ( $row['visit_id'] ?? 0 ) ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
                         return false;
                     }
                     if ( (string) ( $row['visibility'] ?? '' ) === 'doctor_private' ) {
@@ -345,6 +354,7 @@ final class MedicalFileService
             'file',
             $fileId
         );
+        $this->assert_own_record( $actorUserId, $durableClinicId, (int) $row['patient_id'], isset( $row['visit_id'] ) ? (int) $row['visit_id'] : null, 'file', $fileId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
         // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established camelCase host parameters.
         if (
             (string) ( $row['visibility'] ?? '' ) === 'doctor_private'
@@ -1144,6 +1154,7 @@ final class MedicalFileService
             'file',
             $fileId
         );
+        $this->assert_own_record( $actorUserId, $durableClinicId, (int) $row['patient_id'], isset( $row['visit_id'] ) ? (int) $row['visit_id'] : null, 'file', $fileId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
 
         // doctor_private: اختیار خصوصی Clinic-scoped لازم است (نقش سراسری کافی نیست).
         // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established camelCase host variables
@@ -1169,6 +1180,31 @@ final class MedicalFileService
             }
         }
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+    }
+
+    /**
+     * A file on a Visit belongs to that Visit's clinician; a file with no Visit
+     * follows the patient.
+     */
+    private function owns_record( int $actor_user_id, int $clinic_id, int $patient_id, int $visit_id ): bool {
+        $scope = App::doctor_patient_scope();
+        $limit = $scope->clinician_limit( $actor_user_id, $clinic_id );
+        if ( null === $limit ) {
+            return true;
+        }
+        if ( $visit_id <= 0 ) {
+            return $scope->allows_patient( $actor_user_id, $clinic_id, $patient_id );
+        }
+
+        $owner = App::db()->fetchValue( 'SELECT clinician_id FROM ' . App::db()->table( 'cpms_visits' ) . ' WHERE id = %d AND clinic_id = %d', [ $visit_id, $clinic_id ] );
+
+        return $limit > 0 && (int) $owner === $limit;
+    }
+
+    private function assert_own_record( int $actor_user_id, int $clinic_id, int $patient_id, ?int $visit_id, string $resource_type, int $resource_id ): void {
+        if ( ! $this->owns_record( $actor_user_id, $clinic_id, $patient_id, (int) $visit_id ) ) {
+            $this->auditAndThrow( $actor_user_id, $resource_type, $resource_id, 'record of another doctor', 'فایل یافت نشد' );
+        }
     }
 
     /**

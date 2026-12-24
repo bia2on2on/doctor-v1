@@ -120,13 +120,20 @@ final class PaymentRepository
      *
      * @return array{total: float, by_method: array<string, float>, refunded: float, count: int}
      */
-    public function revenueSummary(int $clinicId, string $fromDate, string $toDate): array
+    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
+        $own    = '';
+        $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND invoice_id IN (SELECT i.id FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_visits' ) . ' ov ON ov.id = i.visit_id WHERE ov.clinician_id = %d)';
+            $params[] = $only_clinician_id;
+        }
+
         $rows = $this->db->fetchAll(
             'SELECT method, amount, refunded_amount FROM ' . $this->db->table('cpms_payments') .
             " WHERE clinic_id = %d AND status IN ('captured', 'refunded')" .
-            ' AND paid_at >= %s AND paid_at < %s',
-            [$clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999']
+            ' AND paid_at >= %s AND paid_at < %s' . $own,
+            $params
         ) ?: [];
 
         $byMethod = ['cash' => 0.0, 'card_pos' => 0.0, 'online' => 0.0, 'other' => 0.0];
@@ -182,15 +189,23 @@ final class PaymentRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function forRange(int $clinicId, string $fromDate, string $toDate, int $limit = 200): array
+    public function forRange( int $clinicId, string $fromDate, string $toDate, int $limit = 200, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
+        $own    = '';
+        $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinician_id = %d)';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
+
         return $this->db->fetchAll(
             'SELECT pay.*, inv.invoice_number FROM ' . $this->db->table('cpms_payments') . ' pay' .
             ' JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id' .
             ' WHERE pay.clinic_id = %d' .
-            ' AND pay.paid_at >= %s AND pay.paid_at < %s' .
+            ' AND pay.paid_at >= %s AND pay.paid_at < %s' . $own .
             ' ORDER BY pay.id DESC LIMIT %d',
-            [$clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999', $limit]
+            $params
         ) ?: [];
     }
 }

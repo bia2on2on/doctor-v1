@@ -183,6 +183,7 @@ final class RolesAndCapabilities
      * مجبور به WordPress Administrator شدن نیست.
      */
     public const MANAGER_CAPS = [
+        self::FINANCE_READ,
         self::CONFIG,
         self::SMS_CONFIG,
         self::PATIENT_READ,

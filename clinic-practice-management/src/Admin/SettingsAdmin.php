@@ -28,6 +28,7 @@ final class SettingsAdmin
     public static function register(): void
     {
         add_action('admin_menu', [self::class, 'menu']);
+        add_action( 'admin_post_cpms_owned_page', array( PluginOwnedPages::class, 'handle' ) );
         add_action('admin_post_cpms_save_settings', [self::class, 'save']);
         // UNINSTALL-TWO-MODES — بخش «حالت حذف» در همین صفحه و endpointهای آن
         // (admin-post + admin-ajax) با هم ثبت می‌شوند.
@@ -70,6 +71,13 @@ final class SettingsAdmin
             wp_die('دسترسی ندارید');
         }
 
+        if ( in_array( MenuNavigation::section(), array( 'codes', 'owned' ), true ) ) {
+            PluginOwnedPages::render( MenuNavigation::section() );
+            return;
+        }
+        if ( MenuNavigation::settings( MenuNavigation::section() ) ) {
+            return;
+        }
         $tabs = self::allowed_tabs();
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط انتخابِ نمایشیِ برگه؛ هیچ مقداری ذخیره نمی‌شود
         $requested = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';

@@ -125,6 +125,47 @@ final class CpmsAdminMenu {
 	 */
 	private static array $hidden_slugs = array();
 
+	/**
+	 * The doctor pages that a practising manager also reaches. Other pages keep
+	 * the plain WordPress capability check.
+	 */
+	private const PRACTICE_PAGES = array( 'cpms-doctor', 'cpms-handwriting', 'cpms-prescription-print' );
+
+	/**
+	 * WordPress capability of the current user, or the doctor right that the same
+	 * user holds as a practising manager of the trusted Clinic. The doctor pages
+	 * use it; an explicit membership DENY refuses the second path.
+	 */
+	public static function current_user_has_doctor_right( string $capability ): bool {
+		if ( current_user_can( $capability ) ) {
+			return true;
+		}
+		$user_id = get_current_user_id();
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+		try {
+			$clinic_id = App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope retains its published property name.
+		} catch ( ScopeRequiredException $e ) {
+			return false;
+		}
+		$authorization = App::authorization_service();
+
+		return $authorization->is_practising_manager( $user_id, $clinic_id )
+			&& $authorization->can( $user_id, $clinic_id, $capability );
+	}
+
+	/** Capability to register a doctor page with, for the current user. */
+	public static function doctor_page_capability( string $capability ): string {
+		return ! current_user_can( $capability ) && self::current_user_has_doctor_right( $capability ) ? 'read' : $capability;
+	}
+
+	private static function may_open( string $slug, string $capability ): bool {
+		return in_array( $slug, self::PRACTICE_PAGES, true )
+			? self::current_user_has_doctor_right( $capability )
+			: current_user_can( $capability );
+	}
+
 	public static function register(): void {
 		add_action( 'admin_menu', array( self::class, 'menu' ), 1 );
 		// ترتیب/پنهان‌سازی زیرمنو پس از ثبت همهٔ صفحات (اولویت پیش‌فرض 10).
@@ -135,6 +176,7 @@ final class CpmsAdminMenu {
 		// صفحه را «ثبت‌نشده» می‌بیند و URL مستقیم 403 می‌شود (رگرسیونِ واقعیِ
 		// observable: `admin.cpms-first-practice-setup.http200` → 403).
 		add_action( 'admin_head', array( self::class, 'prune_hidden_submenu_rows' ), 1 );
+		add_action( 'admin_head', array( MenuNavigation::class, 'sidebar' ), 2 );
 		add_action( 'admin_menu', array( self::class, 'hide_when_unreachable' ), 999 );
 		// Legacy redirect باید در admin_menu اجرا شود نه admin_init: چون wp-admin/menu.php
 		// در انتهای خود user_can_access_admin_page() را اجرا می‌کند و اگر صفحه اصلاً در
@@ -202,7 +244,7 @@ final class CpmsAdminMenu {
 		}
 		echo '<div class="wrap" dir="rtl"><h1>مدیریت مطب</h1><ul>';
 		foreach ( self::PAGES as $slug => $page ) {
-			if ( empty( $page[3] ) || self::PAGE_SLUG === $slug || ! current_user_can( (string) $page[2] ) ) {
+			if ( empty( $page[3] ) || self::PAGE_SLUG === $slug || ! self::may_open( $slug, (string) $page[2] ) ) {
 				continue;
 			}
 			echo '<li><a href="' . esc_url( admin_url( 'admin.php?page=' . $slug ) ) . '">' . esc_html( (string) $page[0] ) . '</a></li>';
@@ -428,7 +470,7 @@ final class CpmsAdminMenu {
 		$groups = array();
 		foreach ( self::SECTIONS as $section => $section_label ) {
 			foreach ( self::PAGES as $slug => $page ) {
-				if ( $section !== $page[1] || ! current_user_can( (string) $page[2] ) ) {
+				if ( $section !== $page[1] || ! self::may_open( $slug, (string) $page[2] ) ) {
 					continue;
 				}
 				$groups[ $section ][ $slug ] = (string) $page[0];

@@ -71,6 +71,7 @@ $cpms_reception_cfg = [
 .cpms-staff-reception .cpms-sr-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; border: 1px solid var(--cpms-border); border-radius: 8px; background: #f7fafb; font-size: 0.86rem; max-width: 100%; overflow-wrap: anywhere; }
 .cpms-staff-reception .cpms-sr-chip--primary { background: var(--cpms-primary); border-color: var(--cpms-primary); color: #fff; }
 .cpms-staff-reception .cpms-sr-select { min-height: 38px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--cpms-border); border-radius: 8px; background: #fff; font-size: 0.9rem; }
+.cpms-staff-reception .cpms-sr-chip > span { flex: 0 0 auto; white-space: nowrap; }
 .cpms-staff-reception .cpms-sr-required { font-size: 0.82rem; color: var(--cpms-muted); }
 .cpms-staff-reception .cpms-sr-board { display: grid; gap: 12px; }
 .cpms-staff-reception .cpms-sr-stats { display: flex; flex-wrap: wrap; gap: 8px; }

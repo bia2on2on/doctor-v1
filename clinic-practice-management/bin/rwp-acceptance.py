@@ -1448,7 +1448,7 @@ with sync_playwright() as p:
     if login(page, ADMIN_USER, ADMIN_PASS, "admin"):
         # CPMS (سیستم) — مجوز/بکاپ/Health
         status, body = goto_admin(page, "admin", "tools.php?page=cpms-system", "cpms-system")
-        check("admin.cpms-system.health_rendered", "وضعیت Health" in (body or ""), "بخش Health باید رندر شود")
+        check("admin.cpms-system.health_rendered", "سازگاری میزبان" in (body or ""), "بخش Health باید رندر شود")
 
         # CPMS Classic shortcode helper — manage_options plus Clinic-local CONFIG membership.
         status, body = goto_admin(page, "admin", "tools.php?page=cpms-shortcodes", "cpms-shortcodes")

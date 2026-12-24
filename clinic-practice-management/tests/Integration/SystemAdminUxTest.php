@@ -89,7 +89,7 @@ final class SystemAdminUxTest extends WP_UnitTestCase
     {
         $html = $this->render();
 
-        $this->assertStringContainsString('وضعیت Health / سازگاری میزبان', $html, 'سرصفحهٔ Health حفظ شود');
+        $this->assertStringContainsString('سازگاری میزبان', $html, 'سرصفحهٔ Health حفظ شود');
         $this->assertStringContainsString('چی:', $html, 'کارت خطا باید «چه» داشته باشد');
         $this->assertStringContainsString('اثر:', $html, 'کارت خطا باید «اثر» داشته باشد');
         $this->assertStringContainsString('چه کنم:', $html, 'کارت خطا باید «چه کنم» داشته باشد');
@@ -101,7 +101,7 @@ final class SystemAdminUxTest extends WP_UnitTestCase
         $html = $this->render();
 
         $this->assertStringContainsString('cpms_restore_preflight', $html, 'فرم Preflight بازیابی وجود داشته باشد');
-        $this->assertStringContainsString('Safety Backup', $html, 'اشاره به Safety Backup شود');
+        $this->assertStringContainsString('نسخهٔ ایمنی', $html, 'اشاره به Safety Backup شود');
         $this->assertStringContainsString('confirm_text', $html, 'تایپ عبارت تأیید الزامی باشد');
         $this->assertStringContainsString('cpms_restore_apply', $html, 'فرم Restore وجود داشته باشد');
     }
@@ -164,7 +164,7 @@ final class SystemAdminUxTest extends WP_UnitTestCase
 
             $this->assertStringContainsString('الزامی', $g['what'], 'ریشهٔ ذخیره‌سازی الزامی است: ' . $key);
             $this->assertStringContainsString('راه‌اندازی ریشهٔ ذخیره‌سازی', $g['action'], 'راهنما باید به دکمهٔ همین صفحه ارجاع دهد: ' . $key);
-            $this->assertStringContainsString('بیرون از DocumentRoot', $g['action'], 'راهنما باید شرطِ مسیر را بگوید: ' . $key);
+            $this->assertStringContainsString('بیرون از پوشهٔ عمومی وب', $g['action'], 'راهنما باید شرطِ مسیر را بگوید: ' . $key);
             $this->assertStringNotContainsString('chmod', $g['action'], 'راهنما نباید بازکردنِ مجوز را پیشنهاد کند: ' . $key);
             $this->assertNotSame('', trim($g['impact']), 'اثر باید گفته شود: ' . $key);
         }

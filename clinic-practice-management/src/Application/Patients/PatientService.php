@@ -323,7 +323,7 @@ final class PatientService
 
         return array_map(
             fn (array $r): array => $this->searchView($r),
-            $this->patients->search(App::scope()->clinicId, $q, $limit)
+            $this->patients->search( App::scope()->clinicId, $q, $limit, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), App::scope()->clinicId ) )
         );
     }
 
@@ -339,6 +339,7 @@ final class PatientService
             // C6: بیمار کلینیک دیگر = مثل نبودن (anti-enum)
             throw new BookingException('CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404);
         }
+        $this->assert_own_patient( get_current_user_id(), $patientId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
 
         return $this->staffView((array) $row);
     }
@@ -585,6 +586,8 @@ final class PatientService
             throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
         }
 
+        $this->assert_own_patient( $actor_user_id, $patient_id );
+
         $data = $this->validate_for_update( $fields, self::STAFF_EDITABLE, $patient_id, false, $clear_blank );
         if ( $data === [] ) {
             throw new BookingException( 'CLINIC_VALIDATION_FAILED', 'فیلدی برای ویرایش ارسال نشده است' );
@@ -670,6 +673,7 @@ final class PatientService
 
         try {
             App::authorization_service()->authorize( $actor_user_id, $clinic_id, RolesAndCapabilities::CONFIG );
+            $this->assert_own_patient( $actor_user_id, $patient_id );
         } catch ( AuthorizationException $e ) {
             throw new BookingException( 'CLINIC_PERMISSION_DENIED', 'دسترسی ندارید', 403 );
         }
@@ -792,6 +796,13 @@ final class PatientService
     }
 
     // ================= Internal =================
+
+    /** A doctor reaches their own patients; others are reported as not found. */
+    private function assert_own_patient( int $actor_user_id, int $patient_id ): void {
+        if ( ! App::doctor_patient_scope()->allows_patient( $actor_user_id, (int) App::scope()->clinicId, $patient_id ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope is the published scope API.
+            throw new BookingException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
+        }
+    }
 
     private function linked_patient_not_found(): BookingException {
         return new BookingException( 'CLINIC_NOT_FOUND', 'بیماری به این حساب متصل نیست', 404 );

@@ -92,7 +92,7 @@ final class FacilityOnboardingWizardTest extends WP_UnitTestCase {
   $uid=$this->authorize(); $clinicId=App::scope()->clinicId; global $wpdb;
   update_user_meta($uid,'cpms_onboarding_facility_type','doctor_practice'); update_user_meta($uid,'cpms_onboarding_structure','single');
   CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'doctor_practice','structure'=>'single'],$uid);
-  CpmsSetupWizard::saveClinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid);
+  CpmsSetupWizard::save_clinic(App::settings(),['clinic_name'=>'مطب کامل'],$uid);
   $locs=App::location_repository()->listForClinic($clinicId);
   if ($locs===[]) { App::location_repository()->create($clinicId,'مکان اصلی','main-'.wp_generate_password(6,false,false),'Asia/Tehran', gmdate('Y-m-d H:i:s')); $locs=App::location_repository()->listForClinic($clinicId); }
   $locationId=(int)$locs[0]['id'];

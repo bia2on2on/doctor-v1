@@ -100,7 +100,7 @@ final class CustomRoleManagementService {
 
         $effective = [];
         foreach ( CustomRolePolicy::editable_capabilities() as $capability ) {
-            if ( $this->authorization->can( $actor_wp_user_id, $clinic_id, $capability ) ) {
+            if ( $this->authorization->can_from_membership( $actor_wp_user_id, $clinic_id, $capability ) ) {
                 $effective[] = $capability;
             }
         }
@@ -644,7 +644,7 @@ final class CustomRoleManagementService {
 
                 continue;
             }
-            if ( ! $this->authorization->can( $actor_wp_user_id, $clinic_id, $capability, $for_update ) ) {
+            if ( ! $this->authorization->can_from_membership( $actor_wp_user_id, $clinic_id, $capability, $for_update ) ) {
                 $not_delegable[] = $capability;
 
                 continue;

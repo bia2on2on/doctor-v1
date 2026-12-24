@@ -311,6 +311,7 @@ final class FinanceService
             if ($visit === null || !$this->rowBelongsToTrustedClinic($visit)) {
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
             }
+            $this->assert_own_money( $actorUserId, (int) $visit['id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
             // Three-stage license (design §7.2 item 8): invoice creation for a visit
             // is a safe-finish write, revalidated on the row locked in this transaction.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_INVOICE_CREATE, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $visit ) );
@@ -489,6 +490,7 @@ final class FinanceService
         return $this->db->transactional(
             function () use ( $actor_user_id, $visit_id, $clinic_id ): array {
                 $visit = $this->visits->findForUpdate( $visit_id );
+                $this->assert_own_money( $actor_user_id, $visit_id );
                 if ( $visit === null || ! $this->rowBelongsToTrustedClinic( $visit ) ) {
                     throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
@@ -543,6 +545,7 @@ final class FinanceService
             throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'روش پرداخت نامعتبر است (cash/card_pos/online/other)', 422);
         }
 
+        $this->assert_own_invoice( $actorUserId, $invoiceId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
         $existing = $this->payments->findByIdempotencyKey($invoiceId, $idempotencyKey);
         if ($existing !== null) {
             if (!$this->rowBelongsToTrustedClinic($existing)) {
@@ -855,6 +858,8 @@ final class FinanceService
             throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ اصلاح باید عدد صحیح مثبت باشد', 422);
         }
 
+        $this->assert_own_invoice( $actorUserId, $invoiceId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+
         return $this->db->transactional(function () use ($actorUserId, $invoiceId, $type, $reason, $amount): array {
             $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
             $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
@@ -950,6 +955,7 @@ final class FinanceService
         if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
             throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
         }
+        $this->assert_own_money( $actorUserId, (int) $invoice['visit_id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
         $patient = $this->patients->find((int) $invoice['patient_id']);
         $clinic = $this->db->fetchRow(
             'SELECT name, address, phone FROM ' . $this->db->table('cpms_clinics') . ' WHERE id = %d LIMIT 1',
@@ -1022,8 +1028,9 @@ final class FinanceService
             }
         }
 
-        $revenue = $this->payments->revenueSummary($clinicId, $from, $to);
-        $openInvoices = $this->invoices->openInvoices($clinicId, 500);
+        $own_limit    = App::doctor_patient_scope()->clinician_limit( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+        $revenue      = $this->payments->revenueSummary( $clinicId, $from, $to, $own_limit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+        $openInvoices = $this->invoices->openInvoices( $clinicId, 500, $own_limit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
         $openBalance = 0;
         foreach ($openInvoices as $inv) {
             $openBalance += (int) round((float) $inv['balance']);
@@ -1052,7 +1059,7 @@ final class FinanceService
             ],
             'payments' => array_map(
                 fn (array $p): array => $this->presentPayment($p),
-                $this->payments->forRange($clinicId, $from, $to, 100)
+                $this->payments->forRange( $clinicId, $from, $to, 100, $own_limit ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
             ),
         ];
     }
@@ -1112,6 +1119,7 @@ final class FinanceService
         if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
             throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
         }
+        $this->assert_own_money( $actorUserId, (int) $invoice['visit_id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
 
         return $this->invoiceView($invoiceId);
     }
@@ -1128,11 +1136,27 @@ final class FinanceService
         if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
             throw FinanceException::of('CLINIC_NOT_FOUND', 'این ویزیت فاکتور فعال ندارد', 404, ['visit_id' => $visitId]);
         }
+        $this->assert_own_money( $actorUserId, $visitId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
 
         return $this->invoiceView((int) $invoice['id']);
     }
 
     // ================= Helpers =================
+
+    /** A doctor reaches the money of their own Visits; others are not found. */
+    private function assert_own_money( int $actor_user_id, int $visit_id ): void {
+        $visit = $this->visits->find( $visit_id );
+        if ( null !== $visit && ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+            throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+        }
+    }
+
+    private function assert_own_invoice( int $actor_user_id, int $invoice_id ): void {
+        $invoice = $this->invoices->find( $invoice_id );
+        if ( null !== $invoice ) {
+            $this->assert_own_money( $actor_user_id, (int) $invoice['visit_id'] );
+        }
+    }
 
     /**
      * @return array<string, mixed>
@@ -1400,6 +1424,11 @@ final class FinanceService
             };
 
             throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', $message, $http, [ 'scope' => $scope, 'reason' => $code, 'permission' => $cap ] );
+        }
+
+        $payment = $this->payments->find( $payment_id );
+        if ( null !== $payment ) {
+            $this->assert_own_invoice( $actor_user_id, (int) $payment['invoice_id'] );
         }
     }
 

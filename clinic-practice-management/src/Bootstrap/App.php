@@ -2082,6 +2082,15 @@ final class App
      * توصیه file-storage.md) یا پیش‌فرض `wp-content/clinic-files` با
      * .htaccess deny + index.php خالی.
      */
+    /** Own-patient rule for people who work as a doctor. */
+    public static function doctor_patient_scope(): \ClinicCore\Application\Authorization\DoctorPatientScope {
+        return new \ClinicCore\Application\Authorization\DoctorPatientScope(
+            self::db(),
+            new \ClinicCore\Infrastructure\Repository\MembershipRepository( self::db() ),
+            self::authorization_service()
+        );
+    }
+
     public static function medicalFileService(): MedicalFileService
     {
         // عمداً بدون کشِ سرویس: مسیر ذخیره باید در هر عملیات تازه باشد —

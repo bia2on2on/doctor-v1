@@ -152,6 +152,9 @@ final class SystemPage
             $queue_diagnosis = null;
         }
 
+        $titles = array( 'status' => 'وضعیت فعلی', 'backup' => 'پشتیبان‌گیری', 'update' => 'به‌روزرسانی', 'license' => 'مجوز' );
+        $part   = MenuNavigation::section();
+        $part   = isset( $titles[ $part ] ) ? $part : '';
         $notice = get_transient(self::NOTICE_KEY);
         if ($notice !== false) {
             delete_transient(self::NOTICE_KEY);
@@ -170,16 +173,20 @@ final class SystemPage
         };
         ?>
         <div class="wrap" dir="rtl">
-            <h1>CPMS — سیستم، مجوز، بکاپ و به‌روزرسانی</h1>
+            <h1><?php echo esc_html( $titles[ $part ] ?? 'سلامت سیستم' ); ?></h1>
+            <?php if ( '' !== $part ) : ?>
+                <p><?php echo esc_html( MenuNavigation::DESCRIPTIONS[ $part ] ); ?></p>
+            <?php endif; ?>
             <?php if (is_string($notice) && $notice !== '') : ?>
                 <div class="notice notice-info is-dismissible"><p><?php echo esc_html($notice); ?></p></div>
             <?php endif; ?>
 
-            <h2>وضعیت Health / سازگاری میزبان</h2>
-            <?php if ( $health_scope_required ) : ?>
-                <div class="notice notice-info inline" data-cpms-health-scope="required"><p>بخشی از بررسی‌های Health به پیکربندی مطب وابسته است و در نصب چند-مطب بدون مطب صریح اجرا نمی‌شود؛ هیچ مطب پیش‌فرضی حدس زده نشد. بخش‌های سطح نصب (مجوز، بکاپ، بازیابی) در دسترس می‌مانند.</p></div>
+            <?php if ( '' === $part || 'status' === $part ) : ?>
+            <h2>سازگاری میزبان</h2>
+                <?php if ( $health_scope_required ) : ?>
+                <div class="notice notice-info inline" data-cpms-health-scope="required"><p>بخشی از بررسی‌های سلامت به پیکربندی مطب وابسته است و در نصب چند-مطب بدون مطب صریح اجرا نمی‌شود؛ هیچ مطب پیش‌فرضی حدس زده نشد. بخش‌های سطح نصب (مجوز، بکاپ، بازیابی) در دسترس می‌مانند.</p></div>
             <?php elseif ( $health_error !== null || $health === null ) : ?>
-                <div class="notice notice-error inline"><p>⛔ بخش Health با خطا مواجه شد (به‌جای Critical Error صفحه فقط این بخش را نشان نمی‌دهد):
+                <div class="notice notice-error inline"><p>⛔ بخش سلامت با خطا مواجه شد (به‌جای Critical Error صفحه فقط این بخش را نشان نمی‌دهد):
                     <code><?php echo esc_html( $health_error ); ?></code></p></div>
             <?php else : ?>
             <p>Host Capability:
@@ -211,6 +218,8 @@ final class SystemPage
                 <?php self::render_reception_check( $selected_clinic_id ); ?>
             <?php endif; ?>
 
+            <?php endif; ?>
+            <?php if ( '' === $part || 'license' === $part ) : ?>
             <h2>مجوز</h2>
             <?php if ($licError !== null || $lic === null) : ?>
                 <div class="notice notice-error inline"><p>⛔ وضعیت مجوز قابل خواندن نیست:
@@ -296,7 +305,9 @@ final class SystemPage
                 </details>
             <?php endif; ?>
 
-            <h2>بکاپ (فایل + دیتابیس cpms_*)</h2>
+            <?php endif; ?>
+            <?php if ( '' === $part || 'backup' === $part ) : ?>
+            <h2>نسخه‌های پشتیبان</h2>
             <?php if ($backupsError !== null) : ?>
                 <div class="notice notice-error inline"><p>⛔ فهرست بکاپ‌ها قابل خواندن نیست (مثلاً پوشهٔ قابل‌نوشتن نیست):
                     <code><?php echo esc_html($backupsError); ?></code></p></div>
@@ -374,35 +385,37 @@ final class SystemPage
                 </tbody>
             </table>
 
-            <h2>Restore (بازیابی — مخرب؛ preflight + Safety Backup)</h2>
+            <h2>بازیابی داده‌ها؛ ابتدا بررسی و تهیهٔ نسخهٔ ایمنی</h2>
             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="max-width:720px">
                 <?php wp_nonce_field('cpms_restore_preflight'); ?>
                 <input type="hidden" name="action" value="cpms_restore_preflight">
                 <p>۱) ابتدا <strong>preflight</strong> را اجرا کنید تا ببینید دقیقاً چه چیزی (جدول‌ها، ردیف‌ها، فایل‌ها، یکپارچگی) بازگردانی می‌شود و آیا امن است:</p>
-                <p><label>Backup ID: <input type="text" name="backup_id" required dir="ltr"></label>
+                <p><label>شناسهٔ نسخه: <input type="text" name="backup_id" required dir="ltr"></label>
                 <button class="button">🔍 Preflight</button></p>
             </form>
             <div class="notice notice-warning inline" style="max-width:720px">
-                <p><strong>⛔ هشدار:</strong> بازیابی، جدول‌های <code>cpms_*</code> را از بکاپ بازمی‌گرداند و دادهٔ فعلی آن‌ها را جایگزین می‌کند (فایل‌های پیوست هم در صورت وجود در بکاپ). <strong>WP Core هرگز دست نمی‌خورد.</strong> قبل از اعمال، یک <strong>Safety Backup</strong> خودکار ساخته می‌شود.</p>
+                <p><strong>⛔ هشدار:</strong> بازیابی، جدول‌های افزونه را از بکاپ بازمی‌گرداند و دادهٔ فعلی آن‌ها را جایگزین می‌کند (فایل‌های پیوست هم در صورت وجود در بکاپ). <strong>هستهٔ وردپرس تغییر نمی‌کند.</strong> قبل از اعمال، یک <strong>نسخهٔ ایمنی</strong> خودکار ساخته می‌شود.</p>
             </div>
             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>"
-                  data-cpms-confirm="بازیابی، دادهٔ فعلی جدول‌های cpms_* را جایگزین می‌کند و ابتدا Safety Backup ساخته می‌شود. آیا مطمئن هستید؟">
+                    data-cpms-confirm="بازیابی، دادهٔ فعلی جدول‌های افزونه را جایگزین می‌کند و ابتدا نسخهٔ ایمنی ساخته می‌شود. آیا مطمئن هستید؟">
                 <?php wp_nonce_field('cpms_restore_apply'); ?>
                 <input type="hidden" name="action" value="cpms_restore_apply">
-                <p><label>Backup ID: <input type="text" name="backup_id" required dir="ltr"></label></p>
-                <p><label><input type="checkbox" name="ack" value="1" required> می‌پذیرم که دادهٔ فعلی جدول‌های cpms_* جایگزین می‌شود و توضیح هشدار بالا را خوانده‌ام.</label></p>
+                <p><label>شناسهٔ نسخه: <input type="text" name="backup_id" required dir="ltr"></label></p>
+                <p><label><input type="checkbox" name="ack" value="1" required> می‌پذیرم که دادهٔ فعلی جدول‌های افزونه جایگزین می‌شود و توضیح هشدار بالا را خوانده‌ام.</label></p>
                 <p><label>برای تأیید، عبارت <code>RESTORE</code> را تایپ کنید: <input type="text" name="confirm_text" required autocomplete="off"></label></p>
                 <button class="button button-secondary">بازیابی</button>
             </form>
 
-            <h2>به‌روزرسانی امن (ADR-0029)</h2>
+            <?php endif; ?>
+            <?php if ( '' === $part || 'update' === $part ) : ?>
+            <h2>بررسی نسخهٔ تازه</h2>
             <p class="description">کانال و بازهٔ بررسی به‌روزرسانی در پیکربندی مطب ذخیره می‌شود؛ برای خواندن یا تغییر آن مطب را صریحاً انتخاب کنید.</p>
-            <?php AdminClinicSelector::render_selector( 'cpms-system', 'cpms_system_clinic', $clinic_choices, $selected_clinic_id, 'مطب' ); ?>
-            <?php if ( null === $settings ) : ?>
-                <?php if ( null !== $requested_clinic_id ) : ?>
-                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم مخصوص مطب نمایش داده نشد.</p></div>
+                <?php AdminClinicSelector::render_selector( 'cpms-system', 'cpms_system_clinic', $clinic_choices, $selected_clinic_id, 'مطب', $part ? array( 'section' => $part ) : array() ); ?>
+                <?php if ( null === $settings ) : ?>
+                    <?php if ( null !== $requested_clinic_id ) : ?>
+                    <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز پیکربندی آن را ندارید؛ هیچ تنظیم مخصوص مطب نمایش داده نشد.</p></div>
                 <?php elseif ( [] === $clinic_choices ) : ?>
-                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای تنظیمات مخصوص مطب، عضویت فعال و مجوز CONFIG در یک مطب لازم است. مدیر وردپرس به‌تنهایی مرجع مطب نیست.</p></div>
+                    <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای تنظیمات مخصوص مطب، عضویت فعال و مجوز پیکربندی در یک مطب لازم است. مدیر وردپرس به‌تنهایی مرجع مطب نیست.</p></div>
                 <?php else : ?>
                     <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای تنظیمات مخصوص مطب، مطب را صریحاً از فهرست بالا انتخاب کنید؛ هیچ مطب‌ی به‌طور پیش‌فرض حدس زده نمی‌شود.</p></div>
                 <?php endif; ?>
@@ -411,10 +424,10 @@ final class SystemPage
                 <?php wp_nonce_field('cpms_update_settings'); ?>
                 <input type="hidden" name="action" value="cpms_update_settings">
                 <input type="hidden" name="clinic_id" value="<?php echo (int) $selected_clinic_id; ?>" data-cpms-clinic-settings="<?php echo (int) $selected_clinic_id; ?>">
-                <label>Channel:
+                <label>مسیر دریافت نسخه:
                     <select name="channel">
-                        <option value="stable" <?php selected((string) $settings->get('update.channel'), 'stable'); ?>>stable</option>
-                        <option value="beta" <?php selected((string) $settings->get('update.channel'), 'beta'); ?>>beta</option>
+                        <option value="stable" <?php selected( (string) $settings->get( 'update.channel' ), 'stable' ); ?>>پایدار</option>
+                        <option value="beta" <?php selected( (string) $settings->get( 'update.channel' ), 'beta' ); ?>>آزمایشی</option>
                     </select></label>
                 &nbsp; بررسی هر (ساعت):
                 <input type="number" name="interval_hours" min="1" max="168" value="<?php echo esc_attr((string) $settings->get('update.check_interval_hours')); ?>">
@@ -426,6 +439,7 @@ final class SystemPage
                 <input type="hidden" name="clinic_id" value="<?php echo (int) $selected_clinic_id; ?>">
                 <button class="button">بررسی به‌روزرسانی (شبکه)</button>
             </form>
+            <?php endif; ?>
             <?php endif; ?>
         </div>
         <?php
@@ -581,7 +595,7 @@ final class SystemPage
      *
      * امنیت: `cpms_config` + Nonce (`cpms_storage_init`) از طریق `guard()`.
      * سطحِ نصب است و ClinicScope لازم ندارد (هیچ Clinic‌ای حدس زده نمی‌شود).
-     * مسیرها با همان قواعدِ فعال‌سازی بررسی می‌شوند: بیرون از DocumentRoot
+     * مسیرها با همان قواعدِ فعال‌سازی بررسی می‌شوند: بیرون از پوشهٔ عمومی وب
      * (realpath ⇒ symlink/`..`)، ساخت با 0750، نوشتنِ گاردها و **تأییدِ
      * خواندنِ دوبارهٔ** آن‌ها. هیچ پوشهٔ موجودی پاک/جابه‌جا و هیچ مسیری
      * خودکار عوض نمی‌شود و هیچ `chmod 777`ای اجرا نمی‌شود.
@@ -648,7 +662,7 @@ final class SystemPage
         self::guard('cpms_update_check');
         $scope = self::authorized_clinic_for_write();
         if ( null === $scope ) {
-            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ بررسی‌ای انجام نشد.' );
+            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز پیکربندی آن را ندارید. هیچ بررسی‌ای انجام نشد.' );
             return;
         }
         // Bind only the verified explicit Clinic, so App::settings() and the
@@ -668,7 +682,7 @@ final class SystemPage
         self::guard('cpms_update_settings');
         $scope = self::authorized_clinic_for_write();
         if ( null === $scope ) {
-            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز CONFIG آن را ندارید. هیچ تنظیمی ذخیره نشد.' );
+            self::notify( 'مطب را صریحاً انتخاب کنید؛ مطب درخواست‌شده معتبر نیست یا مجوز پیکربندی آن را ندارید. هیچ تنظیمی ذخیره نشد.' );
             return;
         }
         App::replaceExplicitScope( $scope );
@@ -730,7 +744,7 @@ final class SystemPage
         wp_nonce_field( 'cpms_storage_init' );
         echo '<input type="hidden" name="action" value="cpms_storage_init">';
         echo '<button class="button">راه‌اندازی ریشهٔ ذخیره‌سازی (ساخت پوشه و گاردها)</button> ';
-        echo '<span class="description">مسیرهای بیرون از DocumentRoot ساخته/بررسی می‌شوند؛ هیچ فایل موجودی پاک یا جابه‌جا نمی‌شود.</span>';
+        echo '<span class="description">مسیرهای بیرون از پوشهٔ عمومی وب ساخته/بررسی می‌شوند؛ هیچ فایل موجودی پاک یا جابه‌جا نمی‌شود.</span>';
         echo '</form>';
     }
 
@@ -819,7 +833,7 @@ final class SystemPage
             return;
         }
         // No assignments — reception selector will be empty (reported single-practice failure).
-        echo '<div class="notice notice-warning inline" style="max-width:100%"><p>⚠️ <strong>پذیرش — بدون انتساب پزشک به محل:</strong> برای این درمانگاه هیچ انتسابِ پزشک↔محل ثبت نشده — انتخاب‌گرِ «پزشک» در پذیرش خالی خواهد بود. برای بازیابیِ مجاز به <a href="' . esc_url( admin_url( 'admin.php?page=cpms-reception-recovery&clinic_id=' . $selected_clinic_id ) ) . '">بازیابی پذیرش — انتساب پزشک به محل</a> بروید (مبتنی بر مطب، اتمیک + audit).</p></div>';
+        echo '<div class="notice notice-warning inline" style="max-width:100%"><p>⚠️ <strong>پذیرش — بدون انتساب پزشک به محل:</strong> برای این درمانگاه هیچ انتسابِ پزشک↔محل ثبت نشده — انتخاب‌گرِ «پزشک» در پذیرش خالی خواهد بود. برای بازیابیِ مجاز به <a href="' . esc_url( admin_url( 'admin.php?page=cpms-reception-recovery&clinic_id=' . $selected_clinic_id ) ) . '">بازیابی پذیرش — انتساب پزشک به محل</a> بروید (با ثبت سابقه در همان مطب).</p></div>';
     }
 
     private static function render_queue_section( ?array $queue_diagnosis, string $notice_class ): void {
@@ -1001,12 +1015,12 @@ final class SystemPage
             'storage.files' => [
                 'what'   => 'ریشهٔ فعالِ ذخیرهٔ فایل‌های پزشکی وجود ندارد، داخل DocumentRoot است، یا برای وب‌سرور قابل‌نوشتن نیست. این یک نیازِ بالینیِ الزامی است، نه یک پیکربندیِ اختیاری.',
                 'impact' => 'آپلود/دریافت فایل‌های پزشکی و دست‌خط شکست می‌خورد.',
-                'action' => 'دکمهٔ «راه‌اندازی ریشهٔ ذخیره‌سازی» را در همین صفحه بزنید (پوشه و گاردها ساخته و بررسی می‌شوند). اگر میزبان اجازهٔ ساخت نداد، والدِ پوشه را برای وب‌سرور قابل‌نوشتن کنید یا ثابت CPMS_PRIVATE_STORAGE_DIR را به مسیری بیرون از DocumentRoot تنظیم کنید؛ هرگز پوشهٔ عمومی wp-content را به‌عنوان جایگزین استفاده نکنید.',
+                'action' => 'دکمهٔ «راه‌اندازی ریشهٔ ذخیره‌سازی» را در همین صفحه بزنید (پوشه و گاردها ساخته و بررسی می‌شوند). اگر میزبان اجازهٔ ساخت نداد، والدِ پوشه را برای وب‌سرور قابل‌نوشتن کنید یا ثابت CPMS_PRIVATE_STORAGE_DIR را به مسیری بیرون از پوشهٔ عمومی وب تنظیم کنید؛ هرگز پوشهٔ عمومی wp-content را به‌عنوان جایگزین استفاده نکنید.',
             ],
             'storage.backups' => [
                 'what'   => 'ریشهٔ فعالِ ذخیرهٔ بکاپ وجود ندارد، داخل DocumentRoot است، یا برای وب‌سرور قابل‌نوشتن نیست. این الزامی است، نه اختیاری.',
                 'impact' => 'ساخت/بازیابی بکاپ ممکن نیست (ریسک از دست رفتن داده در خرابی).',
-                'action' => 'دکمهٔ «راه‌اندازی ریشهٔ ذخیره‌سازی» را بزنید؛ اگر شکست خورد، مسیر `backup.storage_path` را به مسیری بیرون از DocumentRoot با مجوز نوشتن برای وب‌سرور اصلاح کنید.',
+                'action' => 'دکمهٔ «راه‌اندازی ریشهٔ ذخیره‌سازی» را بزنید؛ اگر شکست خورد، مسیر `backup.storage_path` را به مسیری بیرون از پوشهٔ عمومی وب با مجوز نوشتن برای وب‌سرور اصلاح کنید.',
             ],
             'storage.private.root' => [
                 'what'   => 'پوشهٔ خصوصی پرونده‌ها و بکاپ‌ها از اینترنت بسته نیست، یا بررسیِ بسته‌بودن انجام نشد. اگر این پوشه داخل پوشهٔ عمومی سایت باشد، پروندهٔ بیماران با یک نشانی قابل دانلود است.',

@@ -1669,6 +1669,8 @@ final class BookingService
                 throw BookingException::of( 'CLINIC_NOT_FOUND', 'نوبت یافت نشد', 404 );
             }
             $this->assertAppointmentWithinExplicitScope( $scope_appt );
+            $this->assert_own_appointment( $actor_user_id, $scope_appt );
+            $this->assert_own_appointment( $actor_user_id, array( 'clinic_id' => $scope_appt['clinic_id'], 'clinician_id' => $new_clinician_id ) );
         } elseif ( $actor === 'patient' ) {
             if ( ! $this->has_durable_patient_link( $actor_user_id, (int) $scope_appt['patient_id'], (int) $scope_appt['clinic_id'] ) ) {
                 throw BookingException::of( 'CLINIC_PERMISSION_DENIED', 'به این نوبت دسترسی ندارید', 403 );
@@ -1999,6 +2001,13 @@ final class BookingService
         $trusted_clinic_id = $this->trustedClinicIdForStaff();
         // Staff-created appointments are new demand too (no staff/Organization bypass).
         $this->assert_clinic_accepting_new_demand( $trusted_clinic_id );
+        $own_limit = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $trusted_clinic_id );
+        if ( null !== $own_limit && $own_limit !== $clinician_id ) {
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'پزشک یافت نشد', 404 );
+        }
+        if ( ! App::doctor_patient_scope()->allows_patient( $actor_user_id, $trusted_clinic_id, $patient_id ) ) {
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404 );
+        }
         if ( ! $this->memberships->clinician_participates_in( $clinician_id, $trusted_clinic_id ) ) {
             throw BookingException::of( 'CLINIC_NOT_FOUND', 'پزشک یافت نشد', 404 );
         }
@@ -2215,6 +2224,7 @@ final class BookingService
                 throw BookingException::of('CLINIC_NOT_FOUND', 'نوبت یافت نشد', 404);
             }
             $this->assertAppointmentWithinExplicitScope($appt);
+            $this->assert_own_appointment( $actorUserId, $appt ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
             // Three-stage license (design §7.3): staff-manual no-show is existing-record
             // maintenance in Stage 2 (RBAC + reason + actor audit); at/after T1 every
             // appointment-state mutation is denied (read remains available).
@@ -2262,6 +2272,17 @@ final class BookingService
         return ['appointment_id' => $appointmentId, 'status' => $toState];
     }
 
+    /**
+     * A doctor changes their own appointments; others are reported as not found.
+     *
+     * @param array<string, mixed> $appt Row with clinic_id and clinician_id.
+     */
+    private function assert_own_appointment( int $actor_user_id, array $appt ): void {
+        if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $appt ) ) {
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'نوبت یافت نشد', 404 );
+        }
+    }
+
     // ================= D9 — Staff List =================
 
     /**
@@ -2272,6 +2293,10 @@ final class BookingService
         // Phase 4 Slice 2 — Shared Professional list: فقط نوبت‌های Clinic
         // معتبر (دامنه‌بندی + مشارکت پایدار فعال؛ 404 parity بدون نشت).
         $trustedClinicId = $this->trustedClinicIdForStaff();
+        $own_limit = App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $trustedClinicId ); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+        if ( null !== $own_limit && $own_limit !== $clinicianId ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+            throw BookingException::of( 'CLINIC_NOT_FOUND', 'پزشک یافت نشد', 404 );
+        }
         if (!$this->memberships->clinician_participates_in($clinicianId, $trustedClinicId)) {
             throw BookingException::of('CLINIC_NOT_FOUND', 'پزشک یافت نشد', 404);
         }
@@ -2316,6 +2341,7 @@ final class BookingService
                     // پاکتِ «نوبت یافت نشد» را می‌گیرد — پیش از هر UPDATE/Release.
                     // شاخه بیمار (B4) مالکیت خودش را در ادامه اعمال می‌کند.
                     $this->assertAppointmentWithinExplicitScope( $appt );
+                    $this->assert_own_appointment( $cancel_wp_user_id, $appt );
                 }
                 if ( $actor === 'patient' ) {
                     if (

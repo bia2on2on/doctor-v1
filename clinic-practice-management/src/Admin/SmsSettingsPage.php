@@ -59,6 +59,7 @@ final class SmsSettingsPage
         // ضمنی تکیه می‌کرد). اکنون Clinic **صریحاً** انتخاب و در هر درخواست
         // ارسال می‌شود؛ سرور همچنان عضویت فعال + مجوز Clinic-scoped را مستقل
         // بررسی می‌کند ("انتخاب ≠ مجوز").
+        echo '<noscript><p class="notice notice-info">برای ذخیرهٔ تنظیمات پیامک، جاوااسکریپت مرورگر را روشن کنید.</p></noscript>';
         $actor_user_id       = (int) get_current_user_id();
         $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read-only display selector; the helper sanitises/validates the scalar itself and the value is verified against active membership + Clinic-scoped SMS_CONFIG before any read.
         $clinic_choices      = AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::SMS_CONFIG );
@@ -67,7 +68,7 @@ final class SmsSettingsPage
 
         if ( [] === $clinic_choices ) {
             echo '<div class="notice notice-warning inline" data-cpms-clinic-scope="unavailable"><p>';
-            echo esc_html( 'برای دیدن یا تغییر تنظیمات پیامک، عضویت فعالِ یک درمانگاه با مجوز پیامک (cpms_sms_config) لازم است. نقش Administrator وردپرس به‌تنهایی مجوز درمانگاه ایجاد نمی‌کند.' );
+            echo esc_html( 'برای دیدن یا تغییر تنظیمات پیامک، عضویت فعالِ یک درمانگاه با مجوز پیامک لازم است. مدیر وردپرس به‌تنهایی مجوز درمانگاه ایجاد نمی‌کند.' );
             echo '</p></div>';
 
             return;
@@ -132,7 +133,7 @@ final class SmsSettingsPage
                 </td>
             </tr>
             <tr>
-                <th scope="row">ارائه‌دهنده (Provider)</th>
+                <th scope="row">ارائه‌دهنده</th>
                 <td><select id="cpms-sms-provider"></select></td>
             </tr>
             <tr>
@@ -144,7 +145,7 @@ final class SmsSettingsPage
                 <td id="cpms-sms-auth-fields"></td>
             </tr>
             <tr>
-                <th scope="row">شماره ارسال (Sender)</th>
+                <th scope="row">شمارهٔ فرستنده</th>
                 <td><input type="text" id="cpms-sms-sender" class="regular-text" dir="ltr" placeholder="1000…"></td>
             </tr>
             <tr>
@@ -156,22 +157,22 @@ final class SmsSettingsPage
             </tr>
         </table>
 
-        <h3>Generic API (برای Provider = Generic)</h3>
+        <h3>اتصال به سامانهٔ سفارشی</h3>
         <table class="form-table" role="presentation" id="cpms-sms-generic-table">
             <tr>
-                <th scope="row">API Endpoint</th>
+                <th scope="row">نشانی اتصال</th>
                 <td><input type="text" id="cpms-sms-generic-endpoint" class="large-text code" dir="ltr" placeholder="https://panel.example.com/api/v1/send-sms"></td>
             </tr>
             <tr>
-                <th scope="row">Request Mapping (JSON)</th>
+                <th scope="row">قالب درخواست</th>
                 <td>
                     <textarea id="cpms-sms-generic-request" rows="4" class="large-text code" dir="ltr"
                               placeholder='{"to": "{mobile}", "message": "{message}"}'></textarea>
-                    <p class="description">Placeholderها: <code dir="ltr">{mobile} {message} {template_id} {vars} {sender}</code> — بدون Code.</p>
+                    <p class="description">جای‌نگهدارها: <code dir="ltr">{mobile} {message} {template_id} {vars} {sender}</code> — بدون برنامه‌نویسی.</p>
                 </td>
             </tr>
             <tr>
-                <th scope="row">Response Mapping</th>
+                <th scope="row">قالب پاسخ</th>
                 <td>
                     <table class="widefat" style="max-width:520px">
                         <tr><td><input type="text" id="cpms-sms-r-success" placeholder="success_field" dir="ltr"></td>
@@ -185,8 +186,8 @@ final class SmsSettingsPage
     </div>
 
     <div class="card" style="max-width:860px; margin-top:12px">
-        <h2>الگوهای پیامک (Templates)</h2>
-        <p class="description">اگر پنل شما Pattern/Template/Verify دارد، Template ID را وارد کنید. در غیر این صورت متن پیش‌فرض داخلی استفاده می‌شود.</p>
+        <h2>الگوهای پیامک</h2>
+        <p class="description">اگر سامانهٔ شما از الگو پشتیبانی می‌کند، شناسهٔ الگو را وارد کنید. در غیر این صورت متن پیش‌فرض داخلی استفاده می‌شود.</p>
         <div id="cpms-sms-templates"></div>
         <p>بازهٔ ارسال یادآوری (ساعت محلی محل؛ شب‌گذر پشتیبانی می‌شود):
             <input type="time" id="cpms-window-start" aria-label="شروع بازه" value="08:00">
@@ -209,7 +210,7 @@ final class SmsSettingsPage
                 <td>
                     <input type="text" id="cpms-sms-test-mobile" class="regular-text" dir="ltr" placeholder="09xxxxxxxxx">
                     <input type="text" id="cpms-sms-test-message" class="regular-text" value="پیام آزمایشی سیستم مطب">
-                    <button type="button" class="button" id="cpms-sms-test-send">Send Test</button>
+                    <button type="button" class="button" id="cpms-sms-test-send">ارسال آزمایشی</button>
                     <span id="cpms-sms-test-send-result" role="status" aria-live="polite"></span>
                 </td>
             </tr>
@@ -221,7 +222,7 @@ final class SmsSettingsPage
     </div>
 
     <div class="card" style="max-width:980px; margin-top:12px">
-        <h2>گزارش ارسال (Log)</h2>
+        <h2>گزارش ارسال</h2>
         <p class="description" id="cpms-sms-logs-help">آخرین پیامک‌های این مطب اینجا دیده می‌شود. شمارهٔ گیرنده کامل نمایش داده می‌شود و متن پیام ممکن است نام بیمار را داشته باشد؛ این صفحه فقط برای مدیر درمانگاه و مدیر سایت باز است.</p>
         <p>
             <label for="cpms-sms-logs-status">وضعیت</label>
@@ -333,7 +334,7 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
             state.providers = list;
             var sel = el('cpms-sms-provider');
             sel.innerHTML = list.map(function (p) {
-                return '<option value="' + esc(p.id) + '">' + esc(p.label) + '</option>';
+                return '<option value="' + esc(p.id) + '">' + esc(({ log: 'ثبت آزمایشی بدون ارسال', generic_api: 'سامانهٔ سفارشی' })[p.id] || p.label) + '</option>';
             }).join('');
             sel.onchange = function () { renderAuth(); renderGeneric(); };
             renderAuth();
@@ -422,16 +423,16 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
         if (!s) return;
         var banner = el('cpms-sms-state-banner');
         var labels = {
-            NOT_CONFIGURED: ['تنظیم نشده — Provider و اطلاعات اتصال را وارد کنید.', 'info'],
+            NOT_CONFIGURED: ['تنظیم نشده — ارائه‌دهنده و اطلاعات اتصال را وارد کنید.', 'info'],
             CONFIGURED: ['● تنظیم شد (تست اتصال انجام نشده).', 'info'],
             VERIFIED: ['● متصل — اتصال اخیراً تست و تأیید شد.', 'success'],
-            ERROR: ['● خطا در اتصال اخیر — جزئیات در Log.', 'error']
+            ERROR: ['● خطا در اتصال اخیر — جزئیات در گزارش ارسال.', 'error']
         };
         var item = labels[s.state] || labels.NOT_CONFIGURED;
         banner.className = 'notice notice-' + item[1];
         banner.style.display = '';
         banner.innerHTML = '<p>' + esc(item[0]) + '</p>';
-        el('cpms-sms-state').textContent = s.state;
+        el('cpms-sms-state').textContent = item[0];
         el('cpms-sms-test-conn-result').textContent = (s.last_test && s.last_test.message) ? ' (آخرین تست: ' + s.last_test.message + ')' : '';
     }
 

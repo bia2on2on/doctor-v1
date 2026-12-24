@@ -190,7 +190,7 @@ cpms_handwriting_pages.background_attachment_id
 | Doctor | `cpms_doctor` | **۳۳** |
 | Secretary | `cpms_secretary` | **۲۵** |
 | Accountant | `cpms_accountant` | **۱۱** |
-| Clinic Manager | `cpms_manager` | **۵** |
+| Clinic Manager | `cpms_manager` | **۶** |
 | Patient | `cpms_patient` | **۰** (فقط `read` وردپرس) |
 
 **ماتریس کامل (وضعیت فعلی — کاملاً Global، بدون هیچ Scope):**
@@ -236,7 +236,7 @@ cpms_handwriting_pages.background_attachment_id
 | cpms_payment_create | X | . | X | . |
 | cpms_payment_void | X | X | X | . |
 | cpms_payment_refund | X | X | X | . |
-| cpms_finance_read | X | X | X | . |
+| cpms_finance_read | X | X | X | X |
 | cpms_report_read | . | X | X | X |
 | cpms_export | . | . | X | . |
 | cpms_audit_read | . | . | . | . |
