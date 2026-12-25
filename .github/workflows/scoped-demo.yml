@@ -116,7 +116,7 @@ jobs:
           BASE="$(git rev-parse "${{ github.event.pull_request.base.sha || 'origin/main' }}")"
           git diff --name-only "$BASE" HEAD > /tmp/cpsd-changed.txt
           python3 "$GITHUB_WORKSPACE/.github/scripts/companion-isolation.py" \
-            --changed-files /tmp/cpsd-changed.txt
+            --base "$BASE" --changed-files /tmp/cpsd-changed.txt
 
       - name: Build companion ZIP twice and prove reproducibility + content
         run: |

@@ -33,7 +33,7 @@
     "companion_plugin_version": "1.0.0",
     "companion_schema_pin": "2026_11_20_0034",
     "core_plugin": "clinic-practice-management/clinic-practice-management.php",
-    "migration_count": 33,
+    "migration_count": 34,
     "production_schema_head": "2026_11_20_0034"
   },
   "contract_version": 1,
@@ -252,7 +252,17 @@
         "clinic/v1/visits/(?P<id>\\d+)/reopen",
         "clinic/v1/visits/(?P<id>\\d+)/status",
         "clinic/v1/visits/checkin",
-        "clinic/v1/visits/walk-in"
+        "clinic/v1/visits/walk-in",
+        "clinic/v1/booking/prepare-clinic",
+        "clinic/v1/doctor/portal/schedules",
+        "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
+        "clinic/v1/doctor/portal/slots/close",
+        "clinic/v1/doctor/portal/slots/day",
+        "clinic/v1/doctor/portal/slots/reopen",
+        "clinic/v1/secretary/awaiting",
+        "clinic/v1/staff/portal/reception/slots/close",
+        "clinic/v1/staff/portal/reception/slots/day",
+        "clinic/v1/staff/portal/reception/slots/reopen"
       ],
       "status": "demonstrable",
       "tables": [],
