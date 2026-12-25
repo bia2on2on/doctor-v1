@@ -57,6 +57,12 @@ from __future__ import annotations
 
 import argparse
 import sys
+import json
+import re
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Iterable, Sequence
 
 COMPANION_PREFIXES: tuple[str, ...] = (
@@ -219,6 +225,79 @@ def render_verdict(verdict: str, reason: str, buckets: dict[str, list[str]]) -> 
     return "\n".join(lines)
 
 
+MANIFEST = "tools/disposable-demo-installer/compatibility.json"
+PLUGIN = "clinic-practice-management"
+# مسیرها به نگاشت بازبینی‌شدهٔ قابلیت نمایشی همان نقش محدود می‌شوند.
+CORE_ROUTES = {
+    "clinic/v1/booking/prepare-clinic", "clinic/v1/secretary/awaiting",
+    "clinic/v1/doctor/portal/schedules", "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
+    *(f"clinic/v1/{portal}/slots/{verb}" for portal in ("doctor/portal", "staff/portal/reception")
+      for verb in ("close", "day", "reopen")),
+}
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args])
+
+
+@contextmanager
+def snapshot(revision):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "snapshot"
+        git("worktree", "add", "--quiet", "--detach", str(root), revision)
+        try:
+            yield root
+        finally:
+            git("worktree", "remove", str(root))
+
+
+def verified_sync(base, buckets):
+    if not re.fullmatch(r"[0-9a-f]{40}", base) or buckets["companion"] != [MANIFEST]:
+        return False
+    if buckets["workflow"] or buckets["compatibility"] or any(not p.startswith("docs/") for p in buckets["other"]):
+        return False
+    head = git("rev-parse", "HEAD").decode().strip()
+    paths = git("diff", "--no-renames", "--name-only", "-z", base, head).decode().split("\0")[:-1]
+    if sorted(paths) != sorted(p for group in buckets.values() for p in group):
+        return False
+    if not git("ls-tree", head, MANIFEST).startswith(b"100644 blob "):
+        return False
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "companion-compat"))
+    import generate
+    import production_features as pf
+    with snapshot(base) as old, snapshot(head) as new:
+        manifest = json.loads((old / MANIFEST).read_bytes())
+        actual = (new / MANIFEST).read_bytes()
+        before, after = pf.load(old / PLUGIN), pf.load(new / PLUGIN)
+        if before.unparsed or after.unparsed or manifest["roles_capabilities"]["role_capability_templates"] != before.role_caps:
+            return False
+        # تنها تغییر نقشِ مصوب، خواندن مالی برای مدیر مطب است.
+        roles = manifest["roles_capabilities"]["role_capability_templates"]
+        changed_role = roles != after.role_caps
+        if changed_role:
+            if "cpms_finance_read" in roles["manager"]:
+                return False
+            roles["manager"] = sorted([*roles["manager"], "cpms_finance_read"])
+            if roles != after.role_caps:
+                return False
+        feature = next(f for f in manifest["features"] if f["id"] == "core_six_persona_demo")
+        claimed = {r for f in manifest["features"] for r in f["routes"]}
+        additions = sorted((after.route_paths() - claimed) & CORE_ROUTES)
+        if not changed_role and not additions:
+            return False
+        feature["routes"].extend(additions)
+        # همان شمارش مشتق‌شدهٔ مولد؛ مجوز تغییر نسخه، مالکیت یا شواهد نیست.
+        manifest["compatibility"]["migration_count"] = len(generate.ps.load(new / PLUGIN).versions)
+        if actual != generate.render(manifest).encode():
+            return False
+        for gate in ("compatibility", "all"):
+            result = subprocess.run([sys.executable, str(Path(generate.__file__).with_name("evaluate.py")),
+                                     "--root", str(new), "--gate", gate], capture_output=True)
+            if result.returncode:
+                return False
+    return True
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -226,6 +305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="PATH",
         help="file containing one changed path per line (default: stdin)",
     )
+    parser.add_argument("--base", help="immutable comparison base from the workflow")
     args = parser.parse_args(argv)
 
     try:
@@ -240,6 +320,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     buckets = classify(raw_paths)
     verdict, reason = decide(buckets)
+    if verdict == FAIL and args.base and buckets["production"] and buckets["companion"] == [MANIFEST]:
+        try:
+            if verified_sync(args.base, buckets):
+                verdict, reason = PASS, "verified production/manifest transition (ADR-0034)"
+        except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
+            reason = f"manifest verification failed: {error}"
     print(render_verdict(verdict, reason, buckets))
 
     return 0 if verdict == PASS else 1

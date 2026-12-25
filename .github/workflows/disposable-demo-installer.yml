@@ -223,7 +223,7 @@ jobs:
           git diff --name-only "$BASE" HEAD > /tmp/cpdd-changed.txt
           wc -l < /tmp/cpdd-changed.txt | xargs echo 'changed paths:'
           python3 "$GITHUB_WORKSPACE/.github/scripts/companion-isolation.py" \
-            --changed-files /tmp/cpdd-changed.txt
+            --base "$BASE" --changed-files /tmp/cpdd-changed.txt
 
       - name: Build production CPMS ZIP (unmodified main-line build script)
         run: |

@@ -275,3 +275,7 @@ rule by construction:
   (`INFO`). It does not attempt to model it.
 * Deleting a table's rows is verified structurally and by the PHP suites. No
   static check can replace the real-database teardown drills.
+
+### Reviewed mixed manifest transition (ADR-0034)
+
+[ADR-0034](../adr/ADR-0034-reviewed-manifest-transition.md) defines the narrow exception to the mixed-change refusal. Pass the workflow comparison base to the isolation checker. The checker reconstructs the permitted manifest from committed snapshots and runs the compatibility and demo-coverage gates. A different companion file, unsupported metadata edit or changed gate is refused. For schema pins and new tables the existing manual review procedure remains in effect.
