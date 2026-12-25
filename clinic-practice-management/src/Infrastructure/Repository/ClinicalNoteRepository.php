@@ -136,7 +136,7 @@ final class ClinicalNoteRepository
      * @param list<string>|null $visibility
      * @return list<array<string, mixed>>
      */
-    public function search( int $clinicId, string $q, ?array $visibility, string $from, string $to, int $limit = 25, ?int $own_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
+    public function search( int $clinicId, string $q, ?array $visibility, string $from, string $to, int $limit = 25, ?int $own_clinician_id = null, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
     {
         [$where, $params] = $this->visibilityWhere('clinic_id = %d', [$clinicId], $visibility, false);
         /*
@@ -159,6 +159,12 @@ final class ClinicalNoteRepository
 
                 $params[] = 'patient_visible';
             }
+        }
+
+        // A limited doctor finds notes of their own Visits.
+        if ( null !== $only_clinician_id ) {
+            $where   .= ' AND visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinician_id = %d)';
+            $params[] = $only_clinician_id;
         }
 
         $sql = 'SELECT * FROM ' . $this->db->table('cpms_clinical_notes') .

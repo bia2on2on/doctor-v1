@@ -52,7 +52,7 @@ final class SystemAdminPagesTest extends WP_UnitTestCase
 
         $html = $this->renderPage();
 
-        $this->assertStringContainsString('وضعیت Health / سازگاری میزبان', $html);
+        $this->assertStringContainsString('سازگاری میزبان', $html);
         $this->assertStringNotContainsString('wp-die-message', $html);
         $this->assertStringNotContainsString('بخش Health با خطا مواجه شد', $html);
     }
@@ -78,10 +78,10 @@ final class SystemAdminPagesTest extends WP_UnitTestCase
 
         $this->assertNull($thrown, 'D1: شکست مخزن بکاپ نباید صفحه را Fatal کند: ' . ($thrown ? $thrown->getMessage() : ''));
         $this->assertIsString($html);
-        $this->assertStringContainsString('وضعیت Health / سازگاری میزبان', $html, 'بخش‌های سالم باید رندر شوند');
+        $this->assertStringContainsString('سازگاری میزبان', $html, 'بخش‌های سالم باید رندر شوند');
         // Listing is read-only and may legitimately show an empty list on a
         // blocked path. Private create/verify/delete must still fail closed.
-        $this->assertStringContainsString('بکاپ (فایل + دیتابیس', $html);
+        $this->assertStringContainsString('<h2>نسخه‌های پشتیبان</h2>', $html);
         $this->assertStringNotContainsString('Warning:', $html, 'Raw filesystem warnings must never leak into the page');
     }
 

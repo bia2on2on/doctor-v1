@@ -22,7 +22,7 @@ use WP_UnitTestCase;
  * - setup.clinic.* دیگر second writable canonical نیست (تاریخی حذف نمی‌شود اما جدید نوشته نمی‌شود)
  *
  * مسیر محصول:
- * - CpmsSetupWizard::saveClinic() — narrowest existing callable wizard method
+ * - CpmsSetupWizard::save_clinic() — narrowest existing callable wizard method
  *   دلیل عدم استفاده از admin-post wrapper: save() شامل wp_safe_redirect + exit است.
  *
  * Fixture: Org dynamic + Clinic A/B dynamic (not 1, not 0) + Location A/B explicit timezones
@@ -112,14 +112,14 @@ final class Phase4ClinicProfileCanonicalizationRedTest extends WP_UnitTestCase
         $settings->set('setup.clinic.address', self::OLD_ADDR, $this->actorA);
         $settings->set('setup.clinic.phone', self::OLD_PHONE, $this->actorA);
 
-        $err = CpmsSetupWizard::saveClinic($settings, [
+        $err = CpmsSetupWizard::save_clinic($settings, [
             'clinic_name' => self::NEW_NAME,
             'clinic_address' => self::NEW_ADDR,
             'clinic_phone' => self::NEW_PHONE,
             'clinic_timezone' => 'Asia/Tehran',
         ], $this->actorA);
 
-        $this->assertSame('', $err, 'wizard saveClinic should succeed via canonical path');
+        $this->assertSame('', $err, 'wizard save_clinic should succeed via canonical path');
 
         // Canonical must be updated (GREEN)
         $canonical = $this->clinicRow($this->clinicA);

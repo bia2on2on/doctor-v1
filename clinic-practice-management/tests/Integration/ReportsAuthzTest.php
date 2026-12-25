@@ -212,8 +212,19 @@ final class ReportsAuthzTest extends WP_UnitTestCase
         // Aggregate بدون نام بیمار (D-8) — هیچ ردیفی patient_name ندارد
         $this->assertArrayNotHasKey('patient_name', $data['rows'][0]);
 
-        // کاربر فقط-report_read: مالی 403 (بدون finance_read)
+        // مدیر کلینیک (تصمیم مالک ۲۰۲۶-۱۲-۲۴): درآمد را فقط می‌خواند — scope مطب.
         wp_set_current_user($this->opsUserId);
+        $manager = $this->dispatch('GET', self::NS . '/reports/revenue', ['from' => $this->today, 'to' => $this->today]);
+        $this->assertSame(200, $manager->get_status(), 'manager reads the Clinic revenue: ' . $this->errorCode($manager));
+        $this->assertSame('clinic', $this->payload($manager)['scope']);
+
+        // DENY صریحِ cpms_finance_read روی همین عضویت، همان درآمد را می‌بندد:
+        // مجوز از عضویت می‌آید، نه از نام نقش.
+        App::membership_service()->set_capability(
+            (int) $this->membershipIds[$this->opsUserId],
+            \ClinicCore\Auth\RolesAndCapabilities::FINANCE_READ,
+            'deny'
+        );
         $denied = $this->dispatch('GET', self::NS . '/reports/revenue', ['from' => $this->today, 'to' => $this->today]);
         $this->assertSame(403, $denied->get_status());
         $this->assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($denied));

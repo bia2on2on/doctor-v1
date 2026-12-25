@@ -521,6 +521,32 @@ final class MembershipRepository {
         return $this->find_active( $clinic_id, $wp_user_id ) !== null;
     }
 
+	/**
+	 * Stricter than participation, for the own-patient and practising-manager
+	 * rules: a membership alone does not make a doctor of another Clinic practise
+	 * here. The home Clinic or a Location of this Clinic is needed.
+	 */
+	public function clinician_practises_in( int $clinician_id, int $clinic_id ): bool {
+		if ( ! $this->clinician_participates_in( $clinician_id, $clinic_id ) ) {
+			return false;
+		}
+
+		return null !== $this->db->fetchRow(
+			'SELECT c.id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c WHERE c.id = %d AND (c.clinic_id = %d OR EXISTS (SELECT 1 FROM '
+			. $this->db->table( 'cpms_clinician_locations' ) . ' cl INNER JOIN ' . $this->db->table( 'cpms_locations' ) . ' l ON l.id = cl.location_id'
+			. ' WHERE cl.clinician_id = c.id AND l.clinic_id = %d)) LIMIT 1',
+			array( $clinician_id, $clinic_id, $clinic_id )
+		);
+	}
+
+	/** Whether a clinician profile, active or not, is linked to this user. */
+	public function has_clinician_profile( int $wp_user_id ): bool {
+		return null !== $this->db->fetchRow(
+			'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE wp_user_id = %d LIMIT 1',
+			array( $wp_user_id )
+		);
+	}
+
     /**
      * Eligible clinicians of one (Clinic, Location) — ONE rule for the
      * reception surface and the public booking surface.

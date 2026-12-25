@@ -200,15 +200,23 @@ final class InvoiceRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function openInvoices(int $clinicId, int $limit = 100): array
+    public function openInvoices( int $clinicId, int $limit = 100, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
+        $own    = '';
+        $params = [ $clinicId ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND i.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinician_id = %d)';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
+
         return $this->db->fetchAll(
             'SELECT i.*, p.first_name AS patient_first_name, p.last_name AS patient_last_name, p.mrn AS patient_mrn' .
             ' FROM ' . $this->db->table('cpms_invoices') . ' i' .
             ' JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = i.patient_id' .
-            " WHERE i.clinic_id = %d AND i.status IN ('open', 'partial')" .
+            " WHERE i.clinic_id = %d AND i.status IN ('open', 'partial')" . $own .
             ' ORDER BY i.id DESC LIMIT %d',
-            [$clinicId, $limit]
+            $params
         ) ?: [];
     }
 

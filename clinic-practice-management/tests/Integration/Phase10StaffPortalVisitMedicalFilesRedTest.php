@@ -683,6 +683,10 @@ final class Phase10StaffPortalVisitMedicalFilesRedTest extends WP_UnitTestCase
         cpms_test_seed_membership($rateUser, $fx['clinic'], RolesAndCapabilities::ROLE_DOCTOR);
         $this->assertClinicianBinding($rateClinician, $fx['clinic'], $rateUser);
         $ratePatient = $this->insertPatient($fx['clinic'], 'g4_rate');
+        // A doctor uploads for their own patient.
+        global $wpdb;
+        $wpdb->insert($wpdb->prefix . 'cpms_visits', ['clinic_id' => $fx['clinic'], 'location_id' => 1, 'clinician_id' => $rateClinician, 'patient_id' => $ratePatient, 'source' => 'walk_in', 'status' => 'waiting', 'visit_date' => gmdate('Y-m-d'), 'active' => 1, 'created_at' => App::db()->nowUtcSql(), 'updated_at' => App::db()->nowUtcSql()]);
+        self::assertGreaterThan(0, (int) $wpdb->insert_id, $wpdb->last_error);
         wp_set_current_user($rateUser);
         $limited = null;
         for ($i = 1; $i <= 11; $i++) {

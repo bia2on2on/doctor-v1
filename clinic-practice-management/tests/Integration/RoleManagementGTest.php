@@ -275,7 +275,20 @@ final class RoleManagementGTest extends WP_UnitTestCase
     {
         wp_set_current_user($this->managerId);
         $this->assertSame(403, $this->dispatch('GET', self::NS . '/secretary/today')->get_status(), 'مدیر کلینیک باید به «صف امروز» (QUEUE_READ) deny شود');
-        $this->assertSame(403, $this->dispatch('GET', self::NS . '/finance/summary')->get_status(), 'مدیر کلینیک بدون FINANCE_READ باید به مالی deny شود');
+        // تصمیم مالک ۲۰۲۶-۱۲-۲۴: مدیر درآمد مطب را فقط می‌خواند.
+        $this->assertSame(200, $this->dispatch('GET', self::NS . '/finance/summary')->get_status(), 'مدیر کلینیک باید finance/summary را بخواند');
+    }
+
+    public function testManagerFinanceWritesAreStillDenied(): void
+    {
+        // دو مسیر مالیِ نوشتنی با permission_callback گیت می‌شوند (FinanceController
+        // ۱۲۵-۱۶۰: perm_clinic_cap) پیش از رسیدن به ردیف پرداخت، پس شناسهٔ دلخواه
+        // کافی است و پاسخ همان ۴۰۳ مجوزی است.
+        wp_set_current_user($this->managerId);
+        $void = $this->dispatch('POST', self::NS . '/payments/1/void', ['reason' => 'test']);
+        $this->assertSame(403, $void->get_status(), 'مدیر کلینیک نباید پرداخت را ابطال کند');
+        $refund = $this->dispatch('POST', self::NS . '/payments/1/refund', ['amount' => 1000, 'reason' => 'test']);
+        $this->assertSame(403, $refund->get_status(), 'مدیر کلینیک نباید پرداخت را برگرداند');
     }
 
     public function testForbiddenAccessAttemptsAudited(): void

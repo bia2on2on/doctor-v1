@@ -66,7 +66,7 @@ final class PatientCsvExportService {
             $this->write_row( $stream, self::HEADER );
 
             while ( true ) {
-                $rows = $this->patients->export_page( $clinic_id, $after_id, self::PAGE_SIZE );
+                $rows = $this->patients->export_page( $clinic_id, $after_id, self::PAGE_SIZE, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
                 if ( $rows === [] ) {
                     break;
                 }

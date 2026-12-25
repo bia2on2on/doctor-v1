@@ -55,6 +55,14 @@ final class ClinicianAdminPage
 {
     private const NOTICE_KEY = 'cpms_clinic_notice';
 
+    /**
+     * Who the notice was written for. The message itself keeps its historical
+     * key, but a one-time password is read by the manager who created the
+     * account alone, so a notice with a different owner is neither shown nor
+     * consumed.
+     */
+    private const NOTICE_OWNER_KEY = 'cpms_clinic_notice_for';
+
     /** Clinic احرازشدهٔ render جاری؛ فقط زمینهٔ صریح فرم‌ها و پیوندها. */
     private static int $active_clinic_id = 0;
 
@@ -128,9 +136,14 @@ final class ClinicianAdminPage
         App::replaceExplicitScope($scope);
         self::$active_clinic_id = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
 
-        $notice = get_transient(self::NOTICE_KEY);
-        if ($notice !== false) {
-            delete_transient(self::NOTICE_KEY);
+        $notice       = get_transient( self::NOTICE_KEY );
+        $notice_owner = get_transient( self::NOTICE_OWNER_KEY );
+        if ( $notice_owner !== false && (int) $notice_owner !== (int) get_current_user_id() ) {
+            // Written for another manager: leave it in place and show nothing.
+            $notice = false;
+        } elseif ( $notice !== false ) {
+            delete_transient( self::NOTICE_KEY );
+            delete_transient( self::NOTICE_OWNER_KEY );
         }
 
         $repo      = App::clinicianRepository();
@@ -770,6 +783,20 @@ final class ClinicianAdminPage
                     && PatientAccountPolicy::is_patient_account( (int) $fields['wp_user_id'] ) ) {
                     self::backWithError( $id, 'خطا: تغییر وضعیت پزشک مجاز نیست.' );
                 }
+                // F2 (access review 011) — a manager account may link a profile to
+                // itself only while that profile belongs to no other account and
+                // carries no visit: the first link of an unused profile. A profile
+                // that already has an account, or a record, keeps its owner, so a
+                // manager does not inherit another doctor's notes and files, and an
+                // unlink-then-relink is refused on the same condition.
+                $link_target = (int) ( $fields['wp_user_id'] ?? 0 );
+                if ( $link_target > 0 && self::links_manager_account( $clinic_id, $link_target ) ) {
+                    $link_owner = (int) ( $current['wp_user_id'] ?? 0 );
+                    if ( $link_owner !== $link_target
+                        && ( $link_owner > 0 || $repo->has_clinical_records( $id ) ) ) {
+                        self::backWithError( $id, 'خطا: این پروفایل پزشک قبلاً به حساب دیگری متصل است.' );
+                    }
+                }
                 $photo = self::prepare_photo( $clinic_id );
                 if ( $photo['status'] === 'rejected' ) {
                     self::backWithError( $id, (string) $photo['error'] );
@@ -787,7 +814,7 @@ final class ClinicianAdminPage
                 // (fail closed). A zero-row change keeps the legacy behavior: no
                 // audit event and the same operator-facing error.
                 $affected_rows = App::db()->transactional(
-                    function () use ( $id, $clinic_id, $fields, $repo, $location_ids ): int {
+                    function () use ( $id, $clinic_id, $fields, $repo, $location_ids, $current ): int {
                         $rows          = $repo->updateForClinic( $id, $clinic_id, $fields, true );
                         $links_changed = self::sync_clinician_locations( $id, $location_ids );
                         if ( $rows < 1 && ! $links_changed ) {
@@ -805,7 +832,16 @@ final class ClinicianAdminPage
                             $id,
                             null,
                             null,
-                            [ 'fields' => array_keys( $fields ) ],
+                            [
+                                'fields' => array_keys( $fields ),
+                                // F2 — the event keeps both identities of the link, so a
+                                // later review can tell whose account the profile pointed
+                                // at before the write and whose it points at now.
+                                'link'   => [
+                                    'old_wp_user_id' => (int) ( $current['wp_user_id'] ?? 0 ),
+                                    'new_wp_user_id' => (int) ( $fields['wp_user_id'] ?? 0 ),
+                                ],
+                            ],
                             [],
                             $clinic_id
                         );
@@ -1411,6 +1447,23 @@ final class ClinicianAdminPage
      *
      * @return array{status: string, key: string, error: string} status: keep|stored|removed|rejected
      */
+    /**
+     * F2 (access review 011) — the manager test used by the edit path: an ACTIVE
+     * cpms_manager membership in this Clinic. Such an account also holds the
+     * doctor preset once a profile is linked to it, which is why the link is the
+     * guarded step.
+     */
+    private static function links_manager_account( int $clinic_id, int $wp_user_id ): bool {
+        if ( $clinic_id <= 0 || $wp_user_id <= 0 ) {
+            return false;
+        }
+
+        $membership = App::membership_service()->active_membership_for( $clinic_id, $wp_user_id );
+
+        return null !== $membership
+            && RolesAndCapabilities::ROLE_MANAGER === (string) ( $membership['role_key'] ?? '' );
+    }
+
     private static function prepare_photo( int $clinic_id ): array {
         // nonce در authorizeAdminWrite() پیش از این متد بررسی شده است.
         $remove = ! empty( $_POST['cpms_photo_remove'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified in authorizeAdminWrite().
@@ -1525,7 +1578,8 @@ final class ClinicianAdminPage
 
     private static function redirect(int $clinicianId, string $message): never
     {
-        set_transient(self::NOTICE_KEY, $message, 90);
+        set_transient( self::NOTICE_KEY, $message, 90 );
+        set_transient( self::NOTICE_OWNER_KEY, (int) get_current_user_id(), 90 );
         $url = admin_url('admin.php?page=cpms-clinicians');
         if ($clinicianId > 0) {
             $url .= '&clinician_id=' . $clinicianId;

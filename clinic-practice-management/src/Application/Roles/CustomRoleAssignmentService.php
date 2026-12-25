@@ -320,7 +320,7 @@ final class CustomRoleAssignmentService {
     private function not_delegable( int $actor_wp_user_id, int $clinic_id, array $capabilities, bool $for_update = false ): array {
         $not_delegable = [];
         foreach ( $capabilities as $capability ) {
-            if ( ! $this->authorization->can( $actor_wp_user_id, $clinic_id, $capability, $for_update ) ) {
+            if ( ! $this->authorization->can_from_membership( $actor_wp_user_id, $clinic_id, $capability, $for_update ) ) {
                 $not_delegable[] = $capability;
             }
         }

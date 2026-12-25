@@ -43,6 +43,9 @@ final class StaffAppointmentTenantParityTest extends WP_UnitTestCase
         $this->forbiddenUser = $this->makeUser('staff_parity_forbidden', RolesAndCapabilities::ROLE_ACCOUNTANT);
         cpms_test_seed_membership($this->forbiddenUser, $this->clinicA, RolesAndCapabilities::ROLE_ACCOUNTANT);
         $this->clinicianA = $this->insertClinician($this->clinicA);
+        // The booking doctor is this clinician: a doctor books for themselves.
+        global $wpdb;
+        $wpdb->update($wpdb->prefix . 'cpms_clinicians', ['wp_user_id' => $this->doctor], ['id' => $this->clinicianA]);
         $this->patientForeign = $this->insertPatient($this->clinicB, 'foreign');
         $this->patientActive = $this->insertPatient($this->clinicA, 'active');
         $this->patientInactive = $this->insertPatient($this->clinicA, 'inactive');

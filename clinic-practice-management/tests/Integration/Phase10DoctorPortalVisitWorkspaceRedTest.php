@@ -170,7 +170,7 @@ final class Phase10DoctorPortalVisitWorkspaceRedTest extends WP_UnitTestCase
         // This proves we did not make shared/admin/staff globally doctor-owned.
         wp_set_current_user($doctorB);
         $rCrossDoctorShared = $this->dispatch('GET', '/' . sprintf(self::SHARED_RECORD, $visitOwn), [], $headers);
-        self::assertSame(200, $rCrossDoctorShared->get_status(), 'G2.B-shared: Shared E7 remains clinic-scoped (200) for same-clinic doctor');
+        self::assertSame(404, $rCrossDoctorShared->get_status(), 'G2.B-shared: another doctor\'s Visit is not found on the shared route');
 
         // C. Foreign clinic access => DENIED (non-enumerating 404) via both portal and shared.
         wp_set_current_user($fx['doctor']);

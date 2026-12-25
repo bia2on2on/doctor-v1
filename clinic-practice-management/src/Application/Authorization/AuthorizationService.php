@@ -70,7 +70,63 @@ final class AuthorizationService
      * @param int    $clinicId      Trusted durable clinic id (>0, from TrustedClinicEstablisher or durable ownership)
      * @param string $permission    Requested scoped permission (e.g. cpms_patient_read)
      */
-    public function can( int $actorWpUserId, int $clinicId, string $permission, bool $for_update = false ): bool // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing published named-argument API and surrounding legacy variable names.
+    public function can( int $actorWpUserId, int $clinicId, string $permission, bool $for_update = false ): bool { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Preserve the existing published named-argument API and surrounding legacy variable names.
+        if ( $this->can_from_membership( $actorWpUserId, $clinicId, $permission, $for_update ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Published camelCase API of this class.
+            return true;
+        }
+
+        // A manager who practises in this Clinic also holds the doctor preset.
+        // An explicit DENY on the membership still wins.
+        $preset = RolesAndCapabilities::capsMap( RolesAndCapabilities::ROLE_DOCTOR );
+        if ( true !== ( $preset[ $permission ] ?? false ) || ! $this->is_practising_manager( $actorWpUserId, $clinicId, $for_update ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Published camelCase API of this class.
+            return false;
+        }
+        $membership = $this->memberships->find_active( $clinicId, $actorWpUserId, $for_update ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Published camelCase API of this class.
+        foreach ( $this->memberships->capabilities_for( (int) ( $membership['id'] ?? 0 ), $for_update ) as $row ) {
+            if ( ( $row['capability'] ?? '' ) === $permission && ( $row['effect'] ?? '' ) === 'deny' ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * True when the actor manages this Clinic (ACTIVE built-in manager
+     * membership) and is also a clinician there: an active clinician profile
+     * linked to the same user that participates in the Clinic. Such an actor
+     * may work as doctor; the membership role key is not changed. An identity
+     * that does not resolve counts as "not a clinician".
+     */
+    public function is_practising_manager( int $actor_wp_user_id, int $clinic_id, bool $for_update = false ): bool {
+        if ( $actor_wp_user_id <= 0 || $clinic_id <= 0 ) {
+            return false;
+        }
+        $membership = $this->memberships->find_active( $clinic_id, $actor_wp_user_id, $for_update );
+        if ( null === $membership || RolesAndCapabilities::ROLE_MANAGER !== (string) ( $membership['role_key'] ?? '' ) ) {
+            return false;
+        }
+        try {
+            $clinician_id = $this->memberships->active_clinician_id_for_wp_user( $actor_wp_user_id );
+        } catch ( \RuntimeException $e ) {
+            return false;
+        }
+
+        // The profile itself is measured against this Clinic: a clinician row of
+        // Clinic A does not become a doctor in Clinic B through a membership there.
+        return null !== $clinician_id && $this->memberships->clinician_practises_in( $clinician_id, $clinic_id );
+    }
+
+    /**
+     * The decision from the membership itself (deny > grant > role preset),
+     * without the doctor preset that a practising manager also holds. Use it
+     * where a right keeps its earlier scope or may be handed to someone else.
+     *
+     * @param int    $actorWpUserId Authenticated WP user id (>0)
+     * @param int    $clinicId      Trusted durable clinic id (>0)
+     * @param string $permission    Requested scoped permission
+     */
+    public function can_from_membership( int $actorWpUserId, int $clinicId, string $permission, bool $for_update = false ): bool // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Same published argument names as can().
     {
         // Fail closed: unauthenticated, invalid clinic, empty permission
         if ($actorWpUserId <= 0) {
@@ -254,8 +310,13 @@ final class AuthorizationService
         if ( $owns_transaction ) {
             return true;
         }
+        if ( $this->actor_is_doctor( $actor_wp_user_id, $clinic_id, $for_update ) ) {
+            return false;
+        }
 
-        return ! $this->actor_is_doctor( $actor_wp_user_id, $clinic_id, $for_update );
+        // A right that reaches a practising manager through the doctor preset is
+        // ownership-bound, as it is for a doctor.
+        return $this->can_from_membership( $actor_wp_user_id, $clinic_id, $permission, $for_update );
     }
 
     /**

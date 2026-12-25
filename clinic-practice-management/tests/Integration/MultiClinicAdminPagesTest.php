@@ -238,8 +238,8 @@ final class MultiClinicAdminPagesTest extends WP_UnitTestCase
             SystemPage::render(self::healthyOverride());
         });
 
-        self::assertStringContainsString('وضعیت Health', $html, 'global health section renders');
-        self::assertStringContainsString('به‌روزرسانی امن', $html);
+        self::assertStringContainsString('<h2>سازگاری میزبان</h2>', $html, 'global health section renders');
+        self::assertStringContainsString('بررسی نسخهٔ تازه', $html);
         self::assertStringContainsString('data-cpms-clinic-scope="required"', $html);
         self::assertStringNotContainsString('name="channel"', $html, 'Clinic-persisted update settings need an explicit Clinic');
         self::assertSelectorOffersExactly($html, 'cpms_system_clinic', [$this->clinicA, $this->clinicB]);
@@ -249,8 +249,8 @@ final class MultiClinicAdminPagesTest extends WP_UnitTestCase
     public function testSystemPageWithoutHealthOverrideNeverFatalsOnMultiClinicInstall(): void
     {
         $html = $this->renderAs($this->multiManagerId, [SystemPage::class, 'render']);
-        self::assertStringContainsString('وضعیت Health', $html, 'the page renders even when Clinic-dependent probes cannot run');
-        self::assertStringContainsString('به‌روزرسانی امن', $html);
+        self::assertStringContainsString('<h2>سازگاری میزبان</h2>', $html, 'the page renders even when Clinic-dependent probes cannot run');
+        self::assertStringContainsString('بررسی نسخهٔ تازه', $html);
     }
 
     public function testSystemPageExplicitClinicShowsUpdateSettingsForThatClinicOnly(): void

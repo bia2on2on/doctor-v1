@@ -394,7 +394,7 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         // 3) A doctor keeps the same existing invoice-read authority (parity with D12b/D17).
         wp_set_current_user($doctor);
         $doctorRead = $this->dispatch('GET', sprintf(self::RECEIPT, $visit), [], $this->scopeHeaders($clinic, $location));
-        self::assertSame(200, $doctorRead->get_status(), 'the doctor keeps the existing invoice-read boundary — ' . $this->errorCode($doctorRead));
+        self::assertSame(404, $doctorRead->get_status(), 'another doctor\'s receipt is not found — ' . $this->errorCode($doctorRead));
 
         // 4) An accountant has the existing invoice-read authority and, since
         //    the owner delivery of 2026-10-20, IS a Finance module reader (the

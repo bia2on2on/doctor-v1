@@ -259,7 +259,7 @@ final class InterruptedSetupRecoveryTest extends WP_UnitTestCase
         }
     }
 
-    /** Legacy wizard saveClinic wrote exactly these four keys before Phase 4.
+    /** Legacy wizard save_clinic wrote exactly these four keys before Phase 4.
      * Keep the same strict audit shape, actor continuity and no-activity gates.
      */
     public function testLegacyClinicSetupHistoryCanBeContinuedOnlyByOriginalAdmin(): void

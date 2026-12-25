@@ -686,8 +686,10 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
     {
         $actor = $this->makeUser('s5_grant', RolesAndCapabilities::ROLE_DOCTOR);
         $membershipId = $this->createMembership($actor, $this->clinicA, RolesAndCapabilities::ROLE_MANAGER);
+        // The visit belongs to another clinician: a manager linked to a clinician
+        // would be a practising manager and hold the doctor preset as well.
         $patient = $this->createPatient($this->clinicA);
-        $visitId = $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $actor));
+        $visitId = $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $this->makeUser('s5_grant_dr', RolesAndCapabilities::ROLE_DOCTOR)));
 
         self::assertFalse(
             $this->authz()->can($actor, $this->clinicA, RolesAndCapabilities::NOTE_CREATE),
@@ -736,7 +738,9 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         $bOwner = $this->makeUser('s5_bowner', RolesAndCapabilities::ROLE_DOCTOR);
         $this->createMembership($bOwner, $this->clinicB, RolesAndCapabilities::ROLE_DOCTOR);
         $patientB = $this->createPatient($this->clinicB);
-        $visitB = $this->createVisit($this->clinicB, $patientB, $this->createClinician($this->clinicB, $bOwner));
+        $this->createClinician($this->clinicB, $bOwner);
+        // The actor writes on their own Visit in Clinic B too (same clinician profile).
+        $visitB = $this->createVisit($this->clinicB, $patientB, (int) App::db()->fetchValue('SELECT id FROM ' . App::db()->table('cpms_clinicians') . ' WHERE wp_user_id = %d', [$actor]));
 
         $this->bindHarnessScope($this->clinicA);
         App::clinicalService()->addNote($actor, $visitA, [
@@ -868,10 +872,14 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         // while the global WordPress role does hold those coarse capabilities.
         $actor = $this->makeUser('s5_nomutate', RolesAndCapabilities::ROLE_DOCTOR);
         $this->createMembership($actor, $this->clinicA, RolesAndCapabilities::ROLE_MANAGER);
+        // The visit belongs to another clinician: a manager linked to a clinician
+        // would be a practising manager and hold the doctor preset as well.
         $patient = $this->createPatient($this->clinicA);
-        $visitId = $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $actor));
+        $visitId = $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $this->makeUser('s5_nomutate_dr', RolesAndCapabilities::ROLE_DOCTOR)));
 
         $uploader = $this->authorizedDoctorIn($this->clinicA, 's5_uploader');
+        $uploaderClinician = $this->createClinician($this->clinicA, $uploader);
+        $this->createVisit($this->clinicA, $patient, $uploaderClinician);
         $fileId = $this->uploadViaService($uploader, $patient, 'patient_visible', 'to-be-kept.pdf');
 
         self::assertFalse($this->authz()->can($actor, $this->clinicA, RolesAndCapabilities::CONSULT_COMPLETE));
@@ -925,7 +933,7 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         self::assertSame($bytesBefore, $this->storedByteCount(), 'no byte may reach storage');
 
         // (d) read denied ⇒ no bytes and no FILE_READ audit.
-        $uploaderVisitId = $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $uploader));
+        $uploaderVisitId = $this->createVisit($this->clinicA, $patient, $uploaderClinician);
         $secretFile = $this->uploadViaService($uploader, $patient, 'doctor_private', 'private-denial.pdf', $uploaderVisitId);
         $leaked = -1;
         try {
@@ -1085,7 +1093,7 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         ]);
 
         $peer = $this->authorizedDoctorIn($this->clinicA, 'private_peer_meta');
-        $this->createClinician($this->clinicA, $peer);
+        $this->createVisit($this->clinicA, $patient, $this->createClinician($this->clinicA, $peer));
         $this->bindHarnessScope($this->clinicA);
 
         $listedIds = array_map(
@@ -1094,16 +1102,27 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         );
         self::assertNotContains($fileId, $listedIds, 'same-Clinic non-owner must not receive private file list metadata');
 
-        $record = App::clinicalService()->record($peer, $visitId);
-        self::assertSame([], array_values(array_filter(
-            $record['notes'],
-            static fn (array $note): bool => (string) ($note['visibility'] ?? '') === 'doctor_private'
-        )), 'existing private-note ownership remains enforced');
-        $recordFileIds = array_map(static fn (array $file): int => (int) $file['id'], $record['files']);
-        self::assertNotContains($fileId, $recordFileIds, 'same-Clinic non-owner must not receive Visit-record private file metadata');
+        // The record of another doctor's Visit is not found, so it carries no metadata.
+        try {
+            App::clinicalService()->record($peer, $visitId);
+            self::fail('a doctor must not read the record of another doctor\'s Visit');
+        } catch (ClinicalException $e) {
+            self::assertSame(404, $e->httpStatus);
+        }
 
         $ownerRecord = App::clinicalService()->record($owner, $visitId);
         self::assertContains($fileId, array_map(static fn (array $file): int => (int) $file['id'], $ownerRecord['files']), 'positive Visit-owner metadata control');
+
+        // An assistant reads the shared record, and the private file is not in it.
+        $assistant = $this->makeAssistant($this->clinicA);
+        $listedForAssistant = array_map(
+            static fn (array $file): int => (int) $file['id'],
+            App::medicalFileService()->staffFiles($assistant, $patient)
+        );
+        self::assertNotContains($fileId, $listedForAssistant);
+        $assistantRecord = App::clinicalService()->record($assistant, $visitId);
+        self::assertSame($visitId, (int) $assistantRecord['visit']['id']);
+        self::assertNotContains($fileId, array_map(static fn (array $file): int => (int) $file['id'], $assistantRecord['files']));
     }
 
     public function testLegacyVisitlessPrivateFileFailsClosedEvenForItsUploader(): void
@@ -1673,6 +1692,25 @@ final class ClinicalFilesScopedAuthorizationTest extends WP_UnitTestCase
         $this->createMembership($actor, $clinicId, RolesAndCapabilities::ROLE_DOCTOR);
 
         return $actor;
+    }
+
+    /** A custom role with no clinician profile: it keeps Clinic-wide record access. */
+    private function makeAssistant(int $clinicId): int
+    {
+        global $wpdb;
+        $roleKey = 'asst_' . bin2hex(random_bytes(3));
+        $now = App::db()->nowUtcSql();
+        $wpdb->insert($wpdb->prefix . 'cpms_custom_role_defs', ['clinic_id' => $clinicId, 'role_key' => $roleKey, 'status' => 'active', 'version' => 1, 'created_at' => $now, 'updated_at' => $now]);
+        self::assertSame('', $wpdb->last_error);
+        $defId = (int) $wpdb->insert_id;
+        foreach (['patient_read', 'visit_read', 'medical_read', 'file_read'] as $cap) {
+            $wpdb->insert($wpdb->prefix . 'cpms_custom_role_capabilities', ['role_def_id' => $defId, 'capability' => 'cpms_' . $cap, 'created_at' => $now]);
+            self::assertSame('', $wpdb->last_error);
+        }
+        $userId = $this->makeUser('asst', 'subscriber');
+        cpms_test_seed_membership($userId, $clinicId, $roleKey);
+
+        return $userId;
     }
 
     private function authz(): AuthorizationService

@@ -976,7 +976,7 @@ final class FirstPracticeSetupTest extends WP_UnitTestCase
 
         // 17. On this initialized installation, an admin without membership still gets
         //     CLINIC_PERMISSION_DENIED ("دسترسی لازم را ندارید") on Clinic profile save.
-        $saveErr = CpmsSetupWizard::saveClinic(App::settings(), [
+        $saveErr = CpmsSetupWizard::save_clinic(App::settings(), [
             'clinic_name' => 'تغییر غیرمجاز',
         ], $secondAdmin);
         self::assertSame('دسترسی لازم را ندارید', $saveErr);

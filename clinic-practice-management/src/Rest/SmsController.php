@@ -409,13 +409,16 @@ final class SmsController extends RestBase
             return $a;
         }
 
+		$own_limit = App::doctor_patient_scope()->clinician_limit( get_current_user_id(), App::scope()->clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope property.
+
         return $this->success(
             $this->sms->logs(
                 // Trusted Scope (مرز C6) — هیچ clinic_id قابل‌اعتمادی از کلاینت وجود ندارد.
                 App::scope()->clinicId,
                 $request->get_param('status') !== null ? (string) $request->get_param('status') : null,
                 (int) $request->get_param('page'),
-                (int) $request->get_param('per_page')
+                (int) $request->get_param( 'per_page' ),
+				$own_limit
             )
         );
     }

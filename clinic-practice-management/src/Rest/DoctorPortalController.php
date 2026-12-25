@@ -874,8 +874,9 @@ final class DoctorPortalController extends RestBase {
 					. ' FROM ' . $db->table( 'cpms_visits' ) . ' v'
 					. ' LEFT JOIN ' . $db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id'
 					. ' WHERE v.clinic_id = %d AND v.patient_id = %d AND v.id <> %d'
+					. ( null === App::doctor_patient_scope()->clinician_limit( $user_id, $clinic_id ) ? ' AND %d > 0' : ' AND v.clinician_id = %d' )
 					. ' ORDER BY v.visit_date DESC, v.id DESC LIMIT 10',
-					[ $clinic_id, $patient_id, $visit_id ]
+					[ $clinic_id, $patient_id, $visit_id, $clinician_id ]
 				);
 				$prior_rows = is_array( $prior_rows ) ? $prior_rows : [];
 

@@ -117,12 +117,14 @@ final class ClinicalService
             throw ClinicalException::of('CLINIC_NOT_FOUND', 'بیمار یافت نشد', 404);
         }
 
+        $this->require_own_record( $actor_user_id, $visit );
+        $own_limit  = App::doctor_patient_scope()->clinician_limit( $actor_user_id, (int) $visit['clinic_id'] );
         $pastVisits = $this->db->fetchAll(
             'SELECT v.id, v.visit_date, v.status, v.source, v.clinician_id, c.full_name AS clinician_name' .
             ' FROM ' . $this->db->table('cpms_visits') . ' v' .
             ' LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = v.clinician_id' .
-            ' WHERE v.patient_id = %d ORDER BY v.visit_date DESC, v.id DESC LIMIT 50',
-            [(int) $visit['patient_id']]
+            ' WHERE v.patient_id = %d AND v.clinic_id = %d' . ( null === $own_limit ? '' : ' AND v.clinician_id = %d' ) . ' ORDER BY v.visit_date DESC, v.id DESC LIMIT 50',
+            null === $own_limit ? [ (int) $visit['patient_id'], (int) $visit['clinic_id'] ] : [ (int) $visit['patient_id'], (int) $visit['clinic_id'], $own_limit ]
         ) ?: [];
 
         /*
@@ -240,13 +242,11 @@ final class ClinicalService
          * before any mutation: membership in Clinic B never authorizes using
          * Clinic A's active context to write into Clinic B. Denial reuses the
          * existing non-enumerating `CLINIC_NOT_FOUND` and writes nothing.
-         * Same-Clinic note authoring is intentionally NOT narrowed here: the
-         * accepted shared-care policy (permission matrix §4.3 + the existing
-         * ClinicalFilesScopedAuthorizationTest regressions) authorizes a scoped
-         * `cpms_note_create` holder to note a Visit of the same Clinic.
+         * A doctor may note their own Visit; see require_own_record() below.
          */
         $this->assertVisitInActiveClinic( $visit );
         $this->requireRole( $actorUserId, 'doctor', 'ثبت یادداشت بالینی' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
+        $this->require_own_record( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
 
         $category = (string) ($input['category'] ?? '');
         $visibility = (string) ($input['visibility'] ?? 'patient_visible');
@@ -380,6 +380,7 @@ final class ClinicalService
                 'یادداشت به این پزشک تعلق ندارد (ماتریس 4.3 — ویرایش فقط توسط نویسنده)'
             );
         }
+        $this->require_own_record( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
 
         // Capability متناسب با Visibility (P-6)
         // Phase 3 Slice 5 — ویرایش هم با مجوز Clinic-scoped روی Clinicِ
@@ -665,6 +666,11 @@ final class ClinicalService
             'prescription',
             $prescriptionId
         );
+        $stored_rx = $this->prescriptions->find( $prescriptionId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        if ( null !== $stored_rx ) {
+            $this->require_own_record( $actorUserId, $this->requireVisit( (int) $stored_rx['visit_id'] ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        }
+
         // Bound to a variable first so the multi-line closure keeps the
         // PEAR.Functions.FunctionCallSignature contract (open parenthesis last
         // on its line) and the legacy camelCase imports stay explicitly scoped.
@@ -725,6 +731,7 @@ final class ClinicalService
         $this->requireRole($actorUserId, 'doctor', 'ثبت توصیه');
         $this->requireCap($actorUserId, RolesAndCapabilities::REC_CREATE, 'rec');
         $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $this->require_own_record( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — مجوز Clinic-scoped روی Clinicِ پایدارِ ویزیت
         $this->authorizeScoped(
             $actorUserId,
@@ -806,6 +813,7 @@ final class ClinicalService
         $this->requireRole($actorUserId, 'doctor', 'ثبت پیگیری');
         $this->requireCap($actorUserId, RolesAndCapabilities::REC_CREATE, 'rec');
         $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $this->require_own_record( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — همان قاعده برای پیگیری (Clinicِ پایدارِ ویزیت)
         $this->authorizeScoped(
             $actorUserId,
@@ -893,6 +901,7 @@ final class ClinicalService
         $this->requireRole($actorUserId, 'doctor', 'پایان ویزیت');
         $this->requireCap($actorUserId, RolesAndCapabilities::CONSULT_COMPLETE, 'complete');
         $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $this->require_own_consultation( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         // Phase 3 Slice 5 — رد **پیش از** هر validation/transition (هیچ جهشی
         // در cpms_visits و هیچ ردیفِ history نوشته نمی‌شود)
         $this->authorizeScoped(
@@ -953,7 +962,8 @@ final class ClinicalService
     {
         $this->requireRole($actorUserId, 'doctor', 'بازگشایی ویزیت');
         $this->requireCap($actorUserId, RolesAndCapabilities::CONSULT_REOPEN, 'reopen');
-        $visit  = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $visit = $this->require_visit_for_write( $visitId, true ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+        $this->require_own_consultation( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
         $reason = trim($reason);
         if ($reason === '') {
             throw ClinicalException::of('CLINIC_VALIDATION_FAILED', 'دلیل بازگشایی الزامی است', 422);
@@ -1593,7 +1603,7 @@ final class ClinicalService
                     'mobile' => (string) $row['mobile'],
                     'status' => (string) $row['status'],
                 ],
-                $this->patients->search(App::scope()->clinicId, $q, 20)
+                $this->patients->search( App::scope()->clinicId, $q, 20, App::doctor_patient_scope()->clinician_limit( $actorUserId, App::scope()->clinicId ) )
             );
         }
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
@@ -1617,13 +1627,13 @@ final class ClinicalService
 
             $results['notes'] = array_map(
                 fn ( array $row ): array => $this->presentSearchHit( $row ),
-                $this->notes->search( App::scope()->clinicId, $q, $search_visibility, $from, $to, 20, $own_clinician_id ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
+                $this->notes->search( App::scope()->clinicId, $q, $search_visibility, $from, $to, 20, $own_clinician_id, App::doctor_patient_scope()->clinician_limit( $actorUserId, App::scope()->clinicId ) ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing legacy parameter naming preserved.
             );
         }
         if (null === $nid_candidate && $isDoctor && ($type === 'all' || $type === 'rx') && $this->has_clinic_read($actorUserId, $trustedClinicId, RolesAndCapabilities::RX_READ)) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing,Generic.WhiteSpace.ArbitraryParenthesesSpacing,PEAR.Functions.FunctionCallSignature -- Existing legacy camelCase/spacing preserved in this branch.
             $results['prescriptions'] = array_map(
                 fn (array $rx): array => $this->presentPrescription($rx, $this->prescriptions->itemsFor((int) $rx['id'])),
-                $this->prescriptions->searchByDrug(App::scope()->clinicId, $q, $from, $to, 20)
+                $this->prescriptions->searchByDrug( App::scope()->clinicId, $q, $from, $to, 20, App::doctor_patient_scope()->clinician_limit( $actorUserId, App::scope()->clinicId ) ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
             );
         }
 
@@ -2049,6 +2059,10 @@ final class ClinicalService
         if ($scoped !== null && (string) ($scoped['membership']['role_key'] ?? '') === $expected) {
             return;
         }
+        // A manager who practises in this Clinic acts as doctor there.
+        if ( 'doctor' === $role && null !== $scoped && App::authorization_service()->is_practising_manager( $wpUserId, (int) $scoped['clinic_id'] ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter naming of this method.
+            return;
+        }
         throw ClinicalException::of('CLINIC_PERMISSION_DENIED', "فقط {$role} می‌تواند {$action} انجام دهد", 403);
     }
     // phpcs:enable
@@ -2125,6 +2139,31 @@ final class ClinicalService
             403,
             ['capability' => $permission]
         );
+    }
+
+    /**
+     * Finishing or reopening another doctor's consultation stays a permission
+     * refusal, as the Visit transition guard answers it. Runs before validation,
+     * so nothing about the Visit's records is revealed.
+     *
+     * @param array<string, mixed> $visit Durable Visit row.
+     */
+    private function require_own_consultation( int $actor_user_id, array $visit ): void {
+        if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+            throw ClinicalException::of( 'CLINIC_PERMISSION_DENIED', 'فقط پزشک همین ویزیت می‌تواند آن را تغییر دهد', 403 );
+        }
+    }
+
+    /**
+     * A doctor works on the records of their own Visits; another doctor's Visit
+     * is reported as not found and the attempt is audited.
+     *
+     * @param array<string, mixed> $visit Durable Visit row.
+     */
+    private function require_own_record( int $actor_user_id, array $visit ): void {
+        if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+            $this->auditAndThrow( $actor_user_id, 'visit', (int) $visit['id'], (int) $visit['patient_id'], 'ویزیت یافت نشد' );
+        }
     }
 
     /**

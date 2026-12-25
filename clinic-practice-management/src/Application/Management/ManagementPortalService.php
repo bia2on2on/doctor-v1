@@ -1332,8 +1332,11 @@ final class ManagementPortalService {
 		if ( $trusted === null ) {
 			return self::failure();
 		}
-		if ( ! $this->authorization->can( $actor_wp_user_id, $trusted, $capability, true ) ) {
-			return self::failure(); // no delegation beyond your own authority
+		// F1 (access review 011): delegation is measured on the membership, not on
+		// the doctor preset a practising manager also holds. A manager who practises
+		// therefore hands out no doctor right, to another member or to himself.
+		if ( ! $this->authorization->can_from_membership( $actor_wp_user_id, $trusted, $capability, true ) ) {
+			return self::failure(); // no delegation beyond your own membership authority
 		}
 
 		$before     = array();
@@ -1615,7 +1618,7 @@ final class ManagementPortalService {
 	 *
 	 * @return array{ok:bool, message:string, notice?:string}
 	 */
-	public function create_schedule( int $actor_wp_user_id, int $clinic_id, int $clinician_id, int $location_id, int $day_of_week, string $start_time, string $end_time ): array {
+	public function create_schedule( int $actor_wp_user_id, int $clinic_id, int $clinician_id, int $location_id, int $day_of_week, string $start_time, string $end_time, int $appointment_duration_min = 20, int $slot_capacity = 1 ): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
@@ -1651,16 +1654,18 @@ final class ManagementPortalService {
 				// mutation and has been removed; the portal boundary is retained
 				// for the nested SAVEPOINT contract.
 				$this->db()->transactional(
-					function () use ( $actor_wp_user_id, $clinician_id, $location_id, $day_of_week, $start_time, $end_time, &$created ) {
+					function () use ( $actor_wp_user_id, $clinician_id, $location_id, $day_of_week, $start_time, $end_time, $appointment_duration_min, $slot_capacity, &$created ) {
 						$view    = App::scheduleService()->create(
 							$actor_wp_user_id,
 							array(
-								'clinician_id' => $clinician_id,
-								'location_id'  => $location_id,
-								'day_of_week'  => $day_of_week,
-								'start_time'   => $start_time,
-								'end_time'     => $end_time,
-								'is_active'    => 1,
+								'clinician_id'             => $clinician_id,
+								'location_id'              => $location_id,
+								'day_of_week'              => $day_of_week,
+								'start_time'               => $start_time,
+								'end_time'                 => $end_time,
+								'appointment_duration_min' => $appointment_duration_min,
+								'slot_capacity'            => $slot_capacity,
+								'is_active'                => 1,
 							)
 						);
 						$created = (int) ( $view['id'] ?? 0 );
@@ -1837,7 +1842,8 @@ final class ManagementPortalService {
 	private function delegable_caps( int $actor_wp_user_id, int $clinic_id ): array {
 		$held = array();
 		foreach ( RolesAndCapabilities::ALL_CAPS as $capability ) {
-			if ( $this->authorization->can( $actor_wp_user_id, $clinic_id, $capability ) ) {
+			// F1: the offered set is the membership set; the doctor preset stays out.
+			if ( $this->authorization->can_from_membership( $actor_wp_user_id, $clinic_id, $capability ) ) {
 				$held[] = $capability;
 			}
 		}

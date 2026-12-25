@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace ClinicCore\Frontend;
 
 use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Bootstrap\App;
+use ClinicCore\Admin\CpmsDashboard;
 use WP_User;
 
 /**
@@ -25,6 +27,8 @@ final class PortalLogin {
 	public static function register(): void {
 		add_action( 'admin_post_nopriv_cpms_portal_login', array( self::class, 'handle' ) );
 		add_action( 'admin_post_cpms_portal_login', array( self::class, 'handle' ) );
+		add_action( 'login_form', array( self::class, 'mark_default_login' ) );
+		add_filter( 'login_redirect', array( self::class, 'wordpress_destination' ), 30, 3 );
 	}
 
 	/**
@@ -42,7 +46,8 @@ final class PortalLogin {
 		$title  = 'doctor' === $portal ? 'ورود پزشک' : 'ورود کارکنان';
 		$target = self::portal_url( $portal );
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Nonce cannot be present on plain return navigation.
-		$failed = isset( $_GET['cpms-login'] )
+		$no_panel = isset( $_GET['cpms-login'] ) && 'no-panel' === $_GET['cpms-login'];
+		$failed   = isset( $_GET['cpms-login'] )
 			&& is_string( $_GET['cpms-login'] )
 			&& 'failed' === sanitize_key( wp_unslash( $_GET['cpms-login'] ) );
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
@@ -50,7 +55,9 @@ final class PortalLogin {
 		<section class="cpms-portal-login cpms-portal-login--<?php echo esc_attr( $portal ); ?>" data-role="portal-login" aria-labelledby="cpms-portal-login-title">
 			<h2 id="cpms-portal-login-title"><?php echo esc_html( $title ); ?></h2>
 			<p>با نام کاربری و گذرواژهٔ وردپرس وارد شوید. دسترسی به هر بخش بر اساس نقش، عضویت فعال و مجوزهای همان کلینیک بررسی می‌شود.</p>
-			<?php if ( $failed ) : ?>
+			<?php if ( $no_panel ) : ?>
+				<p class="cpms-portal-login__error" role="alert">برای حساب شما پنل فعالی تعیین نشده است. از مدیر مطب بخواهید دسترسی شغلی شما را بررسی کند.</p>
+			<?php elseif ( $failed ) : ?>
 				<p class="cpms-portal-login__error" role="alert">اطلاعات ورود معتبر نیست یا دسترسی به این پورتال مجاز نیست. دوباره تلاش کنید.</p>
 			<?php endif; ?>
 			<form class="cpms-portal-login__form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" autocomplete="on">
@@ -102,7 +109,7 @@ final class PortalLogin {
 
 		if ( get_current_user_id() > 0 ) {
 			if ( self::is_authorized( get_current_user_id(), $portal ) ) {
-				self::redirect_success( $portal );
+				self::redirect_success( $portal, get_current_user_id() );
 			}
 			self::fail( $failure_url );
 		}
@@ -120,7 +127,14 @@ final class PortalLogin {
 		// receiving a portal session. wp_signon below preserves core cookie and
 		// wp_login behavior for an authorized user.
 		$preauthenticated = wp_authenticate( $username, $password );
-		if ( ! $preauthenticated instanceof WP_User || ! self::is_authorized( (int) $preauthenticated->ID, $portal ) ) {
+		if ( ! $preauthenticated instanceof WP_User ) {
+			self::fail( $failure_url );
+		}
+		if ( ! self::is_authorized( (int) $preauthenticated->ID, $portal ) ) {
+			if ( 'staff' === $portal && self::staff_member( $preauthenticated ) ) {
+				wp_safe_redirect( add_query_arg( 'cpms-login', 'no-panel', $failure_url ) );
+				exit;
+			}
 			self::fail( $failure_url );
 		}
 
@@ -135,7 +149,7 @@ final class PortalLogin {
 		);
 		$authenticated  = wp_signon( $credentials, is_ssl() );
 		if ( $authenticated instanceof WP_User && self::is_authorized( (int) $authenticated->ID, $portal ) ) {
-			self::redirect_success( $portal );
+			self::redirect_success( $portal, (int) $authenticated->ID );
 		}
 		if ( $authenticated instanceof WP_User ) {
 			// Eligibility may have changed between the pre-check and cookie issue.
@@ -170,7 +184,60 @@ final class PortalLogin {
 			return false;
 		}
 
-		return array() !== StaffPortalShell::eligible_modules( $user_id );
+		return '' !== self::staff_destination( $user_id );
+	}
+
+	private static function staff_member( WP_User $user ): bool {
+		return ! in_array( RolesAndCapabilities::ROLE_PATIENT, (array) $user->roles, true )
+			&& array() !== App::membership_service()->active_clinic_ids_for_user( (int) $user->ID );
+	}
+
+	public static function staff_destination( int $user_id ): string {
+		$user = get_userdata( $user_id );
+		if ( ! $user instanceof WP_User || in_array( RolesAndCapabilities::ROLE_PATIENT, (array) $user->roles, true ) ) {
+			return '';
+		}
+		$modules = StaffPortalShell::eligible_modules( $user_id );
+		$ids     = array_column( $modules, 'id' );
+		if ( in_array( StaffPortalShell::MODULE_DOCTOR, $ids, true ) ) {
+			return add_query_arg( StaffPortalShell::MODULE_PARAM, StaffPortalShell::MODULE_DOCTOR, StaffPortalShell::portal_url() );
+		}
+		if ( ( empty( $ids ) || array() !== \ClinicCore\Admin\AdminClinicSelector::choices( $user_id, RolesAndCapabilities::CONFIG ) ) && App::management_portal_service()->has_any_surface( $user_id ) ) {
+			return ManagementPortalShell::portal_url();
+		}
+		return empty( $ids ) ? '' : add_query_arg( StaffPortalShell::MODULE_PARAM, $ids[0], StaffPortalShell::portal_url() );
+	}
+
+	public static function mark_default_login(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- This marker describes navigation, not authorization.
+		if ( ! isset( $_REQUEST['redirect_to'] ) ) {
+			echo '<input type="hidden" name="cpms_default_login" value="1">';
+		}
+	}
+
+	/** @param mixed $user WordPress authentication result. */
+	public static function wordpress_destination( string $target, string $requested, $user ): string {
+		if ( ! $user instanceof WP_User || user_can( $user, 'manage_options' ) || in_array( RolesAndCapabilities::ROLE_PATIENT, (array) $user->roles, true ) ) {
+			return $target;
+		}
+		if ( '' !== $target && $target !== admin_url() && $target !== $requested ) {
+			return $target;
+		}
+		$destination = self::staff_destination( (int) $user->ID );
+		if ( '' === $destination ) {
+			if ( ! self::staff_member( $user ) ) {
+				return $target;
+			}
+			$destination = StaffPortalShell::portal_url();
+		} elseif ( user_can( $user, RolesAndCapabilities::CONFIG ) && array() !== \ClinicCore\Admin\AdminClinicSelector::choices( (int) $user->ID, RolesAndCapabilities::CONFIG ) ) {
+			$destination = CpmsDashboard::url();
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only distinguishes the core form default from a requested admin URL.
+		$implicit = isset( $_POST['cpms_default_login'] ) && '1' === $_POST['cpms_default_login'] && admin_url() === $requested;
+		if ( '' !== $requested && ! $implicit ) {
+			return wp_validate_redirect( $target, $destination );
+		}
+		return $destination;
 	}
 
 	/**
@@ -183,7 +250,16 @@ final class PortalLogin {
 	}
 
 	/** Redirect after successful login to its canonical operational shell. */
-	private static function redirect_success( string $portal ): void {
+	private static function redirect_success( string $portal, int $user_id ): void {
+		if ( 'staff' === $portal ) {
+			$target = self::staff_destination( $user_id );
+			if ( '' === $target ) {
+				wp_logout();
+				self::fail( self::portal_url( $portal ) );
+			}
+			wp_safe_redirect( $target );
+			exit;
+		}
 		wp_safe_redirect( self::portal_url( $portal ) );
 		exit;
 	}

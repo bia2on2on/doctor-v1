@@ -226,8 +226,16 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function awaiting_payment_finance_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101 ): array {
+    public function awaiting_payment_finance_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
         $limit = max( 1, min( 101, $limit ) );
+
+        $own    = '';
+        $params = array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date );
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND v.clinician_id = %d';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
 
         $rows = $this->db->fetchAll(
             'SELECT v.id AS visit_id, v.visit_date, v.check_in_at,' .
@@ -254,9 +262,9 @@ final class VisitRepository
             ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id = latest_invoice.invoice_id' .
             ' AND i.clinic_id = v.clinic_id AND i.patient_id = v.patient_id' .
             ' AND i.visit_id = v.id AND (i.location_id = v.location_id OR i.location_id IS NULL)' .
-            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'awaiting_payment'" .
+            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'awaiting_payment'" . $own .
             ' ORDER BY COALESCE(a.slot_time, TIME(v.check_in_at)) ASC, v.id ASC LIMIT %d',
-            array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date, $limit )
+            $params
         );
 
         return is_array( $rows ) ? $rows : array();
@@ -323,8 +331,16 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function invoice_eligible_consultation_completed( int $clinic_id, int $location_id, string $visit_date, int $limit = 101 ): array {
+    public function invoice_eligible_consultation_completed( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
         $limit = max( 1, min( 101, $limit ) );
+
+        $own    = '';
+        $params = array( $clinic_id, $location_id, $visit_date );
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND v.clinician_id = %d';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
 
         $rows = $this->db->fetchAll(
             'SELECT v.id AS visit_id, v.visit_date, v.check_in_at,' .
@@ -336,9 +352,9 @@ final class VisitRepository
             ' INNER JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id' .
             ' LEFT JOIN ' . $this->db->table( 'cpms_appointments' ) . ' a ON a.id = v.appointment_id' .
             ' AND a.clinic_id = v.clinic_id AND a.location_id = v.location_id' .
-            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'consultation_completed'" .
+            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'consultation_completed'" . $own .
             ' ORDER BY COALESCE(a.slot_time, TIME(v.check_in_at)) ASC, v.id ASC LIMIT %d',
-            array( $clinic_id, $location_id, $visit_date, $limit )
+            $params
         );
 
         return is_array( $rows ) ? $rows : array();
@@ -356,8 +372,16 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function paid_checkout_ready_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101 ): array {
+    public function paid_checkout_ready_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
         $limit = max( 1, min( 101, $limit ) );
+
+        $own    = '';
+        $params = array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date );
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND v.clinician_id = %d';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
 
         $rows = $this->db->fetchAll(
             'SELECT v.id AS visit_id, v.visit_date, v.check_in_at,' .
@@ -380,9 +404,9 @@ final class VisitRepository
             ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id = latest_invoice.invoice_id' .
             ' AND i.clinic_id = v.clinic_id AND i.patient_id = v.patient_id' .
             ' AND i.visit_id = v.id AND (i.location_id = v.location_id OR i.location_id IS NULL)' .
-            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'paid'" .
+            " WHERE v.clinic_id = %d AND v.location_id = %d AND v.visit_date = %s AND v.status = 'paid'" . $own .
             ' ORDER BY COALESCE(a.slot_time, TIME(v.check_in_at)) ASC, v.id ASC LIMIT %d',
-            array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date, $limit )
+            $params
         );
 
         return is_array( $rows ) ? $rows : array();

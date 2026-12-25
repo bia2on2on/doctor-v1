@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Application\Notifications;
 
+use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Sms\RetryClassifier;
 use ClinicCore\Domain\Sms\SmsEvents;
 use ClinicCore\Domain\Sms\SmsMessageStatus;
@@ -1179,7 +1180,7 @@ final class SmsService
      *
      * @return array{items: list<array<string, mixed>>, total: int, page: int, per_page: int}
      */
-    public function logs(int $clinicId, ?string $status, int $page, int $perPage): array
+    public function logs( int $clinicId, ?string $status, int $page, int $perPage, ?int $own_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameters
     {
         $perPage = max(1, min(100, $perPage));
         $page = max(1, $page);
@@ -1191,6 +1192,12 @@ final class SmsService
             $where .= ' AND status = %s';
             $params[] = $status;
         }
+		if ( null !== $own_clinician_id ) {
+			// A limited doctor reads rows sent to their own patients' numbers alone.
+			list( $own_sql, $own_params ) = App::doctor_patient_scope()->patient_condition( $own_clinician_id, $clinicId, 'p.id' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameters
+			$where                       .= ' AND recipient IN (SELECT p.mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.clinic_id = %d AND ' . $own_sql . ')';
+			$params                       = array_merge( $params, array( $clinicId ), $own_params ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameters
+		}
 
         $total = (int) $this->db->fetchValue("SELECT COUNT(*) FROM {$table} {$where}", $params);
         $rows = $this->db->fetchAll(
@@ -1415,7 +1422,7 @@ final class SmsService
         }
         $settings = $this->currentSettings();
         $patient  = $this->db->fetchRow( 'SELECT id, mobile FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d AND status = %s', [ $patient_id, $settings->clinicId(), 'active' ] );
-        if ( null === $patient ) {
+        if ( null === $patient || ! \ClinicCore\Bootstrap\App::doctor_patient_scope()->allows_patient( $user_id, $settings->clinicId(), $patient_id ) ) {
             throw new SmsTemplateException( 'CLINIC_NOT_FOUND', 'بیمار یافت نشد.' );
         }
         $message = trim( $message );

@@ -748,6 +748,12 @@ final class ReportService
      */
     public function resolveScope(int $actorUserId): array
     {
+		// The own-patient rule comes first: 0 is a limited actor who owns nothing.
+		$limit = App::doctor_patient_scope()->clinician_limit( $actorUserId, $this->trustedClinicId() ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter
+		if ( null !== $limit ) {
+			return array( 'own', $limit );
+		}
+
         $clinicianId = $this->db->fetchValue(
             'SELECT id FROM ' . $this->db->table('cpms_clinicians') . ' WHERE wp_user_id = %d AND is_active = 1',
             [$actorUserId]

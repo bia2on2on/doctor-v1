@@ -45,6 +45,7 @@ final class StaffManagementPage
     private const NONCE_ASSIGN             = 'cpms_staff_assign_custom_role';
     private const NONCE_REASSIGN_SUSPENDED = 'cpms_staff_reassign_suspended_custom_role';
     private const NOTICE_KEY               = 'cpms_staff_notice';
+    private const NOTICE_OWNER_KEY         = 'cpms_staff_notice_for'; // the manager a one-time password belongs to
     private const META_PREV_ROLE           = 'cpms_previous_role';
     private const META_PARKED_ROLES        = 'cpms_parked_roles';
 
@@ -103,15 +104,26 @@ final class StaffManagementPage
         );
     }
 
+    /** Write the page notice together with the manager it belongs to. */
+    private static function write_notice( string $message ): void {
+        set_transient( self::NOTICE_KEY, $message, 60 );
+        set_transient( self::NOTICE_OWNER_KEY, (int) get_current_user_id(), 60 );
+    }
+
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::CONFIG)) {
             wp_die('دسترسی ندارید', 403);
         }
 
-        $notice = get_transient(self::NOTICE_KEY);
-        if ($notice !== false) {
-            delete_transient(self::NOTICE_KEY);
+        $notice       = get_transient( self::NOTICE_KEY );
+        $notice_owner = get_transient( self::NOTICE_OWNER_KEY );
+        if ( $notice_owner !== false && (int) $notice_owner !== (int) get_current_user_id() ) {
+            // Written for another manager: leave it in place and show nothing.
+            $notice = false;
+        } elseif ( $notice !== false ) {
+            delete_transient( self::NOTICE_KEY );
+            delete_transient( self::NOTICE_OWNER_KEY );
         }
 
         $clinic_id = self::formClinicId();
@@ -359,7 +371,7 @@ final class StaffManagementPage
         check_admin_referer(self::NONCE_ACTION);
 
         if ( self::settings_writes_blocked() ) {
-            set_transient( self::NOTICE_KEY, self::LICENSE_BLOCKED_MESSAGE, 60 );
+            self::write_notice( self::LICENSE_BLOCKED_MESSAGE );
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
             exit;
         }
@@ -401,7 +413,7 @@ final class StaffManagementPage
         $notice = $result['error'] !== ''
             ? 'خطا: ' . $result['error']
             : ($result['generated'] !== '' ? 'کاربر ثبت شد. رمز یک‌باره: ' . $result['generated'] . ' (این رمز فقط همین حالا نمایش داده می‌شود — آن را به کاربر بدهید.)' : 'ذخیره شد.');
-        set_transient(self::NOTICE_KEY, $notice, 60);
+        self::write_notice( $notice );
         $redirect_clinic_id = (int) ( $raw_clinic_id ?? 0 );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . max( 0, $redirect_clinic_id ) ) );
         exit;
@@ -417,7 +429,7 @@ final class StaffManagementPage
         check_admin_referer( 'cpms_staff_toggle_' . $user_id );
 
         if ( self::settings_writes_blocked() ) {
-            set_transient( self::NOTICE_KEY, self::LICENSE_BLOCKED_MESSAGE, 60 );
+            self::write_notice( self::LICENSE_BLOCKED_MESSAGE );
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
             exit;
         }
@@ -427,7 +439,7 @@ final class StaffManagementPage
         $raw_clinic_id = isset( $_GET['clinic_id'] ) && is_scalar( $_GET['clinic_id'] ) ? wp_unslash( (string) $_GET['clinic_id'] ) : null;
         $clinic_id     = $raw_clinic_id !== null ? absint( $raw_clinic_id ) : null;
         $result        = self::toggleUser( $user_id, $state, (int) get_current_user_id(), $clinic_id );
-        set_transient(self::NOTICE_KEY, $result['error'] !== '' ? 'خطا: ' . $result['error'] : 'وضعیت کاربر به‌روزرسانی شد.', 60);
+        self::write_notice( $result['error'] !== '' ? 'خطا: ' . $result['error'] : 'وضعیت کاربر به‌روزرسانی شد.' );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . max( 0, (int) $clinic_id ) ) );
         exit;
     }
@@ -448,7 +460,7 @@ final class StaffManagementPage
         check_admin_referer( 'cpms_staff_password_' . $user_id );
 
         if ( self::settings_writes_blocked() ) {
-            set_transient( self::NOTICE_KEY, self::LICENSE_BLOCKED_MESSAGE, 60 );
+            self::write_notice( self::LICENSE_BLOCKED_MESSAGE );
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
             exit;
         }
@@ -457,12 +469,12 @@ final class StaffManagementPage
         $clinic_id     = $raw_clinic_id !== null ? absint( $raw_clinic_id ) : null;
         $result        = self::initiatePasswordReset( $user_id, (int) get_current_user_id(), $clinic_id );
         if ($result['error'] !== '') {
-            set_transient(self::NOTICE_KEY, 'خطا: ' . $result['error'], 60);
+            self::write_notice( 'خطا: ' . $result['error'] );
             wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . max( 0, (int) $clinic_id ) ) );
             exit;
         }
 
-        set_transient(self::NOTICE_KEY, 'لینک بازنشانی/تنظیم رمز برای «' . $result['display_name'] . '» ایمیل شد.', 60);
+        self::write_notice( 'لینک بازنشانی/تنظیم رمز برای «' . $result['display_name'] . '» ایمیل شد.' );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . max( 0, (int) $clinic_id ) ) );
         exit;
     }
@@ -1182,7 +1194,7 @@ final class StaffManagementPage
         $role_key           = is_string( $raw_role_key ) ? sanitize_key( $raw_role_key ) : '';
 
         $result = self::write_custom_role_assignment( $raw_target_user_id, $role_key, (int) get_current_user_id(), $raw_clinic_id, $suspended_only );
-        set_transient( self::NOTICE_KEY, $result['error'] !== '' ? 'خطا: ' . $result['error'] : $result['notice'], 60 );
+        self::write_notice( $result['error'] !== '' ? 'خطا: ' . $result['error'] : $result['notice'] );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&clinic_id=' . max( 0, (int) ( $raw_clinic_id ?? 0 ) ) ) );
         exit;
     }

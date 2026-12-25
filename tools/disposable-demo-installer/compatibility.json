@@ -812,6 +812,7 @@
       ],
       "manager": [
         "cpms_config",
+        "cpms_finance_read",
         "cpms_patient_read",
         "cpms_report_read",
         "cpms_search",

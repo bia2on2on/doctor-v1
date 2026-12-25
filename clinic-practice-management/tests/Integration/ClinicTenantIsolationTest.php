@@ -273,6 +273,7 @@ final class ClinicTenantIsolationTest extends WP_UnitTestCase
         [$patientA] = $this->seedPatientWithUser(self::CLINIC_A, 'PatA4');
         $fileA = $this->seedFile(self::CLINIC_A, $patientA, 'patient_visible', 'a4.pdf');
         $doctor = $this->seedStaff('cpms_doctor', [self::CLINIC_A]);
+        $this->linkTreatingDoctor($doctor, [[self::CLINIC_A, $this->locA, $patientA]]);
         wp_set_current_user($doctor);
 
         $res = $this->call(
@@ -333,6 +334,7 @@ final class ClinicTenantIsolationTest extends WP_UnitTestCase
         [$patientB] = $this->seedPatientWithUser(self::CLINIC_B, 'PatB7');
         $fileB = $this->seedFile(self::CLINIC_B, $patientB, 'patient_visible', 'own-b7.pdf');
         $doctor = $this->seedStaff('cpms_doctor', [self::CLINIC_A, self::CLINIC_B]);
+        $this->linkTreatingDoctor($doctor, [[self::CLINIC_B, $this->locB, $patientB]]);
         wp_set_current_user($doctor);
         $this->withClinicContext(self::CLINIC_B);
 
@@ -423,6 +425,7 @@ final class ClinicTenantIsolationTest extends WP_UnitTestCase
         $fileA = $this->seedFile(self::CLINIC_A, $patientA, 'patient_visible', 'a11.pdf');
         $fileB = $this->seedFile(self::CLINIC_B, $patientB, 'patient_visible', 'b11.pdf');
         $doctor = $this->seedStaff('cpms_doctor', [self::CLINIC_A, self::CLINIC_B]);
+        $this->linkTreatingDoctor($doctor, [[self::CLINIC_A, $this->locA, $patientA], [self::CLINIC_B, $this->locB, $patientB]]);
         wp_set_current_user($doctor);
 
         $inA = $this->call('GET', self::NS . '/files/' . $fileA . '/stream', [], ['X-CPMS-Clinic-Id' => (string) self::CLINIC_A]);
@@ -897,6 +900,24 @@ final class ClinicTenantIsolationTest extends WP_UnitTestCase
      * عمداً current user را عوض نمی‌کند (fixtureها بعد از آن هم اجرا می‌شوند)؛
      * هر تست صریحاً wp_set_current_user() صدا می‌زند.
      */
+    /**
+     * A doctor reads the files of their own patients: give the doctor a clinician
+     * profile and a Visit with each patient.
+     *
+     * @param list<array{0: int, 1: int, 2: int}> $visits Clinic, Location, patient.
+     */
+    private function linkTreatingDoctor(int $doctor, array $visits): void
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $wpdb->insert($wpdb->prefix . 'cpms_clinicians', ['clinic_id' => $visits[0][0], 'wp_user_id' => $doctor, 'full_name' => 'Dr Iso', 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now]);
+        $clinician = (int) $wpdb->insert_id;
+        self::assertGreaterThan(0, $clinician, 'fixture: clinician ' . $wpdb->last_error);
+        foreach ($visits as [$clinicId, $locationId, $patientId]) {
+            $this->seedVisit($clinicId, $locationId, $clinician, $patientId);
+        }
+    }
+
     private function seedStaff(string $role, array $clinicIds): int
     {
         $userId = $this->makeUser('iso_' . str_replace('cpms_', '', $role), $role);

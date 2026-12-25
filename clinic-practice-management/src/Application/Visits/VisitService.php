@@ -336,7 +336,7 @@ final class VisitService
             // صریحِ درخواست: ویزیتِ Clinic دیگر «مثل نبودن» است (404 parity)؛
             // انکار پیش از Transaction = صفر اثر جانبی پایدار.
             $this->guardVisitWithinExplicitScope($preVisit);
-            $this->guardDoctorTransitionOwnership( $actorUserId, $preVisit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing PSR-style parameters and local.
+            $this->guardDoctorTransitionOwnership( $actorUserId, $preVisit, $event ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing PSR-style parameters and local.
         }
 
         return $this->db->transactional(function () use ($actorUserId, $visitId, $event, $meta): array {
@@ -377,7 +377,9 @@ final class VisitService
         // supplied Visit row; denial rolls back the enclosing transaction.
         $this->assert_license( LicenseGate::OP_VISIT_FINISH, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $visit ) );
         $visitId = (int) $visit['id'];
-        $actorRole = $forceRole ?? ($this->roleForUser($actorUserId) ?? 'secretary');
+
+        $actorRole = $forceRole ?? ( $this->acts_as_practising_manager( $actorUserId, $event ) ? 'doctor' : ( $this->roleForUser( $actorUserId ) ?? 'secretary' ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing naming of this method.
+
         $fromStatus = (string) $visit['status'];
 
         // F9 (ADR-0027 Minor #3) — Resource Authorization سرور-side:
@@ -386,7 +388,7 @@ final class VisitService
         // (transition() همین گارد را قبل از Transaction هم اجرا می‌کند تا Auditِ
         // رد شدن Rollback نشود؛ اینجا defense-in-depth برای فراخوانی مستقیم است.)
         if ( $forceRole === null ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
-            $this->guardDoctorTransitionOwnership($actorUserId, $visit);
+            $this->guardDoctorTransitionOwnership( $actorUserId, $visit, $event ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing naming of this method.
         }
 
         $toStatus = $this->machineCheck($fromStatus, $event, $actorRole);
@@ -484,6 +486,8 @@ final class VisitService
                     [ (int) $visit['patient_id'], (int) $visit['clinic_id'] ]
                 )
             );
+            // Another doctor does not receive this patient's name.
+            $recipient = static fn ( int $user_id ): bool => App::doctor_patient_scope()->allows_visit( $user_id, $visit );
             $room = trim((string) ($meta['room'] ?? ''));
 
             if ( $event === 'call' ) {
@@ -495,14 +499,16 @@ final class VisitService
                     ],
                     'queue:called:v' . (int) $visit['id'] . ':r' . (int) ($visit['recall_count'] ?? 0),
                     RolesAndCapabilities::QUEUE_READ,
-                    $actorUserId ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
+                    $actorUserId, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                    $recipient ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
             } elseif ( $event === 'invoice_ready' ) {
                 $notifications->publishToStaff( $clinicId, // phpcs:ignore PEAR.Functions.FunctionCallSignature.ContentAfterOpenBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
                     NotificationEvents::QUEUE_READY_PAYMENT,
                     [ 'patient_name' => $patient_name !== '' ? $patient_name : 'بیمار' ],
                     'queue:pay:v' . (int) $visit['id'],
                     RolesAndCapabilities::QUEUE_READ,
-                    $actorUserId ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
+                    $actorUserId, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                    $recipient ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
             }
         } catch ( Throwable $e ) {
             $this->opLog?->warning('visit.notif_failed', ['visit_id' => (int) $visit['id'], 'error' => $e->getMessage()]);
@@ -1046,6 +1052,7 @@ final class VisitService
             // Phase 3 Slice 6B — مالکیت پایدار ویزیت در برابر Clinic معتبرِ صریحِ
             // درخواست (D16 مسیر کارکنی؛ 404 parity؛ پیش از هر Transition).
             $this->guardVisitWithinExplicitScope($visit);
+            $this->assert_own_visit( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
             // Three-stage license (design §7.2 item 4/5): closing a Visit is a
             // safe-finish write; at/after T1 only a qualifying active Visit may close.
             $this->assert_license( LicenseGate::OP_VISIT_FINISH, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $visit ) );
@@ -1156,6 +1163,7 @@ final class VisitService
         if ( $visit === null ) {
             throw VisitException::of('CLINIC_NOT_FOUND', 'مراجعه یافت نشد', 404);
         }
+        $this->assert_own_visit( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
 
         return array_map(static fn (array $h): array => [
             'event_id' => (int) $h['id'],
@@ -1180,6 +1188,7 @@ final class VisitService
         if ( $visit === null ) {
             throw VisitException::of('CLINIC_NOT_FOUND', 'مراجعه یافت نشد', 404);
         }
+        $this->assert_own_visit( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
 
         return $this->presentVisit($visit);
     }
@@ -1617,6 +1626,18 @@ final class VisitService
     // phpcs:enable
 
 
+    /**
+     * A practising manager takes the doctor actor for the events that only the
+     * doctor may run. Other events keep the actor the membership had before.
+     */
+    private function acts_as_practising_manager( int $actor_user_id, string $event ): bool {
+        $scope = ScopeContext::tryGet();
+
+        return in_array( $event, array( 'call', 'recall', 'start', 'skip', 'complete', 'reopen' ), true )
+            && null !== $scope
+            && App::authorization_service()->is_practising_manager( $actor_user_id, (int) $scope->clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope retains its published property name.
+    }
+
     private function requireSecretary(int $wpUserId, string $event): void
     {
         $role = $this->roleForUser($wpUserId);
@@ -1678,7 +1699,23 @@ final class VisitService
      */
     private function queueScopeClinicianId(int $actorUserId, int $clinicId, ?int $requestedClinicianId): ?int
     {
-        if ( $this->roleForUser($actorUserId ) !== 'doctor') { // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- legacy PSR-style, established contract
+        // A limited doctor reads their own queue; another doctor's id is refused.
+        $limit = App::doctor_patient_scope()->clinician_limit( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
+        if ( null !== $limit ) {
+            if ( null !== $requestedClinicianId && $requestedClinicianId !== $limit ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
+                throw VisitException::of( 'CLINIC_NOT_FOUND', 'پزشک یافت نشد یا غیرفعال است', 404 );
+            }
+
+            return $limit > 0 && $this->memberships->clinician_participates_in( $limit, $clinicId ) ? $limit : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
+        }
+
+        // A practising manager sees their own queue as doctor.
+        $scope = ScopeContext::tryGet();
+
+        $own_queue_only = null !== $scope
+            && App::authorization_service()->is_practising_manager( $actorUserId, (int) $scope->clinicId ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing naming of this method and of ClinicScope.
+            && ! App::authorization_service()->can_from_membership( $actorUserId, (int) $scope->clinicId, RolesAndCapabilities::QUEUE_READ ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- Existing naming of this method and of ClinicScope.
+        if ( ! $own_queue_only && $this->roleForUser($actorUserId ) !== 'doctor') { // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- legacy PSR-style, established contract
             if ( $requestedClinicianId === null ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
                 return null;
             }
@@ -2220,9 +2257,11 @@ final class VisitService
      *
      * @param array<string, mixed> $visit
      */
-    private function guardDoctorTransitionOwnership(int $actorUserId, array $visit): void
+    private function guardDoctorTransitionOwnership( int $actorUserId, array $visit, string $event ): void // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing method name.
     {
-        if ( $this->roleForUser($actorUserId ) !== 'doctor') { // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- legacy PSR-style, established contract
+        $limited = ! App::doctor_patient_scope()->allows_visit( $actorUserId, $visit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Existing parameter name.
+
+        if ( ! $limited && ! $this->acts_as_practising_manager($actorUserId, $event) && $this->roleForUser($actorUserId ) !== 'doctor') { // phpcs:ignore PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket,PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- legacy PSR-style, established contract
             return;
         }
 
@@ -2242,6 +2281,17 @@ final class VisitService
                 'پزشک فقط می‌تواند روی ویزیت‌های خودش عملیات صف انجام دهد (ADR-0027 — Scope صریح لازم دارد)',
                 403,
                 'CLINIC_PERMISSION_DENIED' ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine,PEAR.Functions.FunctionCallSignature.Indent -- WPCS
+        }
+    }
+
+    /**
+     * Reads and checkout of another doctor's Visit are reported as not found.
+     *
+     * @param array<string, mixed> $visit Stored Visit row.
+     */
+    private function assert_own_visit( int $actor_user_id, array $visit ): void {
+        if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+            throw VisitException::of( 'CLINIC_NOT_FOUND', 'مراجعه یافت نشد', 404 );
         }
     }
 

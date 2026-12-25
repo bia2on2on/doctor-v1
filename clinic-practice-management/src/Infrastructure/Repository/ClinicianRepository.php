@@ -131,6 +131,30 @@ final class ClinicianRepository
     }
 
     /**
+     * F2 (access review 011): does this clinician profile already hold a clinical
+     * record — a visit, a note or a handwriting document? A profile with records
+     * keeps its owner; repointing it to another account would hand that record
+     * over with the profile.
+     */
+    public function has_clinical_records( int $clinician_id ): bool {
+        if ( $clinician_id <= 0 ) {
+            return false;
+        }
+
+        foreach ( ['cpms_visits', 'cpms_clinical_notes', 'cpms_handwriting_documents'] as $table ) {
+            $found = (int) $this->db->fetchValue(
+                'SELECT COUNT(*) FROM ' . $this->db->table( $table ) . ' WHERE clinician_id = %d',
+                [$clinician_id]
+            );
+            if ( $found > 0 ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $fields {full_name*, specialty, room, photo_key, wp_user_id, is_active}
      */
     public function create(int $clinic_id, array $fields): int

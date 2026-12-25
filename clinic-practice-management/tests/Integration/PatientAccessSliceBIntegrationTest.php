@@ -670,7 +670,10 @@ final class PatientAccessSliceBIntegrationTest extends WP_UnitTestCase {
         $customDoc = $this->makeUser( 'sb_sub_cdoc_' . uniqid(), 'subscriber' );
         $this->insertActiveCustomRoleDef( $this->clinicA, 'cx_sb_filereader', [ RolesAndCapabilities::FILE_READ ] );
         App::membership_service()->create_membership( $this->clinicA, $customDoc, 'cx_sb_filereader' );
-        $this->insertClinician( $this->clinicA, $customDoc, 'Dr Custom Stream' );
+        $customDocClinician = $this->insertClinician( $this->clinicA, $customDoc, 'Dr Custom Stream' );
+        // A custom role with a clinician profile reads its own patients alone.
+        self::assertSame( 404, $this->dispatch( 'GET', self::NS . '/files/' . $fileId . '/stream', [], $customDoc )->get_status() );
+        $this->insertConfirmedAppointment( $this->clinicA, $this->locationA, $this->patientA, $customDocClinician, $slotA, $date1, '09:00:00' );
         self::assertSame( 200, $this->dispatch( 'GET', self::NS . '/files/' . $fileId . '/stream', [], $customDoc )->get_status() );
 
         // Explicit membership grant of FILE_READ + active clinician identity.
@@ -678,7 +681,10 @@ final class PatientAccessSliceBIntegrationTest extends WP_UnitTestCase {
         $this->insertActiveCustomRoleDef( $this->clinicA, 'cx_sb_empty_stream', [] );
         $gDocMid = App::membership_service()->create_membership( $this->clinicA, $grantDoc, 'cx_sb_empty_stream' );
         App::membership_service()->set_capability( $gDocMid, RolesAndCapabilities::FILE_READ, 'grant' );
-        $this->insertClinician( $this->clinicA, $grantDoc, 'Dr Grant Stream' );
+        $grantDocClinician = $this->insertClinician( $this->clinicA, $grantDoc, 'Dr Grant Stream' );
+        // A custom role with a clinician profile reads its own patients alone.
+        self::assertSame( 404, $this->dispatch( 'GET', self::NS . '/files/' . $fileId . '/stream', [], $grantDoc )->get_status() );
+        $this->insertConfirmedAppointment( $this->clinicA, $this->locationA, $this->patientA, $grantDocClinician, $slotA, $date1, '09:00:00' );
         self::assertSame( 200, $this->dispatch( 'GET', self::NS . '/files/' . $fileId . '/stream', [], $grantDoc )->get_status() );
 
         // Organization membership without Clinic membership: behaves identically to `main` (404 from stream(), never 403 false lockout).

@@ -38,7 +38,7 @@ final class DoctorHandwritingPage
 
     /** The wp-admin handwriting screen is the only admin consumer of the shared engine. */
     public static function enqueue_assets( string $hook_suffix ): void {
-        if ( ! str_contains( $hook_suffix, 'cpms-handwriting' ) || ! current_user_can( RolesAndCapabilities::NOTE_CREATE ) ) {
+        if ( ! str_contains( $hook_suffix, 'cpms-handwriting' ) || ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::NOTE_CREATE ) ) {
             return;
         }
         \ClinicCore\Frontend\DoctorPortalShell::register_handwriting_assets();
@@ -52,7 +52,7 @@ final class DoctorHandwritingPage
             CpmsAdminMenu::parent_slug(), // B-1: زیر «مدیریت مطب» (پیش‌تر زیر «امروز پزشک»)
             'دست‌خط',
             'دست‌خط',
-            RolesAndCapabilities::NOTE_CREATE,
+            CpmsAdminMenu::doctor_page_capability( RolesAndCapabilities::NOTE_CREATE ),
             'cpms-handwriting',
             [self::class, 'render'],
             1
@@ -62,7 +62,7 @@ final class DoctorHandwritingPage
 
     public static function render(): void
     {
-        if (!current_user_can(RolesAndCapabilities::NOTE_CREATE)) {
+        if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::NOTE_CREATE ) ) {
             wp_die('دسترسی ندارید', 403);
         }
 
@@ -114,7 +114,7 @@ final class DoctorHandwritingPage
             'autosave_sec'  => max( 2, (int) $settings->get( 'hw.autosave_sec', 5 ) ),
             'local_retain'  => (string) $settings->get( 'hw.local_retain', 'off' ),
             'back_url'      => admin_url( 'admin.php?page=cpms-doctor&visit_id=' . $visit_id ),
-            'can_upload'    => current_user_can( RolesAndCapabilities::FILE_UPLOAD ),
+            'can_upload'    => CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::FILE_UPLOAD ),
         ];
         ?>
 <div id="cpms-hw-app" dir="rtl" data-visit="<?php echo (int) $visit_id; ?>">

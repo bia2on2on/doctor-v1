@@ -155,7 +155,11 @@ final class VisitPricingService {
         $date    = $this->operational_date( $ctx['clinic_id'] );
         $allowed = $this->allowed_locations( $ctx['clinic_id'], $actor_user_id );
         $sources = $pick['clinician'] !== null ? [ $pick['clinician'] ] : $pick['clinicians'];
-        $visits  = [];
+        $limit   = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $ctx['clinic_id'] );
+        if ( null !== $limit ) {
+            $sources = array_values( array_filter( $sources, static fn ( array $source ): bool => (int) $source['id'] === $limit ) );
+        }
+        $visits = [];
         foreach ( $sources as $source ) {
             // F1: a staff list is limited to the (clinician, Location) pairs the
             // write path already requires (staff_can_price_visit /
@@ -206,6 +210,9 @@ final class VisitPricingService {
                     throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
                 $this->assert_location_allowed( $ctx, $actor_user_id, (int) ( $visit['location_id'] ?? 0 ), true );
+                if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+                    throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+                }
                 // Compatibility snapshots for legacy draft Visits are writes:
                 // serialize them on the same Visit lock as invoice issuance.
                 if ( $this->draft_editable( $ctx, $visit )
@@ -728,6 +735,9 @@ final class VisitPricingService {
             || (int) ( $clinician['is_active'] ?? 0 ) !== 1
             || ! $this->memberships->clinician_participates_in( (int) $clinician['id'], $ctx['clinic_id'] )
             || ! App::authorization_service()->can( $actor_user_id, $ctx['clinic_id'], self::DOCTOR_CAP )
+            // A practising manager whose membership already allows pricing keeps the staff scope.
+            || ( App::authorization_service()->is_practising_manager( $actor_user_id, $ctx['clinic_id'] )
+                && App::authorization_service()->can_from_membership( $actor_user_id, $ctx['clinic_id'], self::WRITE_CAP ) )
         ) {
             return null;
         }
@@ -776,6 +786,10 @@ final class VisitPricingService {
             throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
         }
         $this->authorize_visit_writer( $fresh_ctx, $actor_user_id, $visit );
+		// Writers the role check lets through are still held to their own visits.
+		if ( ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
+			throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
+		}
         $this->assert_location_allowed( $ctx, $actor_user_id, (int) ( $visit['location_id'] ?? 0 ), true );
         $this->assert_draft( $ctx, $visit );
         if ( $this->pricing->visit_fee_row( $visit_id ) === null

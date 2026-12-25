@@ -59,6 +59,15 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
      */
     private const NON_ADMIN_PORTAL_SLUGS = ['cpms-patient'];
 
+    /**
+     * The three pages that register through CpmsAdminMenu::doctor_page_capability().
+     * The wrapper widens a page for a manager who practises, so it is accepted for
+     * these slugs and refused anywhere else (access review 011, Q4).
+     *
+     * @var list<string>
+     */
+    private const DOCTOR_PAGE_SLUGS = ['cpms-doctor', 'cpms-handwriting', 'cpms-prescription-print'];
+
     /** @var array<string, mixed> */
     private array $backup = [];
 
@@ -729,6 +738,10 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
                     if ($capability === null || $slug === null || !str_starts_with($slug, 'cpms-')) {
                         continue;
                     }
+                    if ($this->wrapsDoctorPageCapability($args[$cap_index])
+                        && !in_array($slug, self::DOCTOR_PAGE_SLUGS, true)) {
+                        self::fail("doctor page capability wrapper outside the doctor pages: {$slug}");
+                    }
                     $observed[$slug] = $capability;
                 }
             }
@@ -863,8 +876,19 @@ final class AdminUnifiedMenuTest extends WP_UnitTestCase
 
         return $calls;
     }
+    /** آیا این آرگومان از CpmsAdminMenu::doctor_page_capability() می‌آید؟ */
+    private function wrapsDoctorPageCapability(string $argument): bool
+    {
+        return (bool) preg_match('/^CpmsAdminMenu::doctor_page_capability\(/', $argument);
+    }
+
     private function resolveCapability(string $argument): ?string
     {
+        // The doctor pages register through this wrapper, so that a manager who
+        // practises can open them; the capability it wraps is the registered one.
+        if (preg_match('/^CpmsAdminMenu::doctor_page_capability\(\s*(RolesAndCapabilities::\w+)\s*\)$/', $argument, $match)) {
+            $argument = $match[1];
+        }
         if (preg_match('/^RolesAndCapabilities::(\w+)$/', $argument, $match)) {
             return (string) constant(RolesAndCapabilities::class . '::' . $match[1]);
         }

@@ -189,8 +189,8 @@ final class ManagementPortalShell {
 			return false;
 		}
 		$page_id = (int) get_option( self::PAGE_OPTION, 0 );
-		if ( $page_id > 0 && is_page( $page_id ) ) {
-			return true;
+		if ( $page_id > 0 ) {
+			return is_page( $page_id );
 		}
 
 		return is_page( self::PAGE_SLUG );

@@ -253,17 +253,25 @@ final class PrescriptionRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function searchByDrug(int $clinicId, string $q, string $from, string $to, int $limit = 25): array
+    public function searchByDrug( int $clinicId, string $q, string $from, string $to, int $limit = 25, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $like = '%' . $this->db->esc_like( $q ) . '%';
+
+        $own    = '';
+        $params = [ $clinicId, $like, $like, $from . ' 00:00:00', $to . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        if ( null !== $only_clinician_id ) {
+            $own      = ' AND rx.clinician_id = %d';
+            $params[] = $only_clinician_id;
+        }
+        $params[] = $limit;
 
         return $this->db->fetchAll(
             'SELECT DISTINCT rx.* FROM ' . $this->db->table('cpms_prescriptions') . ' rx' .
             ' JOIN ' . $this->db->table('cpms_prescription_items') . ' i ON i.prescription_id = rx.id' .
             ' WHERE rx.clinic_id = %d AND (i.generic_name LIKE %s OR i.brand_name LIKE %s)' .
-            ' AND rx.created_at >= %s AND rx.created_at < %s' .
+            ' AND rx.created_at >= %s AND rx.created_at < %s' . $own .
             ' ORDER BY rx.id DESC LIMIT %d',
-            [$clinicId, $like, $like, $from . ' 00:00:00', $to . ' 23:59:59.999', $limit]
+            $params
         ) ?: [];
     }
 }
