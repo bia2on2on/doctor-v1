@@ -245,7 +245,7 @@ final class BookingService
             $holiday = $closed[ $date ] ?? null;
             $days[]  = [
                 'date'        => $date,
-                'jalali' => Jalali::format_display_ymd( $date ),
+                'jalali'      => Jalali::format_display_ymd( $date ),
                 'slots'       => null === $holiday ? $slots : [],
                 'closed'      => null !== $holiday,
                 'closed_note' => null === $holiday

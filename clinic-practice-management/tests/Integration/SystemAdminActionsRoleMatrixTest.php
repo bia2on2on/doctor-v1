@@ -699,7 +699,14 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
     public function testOfflineLicenseFormHiddenFromSecretary(): void
     {
         $rendered = $this->renderSystemPage('secretary');
-        $this->assertGuardDenial($rendered['result'], self::PAGE_MESSAGE);
+        // CPMS-20261224-059 (box D): the page guard now sends the uniform
+        // explained refusal (RefusalNotice, HTTP 403) instead of the bare
+        // wp_die message the other guards still use. Assert that contract
+        // directly instead of the shared bare-denial helper.
+        self::assertTrue($rendered['result']['died'], 'the page guard must stop the request');
+        self::assertSame(403, $rendered['result']['code'], 'production sends the explained 403 refusal');
+        self::assertStringContainsString('شما به این بخش دسترسی ندارید', $rendered['result']['message'], 'the refusal explains itself (RefusalNotice no_capability)');
+        self::assertSame('', $rendered['result']['redirect'], 'a denied request does not reach the redirect');
         self::assertStringNotContainsString('name="payload_json"', $rendered['html'], 'no licence form reaches a denied role');
     }
 

@@ -1910,8 +1910,7 @@ final class App
     /**
      * سرویس مالی (F6) — D12–D18 + P3 + G2 (تعرفه‌ها).
      */
-    public static function financeService(): FinanceService
-    {
+    public static function financeService(): FinanceService { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- pre-existing published API name (consumed by FinancePortalController and existing tests); renaming would break the public contract.
         static $finance = null;
         static $deps    = null;
         $current_deps   = [ self::db(), self::visitService(), self::audit(), self::visit_pricing_service() ];

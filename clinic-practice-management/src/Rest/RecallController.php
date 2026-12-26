@@ -355,7 +355,7 @@ final class RecallController extends RestBase {
 
         $clinic_id = $this->clinic_id_for_request( $request, $user_id );
         if ( $clinic_id <= 0 ) {
-            return new WP_Error( 'cpms_scope_required', 'برای دیدن اطلاعات، یک مطب مجاز را انتخاب کنید.', [ 'status' => 400 ] );
+            return new WP_Error( 'CLINIC_SCOPE_REQUIRED', 'برای دیدن اطلاعات، یک مطب مجاز را انتخاب کنید.', [ 'status' => 400 ] );
         }
 
         return [ 'user_id' => $user_id, 'clinic_id' => $clinic_id ];
@@ -364,7 +364,7 @@ final class RecallController extends RestBase {
     /**
      * The Clinic this request works in, taken from the user's own active
      * membership. Returns 0 when no single Clinic can be resolved, and the caller
-     * then answers 400 cpms_scope_required exactly as before.
+     * then answers 400 CLINIC_SCOPE_REQUIRED exactly as before.
      */
     private function clinic_id_for_request( WP_REST_Request $request, int $user_id ): int {
         try {

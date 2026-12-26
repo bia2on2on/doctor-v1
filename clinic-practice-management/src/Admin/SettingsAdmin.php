@@ -333,8 +333,8 @@ final class SettingsAdmin
                 if ( $queue['last_tick_at'] ) {
                     $last_tick = (int) $queue['last_tick_at'];
                     try {
-                        $tick_date       = gmdate( 'Y-m-d', $last_tick );
-                        $tick_time       = PersianDigits::digits( gmdate( 'H:i:s', $last_tick ) );
+                        $tick_date = gmdate( 'Y-m-d', $last_tick );
+                        $tick_time = PersianDigits::digits( gmdate( 'H:i:s', $last_tick ) );
                         // CPMS-20261224-059 (box E, audit G2) — the audit found
                         // the label «به وقت جهانی» confusing: the date IS shown in
                         // Jalali, and the note below says which clock the time is on.

@@ -517,7 +517,7 @@ final class FinancePortalController extends RestBase {
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
 
-		$captured_count = 0;
+		$captured_count     = 0;
 		$cash_cents         = 0;
 		$card_to_card_cents = 0;
 		$card_cents         = 0;

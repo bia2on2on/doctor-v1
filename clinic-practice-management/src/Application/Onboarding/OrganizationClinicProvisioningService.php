@@ -405,7 +405,7 @@ final class OrganizationClinicProvisioningService {
                     $audit_meta['held']    = true;
                 }
                 $audit_meta = $this->audit_authority_meta( $audit_meta, $actor_id, $organization_id, $run_clinic_id );
-                $audit_id = $this->audit->log(
+                $audit_id   = $this->audit->log(
                     self::AUDIT_ACTION,
                     $this->audit_actor( $actor_id, $organization_id, $run_clinic_id ),
                     'clinic',

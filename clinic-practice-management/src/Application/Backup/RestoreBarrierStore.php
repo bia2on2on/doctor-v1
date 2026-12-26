@@ -31,11 +31,6 @@ final class RestoreBarrierStore {
 
     public function is_set(): bool {
         global $wpdb;
-        // A database error at any point fails closed; never serve a cached
-        // "not set" while the connection is in an error state.
-        if ( '' !== $wpdb->last_error ) {
-            return true;
-        }
         if ( null !== self::$is_set_memo ) {
             return self::$is_set_memo;
         }
