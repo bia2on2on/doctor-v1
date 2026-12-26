@@ -511,9 +511,11 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         // capture form (the payment was taken outside CPMS — by a card reader at
         // the desk or otherwise — and is recorded by hand here). It must stay a
         // pure label: no reader/device integration vocabulary and no `online`
-        // payment appear anywhere in the module (asserted by the stricter
-        // Phase12Slice3StaffFinancePaymentTest tripwire).
-        foreach (['terminal', 'online'] as $no_integration) {
+        // payment may be offered for capture anywhere in the module (asserted
+        // by the stricter Phase12Slice3StaffFinancePaymentTest tripwire, which
+        // also requires the historical `online` display label to remain
+        // readable in receipts — display is not capture).
+        foreach (['terminal', 'value="online"'] as $no_integration) {
             self::assertStringNotContainsString($no_integration, $template, 'no card/POS or online integration may appear: ' . $no_integration);
         }
         foreach (['void_', 'voidReason', 'settle', 'waive', 'refund', 'adjustment', 'reissue'] as $forbidden) {

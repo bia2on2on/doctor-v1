@@ -71,6 +71,23 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             }
             wp_set_current_user(0);
             parent::tearDown();
+            // The F1 activation worker is a separate PHP process on the same DB:
+            // its supported-mode activate_plugin() runs App::activate() ->
+            // scheduleRecurringJobs(), which commits the recurring seed jobs
+            // (autocommit in the worker) outside this process's transaction, so
+            // the parent rollback above cannot remove them. Delete exactly
+            // those worker-seeded queued rows now (after the rollback, so the
+            // delete autocommits and cannot be resurrected; no COMMIT of the
+            // parent transaction, which would also commit unrelated state).
+            // Left queued, they are due jobs for every later test that claims
+            // from the shared queue.
+            $seedTypes    = array_merge(array_keys(App::RECURRING_JOBS), ['recall.reminder']);
+            $placeholders = implode(',', array_fill(0, count($seedTypes), '%s'));
+            App::db()->query(
+                'DELETE FROM ' . App::db()->table('cpms_jobs')
+                . ' WHERE status = %s AND type IN (' . $placeholders . ')',
+                array_merge([\ClinicCore\Infrastructure\Queue\JobQueue::QUEUED], $seedTypes)
+            );
         }
     }
 

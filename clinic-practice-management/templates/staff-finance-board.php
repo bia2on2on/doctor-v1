@@ -1075,7 +1075,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
 
     var reconLabels = ['شماره پرداخت', 'شماره فاکتور', 'روش پرداخت', 'مبلغ خالص', 'تاریخ و ساعت عملیاتی'];
     function paymentMethodLabel(method) {
-        var map = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', other: 'سایر' };
+        var map = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', online: 'آنلاین', other: 'سایر' };
         return map[method] || method;
     }
     function resetReconciliation() {

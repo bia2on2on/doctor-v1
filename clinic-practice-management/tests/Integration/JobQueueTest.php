@@ -23,6 +23,13 @@ final class JobQueueTest extends WP_UnitTestCase
         parent::setUp();
         App::migrations()->migrate();
         $this->queue = App::jobs();
+        // claim() returns the oldest due job in the shared queue, so these
+        // assertions need an empty queue as precondition: earlier one-process
+        // tests may have committed queued rows (activation worker seed jobs,
+        // fork-child side effects) that rollback cannot remove. Other tests'
+        // jobs are theirs to clean up; here we only isolate the fixture.
+        global $wpdb;
+        $wpdb->query('DELETE FROM ' . App::db()->table('cpms_jobs') . ' WHERE status IN ("queued", "processing")'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
     }
 
     public function testEnqueueClaimComplete(): void

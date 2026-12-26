@@ -1108,7 +1108,10 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         ] as $required) {
             self::assertStringContainsString($required, $template, 'the module must expose the Slice 5 receipt contract: ' . $required);
         }
-        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'online', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
+        // `online` is forbidden as a capture offering (`value="online"`), per
+        // the Phase12Slice3/Day2 contract: historical online payments keep
+        // their Persian display label but are never offered for capture here.
+        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'value="online"', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
             if ('device' === $forbidden) {
                 continue;
             }

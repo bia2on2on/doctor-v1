@@ -8,7 +8,40 @@ require_once __DIR__.'/Fixtures/IranV1Fixture.php';
 final class BuildingPortal030Test extends WP_UnitTestCase {
     use RealTableMigrations;
     use Fixtures\IranV1Fixture;
+    private ?int $b1ClinicId=null;
+    private ?int $b1OrgId=null;
+    private array $b1UserIds=[];
     protected function setUp():void {parent::setUp();$this->withRealTables(function(){ $this->iv1_boot(); });}
+    protected function tearDown():void {
+        // The snapshot test must COMMIT so the child worker process can see the
+        // committed fixture rows; that COMMIT also ends the WP test transaction,
+        // so the rollback in parent::tearDown() cannot remove them afterwards.
+        // Delete only this test's committed tenant here (same pattern as
+        // AuditAppendConcurrencyTest::tearDown); a leftover clinic would break
+        // the single-clinic assumption of every later test in the suite.
+        if($this->b1ClinicId!==null){
+            global $wpdb;$p=$wpdb->prefix;$clinic=$this->b1ClinicId;$org=$this->b1OrgId;
+            $wpdb->query('SET FOREIGN_KEY_CHECKS = 0');
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_capabilities WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_locations WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_capabilities WHERE role_def_id IN (SELECT id FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d)',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_audit_logs WHERE clinic_id=%d',$clinic));
+            $wpdb->query('UPDATE '.$p.'cpms_audit_seq SET last_audit_id = (SELECT COALESCE(MAX(id),0) FROM '.$p.'cpms_audit_logs) WHERE id = 1');
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_locations WHERE clinic_id=%d',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organization_memberships WHERE organization_id=%d',$org));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinics WHERE id=%d',$clinic));
+            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organizations WHERE id=%d',$org));
+            $wpdb->query('SET FOREIGN_KEY_CHECKS = 1');
+            foreach($this->b1UserIds as $uid){$wpdb->delete($wpdb->usermeta,['user_id'=>$uid],['%d']);$wpdb->delete($wpdb->users,['ID'=>$uid],['%d']);}
+            // Like AuditAppendConcurrencyTest::tearDown: COMMIT the removal so the
+            // WP test rollback in parent::tearDown() cannot resurrect the rows.
+            $wpdb->query('COMMIT');
+            $this->b1ClinicId=null;$this->b1OrgId=null;$this->b1UserIds=[];
+        }
+        parent::tearDown();
+    }
     public function test_building_rename_uses_org_authority_without_clinic_membership():void {
         $db=App::db();$now=$db->nowUtcSql();$org=$this->iv1_org();$clinic=$this->iv1_clinic($org);$foreign=$this->iv1_clinic($this->iv1_org());$actor=$this->iv1_user('subscriber','building');
         self::assertTrue($db->insert('cpms_organization_memberships',['organization_id'=>$org,'wp_user_id'=>$actor,'role_key'=>'organization_manager','status'=>'active','created_by_wp_user_id'=>$actor,'created_at'=>$now,'updated_at'=>$now]));
@@ -40,7 +73,7 @@ final class BuildingPortal030Test extends WP_UnitTestCase {
     }
     public function test_snapshot_conflict_restarts_portal_transaction_without_reducing_isolation():void {
         global $wpdb;
-        $clinic=$this->iv1_clinic($this->iv1_org());$manager=$this->iv1_user('cpms_manager','operator');$target=$this->iv1_user('subscriber','target');$this->iv1_membership($manager,$clinic,'cpms_manager');$mid=$this->iv1_membership($target,$clinic,'cpms_secretary');
+        $org=$this->iv1_org();$clinic=$this->iv1_clinic($org);$this->b1ClinicId=$clinic;$this->b1OrgId=$org;$manager=$this->iv1_user('cpms_manager','operator');$target=$this->iv1_user('subscriber','target');$this->b1UserIds=[$manager,$target];$this->iv1_membership($manager,$clinic,'cpms_manager');$mid=$this->iv1_membership($target,$clinic,'cpms_secretary');
         wp_set_current_user($manager);$key='b1_'.bin2hex(random_bytes(3));(new CustomRoleRepository(App::db()))->define($clinic,$key,[],'نقش');
         self::assertNotFalse($wpdb->query('COMMIT'));
         // دو نشست مستقل باید ردیف‌های واقعی و ثبت‌شده را ببینند. فرایند فرزند وردپرس عادی را اجرا می‌کند.

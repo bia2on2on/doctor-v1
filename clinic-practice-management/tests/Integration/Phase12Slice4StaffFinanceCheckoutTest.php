@@ -118,9 +118,15 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
         'invoice',
     ];
 
-    /** Finance/device vocabulary this slice must NOT grow into the module. */
+    /**
+     * Finance/device vocabulary this slice must NOT grow into the module.
+     * `online` is forbidden as a capture offering (`value="online"`), matching
+     * the Phase12Slice3/Day2 contract: historical online payments keep their
+     * Persian display label (`online: 'آنلاین'`) but are never offered for
+     * capture in the module.
+     */
     private const FORBIDDEN_MODULE_VOCABULARY = [
-        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'online',
+        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'value="online"',
         'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant',
     ];
 
