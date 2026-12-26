@@ -64,7 +64,10 @@ final class Phase2SchemaTest extends WP_UnitTestCase
 
     public function testFreshInstallReachesPhaseTwoSchema(): void
     {
-        self::assertSame('2026_11_20_0034', App::migrations()->currentVersion());
+        // CPMS-20261224-065 set the combined head to 0038; CPMS-20261224-086:
+        // OLD '2026_12_25_0038' -> NEW '2026_12_26_0039' after adding card_to_card.
+        // The new migration is additive; no assertion was removed.
+        self::assertSame('2026_12_26_0039', App::migrations()->currentVersion());
 
         foreach ([
             'cpms_organizations', 'cpms_locations', 'cpms_clinic_memberships',
@@ -144,7 +147,10 @@ final class Phase2SchemaTest extends WP_UnitTestCase
             }
         });
         self::assertSame(
-            ['2026_11_20_0034', '2026_11_20_0033', '2026_11_20_0032', '2026_10_31_0031', '2026_10_27_0030', '2026_10_18_0029', '2026_10_18_0028', '2026_10_13_0027', '2026_10_11_0026', '2026_10_11_0025', '2026_10_10_0024', '2026_09_26_0023', '2026_09_20_0022', '2026_09_20_0021', '2026_09_09_0020', '2026_09_09_0019', '2026_09_09_0018', '2026_09_09_0017', '2026_09_09_0016', '2026_09_09_0015', '2026_09_09_0014', '2026_09_09_0013', '2026_09_09_0012', '2026_09_09_0011', '2026_09_09_0010'],
+            // CPMS-20261224-065 (combined tree) — the rollback chain from the head down to
+            // 0009 gained four entries: 0039, 0038, 0037 and the previously first 0035. The list
+            // is unchanged below 0035. No assertion removed.
+            ['2026_12_26_0039', '2026_12_25_0038', '2026_12_24_0037', '2026_12_24_0035', '2026_11_20_0034', '2026_11_20_0033', '2026_11_20_0032', '2026_10_31_0031', '2026_10_27_0030', '2026_10_18_0029', '2026_10_18_0028', '2026_10_13_0027', '2026_10_11_0026', '2026_10_11_0025', '2026_10_10_0024', '2026_09_26_0023', '2026_09_20_0022', '2026_09_20_0021', '2026_09_09_0020', '2026_09_09_0019', '2026_09_09_0018', '2026_09_09_0017', '2026_09_09_0016', '2026_09_09_0015', '2026_09_09_0014', '2026_09_09_0013', '2026_09_09_0012', '2026_09_09_0011', '2026_09_09_0010'],
             $versions
         );
 
@@ -155,7 +161,9 @@ final class Phase2SchemaTest extends WP_UnitTestCase
         // ارتقا
         $applied = $this->withRealTables(static fn (): array => App::migrations()->migrate());
         self::assertContains('2026_09_09_0010', $applied);
-        self::assertSame('2026_11_20_0034', App::migrations()->currentVersion());
+        // CPMS-20261224-086: OLD '2026_12_25_0038' -> NEW '2026_12_26_0039'
+        // because migration 0039 adds card_to_card while preserving legacy rows.
+        self::assertSame('2026_12_26_0039', App::migrations()->currentVersion());
 
         // داده دست‌نخورده
         $survived = $this->db()->fetchValue(

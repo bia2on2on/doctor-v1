@@ -103,7 +103,12 @@ final class MigrationRunner
                 throw new RuntimeException("Invalid migration file: {$file['name']}");
             }
 
-            $this->op->info('MIGRATION_START', ['version' => $version]);
+			// Migration 0001 creates the operational log table. Its completion can use the database.
+			if ( '2026_09_05_0001' === $version ) {
+				error_log( '[cpms] MIGRATION_START 2026_09_05_0001' ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Bootstrap marker with no request data.
+			} else {
+				$this->op->info( 'MIGRATION_START', [ 'version' => $version ] );
+			}
 
             // F1-2: Fail-loud — هر خطای SQL در up() باید Migration واقعی را
             // شکست دهد و version ثبت نشود (transaction rollback + throw).

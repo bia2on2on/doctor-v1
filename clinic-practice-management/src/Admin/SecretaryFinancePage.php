@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Auth\RolesAndCapabilities;
+use ClinicCore\Application\Finance\MoneyDisplay;
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Bootstrap\App;
 
 /**
@@ -45,7 +50,7 @@ final class SecretaryFinancePage
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::FINANCE_READ)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'finance_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $config = [
@@ -67,6 +72,42 @@ final class SecretaryFinancePage
             // ویزیت انتخاب‌شده از صف امروز (?visit=ID) — پیش‌بارگذاری فرم صدور/تسویه
             'focus_visit' => isset($_GET['visit']) ? (int) $_GET['visit'] : 0,
         ];
+
+        // 067 — واحدِ نمایشِ مبلغ: همان مطبی که REST این صفحه با آن scope می‌گیرد
+        // (عضویتِ فعالِ یکتا؛ TrustedClinicEstablisher::establish با clinic خالی).
+        // اگر scope یکتا نبود، REST خودش خطای scope می‌دهد و هیچ مبلغی رندر
+        // نمی‌شود — نمایش در آن حالت پیش‌فرضِ ریال می‌ماند (بدونِ تبدیل).
+        // مبلغِ ذخیره‌شده و payloadها ریال می‌مانند؛ فقط نمایش/ورودی تبدیل می‌شود.
+        $money_unit      = MoneyDisplay::UNIT_RIAL;
+        $money_clinic_id = 0;
+        try {
+            $money_scope     = ( new TrustedClinicEstablisher( App::db(), new \ClinicCore\Infrastructure\Repository\MembershipRepository( App::db() ) ) )
+                ->establish( (int) get_current_user_id(), null );
+            $money_clinic_id = (int) $money_scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+            $money_unit      = MoneyDisplay::normalize_unit(
+                App::settingsFactory()->forClinic( $money_clinic_id )->get( 'ui.currency' )
+            );
+        } catch ( \Throwable ) {
+            $money_unit      = MoneyDisplay::UNIT_RIAL;
+            $money_clinic_id = 0;
+        }
+        $config['money_unit']  = $money_unit;
+        $config['money_label'] = MoneyDisplay::unit_label( $money_unit );
+
+        // 067 — تنظیمات چاپِ رسیدِ همین مطب: کاغذ + سربرگ/پانوشتِ اضافه؛ خالی = بدونِ اضافه.
+        $config['print_paper']     = 'A4';
+        $config['print_rc_header'] = '';
+        $config['print_rc_footer'] = '';
+        try {
+            $print_cfg                 = 0 === $money_clinic_id ? null : App::settingsFactory()->forClinic( $money_clinic_id );
+            $config['print_paper']     = ( null === $print_cfg || 'A5' !== (string) $print_cfg->get( 'print.paper', 'A4' ) ) ? 'A4' : 'A5';
+            $config['print_rc_header'] = (string) $print_cfg->get( 'print.rc_header', '' );
+            $config['print_rc_footer'] = (string) $print_cfg->get( 'print.rc_footer', '' );
+        } catch ( \Throwable ) {
+            $config['print_paper']     = 'A4';
+            $config['print_rc_header'] = '';
+            $config['print_rc_footer'] = '';
+        }
         ?>
 <div class="wrap" dir="rtl" id="cpms-fin-wrap">
     <h1 class="cpms-fin-title">مالی و تسویه</h1>
@@ -97,7 +138,7 @@ final class SecretaryFinancePage
         <h3>آخرین پرداخت‌های بازه</h3>
         <table class="widefat striped">
             <thead>
-                <tr><th>شماره</th><th>فاکتور</th><th>مبلغ (ریال)</th><th>روش</th><th>وضعیت</th><th>تاریخ</th></tr>
+                <tr><th>شماره</th><th>فاکتور</th><th>مبلغ (<?php echo esc_html( $config['money_label'] ); ?>)</th><th>روش</th><th>وضعیت</th><th>تاریخ</th></tr>
             </thead>
             <tbody id="cpms-fin-payments-tbody">
                 <tr><td colspan="6">در حال بارگذاری…</td></tr>
@@ -127,7 +168,7 @@ final class SecretaryFinancePage
     <div id="cpms-fin-tab-balances" class="cpms-fin-tab" style="display:none">
         <table class="widefat striped">
             <thead>
-                <tr><th>شماره فاکتور</th><th>بیمار</th><th>کد پرونده</th><th>باقیمانده (ریال)</th><th>وضعیت</th><th>اقدام</th></tr>
+                <tr><th>شماره فاکتور</th><th>بیمار</th><th>کد پرونده</th><th>باقیمانده (<?php echo esc_html( $config['money_label'] ); ?>)</th><th>وضعیت</th><th>اقدام</th></tr>
             </thead>
             <tbody id="cpms-fin-balances-tbody">
                 <tr><td colspan="6">در حال بارگذاری…</td></tr>
@@ -144,7 +185,7 @@ final class SecretaryFinancePage
                 <input type="hidden" id="cpms-fin-svc-id" value="">
                 <label>کد <input type="text" id="cpms-fin-svc-code" dir="ltr" placeholder="VISIT"></label>
                 <label>نام <input type="text" id="cpms-fin-svc-name" placeholder="ویزیت تخصصی"></label>
-                <label>قیمت (ریال) <input type="number" id="cpms-fin-svc-price" dir="ltr" min="0" step="1"></label>
+                <label>قیمت (<?php echo esc_html( $config['money_label'] ); ?>) <input type="number" id="cpms-fin-svc-price" dir="ltr" min="0" step="any"></label>
                 <div>
                     <button type="button" class="button button-primary" id="cpms-fin-svc-save">ذخیره</button>
                     <button type="button" class="button" id="cpms-fin-svc-cancel" style="display:none">انصراف</button>
@@ -153,7 +194,7 @@ final class SecretaryFinancePage
         </div>
         <table class="widefat striped">
             <thead>
-                <tr><th>کد</th><th>نام</th><th>قیمت (ریال)</th><th>وضعیت</th><th>اقدام</th></tr>
+                <tr><th>کد</th><th>نام</th><th>قیمت (<?php echo esc_html( $config['money_label'] ); ?>)</th><th>وضعیت</th><th>اقدام</th></tr>
             </thead>
             <tbody id="cpms-fin-svc-tbody">
                 <tr><td colspan="5">در حال بارگذاری…</td></tr>
@@ -226,7 +267,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     var STATUS_LABELS = {
         consultation_completed: 'پایان ویزیت', awaiting_payment: 'در انتظار پرداخت', paid: 'پرداخت‌شده'
     };
-    var METHOD_LABELS = { cash: 'نقدی', card_pos: 'کارت‌خوان', online: 'آنلاین', other: 'سایر' };
+    var METHOD_LABELS = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', online: 'آنلاین', other: 'سایر' };
 
     // دیالوگِ مشترکِ داخل‌صفحه (assets/js/cpms-dialog.js؛ در <head> لود می‌شود).
     // fail-closed: اگر در دسترس نبود، «لغو» فرض می‌شود و هیچ عملی انجام نمی‌شود.
@@ -289,6 +330,21 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     var MAX_INPUT_LEN = 40;
     var INVISIBLE_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB]/;
 
+    // 067 — واحدِ نمایشِ مبلغ («ui.currency» همین مطب): مبلغِ ذخیره‌شده و
+    // payload ریال می‌ماند؛ فقط نمایش و ورودیِ فرم تبدیل می‌شود (۱ تومان = ۱۰ ریال).
+    // مقداردهی با گاردِ typeof تا ناحیهٔ استخراج‌شدهٔ spec (بدون CFG) هم ریال بماند.
+    var MONEY_UNIT = (typeof CFG !== 'undefined' && CFG && CFG.money_unit === 'toman') ? 'toman' : 'rial';
+    // ریالِ ذخیره‌شده → مقدارِ نمایش (تومان: تقسیم بر ۱۰، حداکثر یک رقمِ اعشار)
+    function dispVal(n) {
+        var v = Math.round(Number(n || 0));
+        return MONEY_UNIT === 'toman' ? v / 10 : v;
+    }
+    // مقدارِ نمایش (ورودی فرم) → ریالِ ذخیره‌شده (عدد صحیح)
+    function toRial(v) {
+        var n = Number(v || 0);
+        return MONEY_UNIT === 'toman' ? Math.round(n * 10) : Math.round(n);
+    }
+
     function hasBadInput(el) {
         return Boolean(el && el.validity && el.validity.badInput === true);
     }
@@ -345,8 +401,36 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         return { ok: true, value: value };
     }
 
+    // 067 — ورودیِ مبلغ در واحدِ نمایش → عددِ ریالِ ذخیره‌شده. در حالتِ تومان
+    // حداکثر یک رقمِ اعشار مجاز است (۱٫۵ تومان = ۱۵ ریال)؛ در ریال همان قانونِ
+    // عددِ صحیحِ سخت‌گیرانه برقرار می‌ماند. خروجی: value همیشه ریال است.
+    function validateDispMoney(input, options) {
+        var opts = options || {};
+        if (MONEY_UNIT !== 'toman') { return validateMoneyAmount(input, opts); }
+        if (typeof input !== 'string') { return { ok: false, error: 'مبلغ نامعتبر است.' }; }
+        if (INVISIBLE_RE.test(input)) {
+            return { ok: false, error: 'مبلغ نامعتبر است. کاراکترهای نامرئی یا کنترلی مجاز نیستند.' };
+        }
+        var str = trimAsciiWhitespace(input);
+        if (str === '') {
+            return opts.required === false
+                ? { ok: true, blank: true }
+                : { ok: false, error: opts.blankError || 'این مقدار الزامی است.' };
+        }
+        var normalized = normalizeDigits(str);
+        if (!/^[0-9]+(?:\.[0-9])?$/.test(normalized)) {
+            return { ok: false, error: 'مبلغ نامعتبر است. عدد تومان با حداکثر یک رقم اعشار و بدون جداکننده مجاز است.' };
+        }
+        var rial = toRial(Number(normalized));
+        var min = (opts.min !== undefined && opts.min !== null) ? opts.min : (opts.allowZero === true ? 0 : 1);
+        if (!Number.isSafeInteger(rial) || rial < min || rial > MAX_MONEY) {
+            return { ok: false, error: 'مبلغ خارج از محدوده مجاز است.' };
+        }
+        return { ok: true, value: rial };
+    }
+
     function validateRefundAmount(input) {
-        return validateMoneyAmount(input, {
+        return validateDispMoney(input, {
             required: true,
             allowZero: false,
             min: 1,
@@ -407,6 +491,13 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         return fmt(n) + ' ' + String(currency || 'ریال');
     }
 
+    // 067 — برچسبِ واحدِ نمایش (هم‌زوجِ MONEY_UNIT در ناحیهٔ اعتبارسنجی بالا)
+    // + نمایشِ مبلغِ payload با واحدِ همین مطب.
+    var MONEY_LABEL = CFG.money_label || 'ریال';
+    function dispMoney(n) {
+        return money(dispVal(n), MONEY_UNIT === 'toman' ? MONEY_LABEL : 'IRR');
+    }
+
     function fmtTime(dt) {
         if (!dt) { return '—'; }
         var d = new Date(String(dt).replace(' ', 'T') + 'Z');
@@ -428,6 +519,9 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     // ---------- داشبورد (D18) ----------
 
     function loadSummary() {
+        if (['cpms-fin-from', 'cpms-fin-to'].some(function (id) { return !document.getElementById(id).validity.valid; })) {
+            return Promise.reject(new Error('تاریخ بازه را به شمسی و به‌صورت کامل وارد کنید.'));
+        }
         var from = document.getElementById('cpms-fin-from').value || CFG.today;
         var to = document.getElementById('cpms-fin-to').value || CFG.today;
         return api('GET', 'finance/summary?from=' + from + '&to=' + to).then(function (r) {
@@ -442,10 +536,10 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         var rev = s.revenue || {};
         var ob = s.open_balances || {};
         var stats = [
-            ['دریافتی بازه', fmt(rev.total), '#1c7c3c'],
-            ['بازپرداختی', fmt(rev.refunded), '#b32d2e'],
+            ['دریافتی بازه', fmt(dispVal(rev.total)), '#1c7c3c'],
+            ['بازپرداختی', fmt(dispVal(rev.refunded)), '#b32d2e'],
             ['تعداد تراکنش', fmt(rev.payment_count), '#2271b1'],
-            ['بدهی باز (کل)', fmt(ob.total), '#e07b39'],
+            ['بدهی باز (کل)', fmt(dispVal(ob.total)), '#e07b39'],
             ['فاکتور باز', fmt(ob.invoice_count), '#8c8f94']
         ];
         document.getElementById('cpms-fin-stats').innerHTML = stats.map(function (c) {
@@ -464,7 +558,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             : s.payments.map(function (p) {
                 return '<tr><td dir="ltr">' + esc(p.payment_number) + '</td>' +
                     '<td dir="ltr">#' + p.invoice_id + '</td>' +
-                    '<td>' + fmt(p.amount) + '</td>' +
+                    '<td>' + fmt(dispVal(p.amount)) + '</td>' +
                     '<td>' + (METHOD_LABELS[p.method] || esc(p.method)) + '</td>' +
                     '<td><span class="cpms-fin-badge ' + esc(p.status) + '">' + esc(p.status) + '</span></td>' +
                     '<td dir="ltr">' + fmtTime(p.paid_at) + '</td></tr>';
@@ -534,7 +628,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 return '<tr><td dir="ltr">' + esc(v.invoice_number) + '</td>' +
                     '<td>' + esc(v.patient_name) + '</td>' +
                     '<td dir="ltr">' + esc(v.mrn) + '</td>' +
-                    '<td><strong>' + fmt(v.balance) + '</strong></td>' +
+                    '<td><strong>' + fmt(dispVal(v.balance)) + '</strong></td>' +
                     '<td><span class="cpms-fin-badge ' + esc(v.status) + '">' + esc(v.status) + '</span></td>' +
                     '<td><button class="button button-small" data-inv="' + v.id + '">جزئیات</button></td></tr>';
             }).join('');
@@ -563,7 +657,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             : state.services.map(function (s) {
                 return '<tr><td dir="ltr">' + esc(s.code) + '</td>' +
                     '<td>' + esc(s.name) + '</td>' +
-                    '<td>' + fmt(s.price) + '</td>' +
+                    '<td>' + fmt(dispVal(s.price)) + '</td>' +
                     '<td>' + (s.is_active ? 'فعال' : 'غیرفعال') + '</td>' +
                     '<td>' +
                     '<button class="button button-small" data-sact="edit" data-id="' + s.id + '">ویرایش</button> ' +
@@ -584,7 +678,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 document.getElementById('cpms-fin-svc-id').value = s.id;
                 document.getElementById('cpms-fin-svc-code').value = s.code;
                 document.getElementById('cpms-fin-svc-name').value = s.name;
-                document.getElementById('cpms-fin-svc-price').value = s.price;
+                document.getElementById('cpms-fin-svc-price').value = dispVal(s.price);
                 document.getElementById('cpms-fin-svc-cancel').style.display = 'inline-block';
             } else {
                 askConfirm('تعرفه «' + s.name + '» غیرفعال شود؟ (اقلام فاکتور تاریخی حفظ می‌شوند)')
@@ -608,7 +702,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 notice('قیمت تعرفه نامعتبر است. عدد صحیح وارد کنید.', 'warning');
                 return;
             }
-            var svcPriceRes = validateMoneyAmount(svcPriceEl.value, {
+            var svcPriceRes = validateDispMoney(svcPriceEl.value, {
                 required: true, allowZero: true, min: 0, max: MAX_MONEY
             });
             if (!svcPriceRes.ok) {
@@ -649,17 +743,17 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         state.issueVisit = visitId;
         var body = document.getElementById('cpms-fin-issue-body');
         var options = state.services.filter(function (s) { return s.is_active; })
-            .map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' — ' + fmt(s.price) + ' ریال</option>'; })
+            .map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' — ' + fmt(dispVal(s.price)) + ' ' + MONEY_LABEL + '</option>'; })
             .join('');
         body.innerHTML =
-            '<p class="description">اقلام فاکتور — از تعرفه یا قلم دستی (شرح + قیمت). مبالغ به ریال.</p>' +
+            '<p class="description">اقلام فاکتور — از تعرفه یا قلم دستی (شرح + قیمت). مبالغ به ' + MONEY_LABEL + '.</p>' +
             '<div class="cpms-fin-items" id="cpms-fin-items"></div>' +
             '<button type="button" class="button" id="cpms-fin-add-svc"' + (options ? '' : ' style="display:none"') + '>＋ از تعرفه‌ها</button> ' +
             '<button type="button" class="button" id="cpms-fin-add-manual">＋ قلم دستی</button>' +
             '<div class="cpms-fin-sep"></div>' +
             '<div class="cpms-fin-form">' +
-            '<label>تخفیف کل (ریال) <input type="number" id="cpms-fin-inv-discount" dir="ltr" min="0" step="1" value="0"></label>' +
-            '<label>مالیات (ریال) <input type="number" id="cpms-fin-inv-tax" dir="ltr" min="0" step="1" value="0"></label>' +
+            '<label>تخفیف کل (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-inv-discount" dir="ltr" min="0" step="any" value="0"></label>' +
+            '<label>مالیات (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-inv-tax" dir="ltr" min="0" step="any" value="0"></label>' +
             '<button type="button" class="button button-primary" id="cpms-fin-issue-submit">صدور فاکتور</button>' +
             '</div>';
         document.getElementById('cpms-fin-issue-title').textContent = 'صدور فاکتور — ویزیت #' + visitId;
@@ -678,14 +772,14 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (fromCatalog) {
             row.innerHTML = '<select class="cpms-fin-i-svc">' + options + '</select>' +
                 '<input type="number" class="cpms-fin-i-qty" dir="ltr" min="0.01" step="1" value="1" title="تعداد">' +
-                '<input type="number" class="cpms-fin-i-price" dir="ltr" min="0" step="1" placeholder="قیمت (خالی=تعرفه)">' +
-                '<input type="number" class="cpms-fin-i-disc" dir="ltr" min="0" step="1" value="0" title="تخفیف قلم">' +
+                '<input type="number" class="cpms-fin-i-price" dir="ltr" min="0" step="any" placeholder="قیمت (خالی=تعرفه)">' +
+                '<input type="number" class="cpms-fin-i-disc" dir="ltr" min="0" step="any" value="0" title="تخفیف قلم">' +
                 '<button type="button" class="button" title="حذف">✕</button>';
         } else {
             row.innerHTML = '<input type="text" class="cpms-fin-i-desc" placeholder="شرح قلم">' +
                 '<input type="number" class="cpms-fin-i-qty" dir="ltr" min="0.01" step="1" value="1" title="تعداد">' +
-                '<input type="number" class="cpms-fin-i-price" dir="ltr" min="0" step="1" placeholder="قیمت واحد">' +
-                '<input type="number" class="cpms-fin-i-disc" dir="ltr" min="0" step="1" value="0" title="تخفیف قلم">' +
+                '<input type="number" class="cpms-fin-i-price" dir="ltr" min="0" step="any" placeholder="قیمت واحد">' +
+                '<input type="number" class="cpms-fin-i-disc" dir="ltr" min="0" step="any" value="0" title="تخفیف قلم">' +
                 '<button type="button" class="button" title="حذف">✕</button>';
         }
         row.querySelector('button').addEventListener('click', function () {
@@ -719,7 +813,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 notice('تخفیف قلم نامعتبر است.', 'warning');
                 notified = true; ok = false; return;
             }
-            var itemDiscRes = validateMoneyAmount(discEl.value, {
+            var itemDiscRes = validateDispMoney(discEl.value, {
                 required: false, allowZero: true, min: 0, max: MAX_MONEY
             });
             if (!itemDiscRes.ok) {
@@ -730,7 +824,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 notice('قیمت واحد نامعتبر است.', 'warning');
                 notified = true; ok = false; return;
             }
-            var itemPriceRes = validateMoneyAmount(priceEl.value, {
+            var itemPriceRes = validateDispMoney(priceEl.value, {
                 required: !svc, allowZero: true, min: 0, max: MAX_MONEY
             });
             if (!itemPriceRes.ok) {
@@ -757,7 +851,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             notice('تخفیف فاکتور نامعتبر است.', 'warning');
             return;
         }
-        var invDiscRes = validateMoneyAmount(invDiscEl.value, {
+        var invDiscRes = validateDispMoney(invDiscEl.value, {
             required: false, allowZero: true, min: 0, max: MAX_MONEY
         });
         if (!invDiscRes.ok) {
@@ -769,7 +863,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             notice('مالیات فاکتور نامعتبر است.', 'warning');
             return;
         }
-        var invTaxRes = validateMoneyAmount(invTaxEl.value, {
+        var invTaxRes = validateDispMoney(invTaxEl.value, {
             required: false, allowZero: true, min: 0, max: MAX_MONEY
         });
         if (!invTaxRes.ok) {
@@ -825,13 +919,13 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     function renderInvoice(inv) {
         var items = (inv.items || []).map(function (i) {
             return '<tr><td>' + esc(i.description) + '</td><td>' + fmt(i.quantity) + '</td>' +
-                '<td>' + fmt(i.unit_price) + '</td><td>' + fmt(i.amount) + '</td></tr>';
+                '<td>' + fmt(dispVal(i.unit_price)) + '</td><td>' + fmt(dispVal(i.amount)) + '</td></tr>';
         }).join('');
         var pays = (inv.payments || []).map(function (p) {
-            return '<tr><td dir="ltr">' + esc(p.payment_number) + '</td><td>' + fmt(p.amount) + '</td>' +
+            return '<tr><td dir="ltr">' + esc(p.payment_number) + '</td><td>' + fmt(dispVal(p.amount)) + '</td>' +
                 '<td>' + (METHOD_LABELS[p.method] || esc(p.method)) + '</td>' +
                 '<td><span class="cpms-fin-badge ' + esc(p.status) + '">' + esc(p.status) + '</span></td>' +
-                '<td>' + fmt(p.refunded_amount || 0) + '</td>' +
+                '<td>' + fmt(dispVal(p.refunded_amount || 0)) + '</td>' +
                 '<td>' + paymentActions(p) + '</td></tr>';
         }).join('');
         var adj = inv.adjustments || { credit: 0, debit: 0 };
@@ -839,13 +933,13 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         var html =
             '<table class="widefat striped"><tbody>' +
             '<tr><td style="width:110px">وضعیت</td><td><span class="cpms-fin-badge ' + esc(inv.status) + '">' + esc(inv.status) + '</span></td></tr>' +
-            '<tr><td>جمع اقلام</td><td>' + fmt(inv.subtotal) + '</td></tr>' +
-            '<tr><td>تخفیف</td><td>' + fmt(inv.discount) + '</td></tr>' +
-            '<tr><td>مالیات</td><td>' + fmt(inv.tax) + '</td></tr>' +
-            '<tr><td>جمع کل</td><td><strong>' + fmt(inv.total) + '</strong></td></tr>' +
-            '<tr><td>پرداخت‌شده</td><td>' + fmt(inv.paid_amount) + '</td></tr>' +
-            '<tr><td>باقیمانده</td><td><strong style="color:#b32d2e">' + fmt(inv.balance) + '</strong></td></tr>' +
-            '<tr><td>اصلاحات</td><td>اعتبار: ' + fmt(adj.credit) + ' / بدهی: ' + fmt(adj.debit) + '</td></tr>' +
+            '<tr><td>جمع اقلام</td><td>' + fmt(dispVal(inv.subtotal)) + '</td></tr>' +
+            '<tr><td>تخفیف</td><td>' + fmt(dispVal(inv.discount)) + '</td></tr>' +
+            '<tr><td>مالیات</td><td>' + fmt(dispVal(inv.tax)) + '</td></tr>' +
+            '<tr><td>جمع کل</td><td><strong>' + fmt(dispVal(inv.total)) + '</strong></td></tr>' +
+            '<tr><td>پرداخت‌شده</td><td>' + fmt(dispVal(inv.paid_amount)) + '</td></tr>' +
+            '<tr><td>باقیمانده</td><td><strong style="color:#b32d2e">' + fmt(dispVal(inv.balance)) + '</strong></td></tr>' +
+            '<tr><td>اصلاحات</td><td>اعتبار: ' + fmt(dispVal(adj.credit)) + ' / بدهی: ' + fmt(dispVal(adj.debit)) + '</td></tr>' +
             '</tbody></table>' +
             '<h3>اقلام</h3><table class="widefat striped"><thead><tr><th>شرح</th><th>تعداد</th><th>قیمت واحد</th><th>مبلغ</th></tr></thead><tbody>' + items + '</tbody></table>';
         if (pays) {
@@ -854,18 +948,18 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         html += '<div class="cpms-fin-sep"></div>';
         if (CFG.can_payment && open) {
             html += '<h3>ثبت پرداخت (D13)</h3><div class="cpms-fin-form">' +
-                '<label>مبلغ (ریال) <input type="number" id="cpms-fin-pay-amount" dir="ltr" min="1" step="1" value="' + (inv.balance || 0) + '"></label>' +
+                '<label>مبلغ (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-pay-amount" dir="ltr" min="1" step="any" value="' + dispVal(inv.balance) + '"></label>' +
                 '<label>روش <select id="cpms-fin-pay-method">' +
-                '<option value="cash">نقدی</option><option value="card_pos">کارت‌خوان</option>' +
-                '<option value="online">آنلاین</option><option value="other">سایر</option></select></label>' +
+                '<option value="cash">نقدی</option><option value="card_to_card">کارت به کارت</option>' +
+                '<option value="card_pos">کارتخوان</option></select></label>' +
                 '<label>مرجع (اختیاری) <input type="text" id="cpms-fin-pay-ref" dir="ltr"></label>' +
                 '<button type="button" class="button button-primary" id="cpms-fin-pay-submit">ثبت پرداخت</button>' +
-                '</div><p class="cpms-fin-muted">Idempotency-Key برای هر دکمه یک‌بار ساخته می‌شود (TP-02) — ارسال تکراری همان پرداخت را برمی‌گرداند.</p>';
+                '</div><p class="cpms-fin-muted">برای جلوگیری از ثبت تکراری، کلید هر پرداخت یک‌بار ساخته می‌شود — ارسال دوباره همان پرداخت را برمی‌گرداند.</p>';
         }
         if (CFG.can_adjust && open) {
             html += '<h3>اصلاح فاکتور (D15)</h3><div class="cpms-fin-form">' +
                 '<label>نوع <select id="cpms-fin-adj-type"><option value="credit">اعتبار (کسر از بدهی)</option><option value="debit">بدهی (افزایش)</option></select></label>' +
-                '<label>مبلغ (ریال) <input type="number" id="cpms-fin-adj-amount" dir="ltr" min="1" step="1"></label>' +
+                '<label>مبلغ (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-adj-amount" dir="ltr" min="1" step="any"></label>' +
                 '<label>دلیل <input type="text" id="cpms-fin-adj-reason"></label>' +
                 '<button type="button" class="button" id="cpms-fin-adj-submit">ثبت اصلاح</button>' +
                 '</div>';
@@ -894,7 +988,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                     notice('مبلغ پرداخت نامعتبر است.', 'warning');
                     return;
                 }
-                var payAmountRes = validateMoneyAmount(payAmountEl.value, {
+                var payAmountRes = validateDispMoney(payAmountEl.value, {
                     required: true, allowZero: false, min: 1, max: MAX_MONEY
                 });
                 if (!payAmountRes.ok) {
@@ -902,14 +996,16 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                     return;
                 }
                 var headers = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
-                api('POST', 'invoices/' + inv.id + '/payments', {
+                var paymentBody = {
                     amount: payAmountRes.value,
-                    method: document.getElementById('cpms-fin-pay-method').value,
-                    transaction_ref: document.getElementById('cpms-fin-pay-ref').value || null
-                }, headers).then(function (r) {
+                    method: document.getElementById('cpms-fin-pay-method').value
+                };
+                var transactionRef = document.getElementById('cpms-fin-pay-ref').value;
+                if (transactionRef !== '') { paymentBody.transaction_ref = transactionRef; }
+                api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(function (r) {
                     if (r.__status !== 200 && r.__status !== 201) { notice(errMessage(r), 'error'); return; }
                     var replay = r.__status === 200;
-                    notice(replay ? 'این پرداخت قبلاً با همین کلید ثبت شده بود (Replay)' : 'پرداخت ' + r.body.data.payment_number + ' ثبت شد', replay ? 'warning' : 'success');
+                    notice(replay ? 'این پرداخت پیش‌تر ثبت شده است؛ همان نتیجه بازگردانده شد.' : 'پرداخت ' + r.body.data.payment_number + ' ثبت شد', replay ? 'warning' : 'success');
                     refreshAll();
                     openInvoice(inv.id);
                 }).catch(function () { notice('خطای شبکه', 'error'); });
@@ -923,7 +1019,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                     notice('مبلغ اصلاح نامعتبر است.', 'warning');
                     return;
                 }
-                var adjAmountRes = validateMoneyAmount(adjAmountEl.value, {
+                var adjAmountRes = validateDispMoney(adjAmountEl.value, {
                     required: true, allowZero: false, min: 1, max: MAX_MONEY
                 });
                 if (!adjAmountRes.ok) {
@@ -967,7 +1063,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                     }).then(function (rr) {
                         if (rr === null) { return; }
                         // مبلغ بازپرداخت الزامی است؛ خالی یا نامعتبر خطا می‌دهد؛ لغو = انصرافِ کامل.
-                        var amtMsg = 'مبلغ بازپرداخت به ریال (الزامی):';
+                        var amtMsg = 'مبلغ بازپرداخت به ' + MONEY_LABEL + ' (الزامی):';
                         return askPrompt(amtMsg, { inputMode: 'numeric', raw: true }).then(function (amt) {
                             if (amt === null) { return; }
                             var refundRes = validateRefundAmount(amt);
@@ -1009,20 +1105,30 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (!w) { notice('پنجره چاپ توسط مرورگر مسدود شد', 'error'); return; }
         var rows = (rc.items || []).map(function (i) {
             return '<tr><td>' + esc(i.description) + '</td><td>' + fmt(i.quantity) + '</td><td>' +
-                money(i.unit_price) + '</td><td>' + money(i.amount) + '</td></tr>';
+                dispMoney(i.unit_price) + '</td><td>' + dispMoney(i.amount) + '</td></tr>';
         }).join('');
         var pays = (rc.payments || []).map(function (p) {
             return '<tr><td>' + esc(p.payment_number) + '</td><td>' +
-                (METHOD_LABELS[p.method] || esc(p.method)) + '</td><td>' + money(p.amount) +
+                (METHOD_LABELS[p.method] || esc(p.method)) + '</td><td>' + dispMoney(p.amount) +
                 '</td><td>' + esc(p.jalali_paid_at) + '</td></tr>';
         }).join('');
         var t = rc.totals || {};
+        // 067 — تنظیمات چاپِ رسیدِ همین مطب: کاغذِ A4/A5 و سربرگ/پانوشتِ اضافه
+        // (متنِ خالی یعنی بدونِ اضافه — خروجیِ پیشین حفظ می‌شود).
+        var paper = CFG.print_paper === 'A5' ? 'A5' : 'A4';
+        var bodyPad = paper === 'A5' ? '10px' : '16px';
+        var rcHeader = String(CFG.print_rc_header || '');
+        var rcFooter = String(CFG.print_rc_footer || '');
         w.document.write('<!DOCTYPE html><html dir="rtl" lang="fa"><head><meta charset="utf-8">' +
             '<title>رسید ' + esc(rc.invoice_number) + '</title>' +
-            '<style>body{font-family:Tahoma,Arial,sans-serif;padding:16px;font-size:12px}' +
+            '<style>@page{size:' + paper + ' portrait;margin:12mm}' +
+            'body{font-family:Tahoma,Arial,sans-serif;padding:' + bodyPad + ';font-size:12px;max-width:' + (paper === 'A5' ? '420px' : '640px') + ';margin:0 auto}' +
             'h1{font-size:15px;text-align:center;margin:4px 0}table{width:100%;border-collapse:collapse;margin:8px 0}' +
-            'td,th{border-bottom:1px solid #ddd;padding:4px;text-align:right}.tot td{font-weight:bold}.muted{color:#777;text-align:center}</style>' +
+            'td,th{border-bottom:1px solid #ddd;padding:4px;text-align:right}.tot td{font-weight:bold}.muted{color:#777;text-align:center}' +
+            '.rc-extra-header{margin:0 0 8px;font-size:12px;text-align:center;white-space:pre-line}' +
+            '.rc-extra-footer{margin:12px 0 0;font-size:11px;text-align:center;white-space:pre-line}</style>' +
             '</head><body>' +
+            (rcHeader !== '' ? '<div class="rc-extra-header">' + esc(rcHeader) + '</div>' : '') +
             '<h1>' + esc((rc.clinic || {}).name || 'رسید مطب') + '</h1>' +
             '<p class="muted">' + esc(((rc.clinic || {}).address || '') + ' ' + ((rc.clinic || {}).phone || '')) + '</p>' +
             '<table><tr><th>رسید فاکتور</th><td dir="ltr">' + esc(rc.invoice_number) + '</td></tr>' +
@@ -1030,14 +1136,15 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             '<tr><th>بیمار</th><td>' + esc((rc.patient || {}).name || '') + ' (' + esc((rc.patient || {}).mrn || '') + ')</td></tr></table>' +
             '<table><thead><tr><th>شرح</th><th>تعداد</th><th>قیمت</th><th>مبلغ</th></tr></thead><tbody>' + rows + '</tbody></table>' +
             '<table>' +
-            '<tr><th>جمع اقلام</th><td>' + money(t.subtotal, t.currency) + '</td></tr>' +
-            '<tr><th>تخفیف</th><td>' + money(t.discount, t.currency) + '</td></tr>' +
-            '<tr><th>مالیات</th><td>' + money(t.tax, t.currency) + '</td></tr>' +
-            '<tr class="tot"><th>جمع کل</th><td>' + money(t.total, t.currency) + '</td></tr>' +
-            '<tr><th>پرداخت‌شده</th><td>' + money(t.paid_amount, t.currency) + '</td></tr>' +
+            '<tr><th>جمع اقلام</th><td>' + dispMoney(t.subtotal) + '</td></tr>' +
+            '<tr><th>تخفیف</th><td>' + dispMoney(t.discount) + '</td></tr>' +
+            '<tr><th>مالیات</th><td>' + dispMoney(t.tax) + '</td></tr>' +
+            '<tr class="tot"><th>جمع کل</th><td>' + dispMoney(t.total) + '</td></tr>' +
+            '<tr><th>پرداخت‌شده</th><td>' + dispMoney(t.paid_amount) + '</td></tr>' +
             '<tr class="tot"><th>باقی‌مانده</th><td>' +
-            money(t.balance, t.currency) + '</td></tr></table>' +
+            dispMoney(t.balance) + '</td></tr></table>' +
             (pays ? '<table><thead><tr><th>پرداخت</th><th>روش</th><th>مبلغ</th><th>تاریخ</th></tr></thead><tbody>' + pays + '</tbody></table>' : '') +
+            (rcFooter !== '' ? '<div class="rc-extra-footer">' + esc(rcFooter) + '</div>' : '') +
             '<p class="muted">این رسید به‌صورت سیستمی تولید شده است.</p>' +
             '<script>window.onload=function(){window.print();}<\/script>' +
             '</body></html>');

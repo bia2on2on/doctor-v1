@@ -279,7 +279,7 @@ final class ReportsAdminPageTest extends WP_UnitTestCase {
                 'open' => 'پرداخت‌نشده', 'partial' => 'پرداخت جزئی', 'booked' => 'نوبت ثبت شد', 'done' => 'انجام‌شده',
             ],
             'source' => [ 'scheduled' => 'نوبت‌دار', 'walk_in' => 'حضوری' ],
-            'method' => [ 'cash' => 'نقدی', 'card_pos' => 'کارت‌خوان', 'online' => 'آنلاین', 'other' => 'سایر' ],
+            'method' => [ 'cash' => 'نقدی', 'card_to_card' => 'کارت به کارت', 'card_pos' => 'کارتخوان', 'online' => 'آنلاین', 'other' => 'سایر' ],
         ];
         foreach ( $expected as $column => $values ) {
             $rows = [];

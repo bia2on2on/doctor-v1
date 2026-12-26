@@ -33,6 +33,7 @@ final class CpmsAssets
         'cpms-sms',
         'cpms-queue',
         'cpms-finance',
+        'cpms-reports',
         'cpms-doctor',
         'cpms-handwriting',
         'cpms-prescription-print',

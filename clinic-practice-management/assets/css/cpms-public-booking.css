@@ -383,6 +383,24 @@
 	font-variant-numeric: tabular-nums;
 }
 
+/* CPMS-20261224-065 part C1 — a day the practice closed. The Persian note sits
+   where the slots would be, so the day reads as closed instead of merely empty. */
+.cpms-public-booking__day[data-closed="true"] {
+	background: var(--cpms-pb-bg);
+	border-style: dashed;
+}
+
+.cpms-public-booking__day-closed {
+	margin: 0 0 8px;
+	font-size: 0.86rem;
+	font-weight: 600;
+	color: var(--cpms-pb-text);
+}
+
+.cpms-public-booking__day-closed[hidden] {
+	display: none;
+}
+
 .cpms-public-booking__slots {
 	display: flex;
 	flex-wrap: wrap;

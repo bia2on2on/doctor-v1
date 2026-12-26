@@ -613,6 +613,7 @@ final class PublicBookingShortcode
             esc_attr(self::ROOT_CLASS . '__notice'),
             esc_html(self::CLOSED_NOTICE)
         );
+        $lines[] = '<p>برای دیدن نوبت‌های خود یا ورود به حساب بیمار، <a href="' . esc_url( PatientPortalShell::portal_url() ) . '">به درگاه بیمار بروید</a>.</p>';
         $lines[] = '</div>';
 
         return implode('', $lines);
@@ -1539,10 +1540,10 @@ final class PublicBookingShortcode
                 esc_attr( $b . '__input' )
             );
             $lines[] = sprintf(
-                '<label class="%1$s" for="%2$s">%3$s</label><input type="text" class="%4$s" id="%2$s" data-role="reg-birth-date" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" dir="ltr" autocomplete="bday">',
+                '<label class="%1$s" for="%2$s">%3$s</label><input type="text" class="%4$s" id="%2$s" data-role="reg-birth-date" inputmode="numeric" maxlength="10" data-cpms-registration-date="1" placeholder="تاریخ تولد" dir="ltr" autocomplete="bday">',
                 esc_attr( $b . '__label' ),
                 esc_attr( $reg_birth_id ),
-                esc_html( 'تاریخ تولد (میلادی YYYY-MM-DD)' ),
+                esc_html( 'تاریخ تولد' ),
                 esc_attr( $b . '__input' )
             );
             $lines[] = sprintf(
@@ -1968,6 +1969,8 @@ final class PublicBookingShortcode
             '<template data-template="day">'
             . '<div class="%1$s__day">'
             . '<p class="%1$s__day-label" data-fill="jalali"></p>'
+            // CPMS-20261224-065 part C1 — the Persian note a closed day carries.
+            . '<p class="%1$s__day-closed" data-fill="closed-note" hidden></p>'
             . '<div class="%1$s__slots" data-host="slots"></div>'
             . '</div>'
             . '</template>',
@@ -1981,6 +1984,8 @@ final class PublicBookingShortcode
             '<template data-template="week-day">'
             . '<div class="%1$s__day" data-role="week-day">'
             . '<p class="%1$s__day-label"><span data-fill="weekday"></span> <span data-fill="jalali"></span></p>'
+            // CPMS-20261224-065 part C1 — the Persian note a closed day carries.
+            . '<p class="%1$s__day-closed" data-fill="closed-note" hidden></p>'
             . '<div class="%1$s__slots" data-host="slots"></div>'
             . '</div>'
             . '</template>',

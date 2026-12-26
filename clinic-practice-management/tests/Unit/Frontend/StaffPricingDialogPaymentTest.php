@@ -16,8 +16,13 @@ final class StaffPricingDialogPaymentTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/window\.(?:confirm|prompt|alert)\s*\(/', $pricing);
         self::assertStringContainsString('window.CpmsDialog.confirm(', $pricing);
         self::assertSame(3, substr_count($pricing, 'window.CpmsDialog.prompt('));
-        self::assertStringContainsString("'پرداخت ' + rial(amount) + ' ثبت شد.'", $finance);
-        self::assertStringContainsString('var body = { amount: amount, method: method };', $finance);
+        self::assertStringContainsString(
+            // 067 — the success notice shows the converted display amount via the
+            // guarded paidLabel; the stored payload below stays rial (toRial).
+            "'پرداخت ' + paidLabel + ' ثبت شد.'",
+            $finance
+        );
+        self::assertStringContainsString('var body = { amount: toRial(amount), method: method };', $finance);
     }
 
     public function test_node_vm_spec(): void

@@ -66,6 +66,37 @@ final class AdminClinicSelector {
     }
 
     /**
+     * The only Clinic the actor may select for the capability, when there is exactly one.
+     *
+     * Settings screens use this so a sole-practice user does not have to pick a
+     * practice: the value comes from choices() (active membership AND the
+     * capability) and is still re-verified by establish() before each read or
+     * write, so permissions do not widen. More than one, or none, returns null
+     * and the caller keeps the explicit-selection behaviour.
+     */
+    public static function sole_choice( int $actor_user_id, string $capability ): ?int {
+        $choices = self::choices( $actor_user_id, $capability );
+
+        return 1 === count( $choices ) ? (int) $choices[0]['clinic_id'] : null;
+    }
+
+    /**
+     * Persian explanation and next-step link for an actor with no selectable Clinic.
+     *
+     * Shown by settings pages in place of the "pick a practice" hint: without
+     * a practice there is nothing to pick, so the page points at the first
+     * practice setup instead of leaving a dead end.
+     */
+    public static function render_no_practice_notice(): void {
+        ?>
+        <div class="notice notice-info inline" data-cpms-no-practice="1"><p>
+            <?php echo esc_html( 'شما به هیچ مطبی دسترسی ندارید و چیزی برای انتخاب نیست. برای ادامه، اولین مطب خود را بسازید:' ); ?>
+            <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-first-practice-setup' ) ); ?>"><?php echo esc_html( 'راه‌اندازی مطب من' ); ?></a>
+        </p></div>
+        <?php
+    }
+
+    /**
      * Raw selector value from a request array.
      *
      * Returns null when the selector is absent or empty, and 0 when it is

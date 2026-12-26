@@ -313,6 +313,11 @@
    * Accessible popup calendar grid for ONE enhanced field. Built once per
    * field; shown/hidden on demand. Returns {element, open, close, toggle}.
    */
+  function dateIso(input) {
+    return input.getAttribute('data-cpms-jalali-post') === '1'
+      ? jalaliTextToIso(input.value) || '' : input.value;
+  }
+
   function buildCalendarPopup(nativeInput, entryInput, triggerBtn, onPick) {
     var popup = document.createElement('div');
     popup.className = 'cpms-jalali-popup';
@@ -341,6 +346,26 @@
     header.appendChild(prevBtn);
     header.appendChild(title);
     header.appendChild(nextBtn);
+    var selectors = document.createElement('div');
+    function selector(name, first, last, labels) {
+      var select = document.createElement('select');
+      select.setAttribute('aria-label', name);
+      for (var n = first; n <= last; n++) {
+        var option = document.createElement('option');
+        option.value = String(n);
+        option.textContent = labels ? labels[n - 1] : toPersianDigits(n);
+        select.appendChild(option);
+      }
+      selectors.appendChild(select);
+      select.addEventListener('change', function () {
+        view.jm = Number(monthSelect.value);
+        view.jy = Number(yearSelect.value);
+        render();
+      });
+      return select;
+    }
+    var monthSelect = selector('ماه', 1, 12, JALALI_MONTHS);
+    var yearSelect = selector('سال', SUPPORTED_MIN_YEAR, SUPPORTED_MAX_YEAR);
 
     var grid = document.createElement('div');
     grid.className = 'cpms-jalali-grid';
@@ -360,6 +385,7 @@
     daysWrap.className = 'cpms-jalali-days';
 
     popup.appendChild(header);
+    popup.appendChild(selectors);
     popup.appendChild(weekdayRow);
     grid.appendChild(daysWrap);
     popup.appendChild(grid);
@@ -373,7 +399,9 @@
     }
 
     function render() {
-      title.textContent = toPersianDigits(String(view.jy)) + ' ' + JALALI_MONTHS[view.jm - 1];
+      title.textContent = JALALI_MONTHS[view.jm - 1] + ' ' + toPersianDigits(view.jy);
+      monthSelect.value = String(view.jm);
+      yearSelect.value = String(view.jy);
       daysWrap.innerHTML = '';
       dayButtons = [];
       var firstG = toGregorian(view.jy, view.jm, 1);
@@ -385,7 +413,7 @@
         filler.className = 'cpms-jalali-day cpms-jalali-day-empty';
         daysWrap.appendChild(filler);
       }
-      var selectedIso = nativeInput.value;
+      var selectedIso = dateIso(nativeInput);
       var selectedJ = selectedIso ? (function () {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(selectedIso);
         return m ? toJalali(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)) : null;
@@ -478,8 +506,8 @@
       if (stepMonth(1)) { render(); }
     });
 
-    function openPopup() {
-      var iso = nativeInput.value;
+    function openPopup(keepEntryFocus) {
+      var iso = dateIso(nativeInput);
       var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
       var j = m ? toJalali(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)) : null;
       if (!j) { j = todayJalali(); }
@@ -492,7 +520,7 @@
       for (var i = 0; i < dayButtons.length; i += 1) {
         if (dayButtons[i].tabIndex === 0) { focusable = dayButtons[i]; break; }
       }
-      (focusable || prevBtn).focus();
+      if (!keepEntryFocus) { (focusable || prevBtn).focus(); }
       document.addEventListener('mousedown', onOutsideClick, true);
     }
 
@@ -506,7 +534,7 @@
 
     function onOutsideClick(ev) {
       if (popup.hidden) { return; }
-      if (popup.contains(ev.target) || ev.target === triggerBtn) { return; }
+      if (popup.contains(ev.target) || ev.target === triggerBtn || ev.target === entryInput) { return; }
       closePopup();
     }
 
@@ -528,11 +556,6 @@
     wrap.className = 'cpms-jalali-field';
 
     var entryId = 'cpms-jalali-entry-' + uidCounter;
-
-    var label = document.createElement('label');
-    label.className = 'cpms-jalali-label';
-    label.setAttribute('for', entryId);
-    label.textContent = 'شمسی:';
 
     var entry = document.createElement('input');
     entry.type = 'text';
@@ -573,10 +596,12 @@
     // through on the way to a different final date.
     var settingNativeIso = false;
     function setNativeIso(iso, dispatch) {
-      if (input.value === iso) { return; }
+      var posted = input.getAttribute('data-cpms-jalali-post') === '1'
+        ? toAsciiDigits(isoToJalaliText(iso)) : iso;
+      if (input.value === posted) { return; }
       settingNativeIso = true;
       try {
-        input.value = iso;
+        input.value = posted;
       } finally {
         settingNativeIso = false;
       }
@@ -587,7 +612,7 @@
     }
 
     function syncEntryFromNative() {
-      entry.value = isoToJalaliText(input.value);
+      entry.value = isoToJalaliText(dateIso(input));
       entry.removeAttribute('aria-invalid');
       status.textContent = '';
       input.setCustomValidity('');
@@ -633,7 +658,7 @@
     function liveValidateEntry() {
       var raw = entry.value;
       var ascii = toAsciiDigits(raw || '').trim();
-      var syncedAscii = toAsciiDigits(isoToJalaliText(input.value) || '').trim();
+      var syncedAscii = toAsciiDigits(isoToJalaliText(dateIso(input)) || '').trim();
 
       if (ascii === '' && input.value === '') {
         entry.removeAttribute('aria-invalid');
@@ -694,7 +719,7 @@
         // Preserve an existing native ISO value that isoToJalaliText cannot
         // represent in 1300..1499 (e.g. historical birth_date 1900..1920),
         // so tabbing/blurring an empty Shamsi field never erases stored data.
-        if (input.value === '' || isoToJalaliText(input.value) !== '') {
+        if (input.value === '' || isoToJalaliText(dateIso(input)) !== '') {
           setNativeIso('', true);
         }
         return;
@@ -727,7 +752,18 @@
       syncEntryFromNative();
     });
 
-    entry.addEventListener('input', liveValidateEntry);
+    entry.addEventListener('input', function () {
+      var raw = entry.value;
+      if (/^[0-9۰-۹٠-٩]{5,8}$/.test(raw) || /^[0-9۰-۹٠-٩]{4}\/[0-9۰-۹٠-٩]{3,4}$/.test(raw)) {
+        var digits = raw.replace(/\//g, '');
+        entry.value = digits.slice(0, 4) + '/' + digits.slice(4, 6) + (digits.length > 6 ? '/' + digits.slice(6) : '');
+      }
+      liveValidateEntry();
+    });
+    entry.addEventListener('click', function () { if (popup.element.hidden) { popup.open(true); } });
+    wrap.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !popup.element.hidden) { popup.close(); entry.focus(); ev.preventDefault(); }
+    });
     entry.addEventListener('blur', commitEntry);
     entry.addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter') {
@@ -765,14 +801,28 @@
     }
 
     input.parentNode.insertBefore(wrap, input);
-    wrap.appendChild(input);
-    wrap.appendChild(label);
-    wrap.appendChild(entry);
-    wrap.appendChild(triggerBtn);
+    var control = document.createElement('span');
+    control.className = 'cpms-jalali-control';
+    wrap.appendChild(control);
+    control.appendChild(input);
+    control.appendChild(entry);
+    control.appendChild(triggerBtn);
     wrap.appendChild(popup.element);
-    wrap.appendChild(status);
+    control.appendChild(status);
 
     syncEntryFromNative();
+    var caption = input.labels && input.labels[0];
+    entry.setAttribute('aria-label', input.getAttribute('aria-label') || (caption && caption.textContent.trim()) || 'تاریخ');
+    if (caption && caption.htmlFor === input.id) { caption.htmlFor = entry.id; }
+    function syncFlags() {
+      entry.disabled = triggerBtn.disabled = input.disabled;
+      entry.required = input.required && !(input.value && !isoToJalaliText(dateIso(input)));
+    }
+    syncFlags();
+    input.cpmsSyncDateFlags = syncFlags;
+    input.addEventListener('invalid', function (ev) { ev.preventDefault(); entry.focus(); });
+    input.tabIndex = -1;
+    input.hidden = true;
   }
 
   function enhanceAll(root) {
@@ -803,7 +853,10 @@
     observerStarted = true;
     var observer = new MutationObserver(function (mutations) {
       var needsScan = false;
-      for (var i = 0; i < mutations.length && !needsScan; i += 1) {
+      for (var i = 0; i < mutations.length; i += 1) {
+        if (mutations[i].type === 'attributes' && mutations[i].target.cpmsSyncDateFlags) {
+          mutations[i].target.cpmsSyncDateFlags();
+        }
         var added = mutations[i].addedNodes || [];
         for (var j = 0; j < added.length; j += 1) {
           var node = added[j];
@@ -835,10 +888,13 @@
         }
       }
     });
-    observer.observe(target, { childList: true, subtree: true });
+    observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['required', 'disabled'] });
   }
 
   function initJalaliDateUx() {
+    // Server-rendered forms whose named text control carries a Jalali POST value.
+    var jalaliPosts = document.querySelectorAll('input[data-cpms-jalali-post="1"]');
+    for (var i = 0; i < jalaliPosts.length; i++) { enhanceField(jalaliPosts[i]); }
     enhanceAll(document);
     startDynamicObserver();
   }

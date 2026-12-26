@@ -476,7 +476,7 @@ $cpms_reception_cfg = [
         return;
     }
 
-    var POLL_MS = 5000;
+    var POLL_MS = 10000;
     var scopeGeneration = 0;
 
     var state = {
@@ -2289,6 +2289,7 @@ $cpms_reception_cfg = [
         var birthNode = el('sr-create-birth-date');
         var genderNode = el('sr-create-gender');
         var nid = nidNode ? String(nidNode.value || '').trim() : '';
+        if (birthNode && birthNode.validity && !birthNode.validity.valid) return;
         var birth = birthNode ? String(birthNode.value || '').trim() : '';
         var gender = genderNode ? String(genderNode.value || '').trim() : '';
         if (nid) {
@@ -2839,6 +2840,7 @@ $cpms_reception_cfg = [
     function slotsCurrent() {
         var clinician = el('sr-slots-clinician');
         var date = el('sr-slots-date');
+        if (date && date.validity && !date.validity.valid) return { clinicianId: null, date: '' };
         return {
             clinicianId: clinician && clinician.value ? Number(clinician.value) : null,
             date: date && date.value ? String(date.value) : ''
@@ -3270,17 +3272,23 @@ $cpms_reception_cfg = [
         slotsScope();
     }());
 
-    function poll() {
-        if (!state.clinicId || !state.locationId) {
-            window.setTimeout(poll, POLL_MS);
-            return;
-        }
-        loadBoard(true).then(function () {
-            window.setTimeout(poll, POLL_MS);
-        }, function () {
-            window.setTimeout(poll, POLL_MS);
-        });
+    var pollTimer = null;
+    var pollBusy = false;
+    function schedulePoll() {
+        window.clearTimeout(pollTimer);
+        if (document.visibilityState === 'visible') pollTimer = window.setTimeout(poll, POLL_MS);
     }
+    function poll() {
+        if (document.visibilityState !== 'visible' || pollBusy) return;
+        if (!state.clinicId || !state.locationId) { schedulePoll(); return; }
+        pollBusy = true;
+        function finish() { pollBusy = false; schedulePoll(); }
+        loadBoard(true).then(finish, finish);
+    }
+    document.addEventListener('visibilitychange', function () {
+        window.clearTimeout(pollTimer);
+        if (document.visibilityState === 'visible') poll();
+    });
 
     setStatus('در حال بارگذاری کلینیک‌های مجاز…', null);
     loadContext().then(function () {
@@ -3289,6 +3297,6 @@ $cpms_reception_cfg = [
         }
         setStatus(state.clinicId ? 'ابتدا موقعیت عملیاتی را انتخاب کنید.' : 'ابتدا کلینیک را انتخاب کنید.', null);
         return null;
-    }).then(poll);
+    }).then(schedulePoll);
 }());
 </script>

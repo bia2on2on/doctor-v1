@@ -297,6 +297,19 @@ final class App
      */
     private static array $health_services = [];
 
+    /** Invalidate request-local lookups before writes, DDL and transaction boundaries. */
+    public static function invalidate_before_query( string $sql ): string {
+        // Includes direct wpdb calls, core option writes, migrations, restore and rollback.
+        // Unknown statements deliberately invalidate rather than risk keeping stale scope.
+        if ( ! preg_match( '/^\s*(?:SELECT|SHOW|DESCRIBE|EXPLAIN)\b/i', $sql ) ) {
+            \ClinicCore\Application\Backup\RestoreBarrierStore::flush_memo();
+            \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+            \ClinicCore\Infrastructure\Repository\MembershipRepository::flush_active_cache();
+            \ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService::flush_org_cache();
+        }
+        return $sql;
+    }
+
     public static function boot(): void
     {
         // Phase 17 profiling: request-profile start marker. A memoized no-op unless
@@ -304,7 +317,13 @@ final class App
         // only); deliberately before the idempotence guard so a repeated boot still
         // restarts the profile exactly like a fresh request would.
         RequestProfiler::mark_boot();
+        add_filter( 'query', [ self::class, 'invalidate_before_query' ], PHP_INT_MAX );
         \ClinicCore\Application\Backup\RestoreBarrierGate::register();
+        // Scope resolution caches are per-request: a long-lived PHP process
+        // must not serve one request's Clinic scope to the next.
+        add_action( 'shutdown', [ \ClinicCore\Application\Scope\SystemClinicResolver::class, 'flush' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Drop per-request scope caches at request end.
+        add_action( 'shutdown', [ \ClinicCore\Infrastructure\Repository\MembershipRepository::class, 'flush_active_cache' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Drop per-request membership cache at request end.
+        add_action( 'shutdown', [ \ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService::class, 'flush_org_cache' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Drop per-request organization cache at request end.
 
         // ==================================================================
         // Frontend عمومی (خارج از wp-admin) — Phase 8 Slice 1 / FR-3.5 / UC-01
@@ -432,6 +451,7 @@ final class App
 				( new HealthController() )->register_routes();
 				( new OtpController( self::otpService() ) )->register_routes();
 				( new SmsController( self::smsService() ) )->register_routes();
+				( new \ClinicCore\Rest\RecallController( self::recall_service(), self::recall_access() ) )->register_routes();
 				( new BookingController( self::bookingService(), self::patient_session_scope() ) )->register_routes();
 				( new PatientController( self::patientService(), self::patient_access(), self::patient_binding_promoter(), self::patient_registration_service() ) )->register_routes();
 				( new QueueController( self::visitService() ) )->register_routes();
@@ -439,6 +459,8 @@ final class App
 				( new ClinicalController( self::clinicalService() ) )->register_routes();
 				( new FilesController( self::medicalFileService() ) )->register_routes();
 				( new ClinicianPhotoController( self::clinician_photo_service() ) )->register_routes();
+				// P2-028 — پیش‌نمایشِ نشانِ مطب؛ عمداً عمومی نیست (مجموعهٔ Routeهای Public قفل شده است).
+				( new \ClinicCore\Rest\PracticeLogoController( \ClinicCore\Application\Appearance\ClinicLogoService::create() ) )->register_routes();
 				( new FinanceController( self::financeService() ) )->register_routes();
 				( new HandwritingController( self::handwritingService() ) )->register_routes();
 				( new NotificationsController( self::notificationService() ) )->register_routes();
@@ -573,6 +595,49 @@ final class App
         LocationAdminPage::register(); // Phase 4 — شعبه‌ها (Location master data: create + name/timezone update)
 
         SettingsAdmin::register();
+        \ClinicCore\Admin\PracticeSettingsP2::register(); // P2-028 — ذخیرهٔ «پرونده و فایل‌ها» / «مالی» / «ظاهر» (admin_post + nonce)
+        // 067 — بخش «چاپ اسناد»: کلیدهای print.* از DEFAULTS خوانده می‌شوند؛
+        // رندر با فرمِ عمومی ClinicSettingsPage و نوشتن با ClinicSettingsService.
+        \ClinicCore\Application\Clinic\ClinicSettingsService::register_group(
+            'print',
+            array(
+                'label'       => 'چاپ اسناد',
+                'description' => 'اندازهٔ کاغذ و سربرگ و پانوشتِ نسخهٔ چاپی و رسید مالی، برای همین مطب.',
+                'fields'      => array(
+                    'print.paper'     => array(
+                        'label' => 'اندازهٔ کاغذ',
+                        'type'  => 'enum',
+                        'enum'  => array( 'A4', 'A5' ),
+                        'help'  => 'اندازهٔ کاغذِ چاپِ نسخهٔ نوشتاری و رسید مالی.',
+                    ),
+                    'print.rx_header' => array(
+                        'label'      => 'سربرگ نسخهٔ چاپی',
+                        'type'       => 'text',
+                        'max_length' => 200,
+                        'help'       => 'متنِ بالای نسخه؛ خالی بماند سربرگِ اضافه چاپ نمی‌شود.',
+                    ),
+                    'print.rx_footer' => array(
+                        'label'      => 'پانوشت نسخهٔ چاپی',
+                        'type'       => 'text',
+                        'max_length' => 200,
+                        'help'       => 'متنِ زیرِ نسخه، پیش از خطِ ثبتِ Audit؛ خالی بماند چاپ نمی‌شود.',
+                    ),
+                    'print.rc_header' => array(
+                        'label'      => 'سربرگ رسید',
+                        'type'       => 'text',
+                        'max_length' => 200,
+                        'help'       => 'متنِ بالای رسیدِ چاپی؛ خالی بماند سربرگِ اضافه چاپ نمی‌شود.',
+                    ),
+                    'print.rc_footer' => array(
+                        'label'      => 'پانوشت رسید',
+                        'type'       => 'text',
+                        'max_length' => 200,
+                        'help'       => 'متنِ زیرِ رسیدِ چاپی؛ خالی بماند چاپ نمی‌شود.',
+                    ),
+                ),
+            )
+        );
+        \ClinicCore\Admin\ClinicSettingsPage::register(); // P1 — نویسندهٔ مشترک تنظیمات مطب (اطلاعات مطب/نوبت‌دهی) + نقطهٔ توسعهٔ بسته‌های بعدی
         SystemPage::register();
         ClinicianAdminPage::register(); // ADR-0031 / Part 2 — Setup UI پزشک + برنامه هفتگی
         RoleCapabilitiesPage::register(); // ADR-0030 / Part 1 — مدیریت دسترسی نقش‌ها
@@ -581,10 +646,14 @@ final class App
         PatientPortalPage::register(); // ADR-0030 / Part 1 — مقصد بیمار بعد از OTP
         PrescriptionPrintPage::register(); // ADR-0031 / Part 2 — چاپ نسخه (P12)
         SmsSettingsPage::register();
+        \ClinicCore\Admin\P3PracticeSettings::register();
         SecretaryQueuePage::register();
         SecretaryFinancePage::register();
         \ClinicCore\Admin\ReportsAdminPage::register();
         DoctorDashboardPage::register();
+        \ClinicCore\Admin\RecallPanel::register();
+        // CPMS-20261224-059 (box F) — the Clinic-wide holiday calendar handlers.
+        \ClinicCore\Admin\ClinicHolidayPage::register();
         DoctorHandwritingPage::register();
         PatientAdminPage::register(); // Chunk G — Patient Management Entry (operational, capability-driven)
         \ClinicCore\Admin\ClinicReceptionRecoveryPage::register(); // Classic V1 — reception recovery (clinician-location assignment, Persian, Clinic-local)
@@ -2107,7 +2176,9 @@ final class App
             new MedicalFileRepository(self::db()),
             $storageResolver,
             self::settingsFactory(),
-            self::audit()
+            self::audit(),
+            // P2-028 — سقفِ مؤثر و نوع‌های مجازِ همین مطب، از یک منبع.
+            new \ClinicCore\Application\Clinical\PracticeFileSettingsService( self::settingsFactory() )
         );
     }
 
@@ -2341,6 +2412,22 @@ final class App
             $registry->register(new GenericApiSmsProvider(
                 static fn (): array => (array) self::settings()->get('sms.generic', [])
             ));
+            // CPMS-20261224-052 (box B6): the Iranian panels, each built from its
+            // own official documentation. IPPanel (which includes MaxSMS) is
+            // registered first because the box asks for it to be built first.
+            $http      = new \ClinicCore\Infrastructure\Sms\Http\WpSmsHttpClient();
+            $providers = array(
+                new \ClinicCore\Infrastructure\Sms\Providers\IppanelSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\KavenegarSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\MelipayamakSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\SmsIrSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\FarazSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\GhasedakSmsProvider( $http ),
+                new \ClinicCore\Infrastructure\Sms\Providers\CustomConnectionSmsProvider( $http ),
+            );
+            foreach ( $providers as $cpms_recall_provider ) {
+                $registry->register( $cpms_recall_provider );
+            }
             if (function_exists('do_action')) {
                 do_action('cpms_sms_provider', $registry);
             }
@@ -2487,6 +2574,35 @@ final class App
      */
     private static function singleton_pid_record( string $slot ): void {
         self::$singleton_pids[ $slot ] = (int) getmypid();
+    }
+
+    /**
+     * CPMS-20261224-052 — the return reminder (recall).
+     *
+     * Built on demand and not cached: the service holds no state beyond the
+     * database handle, and building it fresh keeps it scope-neutral in the same
+     * way SmsService is (see the note at the top of that class).
+     */
+    public static function recall_service(): \ClinicCore\Application\Recall\RecallService {
+        return new \ClinicCore\Application\Recall\RecallService( self::db() );
+    }
+
+    /** Who may read and write a return reminder (box B2). */
+    public static function recall_access(): \ClinicCore\Application\Recall\RecallAccess {
+        return new \ClinicCore\Application\Recall\RecallAccess(
+            new \ClinicCore\Infrastructure\Repository\MembershipRepository( self::db() ),
+            self::authorization_service(),
+            self::doctor_patient_scope()
+        );
+    }
+
+    /** The job that sends the reminder SMS (box B4). */
+    public static function recall_reminder_handler(): \ClinicCore\Application\Jobs\RecallReminderHandler {
+        return new \ClinicCore\Application\Jobs\RecallReminderHandler(
+            self::db(),
+            self::recall_service(),
+            self::settingsFactory()
+        );
     }
 
     public static function db(): CpmsDb
@@ -2646,6 +2762,22 @@ final class App
 
     public static function organization_clinic_provisioning_service(): \ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService {
         return new \ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService( self::db(), self::audit() );
+    }
+
+    /**
+     * ADR-0032 — the «ساختمان پزشکان» run of the SINGLE setup wizard. A thin
+     * orchestrator over facility_setup_service(); it holds no state of its own
+     * beyond the per-Clinic run record and grants no authority by existing.
+     */
+    public static function building_setup_run_service(): \ClinicCore\Application\Onboarding\BuildingSetupRunService {
+        static $service     = null;
+        static $service_pid = null;
+        if ( $service === null || $service_pid !== (int) getmypid() ) {
+            $service     = new \ClinicCore\Application\Onboarding\BuildingSetupRunService();
+            $service_pid = (int) getmypid();
+        }
+
+        return $service;
     }
 
     public static function audit(): AuditLogger
@@ -3153,6 +3285,12 @@ final class App
                         self::jobs()
                     ))($payload);
                 })
+                ->register(
+                    'recall.reminder',
+                    static function ( array $payload ): void {
+                        self::recall_reminder_handler()( $payload );
+                    }
+                )
                 ->register('report.export', static function (array $payload): void {
                     // T: Clinic از `payload_json.clinic_id` — ولی payload یک
                     // «انتخابِ عملیات» است، نه مجوز و نه contextِ موردِ اعتماد.
@@ -3308,5 +3446,24 @@ final class App
                 $queue->enqueue($type, [], $now, priority: $priority);
             }
         }
+
+		// One active root per clinic. Lock the clinic row to serialize activation and tick scheduling.
+		$db = self::db();
+		foreach ( $db->fetchAll( 'SELECT id FROM ' . $db->table( 'cpms_clinics' ) . " WHERE status = 'active' ORDER BY id" ) as $clinic ) {
+			$clinic_id = (int) $clinic['id'];
+			$db->transactional(
+				static function () use ( $db, $clinic_id, $queue, $now ): void {
+					$owner = $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_clinics' ) . ' WHERE id = %d AND status = %s FOR UPDATE', [ $clinic_id, 'active' ] );
+					if ( ! $owner ) {
+						return;
+					}
+					$active = $db->fetchValue( 'SELECT id FROM ' . $db->table( 'cpms_jobs' ) . ' WHERE type = %s AND status IN (%s, %s) AND JSON_EXTRACT(payload_json, %s) = %d LIMIT 1', [ 'recall.reminder', 'queued', 'processing', '$.clinic_id', $clinic_id ] );
+					if ( null === $active ) {
+						$queue->enqueue( 'recall.reminder', [ 'clinic_id' => $clinic_id ], $now->modify( '+1 minute' ) );
+					}
+				}
+			);
+		}
+
     }
 }

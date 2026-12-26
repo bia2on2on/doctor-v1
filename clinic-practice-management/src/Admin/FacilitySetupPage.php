@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Onboarding\FacilitySetupException;
 use ClinicCore\Application\Onboarding\FacilitySetupService;
 use ClinicCore\Application\Onboarding\FacilityTypeCatalog;
@@ -119,7 +122,7 @@ final class FacilitySetupPage {
 
     public static function render(): void {
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         $actor_id      = (int) get_current_user_id();
         $service       = self::service();
@@ -226,7 +229,7 @@ final class FacilitySetupPage {
 
     public static function handle(): void {
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if ( ! isset( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), self::NONCE ) ) {
             wp_die( esc_html__( 'درخواست نامعتبر است.', 'cpms' ), 403 );

@@ -81,13 +81,11 @@ final class FinancePortalController extends RestBase {
 	/** Phase 12 Slice 4 — the existing capability that authorizes a paid checkout. */
 	private const CHECKOUT_CAP = RolesAndCapabilities::QUEUE_CHECKOUT;
 
-	/**
-	 * Phase 12 Slice 3 — methods this portal slice exposes. `online` stays a
-	 * backend method on the existing D13 contract; it is deliberately NOT
-	 * exposed here, and `card_pos` means only “recorded manually” — no device
-	 * communication of any kind is implemented or implied.
-	 */
-	private const PAYMENT_METHODS = array( 'cash', 'card_pos', 'other' );
+	/** Methods accepted for new payment captures. */
+	private const PAYMENT_METHODS = array( 'cash', 'card_to_card', 'card_pos' );
+
+	/** Stored methods retained for reading existing payment records. */
+	private const READABLE_PAYMENT_METHODS = array( 'cash', 'card_to_card', 'card_pos', 'online', 'other' );
 
 	private const RESULT_LIMIT = 100;
 
@@ -439,6 +437,7 @@ final class FinancePortalController extends RestBase {
 						'captured_count'      => 0,
 						'captured_total'      => '0.00',
 						'cash_total'          => '0.00',
+						'card_to_card_total'  => '0.00',
 						'card_pos_total'      => '0.00',
 						'other_total'         => '0.00',
 						'issued_count'        => 0,
@@ -519,9 +518,10 @@ final class FinancePortalController extends RestBase {
 		);
 
 		$captured_count = 0;
-		$cash_cents     = 0;
-		$card_cents     = 0;
-		$other_cents    = 0;
+		$cash_cents         = 0;
+		$card_to_card_cents = 0;
+		$card_cents         = 0;
+		$other_cents        = 0;
 		foreach ( is_array( $payment_agg_rows ) ? $payment_agg_rows : array() as $agg ) {
 			$method          = (string) ( $agg['method'] ?? '' );
 			$cnt             = (int) ( $agg['cnt'] ?? 0 );
@@ -529,13 +529,15 @@ final class FinancePortalController extends RestBase {
 			$captured_count += $cnt;
 			if ( 'cash' === $method ) {
 				$cash_cents += $net_cents;
+			} elseif ( 'card_to_card' === $method ) {
+				$card_to_card_cents += $net_cents;
 			} elseif ( 'card_pos' === $method ) {
 				$card_cents += $net_cents;
 			} else {
 				$other_cents += $net_cents;
 			}
 		}
-		$captured_cents = $cash_cents + $card_cents + $other_cents;
+		$captured_cents = $cash_cents + $card_to_card_cents + $card_cents + $other_cents;
 
 		// Aggregate invoices issued in the Location-local window.
 		$invoice_agg = $db->fetchRow(
@@ -584,7 +586,7 @@ final class FinancePortalController extends RestBase {
 			$local_dt      = ( new DateTimeImmutable( (string) $lrow['created_at'], $utc_zone ) )->setTimezone( $timezone );
 			$local_ymd     = $local_dt->format( 'Y-m-d' );
 			$method_val    = (string) ( $lrow['method'] ?? 'other' );
-			if ( ! in_array( $method_val, self::PAYMENT_METHODS, true ) ) {
+			if ( ! in_array( $method_val, self::READABLE_PAYMENT_METHODS, true ) ) {
 				$method_val = 'other';
 			}
 			$payments[] = array(
@@ -612,6 +614,7 @@ final class FinancePortalController extends RestBase {
 					'captured_count'      => $captured_count,
 					'captured_total'      => $format_money( $captured_cents ),
 					'cash_total'          => $format_money( $cash_cents ),
+					'card_to_card_total'  => $format_money( $card_to_card_cents ),
 					'card_pos_total'      => $format_money( $card_cents ),
 					'other_total'         => $format_money( $other_cents ),
 					'issued_count'        => (int) ( $invoice_agg['issued_cnt'] ?? 0 ),
@@ -933,9 +936,7 @@ final class FinancePortalController extends RestBase {
 		$params = $this->body( $request );
 		$method = isset( $params['method'] ) && is_string( $params['method'] ) ? $params['method'] : '';
 		if ( ! in_array( $method, self::PAYMENT_METHODS, true ) ) {
-			// `online` remains a backend method on the existing shared route but
-			// is deliberately not exposed by this Staff Portal slice.
-			return $this->error( 'CLINIC_VALIDATION_FAILED', 422, 'روش پرداخت نامعتبر است (cash/card_pos/other)' );
+			return $this->error( 'CLINIC_VALIDATION_FAILED', 422, 'روش پرداخت نامعتبر است.' );
 		}
 
 		// Only the three delegated fields are forwarded; the amount contract

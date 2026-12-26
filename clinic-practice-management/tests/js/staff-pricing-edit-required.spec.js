@@ -111,18 +111,27 @@ async function sourceAndStubOptions() {
 
   const calls = [], errors = [], prompts = [];
   let values = [];
+  // 067 — pin updated old→new: editCharge now reads the per-clinic display
+  // unit, so the extracted fragment runs against the template's own helper
+  // functions (moneyUnit/moneyLabel/dispVal/toRial/checkDispMoney) with the
+  // module-level MONEY_UNITS mirror stubbed empty = the rial default clinic.
   const ctx = {
     window: { CpmsDialog: { prompt: (message, options) => {
       prompts.push([message, options]);
       return Promise.resolve(values.shift());
     } } },
     state: { visitId: 42 },
+    MONEY_UNITS: {},
     setStatus: (...a) => errors.push(a),
     mutate: (...a) => calls.push(a),
-    Promise, Number, String
+    Promise, Number, String, Math, isFinite
   };
   vm.createContext(ctx);
-  vm.runInContext(body, ctx);
+  vm.runInContext(
+    fn(pricing, 'moneyUnit') + fn(pricing, 'moneyLabel') + fn(pricing, 'dispVal')
+    + fn(pricing, 'toRial') + fn(pricing, 'checkDispMoney') + body,
+    ctx
+  );
 
   values = ['الف', '2500', '3'];
   await ctx.editCharge(CHARGE);
@@ -213,12 +222,19 @@ async function endToEndEditCharge() {
   const ctx = {
     window: {}, document: doc, console, Promise, String, Number,
     state: { visitId: 42 },
+    MONEY_UNITS: {},
     setStatus() {},
     mutate: (...a) => calls.push(a)
   };
   vm.createContext(ctx);
   vm.runInContext(dialogSrc, ctx);
-  vm.runInContext(fn(pricing, 'editCharge'), ctx);
+  // 067 — editCharge reads the per-clinic display unit: run it with the
+  // template's own helper functions (rial default clinic, MONEY_UNITS empty).
+  vm.runInContext(
+    fn(pricing, 'moneyUnit') + fn(pricing, 'moneyLabel') + fn(pricing, 'dispVal')
+    + fn(pricing, 'toRial') + fn(pricing, 'checkDispMoney') + fn(pricing, 'editCharge'),
+    ctx
+  );
 
   const job = ctx.editCharge(CHARGE);
   for (const answer of ['خدمت', '2500', '3']) {

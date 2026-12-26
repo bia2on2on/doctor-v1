@@ -80,8 +80,13 @@ final class PublicShortcodeAdminPageTest extends TestCase {
 	}
 
 	public function testClinicMustBeSelectedExplicitlyEvenForSingleMembership(): void {
-		self::assertStringContainsString( '<option value="">انتخاب Clinic</option>', $this->source );
-		self::assertStringContainsString( 'Clinic را صریحاً انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.', $this->source );
+		// CPMS-20261224-065 (combined tree) — behaviour-change expectation updated,
+		// no method deleted and no assertion removed.
+		// OLD: '<option value="">انتخاب Clinic</option>'. NEW: 'انتخاب مطب', because
+		// CPMS-20261224-059 changed the on-screen wording of this admin page from
+		// "Clinic" to the Persian "مطب" and this source assertion was left behind.
+		self::assertStringContainsString( '<option value="">انتخاب مطب</option>', $this->source );
+		self::assertStringContainsString( 'مطب را صریحاً انتخاب کنید؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود.', $this->source );
 		self::assertStringNotContainsString( '1 === count( $clinic_choices )', $this->source );
 	}
 }

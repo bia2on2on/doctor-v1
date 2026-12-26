@@ -115,10 +115,10 @@ identifiers (`clinic_id`, `organization_id`, `patient_id`, `wp_user_id`,
   or deleted). Any unscoped, foreign, or suffix-colliding OTP audit row blocks
   teardown.
 - **`cpms_rate_limits`:** Only entity-scoped keys exclusively owned by the fixture
-  (`otp-day:<0900-mobile>`, `otp-hour:<0900-mobile>`,
-  `otp-send-guard:<sha256(0900-mobile)>` — the schema 0031 OTP issue guard, keyed
-  by the same synthetic mobile — `login-user:<32-hex-persona>`, and
-  per-fixture-user keys such as `booking-<uid>`) are deleted during teardown.
+  (`otp-day:<keyed-HMAC>`, `otp-hour:<keyed-HMAC>`, and
+  `otp-send-guard:<keyed-HMAC>` derived with the production `otp` domain and
+  synthetic mobile, `login-user:<32-hex-persona>`, and per-fixture-user keys such
+  as `booking-<uid>`, `booking-prepare-<uid>`, and `sms-patient-<uid>`) are deleted during teardown.
   Globally shared per-IP counters (`otp-ip:<ip>`, `otp-verify-ip:<ip>`,
   `login-ip:<ip>`) cannot be proven to belong exclusively to the demo from an IP
   match alone and are **preserved** across teardown (left for production CPMS's

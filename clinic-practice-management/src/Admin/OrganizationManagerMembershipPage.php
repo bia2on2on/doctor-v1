@@ -30,7 +30,7 @@ final class OrganizationManagerMembershipPage {
     public static function render(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         $actor_id      = (int) get_current_user_id();
         $organizations = App::organization_clinic_provisioning_service()->organizations_for_manager(
@@ -119,7 +119,7 @@ final class OrganizationManagerMembershipPage {
     public static function handle(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::NONCE_ACTION );
         $actor_id        = (int) get_current_user_id();

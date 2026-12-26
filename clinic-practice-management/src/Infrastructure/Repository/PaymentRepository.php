@@ -136,23 +136,23 @@ final class PaymentRepository
             $params
         ) ?: [];
 
-        $byMethod = ['cash' => 0.0, 'card_pos' => 0.0, 'online' => 0.0, 'other' => 0.0];
+        $by_method = ['cash' => 0.0, 'card_to_card' => 0.0, 'card_pos' => 0.0, 'online' => 0.0, 'other' => 0.0];
         $total = 0.0;
         $refunded = 0.0;
         $count = 0;
         foreach ($rows as $r) {
             $net = (float) $r['amount'] - (float) $r['refunded_amount'];
             $method = (string) $r['method'];
-            if (!isset($byMethod[$method])) {
-                $byMethod[$method] = 0.0;
+            if ( ! isset( $by_method[ $method ] ) ) {
+                $by_method[ $method ] = 0.0;
             }
-            $byMethod[$method] += $net;
+            $by_method[ $method ] += $net;
             $total += $net;
             $refunded += (float) $r['refunded_amount'];
             $count++;
         }
 
-        return ['total' => $total, 'by_method' => $byMethod, 'refunded' => $refunded, 'count' => $count];
+        return ['total' => $total, 'by_method' => $by_method, 'refunded' => $refunded, 'count' => $count];
     }
 
     /**

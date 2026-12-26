@@ -20,10 +20,18 @@ async function main() {
   assert(pricing.includes('editCharge(charge);'));
   const calls = [], errors = [], prompts = [];
   const charge = { id: 8, description: 'خدمت', unit_amount: '1200', quantity: '2', note: 'یادداشت' };
-  const ctx = { window: {}, state: { visitId: 42 }, setStatus: (...a) => errors.push(a),
-    mutate: (...a) => calls.push(a), Promise, Number, String };
+  // 067 — pin updated old→new: editCharge reads the per-clinic display unit,
+  // so the fragment runs with the template's own helper functions and the
+  // module-level MONEY_UNITS mirror stubbed empty = the rial default clinic.
+  const ctx = { window: {}, state: { visitId: 42 }, MONEY_UNITS: {}, setStatus: (...a) => errors.push(a),
+    mutate: (...a) => calls.push(a), Promise, Number, String, Math, isFinite };
   vm.createContext(ctx);
-  vm.runInContext(fn(pricing, 'removeCharge') + fn(pricing, 'editCharge'), ctx);
+  vm.runInContext(
+    fn(pricing, 'moneyUnit') + fn(pricing, 'moneyLabel') + fn(pricing, 'dispVal')
+    + fn(pricing, 'toRial') + fn(pricing, 'checkDispMoney')
+    + fn(pricing, 'removeCharge') + fn(pricing, 'editCharge'),
+    ctx
+  );
   ctx.removeCharge(charge); ctx.editCharge(charge);
   assert.strictEqual(calls.length, 0); assert.strictEqual(errors.length, 2);
   assert(errors.every(x => x[1] === 'error' && x[0]));
@@ -49,13 +57,21 @@ async function main() {
   const money = require(path.join(root, 'assets/js/cpms-money.js'));
   async function payment(helper) {
     let posted, status;
+    // 067 — pin updated old→new: submitPayment converts the display-unit input
+    // with the template's own helpers (moneyUnit/dispVal/toRial) and labels the
+    // success message with MONEY_LABEL; MONEY_UNITS empty = the rial clinic.
     const p = { money: helper, state:{ selectedInvoice: 12, paymentKey: '', mutating: false },
       payAmountInput:{value:'1200000'}, payMethodSelect:{value:'cash'}, payRefInput:{value:' ref '},
       paySubmitNode:{}, paymentKey:()=> 'key', enqueue:f=>f(),
+      MONEY_UNITS: {}, MONEY_LABEL: 'ریال',
       request:(...args)=>{ posted=args; return Promise.resolve({ok:true}); },
       payload:()=>({}), closePayForm:()=>{}, setStatus:(message)=>{status=message;}, refreshAll:()=>{},
       Number, String, Math, isFinite };
-    vm.createContext(p); vm.runInContext(fn(finance, 'rial') + fn(finance, 'submitPayment'), p);
+    vm.createContext(p); vm.runInContext(
+      fn(finance, 'moneyText') + fn(finance, 'moneyUnit') + fn(finance, 'dispVal') + fn(finance, 'toRial')
+      + fn(finance, 'rial') + fn(finance, 'submitPayment'),
+      p
+    );
     await p.submitPayment();
     assert.strictEqual(JSON.stringify(posted), JSON.stringify(['/staff/portal/finance/invoices/12/payments', 'POST',
       {amount:1200000, method:'cash', transaction_ref:'ref'}, {'Idempotency-Key':'key'}]));

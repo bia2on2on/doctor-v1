@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\System\QueueDiagnosis;
 use ClinicCore\Bootstrap\App;
@@ -52,6 +55,7 @@ final class SettingsAdmin
     /** برگه‌های هابِ تنظیمات (کلید => برچسب). */
     public const TABS = array(
         'general'    => 'عمومی و لاگ',
+        'holidays'   => 'تقویم تعطیلی',   // CPMS-20261224-059 (box F)
         'sms'        => 'پیامک و اعلان‌ها',
         'shortcodes' => 'کدهای کوتاه',
     );
@@ -68,7 +72,7 @@ final class SettingsAdmin
     public static function render(): void
     {
         if (!current_user_can('cpms_config')) {
-            wp_die('دسترسی ندارید');
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         if ( in_array( MenuNavigation::section(), array( 'codes', 'owned' ), true ) ) {
@@ -100,7 +104,13 @@ final class SettingsAdmin
 
         self::$active_tab = $requested;
         if ( 'sms' === $requested ) {
+            // CPMS-20261224-059 (box A) — the menu item «پیامک» opens THIS tab,
+            // so the step-by-step guide belongs here as well as on the
+            // dedicated SMS screen.
+            self::render_sms_guide();
             SmsSettingsPage::render_body();
+        } elseif ( 'holidays' === $requested ) {
+            self::render_holidays_tab();
         } elseif ( 'shortcodes' === $requested ) {
             PublicShortcodeAdminPage::render_body();
         } else {
@@ -119,6 +129,15 @@ final class SettingsAdmin
     public static function allowed_tabs(): array {
         $tabs = array( 'general' => self::TABS['general'] );
 
+        // CPMS-20261224-059 (box F) — the Clinic-wide holiday calendar. Same
+        // capability the hub itself needs; this tab adds no new permission.
+        if ( current_user_can( RolesAndCapabilities::CONFIG ) ) {
+            $holiday_choices = AdminClinicSelector::choices( (int) get_current_user_id(), RolesAndCapabilities::CONFIG );
+            if ( array() !== $holiday_choices ) {
+                $tabs['holidays'] = self::TABS['holidays'];
+            }
+        }
+
         if ( current_user_can( RolesAndCapabilities::SMS_CONFIG ) ) {
             $choices = AdminClinicSelector::choices( (int) get_current_user_id(), RolesAndCapabilities::SMS_CONFIG );
             if ( array() !== $choices ) {
@@ -131,6 +150,66 @@ final class SettingsAdmin
         }
 
         return $tabs;
+    }
+
+    /**
+     * CPMS-20261224-059 (box F) — the holiday calendar tab body.
+     *
+     * The Clinic is taken from the established scope, and stays out of the request.
+     */
+    private static function render_holidays_tab(): void {
+        // CPMS-20261224-059 (box F) — the Clinic comes from the same selector the
+        // other tabs of this hub use: an explicit request value that is checked
+        // against the membership of this user plus the CONFIG capability. On a
+        // site with several Clinics App::scope() throws, so it is not used here.
+        $actor_user_id       = (int) get_current_user_id();
+        $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display selector; verified against membership + CONFIG below.
+        $clinic_scope        = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::CONFIG );
+        $clinic_id           = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+
+        if ( $clinic_id <= 0 ) {
+            AdminClinicSelector::render_selector(
+                'cpms-settings',
+                'cpms_settings_clinic',
+                AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::CONFIG ),
+                0,
+                'مطب'
+            );
+            RefusalNotice::render_notice( 'no_clinic_selected' );
+
+            return;
+        }
+
+        AdminClinicSelector::render_selector(
+            'cpms-settings',
+            'cpms_settings_clinic',
+            AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::CONFIG ),
+            $clinic_id,
+            'مطب'
+        );
+        ClinicHolidayPage::render( $clinic_id );
+    }
+
+    /**
+     * CPMS-20261224-059 (box A) — the SMS setup guide on the settings tab that
+     * the menu item «پیامک» opens.
+     *
+     * The Clinic is read through the same selector the tab itself is gated on.
+     * When no single Clinic can be established the guide is still shown, because
+     * the steps and the error table explain the work without a Clinic.
+     */
+    private static function render_sms_guide(): void {
+        $clinic_id = 0;
+        try {
+            $actor_user_id       = (int) get_current_user_id();
+            $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display selector; verified against membership + SMS_CONFIG below.
+            $clinic_scope        = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::SMS_CONFIG );
+            $clinic_id           = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+        } catch ( \Throwable $e ) {
+            $clinic_id = 0;
+        }
+
+        SmsSetupGuideView::render_full( $clinic_id );
     }
 
     /** URL یک برگه در هاب. */
@@ -203,10 +282,19 @@ final class SettingsAdmin
         // Clinic-specific configuration requires an explicit, authorized Clinic.
         $actor_user_id       = (int) get_current_user_id();
         $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display selector; verified against membership + CONFIG
-        $clinic_choices      = AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::CONFIG );
-        $clinic_scope        = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::CONFIG );
-        $selected_clinic_id  = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
-        $settings            = $selected_clinic_id > 0 ? App::settingsFactory()->forClinic( $selected_clinic_id ) : null;
+        if ( null === $requested_clinic_id ) {
+            // کاربرِ تک‌مطبی نباید مطب را خودش انتخاب کند؛ فقط وقتی هیچ مطبی
+            // خواسته نشده و دقیقاً یک گزینهٔ مجاز هست. establish دوباره مجوز را می‌سنجد.
+            $sole = AdminClinicSelector::sole_choice( $actor_user_id, RolesAndCapabilities::CONFIG );
+            if ( null !== $sole ) {
+                $requested_clinic_id = $sole;
+            }
+        }
+        $clinic_choices     = AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::CONFIG );
+        $clinic_scope       = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::CONFIG );
+        $selected_clinic_id = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+        $settings           = $selected_clinic_id > 0 ? App::settingsFactory()->forClinic( $selected_clinic_id ) : null;
+        BuildingPracticeForms::practice( $selected_clinic_id );
         ?>
             <?php if ( null !== $queue_diagnosis && 'healthy' !== (string) $queue_diagnosis['state'] ) : ?>
                 <div class="notice <?php echo esc_attr( QueueDiagnosis::severity_is_blocking( (string) $queue_diagnosis['severity'] ) ? 'notice-error' : 'notice-warning' ); ?> cpms-queue-state" data-cpms-queue-state="<?php echo esc_attr( (string) $queue_diagnosis['state'] ); ?>">
@@ -241,14 +329,17 @@ final class SettingsAdmin
             <p class="description">این مقادیر به هیچ درمانگاهی وابسته نیستند و در نصبِ چند‌درمانگاهی هم بدونِ انتخابِ درمانگاه خوانده می‌شوند.</p>
             <table class="form-table" role="presentation">
                 <?php
-                $last_tick_label = 'هرگز';
+                $last_tick_label = 'هنوز اجرا نشده است';
                 if ( $queue['last_tick_at'] ) {
                     $last_tick = (int) $queue['last_tick_at'];
                     try {
                         $tick_date       = gmdate( 'Y-m-d', $last_tick );
                         $tick_time       = PersianDigits::digits( gmdate( 'H:i:s', $last_tick ) );
+                        // CPMS-20261224-059 (box E, audit G2) — the audit found
+                        // the label «به وقت جهانی» confusing: the date IS shown in
+                        // Jalali, and the note below says which clock the time is on.
                         $last_tick_label = Jalali::format_display_ymd( $tick_date )
-                            . ' ' . $tick_time . ' به وقت جهانی';
+                            . ' ساعت ' . $tick_time . ' (ساعت جهانی؛ تاریخ شمسی است)';
                     } catch ( \DomainException ) {
                         $last_tick_label = '—';
                     }
@@ -291,6 +382,7 @@ final class SettingsAdmin
                     <div class="notice notice-error inline" data-cpms-clinic-scope="denied"><p>مطب درخواست‌شده معتبر نیست یا عضویت فعال و مجوز CONFIG آن را ندارید؛ هیچ تنظیم مخصوص مطب نمایش داده نشد.</p></div>
                 <?php elseif ( [] === $clinic_choices ) : ?>
                     <div class="notice notice-info inline" data-cpms-clinic-scope="unavailable"><p>برای مشاهدهٔ تنظیمات مخصوص مطب، عضویت فعال و مجوز CONFIG در یک مطب لازم است. مدیر وردپرس به‌تنهایی مرجع مطب نیست.</p></div>
+                    <?php AdminClinicSelector::render_no_practice_notice(); ?>
                 <?php else : ?>
                     <div class="notice notice-info inline" data-cpms-clinic-scope="required"><p>برای مشاهدهٔ تنظیمات مخصوص مطب، مطب را صریحاً از فهرست بالا انتخاب کنید؛ هیچ مطب‌ی به‌طور پیش‌فرض حدس زده نمی‌شود.</p></div>
                 <?php endif; ?>
@@ -344,7 +436,7 @@ final class SettingsAdmin
         // gate below stays the generic validation failure.
         // phpcs:ignore WordPress.WP.Capabilities.Unknown -- capability registered by this plugin
         if ( ! current_user_can( 'cpms_config' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if (!current_user_can('cpms_config') || !isset($_POST['_wpnonce']) || !wp_verify_nonce($_POST['_wpnonce'], 'cpms_save_settings')) {
             wp_die('اعتبارسنجی ناموفق');

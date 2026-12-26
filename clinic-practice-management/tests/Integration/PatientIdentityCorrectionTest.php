@@ -14,6 +14,7 @@ use ClinicCore\Infrastructure\Repository\PatientLoginRepository;
 use ClinicCore\Settings\Settings;
 use ClinicCore\Tests\Support\RecordingSmsProvider;
 use WP_Session_Tokens;
+use ClinicCore\Tests\Integration\Fixtures\RefusalPageAssert;
 use WP_UnitTestCase;
 
 /**
@@ -31,6 +32,12 @@ use WP_UnitTestCase;
  */
 final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 {
+    /** Heading of the patient-record refusal (RefusalNotice 'patient_page_refused'). */
+    private const PATIENTS_REFUSAL_TITLE = 'شما به پروندهٔ بیماران دسترسی ندارید';
+
+    /** Heading of the missing-record refusal (RefusalNotice 'no_patient_found'). */
+    private const NOT_FOUND_TITLE = 'بیمار پیدا نشد';
+
     private int $secretaryId = 0;
     private int $doctorId = 0;
     private int $accountantId = 0;
@@ -117,7 +124,7 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 
         self::assertTrue( $result['died'] );
         self::assertSame( 403, $result['code'] );
-        self::assertSame( 'دسترسی ندارید', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::PATIENTS_REFUSAL_TITLE, 'correction handler' );
         self::assertSame( '09121110001', $this->readMobile( $patient_id ) );
         self::assertSame( 0, $this->correctionAuditRows( $patient_id ) );
     }
@@ -135,7 +142,7 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 
         self::assertTrue( $result['died'] );
         self::assertSame( 403, $result['code'] );
-        self::assertSame( 'دسترسی ندارید', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::PATIENTS_REFUSAL_TITLE, 'correction handler' );
         self::assertSame( '09121110003', $this->readMobile( $patient_id ) );
         self::assertSame( 0, $this->correctionAuditRows( $patient_id ) );
     }
@@ -153,7 +160,7 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 
         self::assertTrue( $result['died'] );
         self::assertSame( 403, $result['code'] );
-        self::assertSame( 'دسترسی ندارید', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::PATIENTS_REFUSAL_TITLE, 'correction handler' );
         self::assertSame( '09121110005', $this->readMobile( $patient_id ) );
         self::assertSame( 0, $this->correctionAuditRows( $patient_id ) );
     }
@@ -219,7 +226,7 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 
         self::assertTrue( $result['died'] );
         self::assertSame( 404, $result['code'] );
-        self::assertSame( 'بیمار یافت نشد', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::NOT_FOUND_TITLE, 'foreign-clinic patient' );
 
         $stored = (string) $wpdb->get_var(
             $wpdb->prepare( 'SELECT mobile FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $this->foreignPatientId )
@@ -555,7 +562,7 @@ final class PatientIdentityCorrectionTest extends WP_UnitTestCase
 
         self::assertTrue( $captured['died'] );
         self::assertSame( 403, $captured['code'] );
-        self::assertSame( 'دسترسی ندارید', $captured['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $captured['message'], self::PATIENTS_REFUSAL_TITLE, 'edit screen' );
     }
 
     public function testMissingNonceRefusesCorrection(): void

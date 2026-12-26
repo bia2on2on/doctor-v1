@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -63,7 +66,7 @@ final class LocationAdminPage
     public static function render(): void
     {
         if ( ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $notice = get_transient( self::NOTICE_KEY );
@@ -78,7 +81,7 @@ final class LocationAdminPage
         ?>
         <div class="wrap" dir="rtl">
             <h1>شعبه‌ها و محل‌ها</h1>
-            <p class="description">این صفحه فقط برای افزودن و ویرایش یک <strong>Location دیگر داخل مطب انتخاب‌شده</strong> است؛ ساخت مطب جدید زیر Organization از <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinic-management' ) ); ?>">مدیریت مطب‌ها</a> انجام می‌شود. Locationهای غیراصلی را می‌توان بدون حذف سابقه غیرفعال/فعال کرد؛ شعبهٔ اصلی همواره فعال می‌ماند. منطقهٔ زمانی فقط روی آینده اثر دارد و نوبت‌ها، ویزیت‌ها، پرونده‌ها و مالی تاریخی را بازنویسی نمی‌کند.</p>
+            <p class="description">این صفحه فقط برای افزودن و ویرایش یک <strong>محل دیگر داخل مطب انتخاب‌شده</strong> است؛ ساخت مطب جدید در سطح سازمان از <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinic-management' ) ); ?>">مدیریت مطب‌ها</a> انجام می‌شود. محل‌های غیراصلی را می‌توان بدون حذف سابقه غیرفعال/فعال کرد؛ شعبهٔ اصلی همواره فعال می‌ماند. منطقهٔ زمانی فقط روی آینده اثر دارد و نوبت‌ها، ویزیت‌ها، پرونده‌ها و مالی تاریخی را بازنویسی نمی‌کند.</p>
             <?php if ( $clinic_id > 0 ) : ?>
                 <p class="description">نقش‌ها را در <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-staff&clinic_id=' . $clinic_id . '#u_role' ) ); ?>">مدیریت کاربران و دسترسی‌های همین مطب</a> تعیین کنید. نقش عضویت و GRANT/DENY مبتنی بر مطب است؛ این صفحه مجوز یا دسترسی پیش‌فرضِ Location/Clinical/Financial/PHI ایجاد نمی‌کند.</p>
             <?php else : ?>
@@ -207,7 +210,7 @@ final class LocationAdminPage
     public static function save(): void
     {
         if ( ! is_user_logged_in() ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         // current_user_can() جایگزین مجوز Clinic نیست؛ گارد scoped در upsertLocation است.
         check_admin_referer( self::NONCE_ACTION );
@@ -242,7 +245,7 @@ final class LocationAdminPage
     public static function save_lifecycle(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::LIFECYCLE_NONCE_ACTION );
 

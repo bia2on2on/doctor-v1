@@ -20,13 +20,18 @@ final class FacilityTypeCatalogTest extends TestCase {
   self::assertNull(FacilityTypeCatalog::find('unknown'));
   self::assertFalse(FacilityTypeCatalog::is_valid('unknown'));
  }
- public function testHospitalDisclosesInpatientUnsupportedAndBuildingBlocked(): void {
+ public function testHospitalDisclosesInpatientUnsupportedAndBuildingOpenInTheWizard(): void {
   self::assertFalse(FacilityTypeCatalog::flow_supports_inpatient('hospital_network'));
-  self::assertFalse(FacilityTypeCatalog::supports_multi_clinic_provisioning());
+  // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24):
+  // the medical building is opened in the single setup wizard, so this gate is now
+  // open. The inpatient/HIS disclosure above and the forged-flow refusal below stay.
+  self::assertTrue(FacilityTypeCatalog::supports_multi_clinic_provisioning());
   $b = FacilityTypeCatalog::flow_steps('medical_building');
   self::assertNotSame([], $b);
-  self::assertFalse(FacilityTypeCatalog::flow_supports_provisioning('medical_building'));
+  self::assertTrue(FacilityTypeCatalog::flow_supports_provisioning('medical_building'));
   self::assertTrue(FacilityTypeCatalog::flow_supports_provisioning('simple_practice'));
+  // Refusal kept: a flow outside the catalogue stays fail-closed.
+  self::assertFalse(FacilityTypeCatalog::flow_supports_provisioning('forged_flow'));
  }
  public function testFlowStepSelectionIsRealAndFlowSpecific(): void {
   $simple = FacilityTypeCatalog::flow_step_ids('simple_practice');
@@ -93,6 +98,9 @@ final class FacilityTypeCatalogTest extends TestCase {
   self::assertStringContainsString('wp_verify_nonce', $s);
   self::assertStringContainsString('data-cpms-onboarding-flow', $s);
   self::assertStringContainsString('data-cpms-multi-clinic-blocked', $s);
+  // ADR-0032: the opened gate is disclosed with its own marker; the closed marker
+  // above stays in the source as the fail-closed branch.
+  self::assertStringContainsString('data-cpms-building-provisioning-open', $s);
   self::assertStringContainsString('function active_steps', $s);
   self::assertStringContainsString('intended_clinicians', $s);
   self::assertStringContainsString('missing_required_steps', $s);

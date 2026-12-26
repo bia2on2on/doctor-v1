@@ -44,6 +44,11 @@ class Teardown {
 		'cpms_operational_logs',
 		'cpms_rate_limits',
 		'cpms_audit_logs',
+		'cpms_recalls',
+		'cpms_clinic_holidays',
+		'cpms_building_staff_requests',
+		'cpms_building_totals_grants',
+		'cpms_manager_requests',
 		'cpms_message_participants',
 		'cpms_messages',
 		'cpms_message_threads',
@@ -521,7 +526,7 @@ class Teardown {
 	 * partial work or interrupted teardown.
 	 *
 	 * @param array<string,mixed> $manifest Verified manifest.
-	 * @return array{ok:bool,problems:list<string>,plan:list<array{table:string,rows:int,total:int,foreign_rows:int}>,users:list<int>,page_id:int}
+	 * @return array{ok:bool,problems:list<string>,unknown:list<string>,plan:list<array{table:string,predicate:string,rows:int,total:int,foreign_rows:int}>,users:list<int>,page_id:int}
 	 */
 	public function verify( array $manifest ): array {
 		$problems  = array();
@@ -680,7 +685,7 @@ class Teardown {
 	 *
 	 * @param array<string,mixed> $manifest Verified manifest.
 	 * @param int                 $actor_id Acting Administrator.
-	 * @return array{ok:bool,problems:list<string>,plan:list<array{table:string,predicate:string,rows:int,total:int,foreign_rows:int}>,users:list<int>,page_id:int}
+	 * @return array{ok:bool,problems:list<string>,unknown:list<string>,plan:list<array{table:string,predicate:string,rows:int,total:int,foreign_rows:int}>,users:list<int>,page_id:int}
 	 */
 	public function diagnose( array $manifest, int $actor_id = 0 ): array {
 		unset( $actor_id );

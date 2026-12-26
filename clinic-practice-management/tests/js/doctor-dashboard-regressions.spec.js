@@ -385,6 +385,18 @@ async function testSmsRendering(shared) {
   [true, false].forEach(testSecretaryRendering);
   await testSmsRendering(true);
   await testSmsRendering(false);
+  var stale = makeDashboard(true);
+  stale.window.CPMS_DOC.visit_id = 91;
+  var date = stale.node('cpms-doc-fu-date');
+  date.value = '2021-03-20';
+  date.validity = { valid: false };
+  stale.click(button('add-fu', 91));
+  assert.strictEqual(posts(stale).length, 0, 'invalid visible date must not post the prior ISO');
+  date.value = '';
+  date.validity.valid = true;
+  stale.click(button('add-fu', 91));
+  assert.strictEqual(posts(stale).length, 1, 'optional empty date permits save');
+  assert.ok(!Object.hasOwn(JSON.parse(posts(stale)[0].options.body), 'suggested_date'));
   await testReopen();
   await testIndependentReopen();
   console.log('OK: dashboard/queue/SMS presentation and independent reopen flows');
