@@ -22,6 +22,16 @@ final class SystemClinicResolver
 {
     private static ?ClinicScope $cached = null;
 
+    /**
+     * Per-request memo of the last failed resolution.
+     *
+     * The failure path (clinic count ≠ 1) re-ran the COUNT query on every call
+     * because only a successful resolution was cached. Within one request the
+     * clinic count does not change, so the same failure is rethrown from the
+     * memo. Cleared together with the success cache by flush().
+     */
+    private static ?ScopeRequiredException $cached_failure = null;
+
     /** غیرقابل instantiate. */
     private function __construct()
     {
@@ -35,17 +45,22 @@ final class SystemClinicResolver
         if (self::$cached instanceof ClinicScope) {
             return self::$cached;
         }
+        if ( self::$cached_failure instanceof ScopeRequiredException ) {
+            throw self::$cached_failure;
+        }
 
         $count = (int) $db->fetchValue(
             'SELECT COUNT(*) FROM ' . $db->table('cpms_clinics')
         );
         if ($count !== 1) {
-            throw new ScopeRequiredException(
+            $failure              = new ScopeRequiredException(
                 'CLINIC_SCOPE_REQUIRED',
                 'امکان تعیین مطب فعال به‌صورت ضمنی وجود ندارد — تعداد مطب‌های نصب: '
                     . $count . '. Scope صریح لازم است (پارامتر درخواست، Membership کاربر، یا پیکربندی جریان).',
                 ['clinic_count' => $count]
             );
+            self::$cached_failure = $failure;
+            throw $failure;
         }
 
         $clinicId = (int) $db->fetchValue(
@@ -61,5 +76,6 @@ final class SystemClinicResolver
     public static function flush(): void
     {
         self::$cached = null;
+        self::$cached_failure = null;
     }
 }

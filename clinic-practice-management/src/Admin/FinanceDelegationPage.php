@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Finance\FinanceDelegationService;
 use ClinicCore\Application\Finance\FinanceException;
@@ -78,7 +81,7 @@ final class FinanceDelegationPage {
 
 	public static function render(): void {
 		if ( ! current_user_can( 'read' ) ) {
-			wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+			RefusalNotice::die_with( 'finance_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 
 		$actor = (int) get_current_user_id();
@@ -114,7 +117,7 @@ final class FinanceDelegationPage {
 
 	public static function handle(): void {
 		if ( ! current_user_can( 'read' ) ) {
-			wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+			RefusalNotice::die_with( 'finance_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 		check_admin_referer( self::NONCE, '_cpms_nonce' );
 		if ( self::settings_writes_blocked() ) {

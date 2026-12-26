@@ -6,7 +6,8 @@
  * CpmsAssets on CPMS admin screens and by the Staff Portal shell template) so
  * it never leaks into unrelated wp-admin/front-end UI.
  */
-body.cpms-jalali-scope .cpms-jalali-field {
+body.cpms-jalali-scope .cpms-jalali-field,
+.cpms-registration-calendar .cpms-jalali-field {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -14,40 +15,49 @@ body.cpms-jalali-scope .cpms-jalali-field {
   position: relative;
 }
 
-body.cpms-jalali-scope .cpms-jalali-label {
+body.cpms-jalali-scope .cpms-jalali-label,
+.cpms-registration-calendar .cpms-jalali-label {
   font-size: 12px;
   color: #50575e;
   white-space: nowrap;
 }
 
-body.cpms-jalali-scope .cpms-jalali-entry {
+body.cpms-jalali-scope .cpms-jalali-entry,
+.cpms-registration-calendar .cpms-jalali-entry {
   width: 9em;
   text-align: center;
   direction: rtl;
 }
 
-body.cpms-jalali-scope .cpms-jalali-entry[aria-invalid="true"] {
+body.cpms-jalali-scope .cpms-jalali-entry[aria-invalid="true"],
+.cpms-registration-calendar .cpms-jalali-entry[aria-invalid="true"] {
   border-color: #d63638;
 }
 
-body.cpms-jalali-scope .cpms-jalali-trigger {
+body.cpms-jalali-scope .cpms-jalali-trigger,
+.cpms-registration-calendar .cpms-jalali-trigger {
   line-height: 1;
   padding: 2px 8px;
 }
 
-body.cpms-jalali-scope .cpms-jalali-status {
+body.cpms-jalali-scope .cpms-jalali-status,
+.cpms-registration-calendar .cpms-jalali-status {
   font-size: 12px;
   color: #d63638;
   white-space: normal;
   direction: rtl;
 }
 
-body.cpms-jalali-scope .cpms-jalali-status:empty {
+body.cpms-jalali-scope .cpms-jalali-status:empty,
+.cpms-registration-calendar .cpms-jalali-status:empty {
   display: none;
 }
 
-body.cpms-jalali-scope .cpms-jalali-popup {
-  position: absolute;
+body.cpms-jalali-scope .cpms-jalali-popup,
+.cpms-registration-calendar .cpms-jalali-popup {
+  position: static;
+  flex-basis: 100%;
+  box-sizing: border-box;
   z-index: 10000;
   top: 100%;
   inset-inline-start: 0;
@@ -61,7 +71,8 @@ body.cpms-jalali-scope .cpms-jalali-popup {
   min-width: 220px;
 }
 
-body.cpms-jalali-scope .cpms-jalali-popup-header {
+body.cpms-jalali-scope .cpms-jalali-popup-header,
+.cpms-registration-calendar .cpms-jalali-popup-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -69,7 +80,8 @@ body.cpms-jalali-scope .cpms-jalali-popup-header {
   font-weight: 600;
 }
 
-body.cpms-jalali-scope .cpms-jalali-nav {
+body.cpms-jalali-scope .cpms-jalali-nav,
+.cpms-registration-calendar .cpms-jalali-nav {
   background: none;
   border: none;
   cursor: pointer;
@@ -78,20 +90,24 @@ body.cpms-jalali-scope .cpms-jalali-nav {
 }
 
 body.cpms-jalali-scope .cpms-jalali-weekdays,
-body.cpms-jalali-scope .cpms-jalali-days {
+.cpms-registration-calendar .cpms-jalali-weekdays,
+body.cpms-jalali-scope .cpms-jalali-days,
+.cpms-registration-calendar .cpms-jalali-days {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 2px;
   text-align: center;
 }
 
-body.cpms-jalali-scope .cpms-jalali-weekdays span {
+body.cpms-jalali-scope .cpms-jalali-weekdays span,
+.cpms-registration-calendar .cpms-jalali-weekdays span {
   font-size: 11px;
   color: #787c82;
   padding: 2px 0;
 }
 
-body.cpms-jalali-scope .cpms-jalali-day {
+body.cpms-jalali-scope .cpms-jalali-day,
+.cpms-registration-calendar .cpms-jalali-day {
   background: none;
   border: 1px solid transparent;
   border-radius: 3px;
@@ -100,35 +116,56 @@ body.cpms-jalali-scope .cpms-jalali-day {
   font-size: 12px;
 }
 
-body.cpms-jalali-scope .cpms-jalali-day:hover {
+body.cpms-jalali-scope .cpms-jalali-day:hover,
+.cpms-registration-calendar .cpms-jalali-day:hover {
   background: #f0f0f1;
 }
 
-body.cpms-jalali-scope .cpms-jalali-day:focus {
+body.cpms-jalali-scope .cpms-jalali-day:focus,
+.cpms-registration-calendar .cpms-jalali-day:focus {
   outline: 2px solid #2271b1;
   outline-offset: -2px;
 }
 
-body.cpms-jalali-scope .cpms-jalali-day.is-selected {
+body.cpms-jalali-scope .cpms-jalali-day.is-selected,
+.cpms-registration-calendar .cpms-jalali-day.is-selected {
   background: #2271b1;
   color: #fff;
   border-color: #2271b1;
 }
 
-body.cpms-jalali-scope .cpms-jalali-day-empty {
+body.cpms-jalali-scope .cpms-jalali-day-empty,
+.cpms-registration-calendar .cpms-jalali-day-empty {
   cursor: default;
   pointer-events: none;
 }
 
 @media (max-width: 782px) {
-  body.cpms-jalali-scope .cpms-jalali-field {
+  body.cpms-jalali-scope .cpms-jalali-field,
+.cpms-registration-calendar .cpms-jalali-field {
     width: 100%;
   }
-  body.cpms-jalali-scope .cpms-jalali-entry {
+  body.cpms-jalali-scope .cpms-jalali-entry,
+.cpms-registration-calendar .cpms-jalali-entry {
     width: 100%;
     margin-top: 2px;
   }
-  body.cpms-jalali-scope .cpms-jalali-popup {
-    min-width: 260px;
+  body.cpms-jalali-scope .cpms-jalali-popup,
+.cpms-registration-calendar .cpms-jalali-popup {
+    min-width: 0;
+    max-width: 100%;
   }
 }
+
+@media (max-width: 782px) {
+  .cpms-jalali-field :is(.cpms-jalali-day, .cpms-jalali-trigger, .cpms-jalali-nav) { min-height: 44px; }
+}
+
+.cpms-jalali-control > input[hidden] { display: none !important; }
+.cpms-jalali-control { display: inline-grid; align-items: center; position: relative; max-width: 100%; }
+.cpms-jalali-control input.cpms-jalali-entry { box-sizing: border-box; margin: 0; padding-inline-end: 2.8em; direction: ltr; }
+.cpms-jalali-control button.cpms-jalali-trigger { position: absolute; right: 2px; min-height: 0; top: 2px; bottom: 2px; line-height: 1; background: transparent; border: 0; }
+@media (max-width: 782px) { .cpms-jalali-control { width: 100%; } }
+.cpms-jalali-control > .cpms-jalali-entry,
+.cpms-jalali-control > .cpms-jalali-trigger { grid-area: 1 / 1; }
+.cpms-jalali-control > .cpms-jalali-status { grid-row: 2; }

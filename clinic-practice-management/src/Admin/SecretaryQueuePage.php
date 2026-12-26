@@ -63,7 +63,7 @@ final class SecretaryQueuePage
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::QUEUE_READ)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $uid                 = (int) get_current_user_id();
@@ -106,6 +106,18 @@ final class SecretaryQueuePage
         }
         ?>
 <div class="wrap" dir="rtl" id="cpms-queue-wrap">
+		<?php
+		// CPMS-20261224-052 (box B3) — the list of upcoming returns, in the matching
+		// staff dashboard. A secretary sees their own practice (box B2).
+		$cpms_recall_window = isset( $_GET['cpms_recall_window'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only list selector on an already capability-gated screen; sanitize_key() is applied below and the value authorises nothing.
+			? sanitize_key( wp_unslash( $_GET['cpms_recall_window'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- same read-only selector.
+			: 'week';
+		\ClinicCore\Admin\RecallPanel::render_list(
+			(int) get_current_user_id(),
+			(int) $active_clinic_id,
+			$cpms_recall_window
+		);
+		?>
     <h1 class="cpms-q-title">
         صف امروز
         <span class="cpms-q-live" id="cpms-q-live" title="به‌روزرسانی خودکار هر ۳ ثانیه">● زنده</span>

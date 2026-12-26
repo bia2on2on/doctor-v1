@@ -173,7 +173,7 @@ final class PrivateStorageProbePolicyTest extends WP_UnitTestCase
         $reflection = new \ReflectionClass( PrivateStorageReachability::class );
         $prefix     = (string) $reflection->getConstant( 'TRANSIENT_PREFIX' );
         $document   = (string) ( $_SERVER['DOCUMENT_ROOT'] ?? '' );
-        $key        = $prefix . md5( implode( '|', [ $root, (string) home_url( '/' ), ABSPATH, $document ] ) );
+        $key        = $prefix . hash( 'sha256', implode( '|', [ $root, (string) home_url( '/' ), ABSPATH, $document ] ) );
 
         $this->cacheKey = $key;
 

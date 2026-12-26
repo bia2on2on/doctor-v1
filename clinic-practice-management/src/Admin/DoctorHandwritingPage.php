@@ -63,7 +63,7 @@ final class DoctorHandwritingPage
     public static function render(): void
     {
         if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::NOTE_CREATE ) ) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $visit_id      = isset( $_GET['visit_id'] ) ? absint( $_GET['visit_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended

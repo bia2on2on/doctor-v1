@@ -19,8 +19,8 @@ use WP_UnitTestCase;
  *  - Asset ها فقط برای صفحات CPMS (allowlist) به‌صورت scoped لود می‌شوند؛ body class افزوده می‌شود
  *    (عملکرد: بدون کندی سراسری / تداخل با دیگر صفحات).
  *  - Empty state حرفه‌ای با next action (بدون پزشک / بدون پرسنل / بدون بکاپ).
- *  - صفحهٔ Permissions بازطراحی: Role Preset (`می‌تواند / نمی‌تواند`) + توضیح فارسی نقش +
- *    هشدار حساس + Advanced Permissions (جمع‌شونده، گروه‌بندی، جستجو) — با حفظ نام فیلد
+ *  - صفحهٔ Permissions بازطراحی: الگوی نقش (`می‌تواند / نمی‌تواند`) + توضیح فارسی نقش +
+ *    هشدار حساس + مجوزهای پیشرفته (جمع‌شونده، گروه‌بندی، جستجو) — با حفظ نام فیلد
  *    `role_caps[role][]` و مسیر امن backend.
  */
 final class AdminUxDesignTest extends WP_UnitTestCase
@@ -82,7 +82,10 @@ final class AdminUxDesignTest extends WP_UnitTestCase
         $this->assertStringContainsString('نمی‌تواند', $html, 'حالت عادی: نمی‌تواند');
         $this->assertStringContainsString('مسئول پذیرش و صف', $html, 'توضیح فارسی نقش منشی');
         // Advanced collapsible
-        $this->assertStringContainsString('Advanced Permissions', $html, 'Advanced مجزا/جمع‌شونده باشد');
+        // CPMS-20261224-059 (box C) — the visible English label «Advanced
+        // Permissions» was replaced with the Persian «مجوزهای پیشرفته», so this
+        // assertion now pins the Persian label. old -> new is listed in the notes.
+        $this->assertStringContainsString('مجوزهای پیشرفته', $html, 'بخش مجوزهای پیشرفته جدا/جمع‌شونده باشد');
         $this->assertStringContainsString('cpms-cap-search', $html, 'جستجوی Capability باشد');
         // نام فیلد حفظ شده (Backend security)
         $this->assertStringContainsString('name="role_caps[cpms_secretary][]"', $html);

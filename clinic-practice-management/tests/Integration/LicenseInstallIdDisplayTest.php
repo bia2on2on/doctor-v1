@@ -26,7 +26,8 @@ use WP_UnitTestCase;
  */
 final class LicenseInstallIdDisplayTest extends WP_UnitTestCase
 {
-    private const PAGE_MESSAGE = 'دسترسی ندارید';
+    // The no-capability refusal must include its reason and the safe next step.
+    private const PAGE_MESSAGE = '<div dir="rtl" style="max-width:640px;margin:2rem auto;font-family:Tahoma,sans-serif;line-height:1.9"><h1 style="font-size:1.4rem">شما به این بخش دسترسی ندارید</h1><p><strong>چرا:</strong> این صفحه به یک مجوز مشخص نیاز دارد و آن مجوز به حساب شما داده نشده است.</p><p><strong>چه کسی می‌تواند درستش کند:</strong> مدیر مطب از صفحهٔ «کاربران و دسترسی‌ها» می‌تواند مجوز را اضافه کند.</p><p>برای دیدن صفحهٔ مربوطه دسترسی ندارید؛ همین متن را به مدیر مطب بدهید.</p></div>';
     private const FIELD_ID     = 'cpms-install-id-full';
 
     private int $administrator = 0;
@@ -102,7 +103,7 @@ final class LicenseInstallIdDisplayTest extends WP_UnitTestCase
      * در خروجی نیست.
      *
      * Reached guard: SystemPage::render() first capability check (cpms_config) —
-     *   wp_die('دسترسی ندارید') fires before output is produced.
+     *   The explained HTTP 403 refusal fires before licence output is produced.
      * Fails without: removing the capability check lets a role without cpms_config
      *   load the page and the readonly field carrying the full id.
      * Not reached: the license panel, the offline branch and the new field; the
@@ -113,7 +114,7 @@ final class LicenseInstallIdDisplayTest extends WP_UnitTestCase
         $rendered = $this->renderSystemPage('subscriber');
 
         self::assertTrue($rendered['result']['died'], 'the guard must stop the request');
-        self::assertSame(0, $rendered['result']['code'], 'production sends the denial without a response code');
+        self::assertSame(403, $rendered['result']['code'], 'a denied role receives HTTP Forbidden');
         self::assertSame(self::PAGE_MESSAGE, $rendered['result']['message'], 'the existing denial message is sent');
         self::assertStringNotContainsString(self::FIELD_ID, $rendered['html'], 'the field markup is not sent to a denied role');
         self::assertStringNotContainsString(App::licenseService()->installId(), $rendered['html'], 'the full id is not sent to a denied role');

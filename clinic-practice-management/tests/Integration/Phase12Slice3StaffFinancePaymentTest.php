@@ -103,8 +103,8 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         'invoice',
     ];
 
-    /** Methods this portal slice exposes (online is deliberately absent). */
-    private const PORTAL_METHODS = ['cash', 'card_pos', 'other'];
+    /** Methods accepted for new captures; legacy methods remain read-only. */
+    private const PORTAL_METHODS = ['cash', 'card_to_card', 'card_pos'];
 
     /**
      * Finance actions this slice must NOT grow into the module.
@@ -519,10 +519,10 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
     }
 
     /**
-     * Group 5 — this portal route exposes cash / card_pos / other only, and
-     * `card_pos` stays pure manual entry (no device/provider modelling at all).
+     * Group 5 — this portal route exposes cash / card_to_card / card_pos only.
+     * Legacy `online` and `other` values remain readable but cannot be captured.
      */
-    public function testPortalRouteExposesOnlyManualMethodsAndRejectsOnline(): void
+    public function testPortalRouteExposesOnlyManualMethodsAndRejectsLegacyValues(): void
     {
         $org = $this->insertOrg('Slice3 methods org');
         $clinic = $this->insertClinic($org);
@@ -537,14 +537,14 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
 
         wp_set_current_user($secretary);
 
-        foreach (['online', 'card_terminal', 'device', 'cash_pos', ''] as $rejected) {
+        foreach (['online', 'other', 'card_terminal', 'device', 'cash_pos', ''] as $rejected) {
             $attempt = $this->pay($invoice, $clinic, $location, ['amount' => 1000, 'method' => $rejected], $this->uuid());
             self::assertSame(422, $attempt->get_status(), 'method "' . $rejected . '" must not be accepted by this portal route');
             self::assertSame('CLINIC_VALIDATION_FAILED', $this->errorCode($attempt), 'method "' . $rejected . '"');
         }
         self::assertSame(0, $this->paymentCount($invoice));
 
-        $amounts = ['cash' => 1000, 'card_pos' => 2000, 'other' => 3000];
+        $amounts = ['cash' => 1000, 'card_to_card' => 2000, 'card_pos' => 3000];
         foreach (self::PORTAL_METHODS as $method) {
             $response = $this->pay($invoice, $clinic, $location, ['amount' => $amounts[$method], 'method' => $method], $this->uuid());
             self::assertSame(201, $response->get_status(), $method . ' must be recordable — ' . $this->errorCode($response));
@@ -555,10 +555,10 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
             'SELECT method FROM ' . App::db()->table('cpms_payments') . ' WHERE invoice_id = %d ORDER BY id ASC',
             [$invoice]
         );
-        self::assertSame(self::PORTAL_METHODS, array_map(static fn (array $row): string => (string) $row['method'], $methods), 'methods are persisted exactly as established, with no device mapping');
+        self::assertSame(self::PORTAL_METHODS, array_map(static fn (array $row): string => (string) $row['method'], $methods), 'the three offered methods are persisted exactly, with no device mapping');
 
-        // No speculative device/provider architecture: the payments schema is
-        // exactly the established one (four methods, no device columns).
+        // No speculative device/provider architecture: the existing payment
+        // columns remain unchanged; two stored legacy values stay available for reads.
         $columns = App::db()->fetchAll('SHOW COLUMNS FROM ' . App::db()->table('cpms_payments'));
         $names = array_map(static fn (array $row): string => strtolower((string) $row['Field']), $columns);
         foreach ($names as $name) {
@@ -577,9 +577,9 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         self::assertNotNull($methodColumn, 'the established payments.method column must still exist');
         preg_match_all("/'([^']*)'/", $methodColumn, $matches);
         self::assertSame(
-            ['cash', 'card_pos', 'online', 'other'],
+            ['cash', 'card_pos', 'online', 'other', 'card_to_card'],
             $matches[1] ?? [],
-            'the established method ENUM is unchanged (online stays a backend method, it is simply not exposed by this portal route)'
+            'the additive migration retains historical enum values and adds card_to_card'
         );
     }
 
@@ -841,7 +841,7 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         $secondPatient = $this->insertPatient($clinic, 'ParityNoRef');
         $secondVisit = $this->insertVisit($clinic, $location, $secondPatient, $clinician, $date, $now, 'awaiting_payment');
         $secondInvoice = $this->insertInvoice($clinic, $location, $secondPatient, $secondVisit, $secretary, 'open', '100000.00');
-        $withoutRef = $this->pay($secondInvoice, $clinic, $location, ['amount' => 100000, 'method' => 'other'], $this->uuid());
+        $withoutRef = $this->pay($secondInvoice, $clinic, $location, ['amount' => 100000, 'method' => 'card_to_card'], $this->uuid());
         self::assertSame(201, $withoutRef->get_status());
         self::assertNull($this->payload($withoutRef)['payment']['transaction_ref'] ?? null);
     }
@@ -870,7 +870,9 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         foreach (self::PORTAL_METHODS as $method) {
             self::assertStringContainsString('value="' . $method . '"', $template, 'the capture form must offer ' . $method);
         }
-        self::assertStringNotContainsString('online', $template, 'online payment must not be exposed anywhere in this module');
+        self::assertStringNotContainsString('value="online"', $template, 'legacy online payments must not be offered for capture');
+        self::assertStringContainsString("online: 'آنلاین'", $template, 'historical online payments remain readable with a Persian label');
+        self::assertStringContainsString("other: 'سایر'", $template, 'historical other payments remain readable with a Persian label');
         // The single standard HTML5 viewport token (`width=device-width`) is
         // core responsive markup, not integration vocabulary: neutralize
         // exactly that token; any other `device` occurrence still fails, and

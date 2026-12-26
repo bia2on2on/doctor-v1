@@ -111,7 +111,7 @@ final class SmsController extends RestBase
         if ( is_wp_error( $nonce ) ) {
             return $nonce;
         }
-        $access = $this->requireClinicSmsAuth();
+        $access = $this->requireClinicSmsAuth( true );
         if ( is_wp_error( $access ) ) {
             return $access;
         }
@@ -167,26 +167,29 @@ final class SmsController extends RestBase
      * Error contract: generic CLINIC_PERMISSION_DENIED 403 to avoid clinic existence leak.
      * Existing coarse WP capability + nonce checks remain as defense in depth (checked before this helper).
      */
-    private function requireClinicSmsAuth(): bool|\WP_Error
+    private function requireClinicSmsAuth( bool $practice_write = false ): bool|\WP_Error
     {
-        $userId = (int) get_current_user_id();
-        if ($userId <= 0) {
+        $user_id = (int) get_current_user_id();
+        if ( $user_id <= 0 ) {
             return $this->error( 'CLINIC_UNAUTHORIZED', 401, 'وارد نشده‌اید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
-            $clinicId = App::scope()->clinicId;
+            $clinic_id = App::scope()->clinicId;
         } catch (\Throwable $e) {
             return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
-        if ($clinicId <= 0) {
+        if ( $clinic_id <= 0 ) {
             return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
         try {
-            App::authorization_service()->authorize($userId, $clinicId, RolesAndCapabilities::SMS_CONFIG);
+            App::authorization_service()->authorize( $user_id, $clinic_id, RolesAndCapabilities::SMS_CONFIG );
         } catch (\ClinicCore\Application\Authorization\AuthorizationException $ex) {
             return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'دسترسی ندارید', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
         }
 
+        if ( $practice_write && ! \ClinicCore\Admin\P3PracticeSettings::permitted( $clinic_id ) ) {
+            return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'فقط مدیر همین مطب می‌تواند تنظیمات را تغییر دهد.', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
+        }
         return true;
     }
 
@@ -238,7 +241,7 @@ final class SmsController extends RestBase
         if ($p instanceof \WP_Error) {
             return $p;
         }
-        $a = $this->requireClinicSmsAuth();
+        $a = $this->requireClinicSmsAuth( true );
         if ($a instanceof \WP_Error) {
             return $a;
         }
@@ -342,7 +345,7 @@ final class SmsController extends RestBase
         if ($p instanceof \WP_Error) {
             return $p;
         }
-        $a = $this->requireClinicSmsAuth();
+        $a = $this->requireClinicSmsAuth( true );
         if ($a instanceof \WP_Error) {
             return $a;
         }
@@ -451,8 +454,37 @@ final class SmsController extends RestBase
     /**
      * @return array<int, mixed>
      */
+    /**
+     * CPMS-20261224-052 (box B6) — the provider list the settings screen reads.
+     *
+     * Each entry keeps the fields the screen already used and gains three more:
+     *   `verified_live`      whether a real account has delivered through it;
+     *   `verified_label`     the Persian label the box asks for, which is
+     *                        «آزمایش‌نشده» until a real account delivers;
+     *   `documentation_url`  the official page the adapter was built from, so
+     *                        the buyer can check it.
+     *
+     * @return list<array<string, mixed>>
+     */
     private function smsProvidersList(): array
     {
-        return \ClinicCore\Bootstrap\App::providers()->all();
+        $list = \ClinicCore\Bootstrap\App::providers()->all();
+
+        foreach ( $list as $index => $provider ) {
+            $id       = (string) ( $provider['id'] ?? '' );
+            $adapter  = \ClinicCore\Bootstrap\App::providers()->get( $id );
+            $verified = false;
+            $doc_url  = '';
+            if ( $adapter instanceof \ClinicCore\Infrastructure\Sms\Providers\AbstractHttpSmsProvider ) {
+                $verified = $adapter->verifiedLive();
+                $doc_url  = $adapter->documentationUrl();
+            }
+
+            $list[ $index ]['verified_live']     = $verified;
+            $list[ $index ]['verified_label']    = $verified ? 'تأییدشده با حساب واقعی' : 'آزمایش‌نشده';
+            $list[ $index ]['documentation_url'] = $doc_url;
+        }
+
+        return $list;
     }
 }

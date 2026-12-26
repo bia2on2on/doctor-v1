@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeRequiredException;
 use ClinicCore\Application\System\CronScheduleRepair;
@@ -87,7 +90,7 @@ final class SystemPage
     public static function render( $health_override = null ): void
     {
         if (!current_user_can('cpms_config')) {
-            wp_die('دسترسی ندارید');
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if ( \ClinicCore\Application\Backup\RestoreBarrierGate::blocked() ) {
             self::render_restore_status();
@@ -204,6 +207,7 @@ final class SystemPage
                 <?php endif; ?>
             </p>
                 <?php self::render_health_groups( $health_groups ); ?>
+                <?php P3SystemRetention::render(); ?>
 
                 <?php if ( [] === $health_groups['blockers'] && [] === $health_groups['warnings'] ) : ?>
                     <p class="description">✅ هیچ مسدودکننده یا هشدار قابل‌اقدامی وجود ندارد.</p>

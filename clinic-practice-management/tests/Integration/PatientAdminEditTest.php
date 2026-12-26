@@ -12,6 +12,7 @@ use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Licensing\LicenseDecision;
 use ClinicCore\Domain\Licensing\LicenseGate;
 use ClinicCore\Domain\Licensing\LicenseState;
+use ClinicCore\Tests\Integration\Fixtures\RefusalPageAssert;
 use WP_UnitTestCase;
 
 /**
@@ -26,6 +27,12 @@ use WP_UnitTestCase;
  */
 final class PatientAdminEditTest extends WP_UnitTestCase
 {
+    /** Heading of the patient-record refusal (RefusalNotice 'patient_page_refused'). */
+    private const PATIENTS_REFUSAL_TITLE = 'شما به پروندهٔ بیماران دسترسی ندارید';
+
+    /** Heading of the missing-record refusal (RefusalNotice 'no_patient_found'). */
+    private const NOT_FOUND_TITLE = 'بیمار پیدا نشد';
+
     private int $secretaryId = 0;
 
     private int $doctorId = 0;
@@ -172,7 +179,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $this->assertTrue( $result['died'] );
         $this->assertSame( 403, $result['code'] );
-        $this->assertSame( 'دسترسی ندارید', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::PATIENTS_REFUSAL_TITLE, 'forbidden role' );
         $this->assertSame( 'کاوه', $this->readPatient( $id )['first_name'] );
     }
 
@@ -238,7 +245,7 @@ final class PatientAdminEditTest extends WP_UnitTestCase
 
         $this->assertTrue( $result['died'] );
         $this->assertSame( 404, $result['code'], 'a foreign-clinic patient uses the repo 404 convention' );
-        $this->assertSame( 'بیمار یافت نشد', $result['message'] );
+        RefusalPageAssert::is_explanatory_refusal( $result['message'], self::NOT_FOUND_TITLE, 'foreign-clinic patient' );
 
         $name = (string) $wpdb->get_var(
             $wpdb->prepare( 'SELECT first_name FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', $this->foreignPatientId )

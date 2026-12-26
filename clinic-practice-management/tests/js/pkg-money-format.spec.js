@@ -267,7 +267,11 @@ check('per-visit override is shown as the current fee in both billing templates'
     var src = read(rel);
     assert.ok(/data\.snapshot_fee === null && typeof data\.override_fee === 'number'/.test(src), rel);
     assert.ok(/مبلغ فعلی ویزیت: /.test(src), rel);
-    assert.ok(/rial\(data\.override_fee\)/.test(src), rel);
+    // 067 — pin updated old→new: `rial(data.override_fee)` became the
+    // display-unit formatter (`moneyDisp`/`dispMoney`) so the stored Rial
+    // amount is converted for clinics whose «ui.currency» is toman. The
+    // semantic is unchanged: the CURRENT per-visit fee is what renders.
+    assert.ok(/(moneyDisp|dispMoney)\(data\.override_fee\)/.test(src), rel);
   });
 });
 

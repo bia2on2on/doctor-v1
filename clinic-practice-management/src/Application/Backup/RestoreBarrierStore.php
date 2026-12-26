@@ -14,17 +14,45 @@ final class RestoreBarrierStore {
     private const FAILED      = 'RESTORE_FAILED_NEEDS_TEARDOWN';
     private const MAX_EVENTS  = 256;
 
+    /**
+     * Per-request memo of the last direct presence probe.
+     *
+     * The presence check is an access decision, so it reads the core options
+     * table directly instead of the option cache. Within one request the marker
+     * only changes through set()/append()/clear_if_owner(), each of which calls
+     * invalidate_option_cache() — which also clears this memo. A database error
+     * never uses the memo: it fails closed on every call.
+     */
+    private static ?bool $is_set_memo = null;
+
     /** Override staging only for an isolated component test. */
     public function __construct( private readonly ?string $test_directory = null ) {
     }
 
     public function is_set(): bool {
         global $wpdb;
+        // A database error at any point fails closed; never serve a cached
+        // "not set" while the connection is in an error state.
+        if ( '' !== $wpdb->last_error ) {
+            return true;
+        }
+        if ( null !== self::$is_set_memo ) {
+            return self::$is_set_memo;
+        }
         // Probe the core options table directly: cached defaults cannot distinguish a DB error from absence.
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- An uncached presence check is the access decision.
         $present = $wpdb->get_var( $wpdb->prepare( 'SELECT 1 FROM %i WHERE option_name = %s LIMIT 1', $wpdb->options, self::OPTION ) );
 
-        return '' !== $wpdb->last_error || null !== $present;
+        if ( '' !== $wpdb->last_error ) {
+            return true;
+        }
+        // Another worker can start a restore while this request is running.
+        // Cache only a denial: a cached absence cannot be invalidated across workers.
+        if ( null === $present ) {
+            return false;
+        }
+        self::$is_set_memo = true;
+        return true;
     }
 
     public function set( RestoreFileFence $fence, string $attempt_id, string $backup_id ): void {
@@ -155,6 +183,18 @@ final class RestoreBarrierStore {
         wp_cache_delete( self::OPTION, 'options' );
         wp_cache_delete( 'notoptions', 'options' );
         wp_cache_delete( 'alloptions', 'options' );
+        self::$is_set_memo = null;
+    }
+
+    /**
+     * Drop the per-request presence memo.
+     *
+     * Static state survives the request in a long-lived PHP process, so the
+     * memo must be cleared at request end. Called from the gate's shutdown
+     * hook; write paths clear it immediately through invalidate_option_cache().
+     */
+    public static function flush_memo(): void {
+        self::$is_set_memo = null;
     }
 
     private function ambiguous(): BackupException {

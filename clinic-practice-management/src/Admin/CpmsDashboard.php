@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Auth\RolesAndCapabilities as Caps;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Time\PersianDigits;
@@ -54,7 +57,7 @@ final class CpmsDashboard {
 
 	public static function render(): void {
 		if ( ! current_user_can( Caps::CONFIG ) ) {
-			wp_die( 'دسترسی ندارید' );
+			RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 		$user    = get_current_user_id();
 		$choices = AdminClinicSelector::choices( $user, Caps::CONFIG );
@@ -78,6 +81,11 @@ final class CpmsDashboard {
 			self::link( 'cpms-wizard', 0, 'راهنمای راه‌اندازی' );
 			echo '</section></div>';
 			return;
+		}
+		// CPMS-20261224-059 (box A) — a plain warning on the manager dashboard
+		// while the four pattern codes are incomplete, with a link to the guide.
+		if ( $id > 0 ) {
+			SmsSetupGuideView::render_missing_warning( (int) $id, 'dashboard' );
 		}
 		$staff_url = \ClinicCore\Frontend\StaffPortalShell::portal_url();
 		echo '<section class="cd-panel"><h2>ورود به پورتال‌ها</h2><a class="button" href="' . esc_url( \ClinicCore\Frontend\ManagementPortalShell::portal_url() ) . '">ورود به پورتال مدیریت</a> <label>نشانی ورود کارکنان <input id="cpms-staff-address" dir="ltr" type="url" readonly value="' . esc_attr( $staff_url ) . '"></label> <button hidden id="cpms-copy-staff" type="button" class="button">کپی نشانی</button><span role="status" id="cpms-copy-result"></span></section>';

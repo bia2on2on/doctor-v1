@@ -180,6 +180,12 @@ TABLE_OWNERSHIP_COLUMNS = {
 #: Deletable table -> mandatory tenant column. A row outside the demo tenant is
 #: never owned, whatever ids it references.
 TENANT_OWNERSHIP = {
+    "cpms_building_staff_requests": "clinic_id",
+    "cpms_building_totals_grants": "clinic_id",
+    "cpms_clinic_holidays": "clinic_id",
+    "cpms_manager_requests": "clinic_id",
+    "cpms_recalls": "clinic_id",
+
     "cpms_locations": "clinic_id",
     "cpms_appointments": "clinic_id",
     "cpms_clinic_memberships": "clinic_id",
@@ -201,6 +207,7 @@ TENANT_OWNERSHIP = {
     "cpms_otp_tokens": "clinic_id",
     "cpms_patient_identities": "organization_id",
     "cpms_patient_identity_links": "organization_id",
+    "cpms_patient_logins": "clinic_id",
     "cpms_patient_merges": "clinic_id",
     "cpms_patient_user_links": "clinic_id",
     "cpms_patients": "clinic_id",
@@ -353,6 +360,7 @@ RUNNER_MANAGED = {
 # Verified deletion-key rules for tables that have NO surrogate `id` column.
 # A row is deleted by its full primary key, never by a numeric coincidence.
 COMPOSITE_KEY_TABLES = {
+    "cpms_building_totals_grants": ["clinic_id", "organization_id"],
     "cpms_message_participants": ["thread_id", "wp_user_id"],
     "cpms_visit_consultation_fees": ["visit_id"],
     "cpms_visit_fee_snapshot_failures": ["visit_id"],

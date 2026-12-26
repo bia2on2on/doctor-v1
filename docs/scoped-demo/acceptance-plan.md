@@ -138,4 +138,4 @@ Screenshot pixels must actually be opened before any `INSPECTED` claim; artifact
 
 ## Addendum — inventory update
 
-The plan covers each of the 62 tables in the companion inventory, including `cpms_patient_logins` under its `clinic_id` tenant rule. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection (DOC-DEBT: a kind-discriminated teardown rule may be decided later).
+The plan covers each of the 67 tables in the companion inventory, including `cpms_patient_logins` under its `clinic_id` tenant rule and the five tables added by schemas 2026_12_24_0035, 2026_12_24_0037 and 2026_12_25_0038 (`cpms_building_staff_requests`, `cpms_building_totals_grants`, `cpms_clinic_holidays`, `cpms_manager_requests`, `cpms_recalls`), each under its `clinic_id` tenant rule. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection (DOC-DEBT: a kind-discriminated teardown rule may be decided later).

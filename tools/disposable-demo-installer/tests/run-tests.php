@@ -432,6 +432,7 @@ Cpdd_Test::refuses( static fn () => $ctx['manifest']->load(), 'MANIFEST_TAMPERED
 // ---------------------------------------------------------------------------
 $ctx         = cpdd_fixture();
 $credentials = new Credentials( $ctx['env'] );
+$options_before_generation = $ctx['env']->options;
 $passwords   = $credentials->generate_all();
 Cpdd_Test::equals( count( Credentials::PERSONA_ORDER ), count( $passwords ), 'credentials: one password per persona' );
 Cpdd_Test::equals( count( Credentials::PERSONA_ORDER ), count( array_unique( array_values( $passwords ) ) ), 'credentials: all passwords are distinct' );
@@ -440,7 +441,7 @@ foreach ( $passwords as $password ) {
 	$shortest = min( $shortest, strlen( $password ) );
 }
 Cpdd_Test::ok( $shortest >= 30, 'credentials: every password is at least 30 chars (192-bit CSPRNG)' );
-Cpdd_Test::ok( array() === $ctx['env']->options, 'credentials: generation persists nothing' );
+Cpdd_Test::ok( $options_before_generation === $ctx['env']->options, 'credentials: generation persists nothing' );
 
 $ctx  = cpdd_fixture();
 $post = cpdd_provision( $ctx );
@@ -485,8 +486,7 @@ $local_today    = $tehran_now->format( 'Y-m-d' );
 $local_tomorrow = $tehran_now->modify( '+1 day' )->format( 'Y-m-d' );
 Cpdd_Test::ok(
 	in_array( $post['manifest']['ids']['staff_slot_date'], array( $local_today, $local_tomorrow ), true ),
-	'provisioning: reception-arrival staff slot is on an operational day the board shows (local today, or tomorrow only when today has no future grid slot)',
-	(string) $post['manifest']['ids']['staff_slot_date']
+	'provisioning: reception-arrival staff slot is on an operational day the board shows (local today, or tomorrow only when today has no future grid slot): ' . (string) $post['manifest']['ids']['staff_slot_date']
 );
 $staff_row = null;
 foreach ( $ctx['platform']->tables_data['cpms_schedule_slots'] as $slot_row ) {
@@ -502,14 +502,12 @@ if ( is_array( $staff_row ) ) {
 	Cpdd_Test::ok(
 		( 0 === ( (int) substr( $staff_time, 3, 2 ) % 20 ) && '00' === substr( $staff_time, 6, 2 ) )
 		|| in_array( $staff_time, array( '23:59:00', '09:00:00' ), true ),
-		'provisioning: the reserved staff-arrival slot is on the 20-minute grid (or the documented end-of-day instants), never a now+5 artefact',
-		$staff_time
+		'provisioning: the reserved staff-arrival slot is on the 20-minute grid (or the documented end-of-day instants), never a now+5 artefact: ' . $staff_time
 	);
 	$staff_instant = new DateTimeImmutable( $staff_row['slot_date'] . ' ' . $staff_row['slot_time'], $tehran );
 	Cpdd_Test::ok(
 		$staff_instant >= $tehran_now->modify( '-1 minute' ),
-		'provisioning: the reserved staff-arrival instant is not in the past, so the production BookingWindow accepts it',
-		$staff_instant->format( 'Y-m-d H:i:s' )
+		'provisioning: the reserved staff-arrival instant is not in the past, so the production BookingWindow accepts it: ' . $staff_instant->format( 'Y-m-d H:i:s' )
 	);
 }
 // The rule itself, at the hours that actually decide CI: the old hard-coded
@@ -632,7 +630,7 @@ Cpdd_Test::refuses( static fn () => $otp->issue( $post['manifest'] ), 'OTP_SCOPE
 // ---------------------------------------------------------------------------
 $ctx  = cpdd_fixture();
 $post = cpdd_provision( $ctx );
-$plan = ( new Teardown( $ctx['env'], $ctx['platform'], $ctx['manifest'] ) )->verify( $post['manifest'], 1 );
+$plan = ( new Teardown( $ctx['env'], $ctx['platform'], $ctx['manifest'] ) )->verify( $post['manifest'] );
 Cpdd_Test::ok( true === $plan['ok'], 'teardown: ownership is proven for a genuine fixture' );
 
 // Foreign clinic slug: the manifest no longer describes a live row.

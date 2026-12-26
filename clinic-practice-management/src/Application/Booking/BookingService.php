@@ -206,10 +206,11 @@ final class BookingService
             $clinicId,
             $nowUtc
         );
+        // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
+        $clinic_id        = (int) $clinicId;
         $location_details = $this->location_details_map(
             array_map( 'intval', array_column( $rows, 'location_id' ) ),
-            // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
-            (int) $clinicId
+            $clinic_id
         );
 
         $grouped = [];
@@ -234,16 +235,76 @@ final class BookingService
             ];
         }
 
+        // CPMS-20261224-065 part C1 — a date the practice closed is not offered as
+        // bookable here. It is still listed, with no slots and a Persian "closed"
+        // note, so the visitor sees the day and the reason instead of a gap.
+        $closed = $this->closed_dates_in_range( $clinic_id, $from, $to );
+
         $days = [];
         foreach ($grouped as $date => $slots) {
-            $days[] = [
-                'date' => $date,
+            $holiday = $closed[ $date ] ?? null;
+            $days[]  = [
+                'date'        => $date,
                 'jalali' => Jalali::format_display_ymd( $date ),
-                'slots' => $slots,
+                'slots'       => null === $holiday ? $slots : [],
+                'closed'      => null !== $holiday,
+                'closed_note' => null === $holiday
+                    ? ''
+                    : \ClinicCore\Application\Scheduling\ClinicHolidayCalendar::closed_note( $holiday ),
             ];
         }
 
+        // A closed date inside the window that produced no slot rows is
+        // still named, so the closure is visible rather than silently absent.
+        foreach ( $closed as $date => $holiday ) {
+            if ( ! isset( $grouped[ $date ] ) ) {
+                $days[] = [
+                    'date'        => $date,
+                    'jalali'      => Jalali::format_display_ymd( $date ),
+                    'slots'       => [],
+                    'closed'      => true,
+                    'closed_note' => \ClinicCore\Application\Scheduling\ClinicHolidayCalendar::closed_note( $holiday ),
+                ];
+            }
+        }
+
+        usort( $days, static fn ( array $a, array $b ): int => strcmp( (string) $a['date'], (string) $b['date'] ) );
+
         return ['days' => $days];
+    }
+
+    /**
+     * The closed dates of this Clinic inside an inclusive range, or an empty map.
+     *
+     * CPMS-20261224-065 part C1/C2 — the only tolerated failure is a site that has
+     * not run migration 2026_12_25_0038 yet. Each other failure is logged and
+     * surfaced, so a read error does not turn a closed day into a bookable one.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function closed_dates_in_range( int $clinic_id, string $from_gregorian, string $to_gregorian ): array {
+        $calendar = new \ClinicCore\Application\Scheduling\ClinicHolidayCalendar( $this->db );
+        if ( ! $calendar->calendar_is_installed() ) {
+            return [];
+        }
+
+        try {
+            return $calendar->closed_dates_between_strict( $clinic_id, $from_gregorian, $to_gregorian );
+        } catch ( \Throwable $e ) {
+            $this->op->error(
+                'booking.holiday_range_failed',
+                [
+                    'clinic_id' => $clinic_id,
+                    'reason'    => $e->getMessage(),
+                ]
+            );
+
+            throw BookingException::of(
+                'CLINIC_CALENDAR_UNAVAILABLE',
+                'تقویم تعطیلی مطب خوانده نشد؛ برای جلوگیری از نمایش روز تعطیل به‌عنوان روز قابل رزرو، فهرست نوبت‌ها نشان داده نشد. لطفاً دوباره تلاش کنید.',
+                503
+            );
+        }
     }
 
     private function parseYmd(string $value, string $label): string
@@ -545,6 +606,11 @@ final class BookingService
         }
         $this->assert_clinic_accepting_new_demand( $clinic_id );
 
+        // CPMS-20261224-059 (box F) — a Clinic-wide closed date stops a new hold.
+        // Appointments that already sit on that date are untouched; only a new
+        // booking is refused, with a Persian sentence naming the holiday.
+        $this->assert_not_a_clinic_holiday( $clinic_id, $slot_date );
+
         // B1 — policy از Clinicِ **پایدارِ همان پزشک** (requireClinician بالا).
         $settings = $this->settingsFor( $clinic_id );
         $min_lead = (int) $settings->get( 'booking.min_lead_hours', 2 );
@@ -634,7 +700,7 @@ final class BookingService
                 // independent staff-create race test requires the Slot lock to be
                 // held while the actor blocks on the Location row, and every other
                 // booking path follows the same order so no ABBA cycle exists.
-                $this->enforce_account_pending_appointment_cap( $wp_user_id, null, $logins_table_exists );
+                $this->enforce_account_pending_appointment_cap( $wp_user_id, null, $logins_table_exists, (int) $trusted_clinic_id );
                 $in_tx_candidate  = $this->fetch_active_hold_candidate(
                     $wp_user_id,
                     $trusted_clinic_id,
@@ -890,6 +956,51 @@ final class BookingService
     /**
      * @return array{reference_code: string, appointment_id: int, slot: array<string, mixed>, status: string}
      */
+    /**
+     * CPMS-20261224-059 (box F) — refuse a new booking on a Clinic holiday.
+     *
+     * The check reads the holiday table.
+     *
+     * CPMS-20261224-065 part C2 — a Throwable is no longer swallowed here. Only the
+     * not-yet-migrated case is tolerated: a site without migration 0038 has no holiday
+     * table, so nothing can have closed the Clinic and booking keeps working. Each
+     * other failure is logged and surfaced, because swallowing it would let a booking
+     * be recorded on a day the practice had closed.
+     *
+     * @throws BookingException when the Clinic is closed on that date, or when the
+     *                          holiday calendar is installed but is unreadable.
+     */
+    private function assert_not_a_clinic_holiday( int $clinic_id, string $slot_date ): void {
+        $calendar = new \ClinicCore\Application\Scheduling\ClinicHolidayCalendar( $this->db );
+
+        // The one tolerated case: the holiday table is not there yet.
+        if ( ! $calendar->calendar_is_installed() ) {
+            return;
+        }
+
+        try {
+            $message = $calendar->closure_message_strict( $clinic_id, $slot_date );
+        } catch ( \Throwable $e ) {
+            $this->op->error(
+                'booking.holiday_check_failed',
+                [
+                    'clinic_id' => $clinic_id,
+                    'reason'    => $e->getMessage(),
+                ]
+            );
+
+            throw BookingException::of(
+                'CLINIC_CALENDAR_UNAVAILABLE',
+                'تقویم تعطیلی مطب خوانده نشد؛ برای جلوگیری از ثبت نوبت در روز تعطیل، این درخواست انجام نشد. لطفاً دوباره تلاش کنید.',
+                503
+            );
+        }
+
+        if ( $message !== '' ) {
+            throw BookingException::of( 'CLINIC_VALIDATION_FAILED', $message, 422 );
+        }
+    }
+
     public function confirm(string $holdToken, int $wpUserId, ?string $reason, ?string $idemKey, ?string $firstName = null, ?string $lastName = null): array
     {
         if (!is_string($idemKey) || $idemKey === '') {
@@ -1053,7 +1164,7 @@ final class BookingService
                     if ( $candidate_slot === null || (int) ( $candidate_slot['clinic_id'] ?? 0 ) !== $hold_clinic_id ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'اسلات دیگر در دسترس نیست', 409 );
                     }
-                    $this->enforce_account_pending_appointment_cap( $wp_user_id, null );
+                    $this->enforce_account_pending_appointment_cap( $wp_user_id, null, null, $hold_clinic_id );
                     $this->lock_booking_tenant_prefix( $hold_clinic_id );
 
                     $locked_hold = $this->db->fetchRowForUpdate(
@@ -1159,6 +1270,7 @@ final class BookingService
                     );
 
                     $this->machineCheck( 'new', 'book_final', 'patient' );
+                    $this->cancel_pending_recall( (int) $slot['clinic_id'], (int) $patient_id, (int) $slot['clinician_id'], (int) $appt_id );
 
                     // گارد affected-rows: این UPDATE داخل همان تراکنشِ booking
                     // اجرا می‌شود و Hold ردیفِ FOR UPDATE-قفل‌شدهٔ خود این تراکنش
@@ -1685,6 +1797,9 @@ final class BookingService
             throw BookingException::of( 'CLINIC_NOT_FOUND', 'کلینیک یافت نشد', 404 );
         }
         $this->assert_clinic_accepting_new_demand( $idem_clinic_id );
+        // CPMS-20261224-059 (box F) — moving an appointment onto a closed date is
+        // a new booking for that date, so it is refused the same way.
+        $this->assert_not_a_clinic_holiday( $idem_clinic_id, (string) $new_date );
         if ( $actor === 'patient' && ! $this->user_has_active_patient_in_clinic( $actor_user_id, (int) $scope_appt['patient_id'], (int) $scope_appt['clinic_id'] ) ) {
             throw BookingException::of( 'CLINIC_PERMISSION_DENIED', 'به این نوبت دسترسی ندارید', 403 );
         }
@@ -1906,6 +2021,8 @@ final class BookingService
 						]
                     );
 
+                    $this->cancel_pending_recall( (int) $new_slot['clinic_id'], (int) $appt['patient_id'], (int) $new_clinician_id, (int) $new_appt_id );
+
                     $this->appointments->updateStatus(
                         $appointment_id,
                         [
@@ -2001,6 +2118,8 @@ final class BookingService
         $trusted_clinic_id = $this->trustedClinicIdForStaff();
         // Staff-created appointments are new demand too (no staff/Organization bypass).
         $this->assert_clinic_accepting_new_demand( $trusted_clinic_id );
+        // CPMS-20261224-059 (box F) — a staff-created appointment is new demand too.
+        $this->assert_not_a_clinic_holiday( $trusted_clinic_id, $slot_date );
         $own_limit = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $trusted_clinic_id );
         if ( null !== $own_limit && $own_limit !== $clinician_id ) {
             throw BookingException::of( 'CLINIC_NOT_FOUND', 'پزشک یافت نشد', 404 );
@@ -2140,6 +2259,7 @@ final class BookingService
 
                     $this->machineCheck( 'new', 'create', 'secretary' );
                     $this->machineCheck( 'pending', 'confirm', 'secretary' );
+                    $this->cancel_pending_recall( (int) $slot['clinic_id'], (int) $patient_id, (int) $clinician_id, (int) $appt_id );
 
                     // D6 audit atomicity: slot claim, appointment row and the
                     // mandatory audit commit/roll back together.
@@ -3451,10 +3571,27 @@ final class BookingService
         return ( $hour * 3600 ) + ( $min * 60 ) + $sec;
     }
 
+    /**
+     * سقف نوبت فعالِ هم‌زمان برای هر حساب بیمار.
+     *
+     * `$clinic_id` مطبِ **معتبرِ همان عملیات** است (Scopeِ کارکنان یا ردیفِ
+     * پایدارِ Hold)، نه شناسهٔ خامِ درخواست. سقف از تنظیمات همان مطب خوانده
+     * می‌شود و در بازهٔ ۱..۲۰ نگه داشته می‌شود؛ مقدار پیش‌فرض ۲ است.
+     */
+    private function account_active_appointment_cap( ?int $clinic_id ): int {
+        $cap = PatientLoginRepository::MAX_PENDING_APPOINTMENTS_PER_ACCOUNT;
+        if ( null !== $clinic_id && $clinic_id > 0 ) {
+            $cap = (int) $this->settingsFor( $clinic_id )->get( 'booking.max_active_appointments_per_account', $cap );
+        }
+
+        return max( 1, min( 20, $cap ) );
+    }
+
     private function enforce_account_pending_appointment_cap(
         int $wp_user_id,
         ?int $exclude_appointment_id = null,
-        ?bool $logins_table_exists = null
+        ?bool $logins_table_exists = null,
+        ?int $clinic_id = null
     ): void {
         if ( $wp_user_id <= 0 ) {
             return;
@@ -3518,10 +3655,11 @@ final class BookingService
             $today_utc,
             $exclude_appointment_id
         );
-        if ( $active_count >= PatientLoginRepository::MAX_PENDING_APPOINTMENTS_PER_ACCOUNT ) {
+        $cap          = $this->account_active_appointment_cap( $clinic_id );
+        if ( $active_count >= $cap ) {
             throw BookingException::of(
                 'CLINIC_BOOKING_CAP_EXCEEDED',
-                'حداکثر ۲ نوبت فعال هم‌زمان برای هر حساب مجاز است',
+                sprintf( 'حداکثر %s نوبت فعال هم‌زمان برای هر حساب مجاز است', PersianDigits::format_int( $cap ) ),
                 422
             );
         }
@@ -4108,6 +4246,27 @@ final class BookingService
      *
      * @param (\Closure(): \DateTimeImmutable)|null $clock
      */
+    /**
+     * CPMS-20261224-052 (box B4) — a booking by that patient with the same
+     * doctor cancels the pending return reminder.
+     *
+     * Deliberately wrapped: a reminder is an optional courtesy, and a failure
+     * to cancel one must not roll back a booking the patient has already been
+     * told is confirmed. The failure is written to the operation log instead.
+     */
+    private function cancel_pending_recall( int $clinic_id, int $patient_id, int $clinician_id, int $appointment_id ): void {
+        try {
+            \ClinicCore\Bootstrap\App::recall_service()->cancel_for_booking( $clinic_id, $patient_id, $clinician_id, $appointment_id );
+        } catch ( \Throwable $e ) {
+            try {
+                \ClinicCore\Bootstrap\App::op()->warning( 'recall.autocancel_failed', array( 'appointment_id' => $appointment_id, 'reason' => $e->getMessage() ) );
+            } catch ( \Throwable $ignored ) {
+                // The booking itself stands; the reminder stays visible as waiting.
+                unset( $ignored );
+            }
+        }
+    }
+
     public function set_decision_clock_for_tests( ?\Closure $clock ): void {
         $this->decision_clock = $clock;
     }

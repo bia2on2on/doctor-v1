@@ -65,6 +65,24 @@ final class OrganizationClinicProvisioningService {
 
     public const MANAGER_AUDIT_ACTION = 'ORGANIZATION_CLINIC_MANAGER_DESIGNATED';
 
+    /**
+     * ADR-0032 (owner requirement approved by the technical manager, 2026-12-24) —
+     * the single setup wizard's building-setup run by the WordPress administrator.
+     *
+     * The authority is explicit and narrow, and it is NOT the Organization
+     * authority used by the «راه‌اندازی مرکز چنددرمانگاهی» screen: it is granted per
+     * operation, it is bounded to the ONE Organization that owns the Clinic whose
+     * wizard is open, it requires the actor to be the current user holding
+     * manage_options AND the CPMS configuration capability AND an ACTIVE Clinic
+     * membership with that capability in that Clinic, and each use is audited with
+     * the authority named. It grants no Clinic, patient or financial access of its
+     * own, and a caller without it is refused exactly as before.
+     */
+    public const BUILDING_RUN_AUDIT_ACTION = 'ORGANIZATION_BUILDING_SETUP_RUN';
+
+    /** Audit meta value naming the approved authority of a building-setup run. */
+    public const BUILDING_RUN_AUTHORITY = 'owner_approved_wordpress_administrator_building_setup';
+
     public const CLINIC_MANAGER_ROLE_KEY = 'cpms_manager';
 
     /**
@@ -122,12 +140,35 @@ final class OrganizationClinicProvisioningService {
      * actor may not use; it never widens a write path (each write re-authorizes itself)
      * and confers no WordPress Administrator shortcut.
      */
-    public function can( int $actor_id, int $organization_id, string $permission ): bool {
+    public function can( int $actor_id, int $organization_id, string $permission, ?int $run_clinic_id = null ): bool {
         if ( $actor_id <= 0 || $organization_id <= 0 || '' === $permission ) {
             return false;
         }
 
-        return $this->authorized( $actor_id, $organization_id, false, $permission );
+        return $this->authorized_for_run( $actor_id, $organization_id, false, $permission, $run_clinic_id );
+    }
+
+    /**
+     * Per-request memo of the organization rows fetched for an actor.
+     *
+     * The SQL fetch is identical for every permission: the permission only
+     * affects which rows pass the per-row authorization check. Within one
+     * request the rows for a given actor do not change, so the fetch is
+     * cached by actor id and the authorization check runs on every call.
+     * Cleared at request end by flush_org_cache().
+     *
+     * @var array<int, list<array<string, mixed>>>|null
+     */
+    private static ?array $org_rows_cache = null;
+
+    /**
+     * Drop the per-request organization rows memo.
+     *
+     * Static state survives the request in a long-lived PHP process, so the
+     * memo must be cleared at request end.
+     */
+    public static function flush_org_cache(): void {
+        self::$org_rows_cache = null;
     }
 
     public function organizations_for_manager( int $actor_id, string $permission = self::CAPABILITY ): array {
@@ -136,13 +177,21 @@ final class OrganizationClinicProvisioningService {
             return [];
         }
 
-        $rows = $this->db->fetchAll(
-            'SELECT o.id, o.name FROM ' . $this->db->table( 'cpms_organizations' ) . ' o'
-            . ' JOIN ' . $this->db->table( 'cpms_organization_memberships' ) . ' m ON m.organization_id = o.id'
-            . ' WHERE m.wp_user_id = %d AND m.status = %s AND m.role_key = %s AND o.status = %s'
-            . ' ORDER BY o.name, o.id',
-            [$actor_id, 'active', 'organization_manager', 'active']
-        );
+        if ( null === self::$org_rows_cache ) {
+            self::$org_rows_cache = [];
+        }
+        if ( array_key_exists( $actor_id, self::$org_rows_cache ) ) {
+            $rows = self::$org_rows_cache[ $actor_id ];
+        } else {
+            $rows                              = $this->db->fetchAll(
+                'SELECT o.id, o.name FROM ' . $this->db->table( 'cpms_organizations' ) . ' o'
+                . ' JOIN ' . $this->db->table( 'cpms_organization_memberships' ) . ' m ON m.organization_id = o.id'
+                . ' WHERE m.wp_user_id = %d AND m.status = %s AND m.role_key = %s AND o.status = %s'
+                . ' ORDER BY o.name, o.id',
+                [$actor_id, 'active', 'organization_manager', 'active']
+            );
+            self::$org_rows_cache[ $actor_id ] = is_array( $rows ) ? $rows : [];
+        }
 
         $out = [];
         foreach ( $rows as $row ) {
@@ -217,9 +266,9 @@ final class OrganizationClinicProvisioningService {
      *
      * @return array{clinic_id:int,location_id:int,audit_id:int}
      */
-    public function provision_held( int $actor_id, int $organization_id, string $name, string $slug, string $timezone, ?string $location_name = null, ?string $address = null, ?string $phone = null ): array {
+    public function provision_held( int $actor_id, int $organization_id, string $name, string $slug, string $timezone, ?string $location_name = null, ?string $address = null, ?string $phone = null, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        return $this->provision_clinic( true, $actor_id, $organization_id, $name, $slug, $timezone, $location_name, $address, $phone );
+        return $this->provision_clinic( true, $actor_id, $organization_id, $name, $slug, $timezone, $location_name, $address, $phone, $run_clinic_id );
     }
 
     /** @return array{clinic_id:int,location_id:int,audit_id:int} */
@@ -232,7 +281,8 @@ final class OrganizationClinicProvisioningService {
         string $timezone,
         ?string $location_name = null,
         ?string $address = null,
-        ?string $phone = null
+        ?string $phone = null,
+        ?int $run_clinic_id = null
     ): array {
         if ( $actor_id <= 0 || $organization_id <= 0 ) {
             throw new InvalidArgumentException( 'invalid authorization context' );
@@ -258,7 +308,7 @@ final class OrganizationClinicProvisioningService {
             }
         }
 
-        return $this->db->transactional(
+        $result = $this->db->transactional(
             function () use (
                 $held,
                 $actor_id,
@@ -268,7 +318,8 @@ final class OrganizationClinicProvisioningService {
                 $timezone,
                 $location_name,
                 $address,
-                $phone
+                $phone,
+                $run_clinic_id
             ): array {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
@@ -277,8 +328,8 @@ final class OrganizationClinicProvisioningService {
                 if (
                     $organization === null
                     || (string) $organization['status'] !== 'active'
-                    || ! $this->authorized( $actor_id, $organization_id, true )
-                    || ( $held && ! $this->authorized( $actor_id, $organization_id, true, self::CAPABILITY_LIFECYCLE ) )
+                    || ! $this->authorized_for_run( $actor_id, $organization_id, true, self::CAPABILITY, $run_clinic_id )
+                    || ( $held && ! $this->authorized_for_run( $actor_id, $organization_id, true, self::CAPABILITY_LIFECYCLE, $run_clinic_id ) )
                 ) {
                     throw new RuntimeException( 'organization provisioning denied' );
                 }
@@ -353,9 +404,10 @@ final class OrganizationClinicProvisioningService {
                     $audit_after['status'] = 'suspended';
                     $audit_meta['held']    = true;
                 }
+                $audit_meta = $this->audit_authority_meta( $audit_meta, $actor_id, $organization_id, $run_clinic_id );
                 $audit_id = $this->audit->log(
                     self::AUDIT_ACTION,
-                    ['wp_user_id' => $actor_id, 'role' => 'organization_manager'],
+                    $this->audit_actor( $actor_id, $organization_id, $run_clinic_id ),
                     'clinic',
                     (int) $clinic_id,
                     null,
@@ -372,6 +424,9 @@ final class OrganizationClinicProvisioningService {
                 ];
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
     }
 
     /** Explicit organization-scoped manager grant/revocation; last active manager is protected. */
@@ -388,7 +443,7 @@ final class OrganizationClinicProvisioningService {
             throw new InvalidArgumentException( 'invalid membership subject' );
         }
 
-        return $this->db->transactional(
+        $result = $this->db->transactional(
             function () use ( $actor_id, $organization_id, $target_user_id, $active ): int {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
@@ -504,6 +559,9 @@ final class OrganizationClinicProvisioningService {
                 return (int) $membership_id;
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
     }
 
     /**
@@ -527,7 +585,7 @@ final class OrganizationClinicProvisioningService {
             throw new RuntimeException( 'organization manager bootstrap denied' );
         }
 
-        return $this->db->transactional(
+        $result = $this->db->transactional(
             function () use ( $actor_id, $organization_id, $target_user_id ): array {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
@@ -601,6 +659,141 @@ final class OrganizationClinicProvisioningService {
                 ];
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
+    }
+
+    /**
+     * Organization authority, or — only when the caller explicitly asserts it — the
+     * ADR-0032 administrator building-setup run for the single setup wizard.
+     *
+     * With $run_clinic_id omitted this is the pre-existing rule, unchanged, so the
+     * «راه‌اندازی مرکز چنددرمانگاهی» screen and the existing tests keep refusing a
+     * WordPress Administrator without an active organization_manager membership.
+     */
+    private function authorized_for_run( int $actor_id, int $organization_id, bool $lock, string $permission, ?int $run_clinic_id ): bool {
+        if ( $this->authorized( $actor_id, $organization_id, $lock, $permission ) ) {
+            return true;
+        }
+
+        return null !== $run_clinic_id && $this->administrator_building_run( $actor_id, $organization_id, $run_clinic_id );
+    }
+
+    /**
+     * ADR-0032 — the owner-approved WordPress-administrator building-setup run.
+     *
+     * Each of these must hold, or the run is refused:
+     *  - the actor is the current user (no acting on another account's behalf);
+     *  - the actor is a WordPress administrator (manage_options);
+     *  - the actor holds the CPMS configuration capability that opens the single
+     *    setup wizard;
+     *  - the actor holds an ACTIVE Clinic membership WITH that configuration
+     *    capability in the Clinic whose wizard is open — so the run is the wizard's
+     *    own gate, and not a bare WordPress role;
+     *  - that Clinic belongs to THIS Organization, so the run is bounded to one
+     *    Organization and does not reach a foreign building.
+     *
+     * Nothing here grants Clinic, patient or financial access: it authorizes the
+     * Organization-scoped writes of this service only, and each of those writes
+     * records its own audit row.
+     */
+    private function administrator_building_run( int $actor_id, int $organization_id, int $run_clinic_id ): bool {
+        if ( $actor_id <= 0 || $organization_id <= 0 || $run_clinic_id <= 0 ) {
+            return false;
+        }
+        if ( $actor_id !== (int) get_current_user_id() || ! user_can( $actor_id, 'manage_options' ) ) {
+            return false;
+        }
+        if ( ! user_can( $actor_id, \ClinicCore\Auth\RolesAndCapabilities::CONFIG ) ) {
+            return false;
+        }
+
+        try {
+            if ( null === \ClinicCore\Bootstrap\App::membership_service()->active_membership_for( $run_clinic_id, $actor_id ) ) {
+                return false;
+            }
+            if ( ! \ClinicCore\Bootstrap\App::authorization_service()->can( $actor_id, $run_clinic_id, \ClinicCore\Auth\RolesAndCapabilities::CONFIG ) ) {
+                return false;
+            }
+        } catch ( \Throwable ) {
+            return false;
+        }
+
+        $owner = $this->db->fetchValue(
+            'SELECT organization_id FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d LIMIT 1',
+            [ $run_clinic_id ]
+        );
+
+        return null !== $owner && (int) $owner === $organization_id;
+    }
+
+    /**
+     * The audit actor for an Organization-scoped write: the Organization Manager it
+     * has been — unless the write was authorized by the ADR-0032 building-setup
+     * run, in which case the audit names that authority truthfully instead of claiming
+     * an organization_manager membership the actor may not hold.
+     *
+     * @return array{wp_user_id:int, role:string}
+     */
+    private function audit_actor( int $actor_id, int $organization_id, ?int $run_clinic_id ): array {
+        if ( null !== $run_clinic_id && $this->administrator_building_run( $actor_id, $organization_id, $run_clinic_id ) ) {
+            return [ 'wp_user_id' => $actor_id, 'role' => 'wordpress_administrator' ];
+        }
+
+        return [ 'wp_user_id' => $actor_id, 'role' => 'organization_manager' ];
+    }
+
+    /**
+     * Adds the approved authority to an audit meta array when the write was
+     * authorized by the ADR-0032 building-setup run; otherwise returns it unchanged.
+     *
+     * @param array<string, mixed> $meta
+     * @return array<string, mixed>
+     */
+    private function audit_authority_meta( array $meta, int $actor_id, int $organization_id, ?int $run_clinic_id ): array {
+        if ( null !== $run_clinic_id && $this->administrator_building_run( $actor_id, $organization_id, $run_clinic_id ) ) {
+            $meta['authority']     = self::BUILDING_RUN_AUTHORITY;
+            $meta['run_clinic_id'] = $run_clinic_id;
+        }
+
+        return $meta;
+    }
+
+    /**
+     * Public, non-mutating probe of the ADR-0032 run authority, so the wizard can
+     * decide what to render without attempting a write first.
+     */
+    public function can_run_building_setup( int $actor_id, int $organization_id, int $run_clinic_id ): bool {
+        if ( $this->db->fetchValue(
+            'SELECT status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
+            [ $organization_id ]
+        ) !== 'active' ) {
+            return false;
+        }
+
+        return $this->administrator_building_run( $actor_id, $organization_id, $run_clinic_id );
+    }
+
+    /**
+     * Records one audited building-setup run action (fail-closed audit).
+     *
+     * @param array<string, mixed> $after
+     * @param array<string, mixed> $meta
+     */
+    public function log_building_run( int $actor_id, int $organization_id, string $entity, int $entity_id, array $after, array $meta = [] ): int {
+        return $this->audit->log(
+            self::BUILDING_RUN_AUDIT_ACTION,
+            [ 'wp_user_id' => $actor_id, 'role' => 'wordpress_administrator' ],
+            $entity,
+            $entity_id,
+            null,
+            null,
+            $after,
+            $meta + [ 'authority' => self::BUILDING_RUN_AUTHORITY ],
+            null,
+            true
+        );
     }
 
     private function authorized( int $actor_id, int $organization_id, bool $lock, string $permission = self::CAPABILITY ): bool {
@@ -649,15 +842,15 @@ final class OrganizationClinicProvisioningService {
      * @param array<string,mixed> $input {name, address, phone}
      * @return array{clinic_id:int, name:string, address:?string, phone:?string, updated_at:string, noop:bool, audit_id:int|null}
      */
-    public function update_clinic_profile( int $actor_id, int $organization_id, int $clinic_id, array $input ): array {
+    public function update_clinic_profile( int $actor_id, int $organization_id, int $clinic_id, array $input, bool $name_only = false ): array {
         $this->assert_settings_writable();
 
         if ( $actor_id <= 0 || $organization_id <= 0 || $clinic_id <= 0 ) {
             throw new InvalidArgumentException( 'invalid clinic update context' );
         }
 
-        return $this->db->transactional(
-            function () use ( $actor_id, $organization_id, $clinic_id, $input ): array {
+        $result = $this->db->transactional(
+            function () use ( $actor_id, $organization_id, $clinic_id, $input, $name_only ): array {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
                     [$organization_id]
@@ -679,8 +872,8 @@ final class OrganizationClinicProvisioningService {
                 // denial regardless of payload shape, so validation messages never
                 // become a cross-tenant attribute oracle.
                 $raw_name    = $input['name'] ?? null;
-                $raw_address = $input['address'] ?? null;
-                $raw_phone   = $input['phone'] ?? null;
+                $raw_address = $name_only ? $current['address'] : ( $input['address'] ?? null );
+                $raw_phone   = $name_only ? $current['phone'] : ( $input['phone'] ?? null );
 
                 $name    = is_string( $raw_name ) ? trim( $raw_name ) : ( is_scalar( $raw_name ) ? trim( (string) $raw_name ) : '' );
                 $address = $raw_address === null ? null : trim( (string) $raw_address );
@@ -777,6 +970,9 @@ final class OrganizationClinicProvisioningService {
                 ];
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
     }
 
     /**
@@ -789,7 +985,7 @@ final class OrganizationClinicProvisioningService {
      *
      * @return array{clinic_id:int, status:string, noop:bool, audit_id:int|null}
      */
-    public function set_clinic_status( int $actor_id, int $organization_id, int $clinic_id, bool $active ): array {
+    public function set_clinic_status( int $actor_id, int $organization_id, int $clinic_id, bool $active, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
 
         if ( $actor_id <= 0 || $organization_id <= 0 || $clinic_id <= 0 ) {
@@ -797,13 +993,13 @@ final class OrganizationClinicProvisioningService {
         }
         $desired = $active ? 'active' : 'suspended';
 
-        return $this->db->transactional(
-            function () use ( $actor_id, $organization_id, $clinic_id, $active, $desired ): array {
+        $result = $this->db->transactional(
+            function () use ( $actor_id, $organization_id, $clinic_id, $active, $desired, $run_clinic_id ): array {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
                     [$organization_id]
                 );
-                if ( $organization === null || (string) $organization['status'] !== 'active' || ! $this->authorized( $actor_id, $organization_id, true, self::CAPABILITY_LIFECYCLE ) ) {
+                if ( $organization === null || (string) $organization['status'] !== 'active' || ! $this->authorized_for_run( $actor_id, $organization_id, true, self::CAPABILITY_LIFECYCLE, $run_clinic_id ) ) {
                     throw new RuntimeException( 'organization clinic lifecycle denied' );
                 }
 
@@ -847,13 +1043,18 @@ final class OrganizationClinicProvisioningService {
 
                 $audit_id = $this->audit->log(
                     $active ? self::AUDIT_CLINIC_REACTIVATED : self::AUDIT_CLINIC_DEACTIVATED,
-                    ['wp_user_id' => $actor_id, 'role' => 'organization_manager'],
+                    $this->audit_actor( $actor_id, $organization_id, $run_clinic_id ),
                     'clinic',
                     $clinic_id,
                     null,
                     ['clinic.status' => $before],
                     ['clinic.status' => $desired, 'clinic.status_updated_at' => $now],
-                    ['op' => $active ? 'clinic_reactivate' : 'clinic_deactivate', 'organization_id' => $organization_id],
+                    $this->audit_authority_meta(
+                        ['op' => $active ? 'clinic_reactivate' : 'clinic_deactivate', 'organization_id' => $organization_id],
+                        $actor_id,
+                        $organization_id,
+                        $run_clinic_id
+                    ),
                     $clinic_id
                 );
 
@@ -874,6 +1075,9 @@ final class OrganizationClinicProvisioningService {
                 ];
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
     }
 
     /**
@@ -903,14 +1107,56 @@ final class OrganizationClinicProvisioningService {
      *
      * @return array{clinic_id:int, membership_id:int, noop:bool, audit_id:int|null}
      */
-    public function designate_clinic_manager( int $actor_id, int $organization_id, int $clinic_id, int $target_user_id ): array {
+    public function designate_clinic_manager( int $actor_id, int $organization_id, int $clinic_id, int $target_user_id, ?int $run_clinic_id = null ): array {
+        return $this->manager_decision( $actor_id, $organization_id, $clinic_id, $target_user_id, false, 0, 0, $run_clinic_id );
+    }
+
+    /**
+     * CPMS-20261224-030e — when the practice already has an ACTIVE manager, a second
+     * manager is not created directly: a request is recorded for that manager to
+     * approve (ADR-0033 building/practice boundary).
+     *
+     * @return array{request_id:int}|array{clinic_id:int, membership_id:int, noop:bool, audit_id:int|null}
+     */
+    public function request_clinic_manager( int $actor_id, int $organization_id, int $clinic_id, int $target_user_id, ?int $run_clinic_id = null ): array {
+        return $this->manager_decision( $actor_id, $organization_id, $clinic_id, $target_user_id, true, 0, 0, $run_clinic_id );
+    }
+
+    /**
+     * CPMS-20261224-030e — an existing ACTIVE practice manager approves a pending
+     * request. The approver must be the current user and must not be the target.
+     *
+     * @return array{clinic_id:int, membership_id:int, noop:bool, audit_id:int|null}
+     */
+    public function approve_clinic_manager( int $approver, int $organization_id, int $clinic_id, int $request_id, ?int $run_clinic_id = null ): array {
+        if ( $approver <= 0 || $approver !== get_current_user_id() || $request_id <= 0 ) {
+            throw new RuntimeException( 'manager approval denied' );
+        }
+        $row = $this->db->fetchRow( 'SELECT requested_by,target_user FROM ' . $this->db->table( 'cpms_manager_requests' ) . ' WHERE id=%d AND organization_id=%d AND clinic_id=%d', [ $request_id, $organization_id, $clinic_id ] );
+        if ( ! $row ) {
+            throw new RuntimeException( 'manager request missing' );
+        }
+        return $this->manager_decision( (int) $row['requested_by'], $organization_id, $clinic_id, (int) $row['target_user'], false, $approver, $request_id, $run_clinic_id );
+    }
+
+    /**
+     * Shared body of the three public entry points above.
+     *
+     * $request asks for the request-and-approve path instead of a direct designation,
+     * $approver is the approving practice manager (0 when there is none) and
+     * $request_id is the pending request being approved. $run_clinic_id carries the
+     * CPMS-20261224-045b ADR-0032 building-setup run authority through unchanged.
+     *
+     * @return array{request_id:int}|array{clinic_id:int, membership_id:int, noop:bool, audit_id:int|null}
+     */
+    private function manager_decision( int $actor_id, int $organization_id, int $clinic_id, int $target_user_id, bool $request, int $approver, int $request_id, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
         if ( $actor_id <= 0 || $organization_id <= 0 || $clinic_id <= 0 ) {
             throw new InvalidArgumentException( 'invalid clinic manager designation context' );
         }
 
-        return $this->db->transactional(
-            function () use ( $actor_id, $organization_id, $clinic_id, $target_user_id ): array {
+        $result = $this->db->transactional(
+            function () use ( $actor_id, $organization_id, $clinic_id, $target_user_id, $request, $approver, $request_id, $run_clinic_id ): array {
                 $organization = $this->db->fetchRowForUpdate(
                     'SELECT id, status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
                     [ $organization_id ]
@@ -918,7 +1164,7 @@ final class OrganizationClinicProvisioningService {
                 if (
                     null === $organization
                     || 'active' !== (string) $organization['status']
-                    || ! $this->authorized( $actor_id, $organization_id, true, self::CAPABILITY_CLINIC_MANAGER )
+                    || ! $this->authorized_for_run( $actor_id, $organization_id, true, self::CAPABILITY_CLINIC_MANAGER, $run_clinic_id )
                 ) {
                     throw new RuntimeException( 'organization clinic manager designation denied' );
                 }
@@ -972,6 +1218,26 @@ final class OrganizationClinicProvisioningService {
                     throw new RuntimeException( 'clinic membership already exists' );
                 }
 
+                $managers = $this->db->fetch_all_strict( 'SELECT wp_user_id FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . " WHERE clinic_id=%d AND role_key='cpms_manager' AND status='active' FOR UPDATE", [ $clinic_id ] );
+                if ( $approver > 0 ) {
+                    $pending = $this->db->fetchRowForUpdate( 'SELECT * FROM ' . $this->db->table( 'cpms_manager_requests' ) . ' WHERE id=%d AND organization_id=%d AND clinic_id=%d AND approved_at IS NULL', [ $request_id, $organization_id, $clinic_id ] );
+                    if ( ! $pending || $actor_id !== (int) $pending['requested_by'] || $target_user_id !== (int) $pending['target_user'] || $approver === $target_user_id || ! in_array( $approver, array_map( 'intval', array_column( $managers, 'wp_user_id' ) ), true ) ) {
+                        throw new RuntimeException( 'manager approval denied' );
+                    }
+                    if ( 1 !== $this->db->update( 'cpms_manager_requests', [ 'approved_by' => $approver, 'approved_at' => $this->db->nowUtcSql() ], [ 'id' => $request_id ], true ) ) {
+                        throw new RuntimeException( 'manager approval failed' );
+                    }
+                } elseif ( $managers ) {
+                    if ( ! $request || $target_user_id === $actor_id ) {
+                        throw new RuntimeException( 'practice manager approval required' );
+                    }
+                    if ( ! $this->db->insert( 'cpms_manager_requests', [ 'organization_id' => $organization_id, 'clinic_id' => $clinic_id, 'target_user' => $target_user_id, 'requested_by' => $actor_id, 'requested_at' => $this->db->nowUtcSql() ] ) ) {
+                        throw new RuntimeException( 'manager request failed' );
+                    }
+                    $id = $this->db->wpdb_last_insert_id();
+                    $this->audit->log( 'CLINIC_MANAGER_REQUESTED', [ 'wp_user_id' => $actor_id ], 'manager_request', $id, null, null, null, [ 'organization_id' => $organization_id ], $clinic_id );
+                    return [ 'request_id' => $id ];
+                }
                 $now = $this->db->nowUtcSql();
                 if ( ! $this->db->insert(
                     'cpms_clinic_memberships',
@@ -1002,10 +1268,9 @@ final class OrganizationClinicProvisioningService {
 
                 $audit_id = $this->audit->log(
                     self::MANAGER_AUDIT_ACTION,
-                    [
-                        'wp_user_id' => $actor_id,
-                        'role'       => 'organization_manager',
-                    ],
+                    $approver > 0
+                        ? [ 'wp_user_id' => $approver, 'role' => 'clinic_manager' ]
+                        : $this->audit_actor( $actor_id, $organization_id, $run_clinic_id ),
                     'clinic',
                     $clinic_id,
                     null,
@@ -1015,10 +1280,15 @@ final class OrganizationClinicProvisioningService {
                         'wp_user_id'    => $target_user_id,
                         'role_key'      => self::CLINIC_MANAGER_ROLE_KEY,
                     ],
-                    [
-                        'op'              => 'clinic_manager_designate',
-                        'organization_id' => $organization_id,
-                    ],
+                    $this->audit_authority_meta(
+                        [
+                            'op'              => 'clinic_manager_designate',
+                            'organization_id' => $organization_id,
+                        ],
+                        $actor_id,
+                        $organization_id,
+                        $run_clinic_id
+                    ),
                     $clinic_id
                 );
 
@@ -1030,6 +1300,9 @@ final class OrganizationClinicProvisioningService {
                 ];
             }
         );
+        self::flush_org_cache();
+        \ClinicCore\Application\Scope\SystemClinicResolver::flush();
+        return $result;
     }
 
     /**

@@ -32,7 +32,7 @@ final class OrganizationManagerBootstrapPage {
     public static function render(): void {
 
         if ( ! current_user_can( 'manage_options' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $actor_id   = (int) get_current_user_id();
@@ -127,7 +127,7 @@ final class OrganizationManagerBootstrapPage {
     public static function handle(): void {
 
         if ( ! is_user_logged_in() || ! current_user_can( 'manage_options' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         // Verify the nonce at the entry point, before any request data is read.
         // check_admin_referer() with $die = false keeps the explicit 403 body

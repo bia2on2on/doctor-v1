@@ -60,10 +60,45 @@ final class DoctorDashboardPage
         return ['id' => (int) $row['id'], 'name' => (string) $row['full_name']];
     }
 
+    /**
+     * CPMS-20261224-059 (box D) — the Clinic whose recall list this reader may see.
+     *
+     * The signed-in user's own active memberships are the source. One Clinic is
+     * used directly; several Clinics fall back to the explicit `clinic_id` in the
+     * request, and anything else returns 0 so the list is skipped rather than
+     * raised as a PHP fatal. This decides no permission: RecallAccess still runs
+     * its own checks inside RecallPanel.
+     */
+    private static function recall_clinic_id( int $user_id ): int {
+        try {
+            $repo = new \ClinicCore\Infrastructure\Repository\MembershipRepository( App::db() );
+            $ids  = $repo->active_clinic_ids_for_user( $user_id );
+        } catch ( \Throwable $e ) {
+            return 0;
+        }
+        $ids = is_array( $ids ) ? array_values( array_unique( array_map( 'intval', $ids ) ) ) : array();
+        if ( $ids === array() ) {
+            return 0;
+        }
+        if ( count( $ids ) === 1 ) {
+            return (int) $ids[0];
+        }
+
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; the value is used only when the user is already an active member of that Clinic, so it authorises nothing.
+        $requested = isset( $_GET['clinic_id'] ) ? absint( wp_unslash( $_GET['clinic_id'] ) ) : 0;
+        if ( $requested > 0 && in_array( $requested, $ids, true ) ) {
+            return $requested;
+        }
+
+        return 0;
+    }
+
     public static function render(): void
     {
         if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::QUEUE_READ ) ) {
-            wp_die('دسترسی ندارید', 403);
+            // CPMS-20261224-059 (box D) — same refusal, same 403; the reader now
+            // gets the reason, who can fix it and a link they may open.
+            RefusalNotice::die_with( 'doctor_page_refused' );
         }
 
         $clinician = self::ownClinician();
@@ -102,6 +137,29 @@ final class DoctorDashboardPage
     </h1>
 
     <div id="cpms-doc-notice" class="notice" style="display:none"></div>
+
+		<?php
+		// CPMS-20261224-052 (box B3) — the list of upcoming returns, in the doctor
+		// panel. Scope is decided by RecallAccess, so a doctor sees their own
+		// patients only (box B2).
+		//
+		// CPMS-20261224-059 (box D) — the Clinic is resolved from this user's own
+		// membership. App::scope() throws ScopeRequiredException on a site that has
+		// more than one Clinic installed and no explicit scope, which turned this
+		// page into a PHP fatal. The membership of the signed-in user is the honest
+		// source here, and the list is skipped when no single Clinic can be read.
+		$cpms_recall_window = isset( $_GET['cpms_recall_window'] ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only list selector on an already capability-gated screen; sanitize_key() is applied below and the value authorises nothing.
+			? sanitize_key( wp_unslash( $_GET['cpms_recall_window'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- same read-only selector.
+			: 'week';
+		$cpms_recall_clinic = self::recall_clinic_id( (int) get_current_user_id() );
+		if ( $cpms_recall_clinic > 0 ) {
+			\ClinicCore\Admin\RecallPanel::render_list(
+				(int) get_current_user_id(),
+				$cpms_recall_clinic,
+				$cpms_recall_window
+			);
+		}
+		?>
 
     <!-- ================= View A: صف پزشک ================= -->
     <div id="cpms-doc-queue-view">
@@ -655,7 +713,9 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                 break;
             case 'add-fu':
                 var body = { is_needed: true, reason: document.getElementById('cpms-doc-fu-reason').value };
-                if (document.getElementById('cpms-doc-fu-date').value) { body.suggested_date = document.getElementById('cpms-doc-fu-date').value; }
+                var fuDate = document.getElementById('cpms-doc-fu-date');
+                if (fuDate.validity && !fuDate.validity.valid) { return; }
+                if (fuDate.value) { body.suggested_date = fuDate.value; }
                 if (document.getElementById('cpms-doc-fu-days').value) { body.interval_days = document.getElementById('cpms-doc-fu-days').value; }
                 api('POST', 'visits/' + CFG.visit_id + '/follow-ups', body).then(function (r) {
                     if (!created(r)) { notice(errMessage(r), 'error'); return; }

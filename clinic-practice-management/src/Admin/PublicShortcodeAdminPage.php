@@ -41,7 +41,7 @@ final class PublicShortcodeAdminPage {
 
 	public static function render(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 
 		echo '<div class="wrap" dir="rtl">';
@@ -83,22 +83,22 @@ final class PublicShortcodeAdminPage {
 					<?php foreach ( SettingsAdmin::body_extra_hidden( 'shortcodes' ) as $hidden_name => $hidden_value ) : ?>
 						<input type="hidden" name="<?php echo esc_attr( (string) $hidden_name ); ?>" value="<?php echo esc_attr( (string) $hidden_value ); ?>">
 					<?php endforeach; ?>
-					<label for="cpms_shortcode_clinic">Clinic مجاز</label>
+					<label for="cpms_shortcode_clinic">مطب مجاز</label>
 					<select id="cpms_shortcode_clinic" name="clinic_id" required>
-						<option value="">انتخاب Clinic</option>
+						<option value="">انتخاب مطب</option>
 						<?php foreach ( $clinic_choices as $choice ) : ?>
 							<option value="<?php echo (int) $choice['clinic_id']; ?>" <?php selected( $clinic_id, (int) $choice['clinic_id'] ); ?>><?php echo esc_html( (string) $choice['clinic_name'] ); ?></option>
 						<?php endforeach; ?>
 					</select>
 					<button type="submit" class="button">نمایش کد</button>
-					<p class="description">فهرست فقط Clinicهایی را نشان می‌دهد که عضویت فعال و مجوز محلیِ پیکربندی برای آن‌ها دارید. شناسهٔ واردشده از URL به‌تنهایی دسترسی ایجاد نمی‌کند.</p>
+					<p class="description">فهرست فقط مطبهایی را نشان می‌دهد که عضویت فعال و مجوز محلیِ پیکربندی برای آن‌ها دارید. شناسهٔ واردشده از نشانی صفحه به‌تنهایی دسترسی ایجاد نمی‌کند.</p>
 				</form>
 			<?php else : ?>
-				<div class="notice notice-warning"><p>برای نمایش کد وابسته به Clinic، علاوه بر دسترسی مدیریت وردپرس، عضویت فعال و مجوز پیکربندی همان Clinic لازم است.</p></div>
+				<div class="notice notice-warning"><p>برای نمایش کد وابسته به مطب، علاوه بر دسترسی مدیریت وردپرس، عضویت فعال و مجوز پیکربندی همان مطب لازم است. از مدیر مطب بخواهید عضویت شما را بررسی کند. <a href="<?php echo esc_url( admin_url() ); ?>">بازگشت به پیشخوان</a></p></div>
 			<?php endif; ?>
 
 			<?php if ( $clinic_choices !== array() && $clinic_id <= 0 ) : ?>
-				<div class="notice notice-info"><p>برای نمایش کد، Clinic را صریحاً انتخاب کنید؛ هیچ Clinic پیش‌فرضی حدس زده نمی‌شود.</p></div>
+				<div class="notice notice-info"><p>برای نمایش کد، مطب را صریحاً انتخاب کنید؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. <a href="#cpms_shortcode_clinic">انتخاب مطب</a></p></div>
 			<?php endif; ?>
 
 			<?php if ( false === $save_result ) : ?>
@@ -121,12 +121,12 @@ final class PublicShortcodeAdminPage {
 				<h2>کدهای کوتاه ثبت‌شده</h2>
 				<?php foreach ( $registered_tags as $tag ) : ?>
 					<section class="card" style="max-width: 760px; padding: 16px;">
-						<h3><?php echo esc_html( $tag ); ?></h3>
-						<p>این نمونه فقط Clinic انتخاب‌شده را به سطح عمومی رزرو پیوند می‌دهد؛ برای Clinic دیگری، از فهرست بالا انتخاب کنید.</p>
+						<h3>رزرو نوبت در سایت</h3>
+						<p>این نمونه فقط مطب انتخاب‌شده را به سطح عمومی رزرو پیوند می‌دهد؛ برای مطب دیگری، از فهرست بالا انتخاب کنید.</p>
 						<label for="cpms-shortcode-<?php echo esc_attr( $tag ); ?>">کد کوتاه یک مرکز (تک‌مرکزی)</label>
 						<textarea id="cpms-shortcode-<?php echo esc_attr( $tag ); ?>" class="large-text code" rows="2" readonly dir="ltr" data-cpms-shortcode><?php echo esc_textarea( sprintf( '[%s clinic_id="%d"]', $tag, $clinic_id ) ); ?></textarea>
 						<p><button type="button" class="button button-primary" data-cpms-copy>کپی کد</button> <span role="status" aria-live="polite" data-cpms-copy-status></span></p>
-						<p class="description">برای چیدمان، به محل درج کد در برگه/نوشته بروید. نام پزشک و نوبت‌های آزاد از Clinic انتخاب‌شده نمایش داده می‌شود؛ رزرو همچنان با اعتبارسنجی سمت سرور انجام می‌گیرد.</p>
+						<p class="description">برای چیدمان، به محل درج کد در برگه/نوشته بروید. نام پزشک و نوبت‌های آزاد از مطب انتخاب‌شده نمایش داده می‌شود؛ رزرو همچنان با اعتبارسنجی سمت سرور انجام می‌گیرد.</p>
 
 						<hr>
 						<label for="cpms-shortcode-discovery-<?php echo esc_attr( $tag ); ?>">کد کوتاه «انتخاب مرکز» (چند‌مرکزی)</label>
@@ -136,7 +136,7 @@ final class PublicShortcodeAdminPage {
 					</section>
 				<?php endforeach; ?>
 			<?php elseif ( $clinic_id > 0 ) : ?>
-				<div class="notice notice-info"><p>در این نسخه کد کوتاه CPMS ثبت‌شده‌ای برای نمایش وجود ندارد.</p></div>
+				<div class="notice notice-info"><p>در این نسخه کد کوتاه مطب‌بان ثبت‌شده‌ای برای نمایش وجود ندارد.</p></div>
 			<?php endif; ?>
 		<script>
 		(function () {
@@ -182,7 +182,7 @@ final class PublicShortcodeAdminPage {
 			}
 			$choices[] = array(
 				'clinic_id'   => $clinic_id,
-				'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'Clinic #' . $clinic_id ) ),
+				'clinic_name' => (string) ( $membership['clinic_name'] ?? ( 'مطب شمارهٔ ' . $clinic_id ) ),
 			);
 		}
 		return $choices;

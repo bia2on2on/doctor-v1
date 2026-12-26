@@ -17,7 +17,7 @@ define( 'CPMS_DEMO_FILE', __DIR__ . '/../cpms-disposable-demo.php' );
 define( 'CPMS_DEMO_DIR', __DIR__ . '/../' );
 define( 'CPMS_DEMO_URL', 'https://example.test/wp-content/plugins/cpms-disposable-demo/' );
 define( 'CPMS_DEMO_CORE_PLUGIN', 'clinic-practice-management/clinic-practice-management.php' );
-define( 'CPMS_DEMO_SCHEMA_VERSION', '2026_11_20_0034' );
+define( 'CPMS_DEMO_SCHEMA_VERSION', '2026_12_26_0039' );
 
 // --- Minimal WordPress functions used by the tested code paths. -------------
 function add_action( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): bool {
@@ -666,6 +666,8 @@ class Cpdd_Fake_Env extends CpmsDemo\Env {
 		$this->current_user = 1;
 		$this->next_user    = 100;
 		$this->next_post    = 500;
+		// The production OTP carrier reads this existing key without generating one.
+		$this->options['cpms_nid_hmac_key'] = 'cpdd-test-nid-hmac-key';
 	}
 }
 
@@ -680,7 +682,7 @@ class Cpdd_Fake_Platform extends CpmsDemo\Platform {
 	public array $tables_data = array();
 	public array $calls       = array();
 	public bool $available_flag = true;
-	public string $schema     = '2026_11_20_0034';
+	public string $schema     = '2026_12_26_0039';
 	public array $settings    = array();
 	/** Actor id => capability => allowed, for the production-engine stand-in. */
 	public array $clinical_authority = array();
@@ -1583,9 +1585,13 @@ class Cpdd_Fake_Platform extends CpmsDemo\Platform {
 
 	public function record_payment( int $actor_id, int $invoice_id, array $input, string $idempotency_key ): int {
 		$this->calls[] = 'record_payment';
+		$otp_day_key   = $this->otp_rate_limit_key( 'otp-day:', $this->fake_patient_mobile );
+		if ( null === $otp_day_key ) {
+			throw new \RuntimeException( 'missing test HMAC key' );
+		}
 		$this->tables_data['cpms_payments'][]             = array( 'id' => 1, 'clinic_id' => $this->fake_clinic_id, 'invoice_id' => $invoice_id, 'method' => $input['method'] );
 		$this->tables_data['cpms_visit_status_history'][] = array( 'id' => 1, 'visit_id' => 1, 'to_status' => 'paid' );
-		$this->tables_data['cpms_rate_limits'][]          = array( 'window_key' => 'otp-day:' . $this->fake_patient_mobile, 'window_id' => 20000, 'hits' => 1 );
+		$this->tables_data['cpms_rate_limits'][]          = array( 'window_key' => $otp_day_key, 'window_id' => 20000, 'hits' => 1 );
 		$this->tables_data['cpms_operational_logs'][]     = array(
 			'id'           => $this->max_id( 'cpms_operational_logs' ) + 1,
 			'level'        => 'info',

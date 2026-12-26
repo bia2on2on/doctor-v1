@@ -36,11 +36,22 @@ final class SmsSettingsPage
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::SMS_CONFIG)) {
-            wp_die('دسترسی ندارید', 403);
+            // CPMS-20261224-059 (box D) — same refusal, same 403.
+            RefusalNotice::die_with( 'sms_refused' );
         }
 
         echo '<div class="wrap" dir="rtl" id="cpms-sms-wrap">';
         echo '<h1>تنظیمات پیامک</h1>';
+        // CPMS-20261224-059 (box A) — the step-by-step guide for a buyer who is
+        // not technical, plus the checklist that says which of the four pattern
+        // events are ready. Reading only; the forms below are unchanged.
+        $cpms_guide_clinic = 0;
+        try {
+            $cpms_guide_clinic = (int) \ClinicCore\Bootstrap\App::scope()->clinicId;
+        } catch ( \Throwable $e ) {
+            $cpms_guide_clinic = 0;
+        }
+        SmsSetupGuideView::render_full( $cpms_guide_clinic );
         self::render_body();
         echo '</div>';
     }
@@ -60,16 +71,32 @@ final class SmsSettingsPage
         // ارسال می‌شود؛ سرور همچنان عضویت فعال + مجوز Clinic-scoped را مستقل
         // بررسی می‌کند ("انتخاب ≠ مجوز").
         echo '<noscript><p class="notice notice-info">برای ذخیرهٔ تنظیمات پیامک، جاوااسکریپت مرورگر را روشن کنید.</p></noscript>';
+        // پیام «ذخیره شد / ذخیره نشد» پس از admin_post_cpms_p3_sms بازمی‌گردد.
+        $cpms_notice = isset( $_GET['cpms_notice'] ) ? sanitize_key( wp_unslash( (string) $_GET['cpms_notice'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- فقط نمایش پیام پس از بازگشت از همان فرم
+        if ( 'saved_sms' === $cpms_notice ) {
+            echo '<div class="notice notice-success inline" data-cpms-notice="saved"><p>' . esc_html( 'ذخیره شد؛ تنظیمات ارسال و نگهداری پیامک به‌روز شد.' ) . '</p></div>';
+        } elseif ( 'error_sms' === $cpms_notice ) {
+            echo '<div class="notice notice-error inline" data-cpms-notice="error"><p>' . esc_html( 'ذخیره نشد؛ تغییر تنظیمات پیامک پذیرفته نشد و هیچ مقداری ذخیره نشد.' ) . '</p></div>';
+        }
         $actor_user_id       = (int) get_current_user_id();
         $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- read-only display selector; the helper sanitises/validates the scalar itself and the value is verified against active membership + Clinic-scoped SMS_CONFIG before any read.
-        $clinic_choices      = AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::SMS_CONFIG );
-        $clinic_scope        = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::SMS_CONFIG );
-        $selected_clinic_id  = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+        if ( null === $requested_clinic_id ) {
+            // کاربرِ تک‌مطبی نباید درمانگاه را خودش انتخاب کند؛ فقط وقتی هیچ
+            // درمانگاهی خواسته نشده و دقیقاً یک گزینهٔ مجاز هست. مجوز دوباره سنجیده می‌شود.
+            $sole = AdminClinicSelector::sole_choice( $actor_user_id, RolesAndCapabilities::SMS_CONFIG );
+            if ( null !== $sole ) {
+                $requested_clinic_id = $sole;
+            }
+        }
+        $clinic_choices     = AdminClinicSelector::choices( $actor_user_id, RolesAndCapabilities::SMS_CONFIG );
+        $clinic_scope       = AdminClinicSelector::establish( $actor_user_id, $requested_clinic_id, RolesAndCapabilities::SMS_CONFIG );
+        $selected_clinic_id = null !== $clinic_scope ? (int) $clinic_scope->clinicId : 0; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
 
         if ( [] === $clinic_choices ) {
             echo '<div class="notice notice-warning inline" data-cpms-clinic-scope="unavailable"><p>';
             echo esc_html( 'برای دیدن یا تغییر تنظیمات پیامک، عضویت فعالِ یک درمانگاه با مجوز پیامک لازم است. مدیر وردپرس به‌تنهایی مجوز درمانگاه ایجاد نمی‌کند.' );
             echo '</p></div>';
+            AdminClinicSelector::render_no_practice_notice();
 
             return;
         }
@@ -120,6 +147,7 @@ final class SmsSettingsPage
         );
         ?>
 
+        <?php P3PracticeSettings::form( $selected_clinic_id ); ?>
     <div class="notice notice-info" id="cpms-sms-state-banner" style="display:none"></div>
 
     <div class="card" style="max-width:860px">
@@ -334,7 +362,11 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
             state.providers = list;
             var sel = el('cpms-sms-provider');
             sel.innerHTML = list.map(function (p) {
-                return '<option value="' + esc(p.id) + '">' + esc(({ log: 'ثبت آزمایشی بدون ارسال', generic_api: 'سامانهٔ سفارشی' })[p.id] || p.label) + '</option>';
+                // CPMS-20261224-052 (box B6): each provider carries its verification
+                // state; the label is «آزمایش‌نشده» until a real account delivers.
+                var name = ({ log: 'ثبت آزمایشی بدون ارسال', generic_api: 'سامانهٔ سفارشی' })[p.id] || p.label;
+                var mark = p.verified_label ? ' — ' + p.verified_label : '';
+                return '<option value="' + esc(p.id) + '">' + esc(name + mark) + '</option>';
             }).join('');
             sel.onchange = function () { renderAuth(); renderGeneric(); };
             renderAuth();
@@ -459,12 +491,42 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
                 '<input type="text" class="regular-text" dir="ltr" data-event="' + esc(id) + '" placeholder="Template ID در پنل" value="' + esc(e.template_id) + '"> ' +
                 '<button type="button" class="button" data-test-event="' + esc(id) + '">تست الگو</button> ' +
                 '<span class="description" data-tmpl-status="' + esc(id) + '"></span><br>' +
-                '<span class="description">متن پیش‌فرض: ' + esc(e.default_text) + '</span></td></tr>';
+                '<span class="description">متن آمادهٔ الگو: <span dir="rtl" data-pattern-text="' + esc(id) + '">' + esc(e.default_text) + '</span> ' +
+                '<button type="button" class="button" data-copy-pattern="' + esc(id) + '">کپی متن الگو</button></span>' +
+                (e.pattern_required ? '<br><span class="description">این رویداد فقط با کد الگو ارسال می‌شود؛ بدون کد الگو، پیامک فرستاده نمی‌شود.</span>' : '') +
+                '</td></tr>';
         });
         box.innerHTML = '<table class="form-table" role="presentation">' + html + '</table>';
         box.querySelectorAll('[data-test-event]').forEach(function (btn) {
             btn.onclick = function () { testTemplate(btn.getAttribute('data-test-event')); };
         });
+        // CPMS-20261224-052 (box B6): a ready Persian pattern text with a copy button.
+        box.querySelectorAll('[data-copy-pattern]').forEach(function (btn) {
+            btn.onclick = function () {
+                var key = btn.getAttribute('data-copy-pattern');
+                var node = box.querySelector('[data-pattern-text="' + key + '"]');
+                var text = node ? node.textContent : '';
+                var done = function () { result('cpms-sms-template-result', 'متن الگو کپی شد.', true); };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+                } else {
+                    fallbackCopy(text); done();
+                }
+            };
+        });
+    }
+
+    function fallbackCopy(text) {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'absolute';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (err) { /* the text stays selectable on screen */ }
+        document.body.removeChild(ta);
+
     }
 
     function collectTemplateVars(eventId) {
@@ -570,7 +632,7 @@ window.CPMS_SMS = <?php echo wp_json_encode($config); ?>;
                     '</td><td>' + esc(labels[m.status] || m.status) +
                     '</td><td>' + esc(displayDigits(m.attempts)) + '</td><td>' +
                     esc(m.provider_msg_id || '') + '</td><td>' +
-                    esc(m.failure_code || '') + '</td><td>' + esc(smsTime(m.created_at)) + '</td></tr>';
+                    esc(({CLINIC_LICENSE_BLOCKED:'ارسال به دلیل وضعیت مجوز انجام نشد', CLINIC_SMS_EVENT_DISABLED:'ارسال این نوع پیام خاموش است', CLINIC_SMS_NO_RETRY:'تلاش دوباره مجاز نیست', CLINIC_SMS_MAX_ATTEMPTS:'تلاش‌های ارسال به پایان رسید'})[m.failure_code] || (m.failure_code ? 'خطای ارسال: ' + m.failure_code : '')) + '</td><td>' + esc(smsTime(m.created_at)) + '</td></tr>';
             }).join('') || '<tr><td colspan="10">موردی نیست.</td></tr>';
             el('cpms-sms-logs-count').textContent = 'مجموع: ' + displayDigits(r.total);
 

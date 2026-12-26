@@ -1056,7 +1056,7 @@ final class FirstPracticeSetupTest extends WP_UnitTestCase
                 FirstPracticeSetupPage::render();
             });
             self::assertStringContainsString('403', $dieRender);
-            self::assertStringContainsString('دسترسی ندارید', $dieRender);
+            self::assertStringContainsString('حساب شما به هیچ مطبی وصل نیست', $dieRender);
 
             $_POST = [
                 '_wpnonce'         => wp_create_nonce('cpms_first_practice_setup'),
@@ -1069,7 +1069,7 @@ final class FirstPracticeSetupTest extends WP_UnitTestCase
                 FirstPracticeSetupPage::handle();
             });
             self::assertStringContainsString('403', $dieHandle);
-            self::assertStringContainsString('دسترسی ندارید', $dieHandle);
+            self::assertStringContainsString('حساب شما به هیچ مطبی وصل نیست', $dieHandle);
         }
 
         self::assertNull(App::db()->fetchValue(

@@ -58,6 +58,7 @@
 | `booking.cancel_deadline_hours` | `24` | ساعت | حداقل فاصله تا نوبت برای لغو آنلاین (Policy — FR-4.9). |
 | `booking.reschedule_deadline_hours` | `24` | ساعت | حداقل فاصله تا نوبت برای جابه‌جایی آنلاین (FR-4.10). |
 | `booking.hold_ttl_sec` | `600` | ثانیه | مهلت نگهداری Hold Slot در جریان رزرو آنلاین. |
+| `booking.max_active_appointments_per_account` | `2` | نوبت | سقف نوبت فعال هر حساب بیمار، فقط برای رزرو آنلاین خودِ بیمار. خواننده: `BookingService::account_active_appointment_cap()`؛ نویسنده: «تنظیمات ← نوبت‌دهی» (بازهٔ ۱..۲۰). |
 | `booking.buffer_pre_default_min` | `0` | دقیقه | Buffer پیش از ویزیت (V2؛ V1 غیرفعال). |
 | `booking.buffer_post_default_min` | `0` | دقیقه | Buffer بعد از ویزیت (V2؛ V1 غیرفعال). |
 | `appt.reminder_before_hours` | `24` | ساعت | مقدار قدیمیِ قابل ذخیره از POST /sms/sending-window، عدد صحیح ۱ تا ۱۶۸؛ ذخیره می‌شود ولی در انتخاب اعمال نمی‌شود. انتخاب بر پایهٔ روز تقویمی Location و بازهٔ مجاز ارسال است؛ ورودی فاصلهٔ ساعتی در فرم وجود ندارد. |

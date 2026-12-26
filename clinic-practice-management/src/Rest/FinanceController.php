@@ -111,8 +111,8 @@ final class FinanceController extends RestBase
                 'permission_callback' => fn (WP_REST_Request $r)
                     => $this->permCap($r, RolesAndCapabilities::PAYMENT_CREATE),
                 'args' => [
-                    'amount' => ['required' => true, 'type' => 'number'],
-                    'method' => ['required' => true, 'type' => 'string', 'enum' => ['cash', 'card_pos', 'online', 'other']],
+                    'amount'          => ['required' => true, 'type' => 'number'],
+                    'method'          => ['required' => true, 'type' => 'string', 'enum' => ['cash', 'card_to_card', 'card_pos']],
                     'transaction_ref' => ['required' => false, 'type' => 'string'],
                 ],
             ],

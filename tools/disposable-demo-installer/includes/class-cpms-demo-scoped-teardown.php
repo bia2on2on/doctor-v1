@@ -157,8 +157,12 @@ class ScopedTeardown {
 	private const TENANT_OWNERSHIP = array(
 		'cpms_appointments' => 'clinic_id',
 		'cpms_clinic_memberships' => 'clinic_id',
+		'cpms_building_staff_requests' => 'clinic_id',
+		'cpms_building_totals_grants' => 'clinic_id',
+		'cpms_clinic_holidays' => 'clinic_id',
 		'cpms_clinical_notes' => 'clinic_id',
 		'cpms_locations' => 'clinic_id',
+		'cpms_manager_requests' => 'clinic_id',
 		'cpms_clinicians' => 'clinic_id',
 		'cpms_custom_role_defs' => 'clinic_id',
 		'cpms_doctor_consultation_fees' => 'clinic_id',
@@ -180,6 +184,7 @@ class ScopedTeardown {
 		'cpms_payments' => 'clinic_id',
 		'cpms_prescriptions' => 'clinic_id',
 		'cpms_recommendations' => 'clinic_id',
+		'cpms_recalls' => 'clinic_id',
 		'cpms_schedule' => 'clinic_id',
 		'cpms_schedule_exceptions' => 'clinic_id',
 		'cpms_schedule_slots' => 'clinic_id',
@@ -544,6 +549,7 @@ class ScopedTeardown {
 	 * @var array<string,list<string>>
 	 */
 	private const COMPOSITE_KEY_TABLES = array(
+		'cpms_building_totals_grants' => array( 'clinic_id', 'organization_id' ),
 		'cpms_message_participants' => array( 'thread_id', 'wp_user_id' ),
 		'cpms_visit_consultation_fees' => array( 'visit_id' ),
 		'cpms_visit_fee_snapshot_failures' => array( 'visit_id' ),
@@ -2684,17 +2690,21 @@ class ScopedTeardown {
 	private function allowed_rate_limit_keys( string $fixture, string $mobile, array $user_ids, array $manifest, array $baseline ): array {
 		$keys = array();
 		if ( 1 === preg_match( '/^09\d{9}$/D', $mobile ) ) {
-			$keys[] = 'otp-day:' . $mobile;
-			$keys[] = 'otp-hour:' . $mobile;
-			// Schema 0031 OTP issue guard row (sha256(mobile)), same fixture mobile.
-			$keys[] = 'otp-send-guard:' . hash( 'sha256', $mobile );
+			foreach ( array( 'otp-day:', 'otp-hour:', 'otp-send-guard:' ) as $prefix ) {
+				$key = $this->platform->otp_rate_limit_key( $prefix, $mobile );
+				if ( null !== $key ) {
+					$keys[] = $key;
+				}
+			}
 		}
 		foreach ( $user_ids as $user_id ) {
 			$keys[] = 'booking-' . $user_id;
+			$keys[] = 'booking-prepare-' . $user_id;
 			$keys[] = 'files:upload:' . $user_id;
 			$keys[] = 'rt_notif_' . $user_id;
 			$keys[] = 'rt_queue_' . $user_id;
 			$keys[] = 'rt_queue_portal_' . $user_id;
+			$keys[] = 'sms-patient-' . $user_id;
 			$keys[] = 'sms-test-' . $user_id;
 			$keys[] = 'sms-send-' . $user_id;
 			$keys[] = 'sms-tmpl-' . $user_id;

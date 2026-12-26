@@ -43,7 +43,10 @@ final class FacilityOnboardingWizardTest extends WP_UnitTestCase {
   self::assertStringContainsString('چه نوع مرکز یا مجموعه درمانی می‌خواهید راه‌اندازی کنید؟',$html);
   self::assertStringContainsString('dir="rtl"',$html);
   foreach (FacilityTypeCatalog::all() as $t) self::assertStringContainsString($t['label'],$html);
-  self::assertStringContainsString('data-cpms-multi-clinic-blocked',$html);
+ // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24): the
+ // medical building is opened in this wizard and the facility step says so.
+ self::assertStringContainsString('data-cpms-building-provisioning-open="1"',$html);
+ self::assertStringContainsString('data-cpms-multi-clinic-blocked',(string)file_get_contents(dirname(__DIR__,2).'/src/Admin/CpmsSetupWizard.php'),'the fail-closed branch stays in the wizard source');
   self::assertSame('',(string)(App::settings()->get('setup.facility_type','')??''),'GET render must not persist facility choice');
  }
  public function testActiveStepsActuallyDifferByFacility(): void {
