@@ -55,9 +55,11 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
 
         global $wpdb;
         $this->purgeReserveRows();
-        $leftover = (int) $wpdb->get_var(
-            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id >= 61000' // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-        );
+        $leftover = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
         self::assertSame(0, $leftover, 'isolation witness: reserve clinic rows leaked from a previous test');
 
         App::migrations()->migrate();
@@ -232,7 +234,7 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
         $sent = App::recall_reminder_handler()(['clinic_id' => self::CLINIC_A]);
         self::assertSame(0, $sent, 'job must not send the stored cross-clinic row');
         $row = $this->recallRow($crossId);
-        self::assertSame('failed', (string) $row['status']);
+        self::assertSame('waiting', (string) $row['status'], 'cross row is excluded at dispatch selection and stays waiting untouched');
         self::assertNull($row['sms_message_id']);
 
         global $wpdb;
@@ -242,6 +244,110 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
             self::PATIENT_B_MOBILE
         ));
         self::assertSame(0, $smsCount, 'no SMS row may be created to the clinic B mobile');
+    }
+
+    public function testSharedClinicianReminderCarriesDoctorNameInClinicA(): void
+    {
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianShared, 'm1', true);
+
+        $settings = App::settingsFactory()->forClinic(self::CLINIC_A);
+        $settings->set('sms.provider', 'log');
+        $settings->set('sms.templates', [\ClinicCore\Domain\Sms\SmsEvents::RECALL => ['enabled' => true, 'template_id' => 'demo-pattern']]);
+
+        $sent = App::recall_reminder_handler()(['clinic_id' => self::CLINIC_A]);
+        self::assertSame(1, $sent, 'reminder for the shared clinician must be dispatched in clinic A');
+
+        global $wpdb;
+        $varsJson = (string) $wpdb->get_var($wpdb->prepare(
+            'SELECT vars_json FROM ' . $wpdb->prefix . 'cpms_sms_messages WHERE clinic_id = %d AND event = %s AND context_type = %s AND context_id = %d ORDER BY id DESC LIMIT 1', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            \ClinicCore\Domain\Sms\SmsEvents::RECALL,
+            'recall',
+            $recallId
+        ));
+        self::assertNotSame('', $varsJson, 'precondition: SMS row with variables was stored');
+        $vars = json_decode($varsJson, true);
+        self::assertIsArray($vars, 'precondition: stored SMS variables decode');
+        self::assertSame(
+            self::CLINICIAN_SHARED_NAME,
+            (string) ($vars['doctor_name'] ?? ''),
+            'shared clinician (home B, active membership in A) name must reach the clinic A reminder'
+        );
+    }
+
+    public function testForeignClinicianReminderIsNotSentInClinicA(): void
+    {
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianB, 'm1', true);
+
+        $settings = App::settingsFactory()->forClinic(self::CLINIC_A);
+        $settings->set('sms.provider', 'log');
+        $settings->set('sms.templates', [\ClinicCore\Domain\Sms\SmsEvents::RECALL => ['enabled' => true, 'template_id' => 'demo-pattern']]);
+
+        $sent = App::recall_reminder_handler()(['clinic_id' => self::CLINIC_A]);
+        self::assertSame(0, $sent, 'reminder bound to a clinician outside clinic A must not be sent');
+        $row = $this->recallRow($recallId);
+        self::assertNull($row['sms_message_id'], 'no SMS may be attached to the foreign-clinician row');
+        global $wpdb;
+        $smsCount = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_sms_messages WHERE clinic_id = %d AND recipient = %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::PATIENT_A_MOBILE
+        ));
+        self::assertSame(0, $smsCount, 'no SMS row may be created for the foreign-clinician reminder');
+    }
+
+    public function testServiceCancelRefusesStoredCrossBindingRow(): void
+    {
+        $crossId = $this->seedRecallRow(self::CLINIC_A, $this->patientB, $this->clinicianB);
+        $service = App::recall_service();
+
+        $thrown = null;
+        try {
+            $service->cancel(self::CLINIC_A, $crossId);
+        } catch (\DomainException $e) {
+            $thrown = $e;
+        }
+        self::assertNotNull($thrown, 'RecallService::cancel() must refuse a stored cross-binding row below the REST gate');
+        $row = $this->recallRow($crossId);
+        self::assertSame('waiting', (string) $row['status'], 'refused cancel must leave the stored row unchanged');
+
+        // Control: own-clinic cancel still works and stays idempotent.
+        $ownId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA);
+        $cancelled = $service->cancel(self::CLINIC_A, $ownId);
+        self::assertSame('cancelled', (string) $cancelled['status'], 'own-clinic cancel must succeed');
+        $again = $service->cancel(self::CLINIC_A, $ownId);
+        self::assertSame('cancelled', (string) $again['status'], 'already-cancelled own row stays an idempotent no-op');
+    }
+
+    public function testServiceCancelForBookingSkipsStoredCrossBindingRow(): void
+    {
+        $crossId = $this->seedRecallRow(self::CLINIC_A, $this->patientB, $this->clinicianB);
+        $skipped = App::recall_service()->cancel_for_booking(self::CLINIC_A, $this->patientB, $this->clinicianB);
+        self::assertSame(0, $skipped, 'cancel_for_booking must skip a stored cross-binding row');
+        $row = $this->recallRow($crossId);
+        self::assertSame('waiting', (string) $row['status'], 'skipped cross row must stay waiting');
+
+        // Control: own-clinic booking cancellation still cancels the waiting row.
+        $ownId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA);
+        $cancelledCount = App::recall_service()->cancel_for_booking(self::CLINIC_A, $this->patientA, $this->clinicianA);
+        self::assertSame(1, $cancelledCount, 'own-clinic booking must cancel its waiting reminder');
+        $ownRow = $this->recallRow($ownId);
+        self::assertSame('cancelled', (string) $ownRow['status']);
+    }
+
+    public function testServiceDueForDispatchExcludesStoredCrossBindingRows(): void
+    {
+        $crossId = $this->seedRecallRow(self::CLINIC_A, $this->patientB, $this->clinicianB, 'm1', true);
+        $ownId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $sharedId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianShared, 'm1', true);
+
+        $dueIds = [];
+        foreach (App::recall_service()->due_for_dispatch(self::CLINIC_A) as $dueRow) {
+            $dueIds[] = (int) $dueRow['id'];
+        }
+        self::assertContains($ownId, $dueIds, 'own-clinic due row must be dispatchable');
+        self::assertContains($sharedId, $dueIds, 'shared-clinician due row must stay dispatchable');
+        self::assertNotContains($crossId, $dueIds, 'stored cross-binding row must not be due for dispatch');
     }
 
     // ================= helpers =================
@@ -438,8 +544,11 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
     {
         global $wpdb;
         $p = $wpdb->prefix;
-        $pure = 'WHERE clinic_id >= 61000';
-        $mem = 'WHERE membership_id IN (SELECT id FROM ' . $p . 'cpms_clinic_memberships WHERE clinic_id >= 61000)';
+        // FIX-REVIEW-3 item 4 — delete only rows under this class's own
+        // clinics, never every id >= 61000: foreign reserve rows are
+        // their owners' cleanup duty.
+        $pure = 'WHERE clinic_id IN (%d, %d)';
+        $mem = 'WHERE membership_id IN (SELECT id FROM ' . $p . 'cpms_clinic_memberships WHERE clinic_id IN (%d, %d))';
         $steps = [
             'cpms_recalls' => $pure,
             'cpms_sms_messages' => $pure,
@@ -450,7 +559,7 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
             'cpms_membership_locations' => $mem,
             'cpms_clinic_memberships' => $pure,
             'cpms_settings' => $pure,
-            'cpms_clinics' => 'WHERE id >= 61000',
+            'cpms_clinics' => 'WHERE id IN (%d, %d)',
         ];
         $wpdb->query('SET FOREIGN_KEY_CHECKS = 0'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
         foreach ($steps as $table => $clause) {
@@ -459,7 +568,11 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
                 $p . $table
             ));
             if ($exists > 0) {
-                $wpdb->query('DELETE FROM ' . $p . $table . ' ' . $clause); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $wpdb->query($wpdb->prepare(
+                    'DELETE FROM ' . $p . $table . ' ' . $clause, // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                    self::CLINIC_A,
+                    self::CLINIC_B
+                ));
             }
         }
         $wpdb->query('SET FOREIGN_KEY_CHECKS = 1'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared

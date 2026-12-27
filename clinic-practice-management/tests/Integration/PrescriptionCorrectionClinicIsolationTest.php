@@ -37,6 +37,11 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
     private int $visitB = 0;
     private int $rxA = 0;
     private int $rxB = 0;
+    private int $patientA2 = 0;
+    private int $visitAOther = 0;
+    private int $visitAPatient2 = 0;
+    private int $rxAOtherVisit = 0;
+    private int $rxAPatient2 = 0;
 
     protected function setUp(): void
     {
@@ -44,9 +49,11 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
 
         global $wpdb;
         $this->purgeReserveRows();
-        $leftover = (int) $wpdb->get_var(
-            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id >= 61000' // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-        );
+        $leftover = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
         self::assertSame(0, $leftover, 'isolation witness: reserve clinic rows leaked from a previous test');
 
         App::migrations()->migrate();
@@ -79,6 +86,11 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
 
         $this->rxA = $this->insertPrescription(self::CLINIC_A, $this->visitA, $this->patientA, $this->clinicianA, 'RX-FIX2-A1');
         $this->rxB = $this->insertPrescription(self::CLINIC_B, $this->visitB, $this->patientB, $this->clinicianB, 'RX-FIX2-B1');
+        $this->patientA2 = $this->insertPatient(self::CLINIC_A, 'RxOtherA', 'MR-FIXRX-A2');
+        $this->visitAOther = $this->insertVisit(self::CLINIC_A, $this->locA, $this->clinicianA, $this->patientA);
+        $this->visitAPatient2 = $this->insertVisit(self::CLINIC_A, $this->locA, $this->clinicianA, $this->patientA2);
+        $this->rxAOtherVisit = $this->insertPrescription(self::CLINIC_A, $this->visitAOther, $this->patientA, $this->clinicianA, 'RX-FIX2-A2');
+        $this->rxAPatient2 = $this->insertPrescription(self::CLINIC_A, $this->visitAPatient2, $this->patientA2, $this->clinicianA, 'RX-FIX2-A3');
     }
 
     protected function tearDown(): void
@@ -126,6 +138,31 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
         ], [self::CLINIC_A]);
         self::assertSame(404, $missing->get_status(), 'nonexistent correction target keeps the established 404');
         self::assertSame('CLINIC_NOT_FOUND', $this->respCode($missing));
+    }
+
+    public function testCorrectionOfForeignPatientPrescriptionInSameClinicIsRefused(): void
+    {
+        wp_set_current_user($this->doctorA);
+
+        $res = $this->dispatch('POST', self::NS . '/visits/' . $this->visitA . '/prescriptions', [
+            'items' => [$this->validItem()],
+            'correction_of_prescription_id' => $this->rxAPatient2,
+        ], [self::CLINIC_A]);
+        self::assertSame(
+            404,
+            $res->get_status(),
+            'same-clinic prescription of another patient must answer 404 parity, got HTTP ' . $res->get_status() . ' code=' . $this->respCode($res)
+        );
+        self::assertSame('CLINIC_NOT_FOUND', $this->respCode($res));
+        self::assertSame(0, $this->correctionLinkCount($this->rxAPatient2), 'no prescription row may link correction_of to another patient prescription');
+
+        // Control: own-patient correction of an earlier visit still works.
+        $ok = $this->dispatch('POST', self::NS . '/visits/' . $this->visitA . '/prescriptions', [
+            'items' => [$this->validItem()],
+            'correction_of_prescription_id' => $this->rxAOtherVisit,
+        ], [self::CLINIC_A]);
+        self::assertSame(200, $ok->get_status(), 'own-patient correction of an earlier visit must succeed, got HTTP ' . $ok->get_status() . ' code=' . $this->respCode($ok));
+        self::assertSame(1, $this->correctionLinkCount($this->rxAOtherVisit), 'own-patient earlier-visit correction link must be stored');
     }
 
     // ================= helpers =================
@@ -334,9 +371,12 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
     {
         global $wpdb;
         $p = $wpdb->prefix;
-        $pure = 'WHERE clinic_id >= 61000';
-        $mem = 'WHERE membership_id IN (SELECT id FROM ' . $p . 'cpms_clinic_memberships WHERE clinic_id >= 61000)';
-        $vis = 'WHERE visit_id IN (SELECT id FROM ' . $p . 'cpms_visits WHERE clinic_id >= 61000)';
+        // FIX-REVIEW-3 item 4 — delete only rows under this class's own
+        // clinics, never every id >= 61000: foreign reserve rows are
+        // their owners' cleanup duty.
+        $pure = 'WHERE clinic_id IN (%d, %d)';
+        $mem = 'WHERE membership_id IN (SELECT id FROM ' . $p . 'cpms_clinic_memberships WHERE clinic_id IN (%d, %d))';
+        $vis = 'WHERE visit_id IN (SELECT id FROM ' . $p . 'cpms_visits WHERE clinic_id IN (%d, %d))';
         $steps = [
             'cpms_prescription_items' => $vis,
             'cpms_prescriptions' => $pure,
@@ -348,7 +388,7 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
             'cpms_membership_locations' => $mem,
             'cpms_clinic_memberships' => $pure,
             'cpms_settings' => $pure,
-            'cpms_clinics' => 'WHERE id >= 61000',
+            'cpms_clinics' => 'WHERE id IN (%d, %d)',
         ];
         $wpdb->query('SET FOREIGN_KEY_CHECKS = 0'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
         foreach ($steps as $table => $clause) {
@@ -357,7 +397,11 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
                 $p . $table
             ));
             if ($exists > 0) {
-                $wpdb->query('DELETE FROM ' . $p . $table . ' ' . $clause); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $wpdb->query($wpdb->prepare(
+                    'DELETE FROM ' . $p . $table . ' ' . $clause, // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                    self::CLINIC_A,
+                    self::CLINIC_B
+                ));
             }
         }
         $wpdb->query('SET FOREIGN_KEY_CHECKS = 1'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared

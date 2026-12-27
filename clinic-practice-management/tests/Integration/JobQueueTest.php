@@ -18,6 +18,9 @@ final class JobQueueTest extends WP_UnitTestCase
 {
     private \ClinicCore\Infrastructure\Queue\JobQueue $queue;
 
+    /** @var list<int> Job ids created by this class, tracked at enqueue time. */
+    private static array $ownJobIds = [];
+
     /** Every job type this class enqueues (grep `enqueue('` in this file). */
     private const OWN_JOB_TYPES = [
         'test.job', 'test.later', 'test.flaky', 'test.low', 'test.high', 'test.stale',
@@ -54,7 +57,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testEnqueueClaimComplete(): void
     {
-        $jobId = $this->queue->enqueue('test.job', ['x' => 1]);
+        $jobId = $this->enqueueJob('test.job', ['x' => 1]);
         $job = $this->queue->claim('worker-test');
         $this->assertNotNull($job);
         $this->assertSame((string) $jobId, (string) $job['id']);
@@ -66,13 +69,13 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFutureJobNotClaimed(): void
     {
-        $this->queue->enqueue('test.later', [], (new \DateTimeImmutable('+1 hour', new \DateTimeZone('UTC'))));
+        $this->enqueueJob('test.later', [], (new \DateTimeImmutable('+1 hour', new \DateTimeZone('UTC'))));
         $this->assertNull($this->queue->claim('worker-test'));
     }
 
     public function testFailRetriesWithBackoffThenFails(): void
     {
-        $jobId = $this->queue->enqueue('test.flaky', [], null, 5, 2); // max 2 attempts
+        $jobId = $this->enqueueJob('test.flaky', [], null, 5, 2); // max 2 attempts
 
         $job = $this->queue->claim('w');
         $this->queue->fail((int) $job['id'], 'boom-1');
@@ -94,8 +97,8 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testPriorityOrdering(): void
     {
-        $this->queue->enqueue('test.low', [], null, 1);
-        $this->queue->enqueue('test.high', [], null, 9);
+        $this->enqueueJob('test.low', [], null, 1);
+        $this->enqueueJob('test.high', [], null, 9);
 
         $first = $this->queue->claim('w');
         $this->assertSame('test.high', $first['type']);
@@ -104,7 +107,7 @@ final class JobQueueTest extends WP_UnitTestCase
     public function testReleaseStaleLocks(): void
     {
         global $wpdb;
-        $jobId = $this->queue->enqueue('test.stale');
+        $jobId = $this->enqueueJob('test.stale');
         $job = $this->queue->claim('dead-worker');
         $this->assertNotNull($job);
 
@@ -136,8 +139,8 @@ final class JobQueueTest extends WP_UnitTestCase
             $calls += (int) ($payload['n'] ?? 1);
         });
 
-        $this->queue->enqueue('test.count', ['n' => 2]);
-        $this->queue->enqueue('test.count', ['n' => 3]);
+        $this->enqueueJob('test.count', ['n' => 2]);
+        $this->enqueueJob('test.count', ['n' => 3]);
 
         $processed = $dispatcher->tick(10);
         $this->assertSame(2, $processed);
@@ -228,7 +231,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailedJobAlertsOpLog(): void
     {
-        $jobId = $this->queue->enqueue('test.doomed', [], null, 5, 1);
+        $jobId = $this->enqueueJob('test.doomed', [], null, 5, 1);
         $job = $this->queue->claim('w');
         $this->queue->fail((int) $job['id'], 'final-error');
 
@@ -245,7 +248,7 @@ final class JobQueueTest extends WP_UnitTestCase
     public function testFailWithLostLockDoesNotTouchJob(): void
     {
         // F1-6 — Worker کهنه بعد از چرخش قفل حق تغییر سرنوشت Job را ندارد
-        $jobId = $this->queue->enqueue('test.lostlock', [], null, 5, 3);
+        $jobId = $this->enqueueJob('test.lostlock', [], null, 5, 3);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -268,7 +271,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailWithOwnerWorkerSchedulesRetry(): void
     {
-        $jobId = $this->queue->enqueue('test.ownerfail', [], null, 5, 3);
+        $jobId = $this->enqueueJob('test.ownerfail', [], null, 5, 3);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -287,7 +290,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailFinalWithOwnerWorkerMarksFailed(): void
     {
-        $jobId = $this->queue->enqueue('test.finalfail', [], null, 5, 1);
+        $jobId = $this->enqueueJob('test.finalfail', [], null, 5, 1);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -340,7 +343,7 @@ final class JobQueueTest extends WP_UnitTestCase
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
         });
 
-        $jobId = $this->queue->enqueue('test.nid_retryable', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_retryable', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -366,7 +369,7 @@ final class JobQueueTest extends WP_UnitTestCase
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
         });
 
-        $jobId = $this->queue->enqueue('test.nid_retryable_valid', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_retryable_valid', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -392,7 +395,7 @@ final class JobQueueTest extends WP_UnitTestCase
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
         });
 
-        $jobId = $this->queue->enqueue('test.nid_terminal', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_terminal', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -419,7 +422,7 @@ final class JobQueueTest extends WP_UnitTestCase
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
         });
 
-        $jobId = $this->queue->enqueue('test.nid_terminal_valid', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_terminal_valid', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -436,22 +439,41 @@ final class JobQueueTest extends WP_UnitTestCase
     }
 
     /**
-     * Delete ONLY this class's own job rows (all statuses). Used in setUp
-     * (hide own committed leftovers from a DDL-broken transaction) and in
-     * tearDown after the rollback (remove own rows committed outside the
-     * transaction so no later class can claim them).
+     * Enqueue through the queue and remember the new job id, so cleanup
+     * deletes only rows this class created (FIX-REVIEW-3 item 4) —
+     * never by job type, which could hide another owner's leaked rows.
+     */
+    private function enqueueJob(string $type, array $payload = [], ?\DateTimeImmutable $runAfter = null, int $priority = 5, int $maxAttempts = 3): int
+    {
+        $id = $this->queue->enqueue($type, $payload, $runAfter, $priority, $maxAttempts);
+        self::$ownJobIds[] = $id;
+
+        return $id;
+    }
+
+    /**
+     * Delete ONLY the job rows this class created (ids tracked at
+     * enqueue time, all statuses). Used in setUp (hide own committed
+     * leftovers from a DDL-broken transaction) and in tearDown after
+     * the rollback (remove own rows committed outside the transaction
+     * so no later class can claim them).
      */
     private function deleteOwnJobRows(): void
     {
+        if (self::$ownJobIds === []) {
+            return;
+        }
+
         global $wpdb;
 
-        $placeholders = implode(',', array_fill(0, count(self::OWN_JOB_TYPES), '%s'));
+        $placeholders = implode(',', array_fill(0, count(self::$ownJobIds), '%d'));
         $wpdb->query(
             $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE type IN (' . $placeholders . ')',
-                ...self::OWN_JOB_TYPES
+                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE id IN (' . $placeholders . ')',
+                ...self::$ownJobIds
             )
         );
+        self::$ownJobIds = [];
     }
 
     /**

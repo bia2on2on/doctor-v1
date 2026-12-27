@@ -527,6 +527,8 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         // assignment and stays allowed — display is not capture.
         self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
         self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
+        self::assertDoesNotMatchRegularExpression('/setAttribute\(\s*[\'"]value[\'"]\s*,\s*[\'"]online[\'"]\s*\)/i', $template, 'online must not be offered for capture via setAttribute either');
+        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online(?:\s*<[^>]*>)*\s*<\/option\s*>/i', $template, 'online must not be offered as option text with trailing markup either');
         foreach (['void_', 'voidReason', 'settle', 'waive', 'refund', 'adjustment', 'reissue'] as $forbidden) {
             self::assertStringNotContainsString($forbidden, $template, 'forbidden finance action vocabulary must not appear: ' . $forbidden);
         }

@@ -9,6 +9,9 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
 {
     private \ClinicCore\Infrastructure\Queue\JobQueue $queue;
 
+    /** @var list<int> Job ids created by this class, tracked at enqueue time. */
+    private static array $ownJobIds = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -23,16 +26,32 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
         parent::tearDown();
     }
 
+    private function enqueueJob(string $type, array $payload = [], ?\DateTimeImmutable $runAfter = null, int $priority = 5, int $maxAttempts = 3): int
+    {
+        $id = $this->queue->enqueue($type, $payload, $runAfter, $priority, $maxAttempts);
+        self::$ownJobIds[] = $id;
+
+        return $id;
+    }
+
     private function purgeTestJobs(): void
     {
+        if (self::$ownJobIds === []) {
+            return;
+        }
+
         global $wpdb;
         $db = App::db();
-        $wpdb->query('DELETE FROM ' . $db->table('cpms_jobs') . ' WHERE type LIKE "test.stale-budget%"');
-        // FIX-SCOPE-2 item 4 — the former broad `status IN ("queued",
-        // "processing")` purge deleted other tests' committed rows and hid
-        // their leaks. Only this class's own types are removed (setUp and
-        // tearDown); a foreign due row would now surface by being claimed
-        // ahead of this fixture's job and failing the id assertions.
+        // FIX-REVIEW-3 item 4 — delete only the job rows this class
+        // created (ids tracked at enqueue time), never by type prefix;
+        // a foreign due row would surface by being claimed ahead of
+        // this fixture's job and failing the id assertions.
+        $placeholders = implode(',', array_fill(0, count(self::$ownJobIds), '%d'));
+        $wpdb->query($wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            'DELETE FROM ' . $db->table('cpms_jobs') . ' WHERE id IN (' . $placeholders . ')',
+            ...self::$ownJobIds
+        ));
+        self::$ownJobIds = [];
     }
 
     private function dbRow(int $jobId): array
@@ -57,7 +76,7 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
     public function testStaleRecoveryAllowsRetryWhenAttemptsLessThanMax(): void
     {
         global $wpdb;
-        $jobId = $this->queue->enqueue('test.stale-budget-allow', [], null, 5, 3);
+        $jobId = $this->enqueueJob('test.stale-budget-allow', [], null, 5, 3);
         $job = $this->queue->claim('worker-1');
         self::assertNotNull($job, 'first claim must succeed');
         self::assertSame((string) $jobId, (string) $job['id']);
@@ -86,7 +105,7 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
     public function testStaleRecoveryDoesNotReturnToQueuedWhenAttemptsGeMax(): void
     {
         global $wpdb;
-        $jobId = $this->queue->enqueue('test.stale-budget-deny', [], null, 5, 2); // max 2
+        $jobId = $this->enqueueJob('test.stale-budget-deny', [], null, 5, 2); // max 2
 
         // First claim -> attempts 1
         $job1 = $this->queue->claim('w1');
@@ -127,7 +146,7 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
     public function testTerminalStaleRecoveryAttemptsCannotExceedMax(): void
     {
         global $wpdb;
-        $jobId = $this->queue->enqueue('test.stale-budget-terminal', [], null, 5, 2);
+        $jobId = $this->enqueueJob('test.stale-budget-terminal', [], null, 5, 2);
 
         // Claim twice to reach max
         $this->queue->claim('w1');
@@ -149,7 +168,7 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
 
     public function testExistingFailBackoffUnchanged(): void
     {
-        $jobId = $this->queue->enqueue('test.stale-budget-fail', [], null, 5, 2);
+        $jobId = $this->enqueueJob('test.stale-budget-fail', [], null, 5, 2);
         $job = $this->queue->claim('w');
         $this->queue->fail((int) $job['id'], 'boom-1');
         self::assertSame('queued', $this->dbStatus((int) $job['id']), 'first fail -> retry');

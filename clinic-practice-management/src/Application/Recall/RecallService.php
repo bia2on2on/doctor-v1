@@ -201,6 +201,11 @@ final class RecallService {
         if ( $row === [] ) {
             throw new DomainException( 'یادآور پیدا نشد.' );
         }
+
+        // FIX-REVIEW-3 item 3 — the same tenant binding as change(): a
+        // stored cross-clinic row stays immutable below the REST gate too.
+        $this->assert_bindings_belong_to_clinic( $clinic_id, (int) $row['patient_id'], (int) $row['clinician_id'] );
+
         if ( (string) $row['status'] === RecallStatus::CANCELLED ) {
             return $row;
         }
@@ -246,10 +251,20 @@ final class RecallService {
             return 0;
         }
 
+        // FIX-REVIEW-3 item 3 — bind patient and clinician to the clinic
+        // in the selection itself (the history() EXISTS rule, with the
+        // assert's is_active clinician condition), so a stored
+        // cross-clinic row is skipped here instead of reaching cancel(),
+        // and a booking is never broken by such a row.
         $rows = $this->db->fetchAll(
-            'SELECT id FROM ' . $this->db->table( 'cpms_recalls' )
-            . ' WHERE clinic_id = %d AND patient_id = %d AND clinician_id = %d AND status = %s',
-            [ $clinic_id, $patient_id, $clinician_id, RecallStatus::WAITING ]
+            'SELECT r.id FROM ' . $this->db->table( 'cpms_recalls' ) . ' r'
+            . ' WHERE r.clinic_id = %d AND r.patient_id = %d AND r.clinician_id = %d AND r.status = %s'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.id = r.patient_id AND p.clinic_id = %d)'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = r.clinician_id AND c.is_active = 1 AND (c.clinic_id = %d'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))',
+            [ $clinic_id, $patient_id, $clinician_id, RecallStatus::WAITING, $clinic_id, $clinic_id ]
         );
         $rows = is_array( $rows ) ? $rows : [];
 
@@ -454,11 +469,19 @@ final class RecallService {
         $now = ( $now_utc ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) )
             ->setTimezone( new \DateTimeZone( 'UTC' ) );
 
+        // FIX-REVIEW-3 item 3 — the dispatch selection binds patient and
+        // clinician to the clinic (the same EXISTS rule as history()), so
+        // a stored cross-clinic row is never picked up for sending.
         $rows = $this->db->fetchAll(
-            'SELECT * FROM ' . $this->db->table( 'cpms_recalls' )
-            . ' WHERE clinic_id = %d AND status = %s AND sent_at IS NULL AND sms_message_id IS NULL AND remind_at_utc IS NOT NULL AND remind_at_utc <= %s'
-            . ' ORDER BY remind_at_utc ASC, id ASC LIMIT ' . max( 1, min( 500, $limit ) ),
-            [ $clinic_id, RecallStatus::WAITING, $now->format( 'Y-m-d H:i:s' ) ]
+            'SELECT r.* FROM ' . $this->db->table( 'cpms_recalls' ) . ' r'
+            . ' WHERE r.clinic_id = %d AND r.status = %s AND r.sent_at IS NULL AND r.sms_message_id IS NULL AND r.remind_at_utc IS NOT NULL AND r.remind_at_utc <= %s'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.id = r.patient_id AND p.clinic_id = %d)'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = r.clinician_id AND (c.clinic_id = %d'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))'
+            . ' ORDER BY r.remind_at_utc ASC, r.id ASC LIMIT ' . max( 1, min( 500, $limit ) ),
+            [ $clinic_id, RecallStatus::WAITING, $now->format( 'Y-m-d H:i:s' ), $clinic_id, $clinic_id ]
         );
 
         return is_array( $rows ) ? $rows : [];

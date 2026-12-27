@@ -117,9 +117,17 @@ final class RecallReminderHandler {
             return false;
         }
 
+        // FIX-REVIEW-3 item 1 — resolve the doctor name for a clinician who
+        // PARTICIPATES in this clinic (home clinic, or the clinician user
+        // holds an active membership here), the same belonging rule as
+        // RecallService::assert_bindings_belong_to_clinic(). A clinician
+        // outside the clinic still resolves to no name.
         $clinician = $this->db->fetchRow(
-            'SELECT id, full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id = %d AND clinic_id = %d',
-            [ (int) $row['clinician_id'], $clinic_id ]
+            'SELECT c.id, c.full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = %d AND c.is_active = 1 AND (c.clinic_id = %d'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = %d AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))',
+            [ (int) $row['clinician_id'], $clinic_id, $clinic_id ]
         );
         $clinic    = $this->db->fetchRow(
             'SELECT id, name FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d',

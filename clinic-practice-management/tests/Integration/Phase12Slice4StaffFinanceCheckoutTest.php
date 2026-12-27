@@ -841,6 +841,8 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
         // assignment and stays allowed — display is not capture.
         self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
         self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
+        self::assertDoesNotMatchRegularExpression('/setAttribute\(\s*[\'"]value[\'"]\s*,\s*[\'"]online[\'"]\s*\)/i', $template, 'online must not be offered for capture via setAttribute either');
+        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online(?:\s*<[^>]*>)*\s*<\/option\s*>/i', $template, 'online must not be offered as option text with trailing markup either');
         // The single standard HTML5 viewport token (`width=device-width`) is
         // core responsive markup, not integration vocabulary: neutralize
         // exactly that token; any other `device` occurrence still fails, and
