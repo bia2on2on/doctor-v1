@@ -491,14 +491,14 @@ final class ClinicalService
             throw ClinicalException::of('CLINIC_VALIDATION_FAILED', 'نسخه باید حداقل یک قلم دارو داشته باشد', 422);
         }
 
-        $correctionOf = isset($input['correction_of_prescription_id'])
+        $correction_of = isset( $input['correction_of_prescription_id'] )
             ? (int) $input['correction_of_prescription_id']
             : null;
         // FIX-SCOPE-2 item 6 — the correction target must belong to the
         // SAME clinic as the visit: existence alone let a doctor of clinic
         // A link a new prescription to a prescription of clinic B.
-        $correctionTarget = $correctionOf !== null ? $this->prescriptions->find($correctionOf) : null;
-        if ($correctionOf !== null && ($correctionTarget === null || (int) ($correctionTarget['clinic_id'] ?? 0) !== (int) $visit['clinic_id'])) {
+        $correction_target = $correction_of !== null ? $this->prescriptions->find( $correction_of ) : null;
+        if ( $correction_of !== null && ( $correction_target === null || (int) ( $correction_target['clinic_id'] ?? 0 ) !== (int) $visit['clinic_id'] ) ) {
             throw ClinicalException::of('CLINIC_NOT_FOUND', 'نسخه اصلاح‌شده (correction_of) یافت نشد', 404);
         }
 
