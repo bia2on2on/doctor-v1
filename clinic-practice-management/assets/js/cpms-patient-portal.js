@@ -1855,6 +1855,21 @@
 		});
 	}
 
+	function enhanceRegistrationDate(input) {
+		if (input && input.getAttribute('data-cpms-registration-date') === '1') {
+			import('./cpms-registration-date.mjs').then(function (module) { return module.attach(input); }).catch(function () {
+				input.readOnly = true;
+				if (!input.parentNode.querySelector('[data-calendar-retry]')) {
+					var retry = document.createElement('a');
+					retry.setAttribute('data-calendar-retry', '1');
+					retry.href = window.location.href;
+					retry.textContent = 'تقویم بارگیری نشد؛ برای تلاش دوباره صفحه را باز کنید.';
+					input.parentNode.appendChild(retry);
+				}
+			});
+		}
+	}
+
 	function bindPatientRegistration() {
 		var form = document.querySelector('[data-role="patient-register-form"]');
 		var config = readOtpConfig();
@@ -1983,6 +1998,7 @@
 				codeInput.value = '';
 				codeStep.hidden = true;
 				detailsStep.hidden = false;
+				enhanceRegistrationDate(birthInput);
 				clinicSelect.disabled = true;
 				mobileInput.readOnly = true;
 				setStatus('شمارهٔ موبایل تأیید شد. مشخصات خود را برای تکمیل ثبت‌نام وارد کنید.', 'success');
@@ -2021,8 +2037,8 @@
 				nidInput.focus();
 				return;
 			}
-			if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
-				setStatus('تاریخ تولد را به صورت YYYY-MM-DD وارد کنید.', 'error');
+			if ((birthInput.validity && !birthInput.validity.valid) || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+				setStatus('تاریخ تولد معتبر وارد کنید.', 'error');
 				birthInput.focus();
 				return;
 			}
@@ -2101,6 +2117,7 @@
 
 		var busy = false;
 		var hasProof = config.register_has_valid_proof === true;
+		if (hasProof) { enhanceRegistrationDate(birthInput); }
 		var activeNonce = String(config.nonce || '');
 		var activeClinicId = parseInt(String(config.register_clinic_id || '0'), 10) || 0;
 		var activeMobile = String(config.register_mobile || '');
@@ -2200,6 +2217,7 @@
 					codeInput.value = '';
 					if (codeStep) { codeStep.hidden = true; }
 					detailsStep.hidden = false;
+				enhanceRegistrationDate(birthInput);
 					clinicSelect.disabled = true;
 					showSuccess('شمارهٔ موبایل تأیید شد. مشخصات خود را ثبت کنید.');
 					givenInput.focus();
@@ -2237,8 +2255,8 @@
 				nidInput.focus();
 				return;
 			}
-			if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
-				showError('تاریخ تولد را به صورت YYYY-MM-DD وارد کنید.');
+			if ((birthInput.validity && !birthInput.validity.valid) || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+				showError('تاریخ تولد معتبر وارد کنید.');
 				birthInput.focus();
 				return;
 			}

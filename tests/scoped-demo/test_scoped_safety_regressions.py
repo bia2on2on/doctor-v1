@@ -96,6 +96,7 @@ class DefectBTablesWithoutAnIdColumn(unittest.TestCase):
     """B: tables with no `id` column were skipped entirely by collect_scope."""
 
     COMPOSITE = {
+        "cpms_building_totals_grants": ["clinic_id", "organization_id"],
         "cpms_message_participants": ["thread_id", "wp_user_id"],
         "cpms_visit_consultation_fees": ["visit_id"],
         "cpms_visit_fee_snapshot_failures": ["visit_id"],
@@ -236,7 +237,7 @@ class DefectHForeignTenantOwnership(unittest.TestCase):
                 owners.setdefault(table, []).append(kind)
         for table, kinds in owners.items():
             self.assertEqual(1, len(kinds), f"{table} has {kinds}")
-        self.assertEqual(37, len(self.state.scoped_tenant_ownership))
+        self.assertEqual(42, len(self.state.scoped_tenant_ownership))
         self.assertEqual(12, len(self.state.scoped_parent_ownership))
         self.assertEqual(3, len(self.state.scoped_composite_parent))
 

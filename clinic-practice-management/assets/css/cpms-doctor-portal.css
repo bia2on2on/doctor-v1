@@ -1669,3 +1669,13 @@ body.cpms-doctor-portal-shell-body {
 	color: var(--cpms-muted);
 	font-size: 13px;
 }
+
+/* The slot controls need their own row below the appointments panel. */
+@media (min-width: 768px) {
+	#cpms-doctor-portal-app > .cpms-doc-appointments.cpms-doc-slots,
+	#cpms-doctor-portal-app:has(.cpms-doc-selector:not([hidden])) > .cpms-doc-appointments.cpms-doc-slots {
+		grid-column: 1 / -1;
+		grid-row: auto;
+	}
+	.cpms-doc-slots .cpms-doc-slots-tools { flex-wrap: wrap; }
+}

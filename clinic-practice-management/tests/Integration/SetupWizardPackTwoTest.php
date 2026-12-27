@@ -230,8 +230,11 @@ final class SetupWizardPackTwoTest extends WP_UnitTestCase {
         self::assertSame( 'medical_building', (string) App::settings()->get( 'setup.facility_structure', '' ) );
         self::assertTrue( CpmsSetupWizard::step_is_complete( 'facility', App::settings() ) );
         self::assertSame( 'medical_building', FacilityTypeCatalog::resolve_flow( CpmsSetupWizard::selected_facility_type(), (string) App::settings()->get( 'setup.facility_structure', '' ) ) );
+        // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24): this
+        // claim is the medical-building one ('other' + 'medical_building'), and that flow
+        // now continues with its own «ساختمان پزشکان» step instead of the single-Clinic step.
         self::assertStringContainsString(
-            'step=clinic',
+            'step=building',
             CpmsSetupWizard::first_claim_redirect_url(),
             'the wizard continues with the step after the facility question'
         );

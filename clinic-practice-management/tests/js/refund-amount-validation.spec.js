@@ -85,15 +85,18 @@ assert(lexicalCode.includes('const a = "//"') && lexicalCode.includes('const b =
 assert(lexicalCode.includes('escaped '+String.fromCharCode(92)+'\" quote'),'escaped quote must be retained');
 assert(lexicalCode.includes('/a'+String.fromCharCode(92)+'/b/'),'regex-like text must be retained');
 assert(lexicalCode.includes('return a+b+c+re;') && !lexicalCode.includes('actual line comment'),'line comment must stop at real newline');
+// 067 — pin updated old→new: every money input now validates through
+// validateDispMoney (the display-unit wrapper; rial clinics delegate to the
+// same validateMoneyAmount rules, toman clinics take the ×10 integer path).
 const handlers = [
- ['service price','svcSave.addEventListener','hasBadInput(','validateMoneyAmount('],
+ ['service price','svcSave.addEventListener','hasBadInput(','validateDispMoney('],
  ['item quantity','function submitIssue','hasBadInput(qtyEl)','validateQuantity('],
- ['item discount','function submitIssue','hasBadInput(discEl)','validateMoneyAmount('],
- ['item unit price','function submitIssue','hasBadInput(priceEl)','validateMoneyAmount('],
- ['invoice discount','function submitIssue','hasBadInput(invDiscEl)','validateMoneyAmount('],
- ['invoice tax','function submitIssue','hasBadInput(invTaxEl)','validateMoneyAmount('],
- ['payment amount','payBtn.addEventListener','hasBadInput(payAmountEl)','validateMoneyAmount('],
- ['adjustment amount','adjBtn.addEventListener','hasBadInput(adjAmountEl)','validateMoneyAmount(']
+ ['item discount','function submitIssue','hasBadInput(discEl)','validateDispMoney('],
+ ['item unit price','function submitIssue','hasBadInput(priceEl)','validateDispMoney('],
+ ['invoice discount','function submitIssue','hasBadInput(invDiscEl)','validateDispMoney('],
+ ['invoice tax','function submitIssue','hasBadInput(invTaxEl)','validateDispMoney('],
+ ['payment amount','payBtn.addEventListener','hasBadInput(payAmountEl)','validateDispMoney('],
+ ['adjustment amount','adjBtn.addEventListener','hasBadInput(adjAmountEl)','validateDispMoney(']
 ];
 const submit = balanced(source, source.indexOf('function submitIssue'));
 const bind = balanced(source, source.indexOf('function bindInvoiceActions'));
@@ -193,6 +196,10 @@ const pactAt=source.indexOf("body.querySelectorAll('button[data-pact]')");
 const pactCallback=eventFunction("btn.addEventListener('click'");
 async function runRefundClick(amount) {
  const ctx=Object.assign({Number,parseInt,Promise,MAX_MONEY:9999999999,MAX_INPUT_LEN:40,INVISIBLE_RE:/[\\uFEFF\\u200B]/,
+  // 067 — pin updated old→new: the refund prompt labels the amount with the
+  // per-clinic display unit; the extracted callback reads the module-level
+  // unit vars, stubbed here as the rial default clinic.
+  MONEY_UNIT:'rial',MONEY_LABEL:'ریال',
   hasBadInput:e=>!!(e&&e.validity&&e.validity.badInput),trimAsciiWhitespace:s=>s.replace(/^[ \\t\\r\\n]+|[ \\t\\r\\n]+$/g,''),normalizeDigits:s=>s.replace(/[\\u06F0-\\u06F9]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x06f0+48)).replace(/[\\u0660-\\u0669]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x0660+48)),
   btn:{getAttribute:n=>n==='data-id'?'123':'refund'},askPrompt:(m,o)=>{ctx.promptOptions.push(o||{});return Promise.resolve(ctx.promptOptions.length===1?'test reason':amount);},promptOptions:[],api:(m,u,b)=>{ctx.request={method:m,url:u,body:b};return Promise.resolve({__status:200});},notice:(m,t)=>{ctx.lastNotice={message:m,type:t};},refreshAll(){},openInvoice(){},errMessage:r=>r.message||'error',inv:{id:44}
  },{});

@@ -59,7 +59,10 @@ final class StaffFinanceClinicSelectionTest extends TestCase
         // Order inside the inline script: the Clinic is chosen before the context
         // read that needs it, so the first request already carries the header.
         self::assertStringContainsString(
-            "    renderClinics();\n    loadContext();",
+            // 067 — refreshUnitLabels() sits between the Clinic selection and the
+            // first context read; the contract (Clinic chosen before the context
+            // read that needs it) is unchanged.
+            "    renderClinics();\n    refreshUnitLabels();\n    loadContext();",
             $finance,
             'the script selects the Clinic before it reads the context'
         );

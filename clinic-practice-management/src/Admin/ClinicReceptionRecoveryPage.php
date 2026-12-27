@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Membership\ReceptionRecoveryService;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
@@ -54,7 +57,7 @@ final class ClinicReceptionRecoveryPage {
     public static function render(): void {
         $actor_id = (int) \get_current_user_id();
         if ( $actor_id <= 0 ) {
-            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', ['response' => 403] );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $requested_clinic_id = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only selector; verified below
@@ -263,7 +266,7 @@ final class ClinicReceptionRecoveryPage {
     public static function handle_assign(): void {
         $actor_id = (int) \get_current_user_id();
         if ( $actor_id <= 0 ) {
-            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', ['response' => 403] );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if ( ! isset( $_POST['_wpnonce'] ) || ! \wp_verify_nonce( \sanitize_text_field( \wp_unslash( $_POST['_wpnonce'] ) ), self::NONCE_ACTION ) ) {
             self::push_notice( 'error', 'درخواست نامعتبر است — دوباره تلاش کنید.' );
@@ -287,7 +290,7 @@ final class ClinicReceptionRecoveryPage {
         if ( $scope === null ) {
             // A forbidden role is a permission failure, so the page answers the
             // same 403 as other Clinic-scoped denials.
-            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if ( $clinician_id <= 0 || $location_ids === [] || in_array( 0, $location_ids, true ) || $primary_id === 0 ) {
             self::push_notice( 'error', 'پزشک و حداقل یک محل معتبر را انتخاب کنید.' );
@@ -305,7 +308,7 @@ final class ClinicReceptionRecoveryPage {
         } catch ( \ClinicCore\Application\Scope\ScopeRequiredException | \ClinicCore\Application\Authorization\AuthorizationException ) {
             // The write transaction re-authorizes the actor: a denial there is
             // the same permission failure as the request-time guard.
-            \wp_die( \esc_html__( 'دسترسی ندارید', 'cpms' ), '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         } catch ( \Throwable ) {
             // Do not log SQL, tenant data or arbitrary exception messages.
             self::push_notice( 'error', 'انتساب ثبت نشد. مجوز، وضعیت پزشک و محل و محل اصلی را بررسی کنید؛ در صورت خطای سامانه هیچ تغییری ثبت نشده است.' );

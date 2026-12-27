@@ -89,6 +89,10 @@ function matchesSelectorChain(el, selectorGroup) {
 function createDomEnv(initialHtml, customFetch, onReload) {
   function MiniElement(tagName, ownerDocument) {
     this.nodeType = 1;
+    if (String(tagName).toUpperCase() === 'INPUT') {
+      this.setCustomValidity = function (message) { this.validity = {valid: !message}; };
+      this.setCustomValidity('');
+    }
     this.tagName = String(tagName || 'DIV').toUpperCase();
     this.ownerDocument = ownerDocument;
     this.parentElement = null;
@@ -804,10 +808,18 @@ function testStaffTemplatesContracts() {
   var finance = readPluginFile('templates/staff-finance-board.php');
   var lowFinance = finance.toLowerCase();
   assert.strictEqual((lowFinance.match(/device/g) || []).length, 1, 'Finance template has only viewport device token');
+  ['cash', 'card_to_card', 'card_pos'].forEach(function (method) {
+    assert.ok(finance.indexOf('value="' + method + '"') !== -1, 'Finance capture offers ' + method);
+  });
+  ['online', 'other'].forEach(function (legacyMethod) {
+    assert.strictEqual(finance.indexOf('value="' + legacyMethod + '"'), -1, 'Finance capture does not offer legacy ' + legacyMethod);
+  });
+  assert.ok(finance.indexOf("online: 'آنلاین'") !== -1, 'Finance receipt labels historical online payments in Persian');
+  assert.ok(finance.indexOf("other: 'سایر'") !== -1, 'Finance receipt labels historical other payments in Persian');
   var scannedFinance = lowFinance.replace('width=device-width', 'width=viewport');
   [
     'void', 'void_', 'voidreason', 'waive', 'معافیت', 'refund', 'adjustment',
-    'reissue', 'settle', 'online', 'terminal', 'device', 'sdk', 'serial',
+    'reissue', 'settle', 'terminal', 'device', 'sdk', 'serial',
     'usb', 'nfc', 'bluetooth', 'websocket', 'polling', 'merchant', 'application/pdf'
   ].forEach(function (tok) {
     assert.strictEqual(scannedFinance.indexOf(tok), -1, 'Finance template excludes forbidden token: ' + tok);
@@ -963,6 +975,14 @@ async function testFinanceReconciliationVm() {
   );
 
   var reconBtn = env.doc.querySelector('[data-role="finance-recon-load"]');
+  for (var role of ['finance-recon-from', 'finance-recon-to']) {
+    var dateField = env.doc.querySelector('[data-role="' + role + '"]');
+    dateField.setCustomValidity('invalid date');
+    reconBtn.dispatch('click');
+    await flushPromises();
+    assert.ok(!calls.some(c => c.url.includes('/reconciliation')), role + ' must block reconciliation');
+    dateField.setCustomValidity('');
+  }
   reconBtn.dispatch('click');
   await flushPromises();
 
@@ -975,7 +995,10 @@ async function testFinanceReconciliationVm() {
   var summary = env.doc.querySelector('[data-role="finance-recon-summary"]');
   var rowsWrap = env.doc.querySelector('[data-role="finance-recon-table-wrap"]');
   assert.strictEqual(summary.hidden, false, 'Displays reconciliation summary cards');
-  assert.ok(summary.innerHTML.indexOf('350000.00') !== -1, 'Displays captured_total');
+  // 067 — pin updated old→new: the raw '350000.00' string became the
+  // display-unit normalization (Number() + rounding for the rial clinic), so
+  // the fallback renderer prints '350000 IRR'; the same captured total shows.
+  assert.ok(summary.innerHTML.indexOf('350000') !== -1, 'Displays captured_total');
   assert.strictEqual(rowsWrap.hidden, false, 'Displays PHI-free payment ledger rows');
 
   // Switching Location resets reconciliation view cleanly

@@ -50,6 +50,18 @@ final class MedicalFileService
     private const CATEGORIES = ['lab_result', 'image', 'scan', 'document', 'other'];
 
     /**
+     * فهرستِ امنِ نوع‌ها — تنها منبعِ حقیقت برای «چه نوعی اصلاً مجاز است».
+     *
+     * `PracticeFileSettingsService` زیرمجموعهٔ انتخابیِ هر مطب را از همین فهرست
+     * می‌سازد، پس هیچ تنظیمی نمی‌تواند نوعی بیرون از این چهار مورد را فعال کند.
+     *
+     * @return array<string, string> MIME => پسوند
+     */
+    public static function safe_types(): array {
+        return self::ALLOWED_TYPES;
+    }
+
+    /**
      * @param Closure(int): LocalFileStorage $storageResolver مسیرِ ذخیره از Settingِ
      *        per-Clinic `files.storage_path` می‌آید؛ برای Clinicِ **صریحِ** هر
      *        عملیات صدا زده می‌شود، نه در زمانِ ساخت (الگوی SmsService). ساختِ این
@@ -59,8 +71,19 @@ final class MedicalFileService
         private readonly MedicalFileRepository $files,
         private readonly Closure $storageResolver,
         private readonly SettingsFactory $settingsFactory,
-        private readonly AuditLogger $audit
+        private readonly AuditLogger $audit,
+        private readonly PracticeFileSettingsService $file_settings
     ) {
+    }
+
+    /**
+     * تنظیماتِ فایلِ همین مطب — سقفِ حجمِ مؤثر و نوع‌های مجازِ انتخابی.
+     *
+     * وابستگی صریح است (تنها جای ساخت، `App::medicalFileService()` است) تا این
+     * کلاس هیچ‌گاه تنظیمات را از Clinicِ محیطی نخواند.
+     */
+    private function file_settings(): PracticeFileSettingsService {
+        return $this->file_settings;
     }
 
     /**
@@ -450,12 +473,21 @@ final class MedicalFileService
         }
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
 
-        $tmp = (string) ($file['tmp_name'] ?? '');
-        if ($tmp === '' || !is_uploaded_file($tmp) && !is_file($tmp)) {
-            throw ClinicalException::of('CLINIC_FILE_INVALID', 'فایلی برای ذخیره دریافت نشد', 400);
+        // P2-028: خطای خودِ PHP برای حجم ( UPLOAD_ERR_INI_SIZE / UPLOAD_ERR_FORM_SIZE )
+        // باید **پیش از** بررسیِ tmp_name تشخیص داده شود: وقتی PHP آپلود را به‌خاطر
+        // upload_max_filesize رد می‌کند، tmp_name خالی است و تا امروز همان‌جا پیامِ
+        // گمراه‌کنندهٔ «فایلی برای ذخیره دریافت نشد» ساخته می‌شد (یافتهٔ ثبت‌شده در
+        // docs/v1.1-backlog.md). خودِ خطا اینجا نگه داشته می‌شود و پس از روشن‌شدنِ
+        // Clinic — که سقف، تنظیمِ per-Clinic است — با نامِ سقفِ واقعی گزارش می‌شود.
+        $upload_error      = (int) ( $file['error'] ?? 0 );
+        $php_size_rejected = UPLOAD_ERR_INI_SIZE === $upload_error || UPLOAD_ERR_FORM_SIZE === $upload_error;
+        $tmp               = (string) ( $file['tmp_name'] ?? '' );
+        $tmp_usable        = '' !== $tmp && ( is_uploaded_file( $tmp ) || is_file( $tmp ) );
+        if ( ! $tmp_usable && ! $php_size_rejected ) {
+            throw ClinicalException::of( 'CLINIC_FILE_INVALID', 'فایلی برای ذخیره دریافت نشد', 400 );
         }
-        if ((int) ($file['error'] ?? 0) !== UPLOAD_ERR_OK) {
-            throw ClinicalException::of('CLINIC_FILE_INVALID', 'آپلود فایل با خطا مواجه شد', 400);
+        if ( UPLOAD_ERR_OK !== $upload_error && ! $php_size_rejected ) {
+            throw ClinicalException::of( 'CLINIC_FILE_INVALID', 'آپلود فایل با خطا مواجه شد', 400 );
         }
 
         // Clinicِ فایل = Clinicِ بیمار (relation). این lookup اینجا لازم است چون
@@ -474,11 +506,41 @@ final class MedicalFileService
         $patient_clinic_id = (int) $patientClinicId;
         // phpcs:enable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
 
+        // P2-028: حالا که Clinicِ مالک روشن است، خطای حجمِ PHP با نامِ سقفِ واقعی گزارش می‌شود.
+        // کد (CLINIC_FILE_INVALID) و وضعیت (۴۰۰) دقیقاً همان‌های پیشین‌اند.
+        if ( $php_size_rejected ) {
+            $ini_limit = $this->file_settings()->effective_max_bytes( $patient_clinic_id );
+            throw ClinicalException::of(
+                'CLINIC_FILE_INVALID',
+                PracticeFileSettingsService::limit_message( $ini_limit ),
+                400,
+                [
+                    'max_mb'       => (int) ( $ini_limit['bytes'] / 1048576 ),
+                    'max_bytes'    => $ini_limit['bytes'],
+                    'limited_by'   => $ini_limit['limited_by'],
+                    'upload_error' => $upload_error,
+                ]
+            );
+        }
+
         // F-3: حجم (سقف از Settingِ Clinicِ مالک)
-        $maxBytes = max(1, (int) $this->settingsFor($patientClinicId)->get('files.max_upload_bytes', 10485760));
-        $size = (int) ($file['size'] ?? 0);
-        if ($size <= 0 || $size > $maxBytes) {
-            throw ClinicalException::of('CLINIC_FILE_INVALID', 'حجم فایل خارج از محدوده مجاز است', 400, ['max_mb' => (int) ($maxBytes / 1048576)]);
+        // P2-028: «سقفِ آپلود = کوچک‌ترِ مقدارِ مطب و سقفِ میزبان؛ پیام، سقفِ واقعی را
+        // نام می‌برد.» پیش از این، مقدارِ مطب بدونِ سنجش با upload_max_filesize خوانده
+        // می‌شد و فایلِ بزرگ‌تر از سقفِ PHP با پیامِ گمراه‌کنندهٔ «دریافت نشد» رد می‌شد.
+        $effective_limit = $this->file_settings()->effective_max_bytes( $patient_clinic_id );
+        $max_bytes       = (int) $effective_limit['bytes'];
+        $size            = (int) ( $file['size'] ?? 0 );
+        if ( $size <= 0 || $size > $max_bytes ) {
+            throw ClinicalException::of(
+                'CLINIC_FILE_INVALID',
+                PracticeFileSettingsService::limit_message( $effective_limit ),
+                400,
+                [
+                    'max_mb'     => (int) ( $max_bytes / 1048576 ),
+                    'max_bytes'  => $max_bytes,
+                    'limited_by' => $effective_limit['limited_by'],
+                ]
+            );
         }
 
         $content = file_get_contents($tmp);
@@ -488,6 +550,21 @@ final class MedicalFileService
 
         // F-3: MIME واقعی با finfo + تطابق Extension
         $mime = $this->sniffMime($content);
+        // P2-028: مطب می‌تواند از فهرستِ امن، زیرمجموعه‌ای را انتخاب کند. انتخاب،
+        // هرگز فهرست را بازتر نمی‌کند ( normalize_type_selection همیشه اشتراک با
+        // ALLOWED_TYPES است ) و همین‌جا، سمتِ سرور، اعمال می‌شود.
+        $allowed_types = $this->file_settings()->allowed_types( $patient_clinic_id );
+        if ( null !== $mime && ! isset( $allowed_types[ strtolower( $mime ) ] ) ) {
+            throw ClinicalException::of(
+                'CLINIC_FILE_INVALID',
+                'نوع فایل مجاز نیست (' . implode( '/', array_values( $allowed_types ) ) . ')',
+                400,
+                [
+                    'detected_mime' => $mime,
+                    'allowed_types' => array_values( $allowed_types ),
+                ]
+            );
+        }
         if ($mime === null || !isset(self::ALLOWED_TYPES[$mime])) {
             throw ClinicalException::of('CLINIC_FILE_INVALID', 'نوع فایل مجاز نیست (PDF/JPG/PNG/WEBP)', 400, ['detected_mime' => $mime]);
         }

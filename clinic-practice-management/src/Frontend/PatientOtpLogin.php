@@ -51,7 +51,7 @@ final class PatientOtpLogin {
 		<section class="cpms-patient-portal-shell__notice cpms-pp-login" data-role="portal-login">
 			<h2>ورود به پورتال بیمار</h2>
 			<p>شمارهٔ موبایل تأییدشدهٔ خود را وارد کنید تا کد یک‌بارمصرف را دریافت کنید.</p>
-			<form class="cpms-pp-login__form" data-role="patient-otp-login" novalidate>
+			<form class="cpms-pp-login__form" id="<?php echo esc_attr( $id ); ?>" data-role="patient-otp-login" novalidate>
 				<?php if ( $show_login_clinic ) : ?>
 				<div class="cpms-pp-login__field">
 					<label for="<?php echo esc_attr( $id ); ?>-clinic">مطب خود را انتخاب کنید</label>
@@ -126,8 +126,8 @@ final class PatientOtpLogin {
 						<input id="<?php echo esc_attr( $reg_id ); ?>-national-id" type="text" inputmode="numeric" maxlength="10" dir="ltr" data-role="register-national-id" required>
 					</div>
 					<div class="cpms-pp-login__field">
-						<label for="<?php echo esc_attr( $reg_id ); ?>-birth-date">تاریخ تولد (میلادی YYYY-MM-DD)</label>
-						<input id="<?php echo esc_attr( $reg_id ); ?>-birth-date" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" dir="ltr" autocomplete="bday" data-role="register-birth-date" required>
+						<label for="<?php echo esc_attr( $reg_id ); ?>-birth-date">تاریخ تولد</label>
+						<input id="<?php echo esc_attr( $reg_id ); ?>-birth-date" type="text" inputmode="numeric" maxlength="10" data-cpms-registration-date="1" placeholder="تاریخ تولد" dir="ltr" autocomplete="bday" data-role="register-birth-date" required>
 					</div>
 					<div class="cpms-pp-login__actions">
 						<button type="submit" class="cpms-pp-btn cpms-pp-btn--primary" data-role="register-submit">تکمیل ثبت‌نام</button>
@@ -136,6 +136,8 @@ final class PatientOtpLogin {
 				<p class="cpms-pp-login__status" data-role="register-status" role="status" aria-live="polite" hidden></p>
 			</form>
 		</section>
+		<?php else : ?>
+			<p>در حال حاضر مرکزی برای ثبت‌نام اینترنتی معرفی نشده است. برای تشکیل پرونده با پذیرش مطب تماس بگیرید. اگر حساب دارید، <a href="#<?php echo esc_attr( $id ); ?>">به فرم ورود بروید</a>.</p>
 		<?php endif; ?>
 		<?php
 	}

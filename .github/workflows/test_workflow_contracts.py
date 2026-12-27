@@ -575,6 +575,44 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(old_negative["if"], "env.CPMS_RESTORE_SUCCESS_STAGE == 'true'")
         self.assertIn("[ \"$LISTN\" -eq 3 ]", old_negative["run"])
 
+    def test_restore_refusal_lane_pins_false_stage_refusal_steps_and_no_publisher(self):
+        # FIX-SCOPE-2 item 5 — the isolated refusal lane runs the three
+        # CPMS_RESTORE_SUCCESS_STAGE='false' steps the success lane skips,
+        # without adding an evidence publisher (the file-wide count stays
+        # pinned at 2) and without an artifact-name collision (v4 artifact
+        # names are immutable per run; the success lane owns
+        # "closure-evidence"). The success lane itself is untouched.
+        text = workflow("closure-gate.yml")
+        document = _ci_document(text)
+        job = document["jobs"]["restore-refusal"]
+        self.assertEqual(job["name"], "Closure — restore refusal (isolated)")
+        self.assertEqual(job["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "false")
+        steps = {step.get("name"): step for step in job["steps"]}
+        for name in (
+            "Populate state B for fail-closed restore test",
+            "Snapshot and assert populated-target RestoreApply refusal",
+            "Negative restore refusals — corrupt SQL and manifest snapshots",
+        ):
+            self.assertIn(name, steps)
+            self.assertEqual(steps[name]["if"], "env.CPMS_RESTORE_SUCCESS_STAGE == 'false'")
+        self.assertNotIn("Post closure evidence to PR", steps)
+        self.assertIn(
+            "RESTORE_TARGET_NOT_EMPTY",
+            steps["Snapshot and assert populated-target RestoreApply refusal"]["run"],
+        )
+        self.assertIn(
+            "assert_refusal_unchanged",
+            steps["Negative restore refusals — corrupt SQL and manifest snapshots"]["run"],
+        )
+        for step in job["steps"]:
+            self.assertNotIn("post-pr-evidence.sh", step.get("run") or "")
+        uploads = [
+            step for step in job["steps"]
+            if str(step.get("uses", "")).startswith("actions/upload-artifact")
+        ]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0]["with"]["name"], "closure-refusal-evidence")
+
     def test_restore_snapshot_comparator_pins_modes_schema_probes_and_scope(self):
         snapshot_run = {
             step.get("name"): step
@@ -6375,10 +6413,12 @@ class ToolingRunnerPinContractTests(unittest.TestCase):
     def test_tooling_jobs_use_literal_pinned_runners(self):
         found = self._tooling_jobs()
         self.assertTrue(found, "no Tooling jobs found; inventory is empty")
+        # FIX-SCOPE-2 item 5 added the closure-gate restore-refusal lane
+        # (18th Tooling job); the inventory stays exact-match.
         self.assertEqual(
-            17,
+            18,
             len(found),
-            "Tooling job inventory changed; expected 17 jobs, found: "
+            "Tooling job inventory changed; expected 18 jobs, found: "
             f"{sorted((name, job_id) for name, job_id, _ in found)}",
         )
         for workflow_name, job_id, runs_on in found:
@@ -6528,7 +6568,7 @@ class ToolingCompositeReachabilityContractTests(unittest.TestCase):
                     block = ci_job_block(workflow(name), job_id)
                     self.assertEqual([], _runner_contract_violations(job, block),
                                      f"{name}:{job_id}: invalid runner or expiry")
-        self.assertEqual(17, len(direct), f"direct Tooling inventory: {direct}")
+        self.assertEqual(18, len(direct), f"direct Tooling inventory: {direct}")
         self.assertEqual(0, len(wrappers), f"wrapper Tooling inventory: {wrappers}")
         # Propagate through local reusable workflows, with a finite fixed point.
         changed = True
@@ -7232,6 +7272,8 @@ class PHPUnitFailureDescriptionContracts(unittest.TestCase):
         self.assertEqual(closure["runtime-php"]["name"], "Closure — PHP ${{ matrix.php }} runtime (WP 7.1.3)")
         self.assertEqual(closure["runtime-php"]["strategy"]["matrix"]["php"], ["8.1", "8.3", "8.4"])
         self.assertEqual(closure["restore-apply"]["name"], "Closure — destructive restoreApply (isolated)")
+        self.assertEqual(closure["restore-refusal"]["name"], "Closure — restore refusal (isolated)")
+        self.assertEqual(closure["restore-refusal"]["env"]["CPMS_RESTORE_SUCCESS_STAGE"], "false")
 
 
 

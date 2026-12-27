@@ -247,8 +247,11 @@ function testPricingContextPath() {
 }
 
 function testPricingFeeSaveKeepsClinicWide() {
+  // 067 — pin updated old→new: `amount: amount` became `amount: toRial(amount)`
+  // so the toman display-unit input converts to the stored Rial integer on the
+  // write; the location_id contract is unchanged (clinic-wide 0 still travels).
   assert.ok(
-    pricingSrc.indexOf("var payload = { amount: amount, location_id: locationId };") !== -1,
+    pricingSrc.indexOf("var payload = { amount: toRial(amount), location_id: locationId };") !== -1,
     'the fee-save body still carries the selected location_id, including 0'
   );
   assert.ok(

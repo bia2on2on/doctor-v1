@@ -2106,6 +2106,7 @@ function submitWorkspaceFu(){
     hide(errEl);
     hide(okEl);
     var body = { is_needed: !(neededEl && !neededEl.checked) };
+    if (dateEl && dateEl.validity && !dateEl.validity.valid) return;
     var dateVal = dateEl ? String(dateEl.value || '').trim() : '';
     var intervalVal = intervalEl ? String(intervalEl.value || '').trim() : '';
     if ( dateVal !== '' ) body.suggested_date = dateVal;
@@ -2947,6 +2948,8 @@ function slotDayPath(date){
 }
 
 function loadSlotDay(date, keepNotice){
+    var dateField = qs('[data-role="slots-date"]');
+    if (dateField && dateField.validity && !dateField.validity.valid) return Promise.resolve(false);
     var target = String(date == null ? '' : date);
     if ( !state.selectedClinicId || !state.selectedLocationId || !target ) return Promise.resolve(false);
     state.slotDaySeq = (state.slotDaySeq || 0) + 1;
@@ -2977,6 +2980,8 @@ function loadSlotDay(date, keepNotice){
 }
 
 function slotChange(action, slotId){
+    var dateField = qs('[data-role="slots-date"]');
+    if (dateField && dateField.validity && !dateField.validity.valid) return Promise.resolve(false);
     var id = parseInt(slotId, 10);
     if ( !id || state.slotBusy ) return Promise.resolve(false);
     if ( !state.selectedClinicId || !state.selectedLocationId ) return Promise.resolve(false);

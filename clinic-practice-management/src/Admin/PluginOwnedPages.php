@@ -195,12 +195,24 @@ final class PluginOwnedPages {
 		$user    = get_current_user_id();
 		$id      = AdminClinicSelector::requested_clinic_id( array( 'clinic_id' => filter_input( INPUT_GET, 'clinic_id', FILTER_VALIDATE_INT ) ) );
 		$choices = AdminClinicSelector::choices( $user, 'cpms_config' );
+		if ( null === $id ) {
+			// کاربرِ تک‌مطبی نباید مطب را خودش انتخاب کند؛ فقط وقتی هیچ مطبی
+			// خواسته نشده و دقیقاً یک گزینهٔ مجاز هست. establish دوباره مجوز را می‌سنجد.
+			$sole = AdminClinicSelector::sole_choice( $user, 'cpms_config' );
+			if ( null !== $sole ) {
+				$id = $sole;
+			}
+		}
 		if ( ! $choices && ! current_user_can( 'manage_options' ) ) {
 			echo '<p>برای تنظیم نمایش عمومی از مدیر همان مطب بخواهید این گزینه را در کدهای آماده بررسی کند.</p>';
+			AdminClinicSelector::render_no_practice_notice();
 			return;
 		}
 		echo '<div class="wrap" dir="rtl"><h1>' . esc_html( 'codes' === $section ? 'کدهای آماده' : 'مدیریت برگه‌ها' ) . '</h1>';
 		AdminClinicSelector::render_selector( 'cpms-settings', 'cpms-pages-clinic', $choices, (int) $id, 'مطب', array( 'section' => $section ) );
+		if ( ! $choices ) {
+			AdminClinicSelector::render_no_practice_notice();
+		}
 		if ( $id && AdminClinicSelector::establish( $user, $id, 'cpms_config' ) ) {
 			$can = PublicListingAdminAction::may_save( $id, $user );
 			if ( 'codes' === $section ) {

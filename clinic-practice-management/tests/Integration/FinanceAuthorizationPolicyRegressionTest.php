@@ -699,7 +699,10 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         }
         self::assertNotEmpty($names, 'premise: the timestamped migration set is discoverable');
         sort($names);
-        self::assertSame('2026_11_20_0034_clinician_photo_key.php', end($names), 'the latest schema version is the hold active-guard migration');
+        // CPMS-20261224-086: OLD '2026_12_25_0038_clinic_holidays.php' -> NEW
+        // '2026_12_26_0039_payment_methods.php' after the additive method migration.
+        // The grant and cross-Clinic isolation assertions below are unchanged.
+        self::assertSame('2026_12_26_0039_payment_methods.php', end($names), 'the latest schema version adds the payment method value');
 
         // Cross-Clinic isolation is unchanged on an upgraded install.
         [$clinicB, $locationB, , $invoiceB, ] = $this->financeFixture();

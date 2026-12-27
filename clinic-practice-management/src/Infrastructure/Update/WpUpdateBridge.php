@@ -220,11 +220,12 @@ final class WpUpdateBridge
     public static function apiObject(array $result, string $slug): object
     {
         $o = new \stdClass();
-        $o->name = 'Clinic Practice Management (CPMS)';
-        $o->slug = $slug;
-        $o->version = (string) ($result['version'] ?? '');
-        $o->author = 'CPMS';
-        $o->download_link = (string) ($result['package_url'] ?? '');
+        // CPMS-20261224-059 (box B) — the display name is «مطب‌بان».
+        $o->name          = 'مطب‌بان';
+        $o->slug          = $slug;
+        $o->version       = (string) ( $result['version'] ?? '' );
+        $o->author        = 'مطب‌بان';
+        $o->download_link = (string) ( $result['package_url'] ?? '' );
         // همان منبعِ حقیقتِ `updateEntry()` — جزئیاتِ نسخه هم کفِ واقعی را اعلام کند.
         $o->requires     = SystemHealthService::MIN_WORDPRESS_VERSION;
         $o->requires_php = '8.1';

@@ -403,10 +403,22 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
             'payment_number'         => 'PAY-D2A-01',
             'invoice_id'             => $invA,
             'patient_id'             => $patient,
-            'amount'                 => '200000.00',
+            'amount'                 => '100000.00',
             'method'                 => 'cash',
             'status'                 => 'captured',
             'idempotency_key'        => 'idem-d2a-1',
+            'received_by_wp_user_id' => $docUser,
+            'paid_at'                => $nowUtc,
+        ]);
+        $payRepo->insert($clinicA, [
+            'location_id'            => $locA,
+            'payment_number'         => 'PAY-D2A-04',
+            'invoice_id'             => $invA,
+            'patient_id'             => $patient,
+            'amount'                 => '100000.00',
+            'method'                 => 'card_to_card',
+            'status'                 => 'captured',
+            'idempotency_key'        => 'idem-d2a-4',
             'received_by_wp_user_id' => $docUser,
             'paid_at'                => $nowUtc,
         ]);
@@ -468,10 +480,12 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         $totals = (array) ($data['totals'] ?? []);
 
         self::assertSame($locA, $data['location_id'] ?? 0);
-        self::assertSame(2, $totals['captured_count']);
-        self::assertSame('200000.00', $totals['cash_total']);
+        self::assertSame(3, $totals['captured_count']);
+        self::assertSame('100000.00', $totals['cash_total']);
+        self::assertSame('100000.00', $totals['card_to_card_total']);
         self::assertSame('150000.00', $totals['card_pos_total']);
         self::assertSame('350000.00', $totals['captured_total']);
+        self::assertContains('card_to_card', array_column((array) ($data['payments'] ?? []), 'method'));
         self::assertSame('150000.00', $totals['outstanding_balance']);
 
         $rawJson = (string) wp_json_encode($data);

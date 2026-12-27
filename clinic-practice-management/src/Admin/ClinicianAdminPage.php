@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Clinic\ClinicianPhotoService;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
@@ -101,7 +104,7 @@ final class ClinicianAdminPage
     {
         $actorUserId = (int) get_current_user_id();
         if ($actorUserId <= 0 || !current_user_can(RolesAndCapabilities::CONFIG)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         // Phase 3 Slice 6A: render نیز باید در Clinic-scoped معتبر کار کند؛
@@ -1263,11 +1266,11 @@ final class ClinicianAdminPage
     private static function guard(string $nonceAction): void
     {
         if (!is_user_logged_in()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         // cap سراسری به‌عنوان لایهٔ اول؛ لایهٔ دوم (scoped) در authorizeAdminWrite.
         if (!current_user_can(RolesAndCapabilities::CONFIG)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer($nonceAction);
     }

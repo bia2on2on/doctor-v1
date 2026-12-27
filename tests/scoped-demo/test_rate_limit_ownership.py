@@ -33,7 +33,6 @@ PRODUCTION_CALLS = (
     re.compile(r"->hit\(\s*'([^']+)'"),          # RateLimiter::hit('prefix' ...)
     re.compile(r"rateLimit\(\s*[^,]+,\s*'([^']+)'"),  # RestBase::rateLimit(..., 'prefix' ...)
     re.compile(r"isOver\(\s*'([^']+)'"),          # LoginRateLimiter::isOver('prefix' ...)
-    re.compile(r"\$guard_key\s*=\s*'([^']+)'"),   # OtpService issue guard
 )
 
 
@@ -47,6 +46,10 @@ def production_prefixes() -> dict[str, set[str]]:
         for pattern in PRODUCTION_CALLS:
             for prefix in pattern.findall(text):
                 found.setdefault(prefix, set()).add(path.name)
+        # OtpService::mobile_bucket adds the colon and the keyed HMAC.
+        for prefix in re.findall(r"mobile_bucket\(\s*'([^']+)'", text):
+            prefix = prefix.rstrip(":") + ":"
+            found.setdefault(prefix, set()).add(path.name)
     return found
 
 
@@ -97,14 +100,23 @@ class RateLimitOwnershipContract(unittest.TestCase):
         )
 
     def test_fixture_owned_otp_keys_are_derived_from_the_synthetic_mobile(self) -> None:
-        """The OTP window keys must be derived, never matched by shape."""
+        """Check the production keyed derivation and both runtime allow-lists."""
         platform = PLATFORM.read_text(encoding="utf-8")
-        self.assertIn("'otp-day:' . $patient_mobile", platform)
-        self.assertIn("'otp-hour:' . $patient_mobile", platform)
-        self.assertIn("'otp-send-guard:' . hash( 'sha256', $patient_mobile )", platform)
+        scoped = SCOPED_TEARDOWN.read_text(encoding="utf-8")
+        for text in (platform, scoped):
+            self.assertIn("otp_rate_limit_key", text)
+            self.assertIn("array( 'otp-day:', 'otp-hour:', 'otp-send-guard:' )", text)
+            self.assertIn("'booking-prepare-'", text)
+            self.assertIn("'sms-patient-'", text)
+            self.assertNotIn("'otp-day:' . $patient_mobile", text)
+            self.assertNotIn("hash( 'sha256', $patient_mobile )", text)
+            self.assertNotIn("'otp-day:' . $mobile", text)
+            self.assertNotIn("hash( 'sha256', $mobile )", text)
+        self.assertIn("hash_hmac( 'sha256', 'otp:' . $mobile, $key )", platform)
         # Ownership must stay conditional on the synthetic 0900 mobile.
         self.assertIn("preg_match( '/^0900\\d{7}$/', $patient_mobile )", platform)
-        # Shared per-IP counters are never in the owned allow-list.
+        self.assertIn("preg_match( '/^09\\d{9}$/D', $mobile )", scoped)
+        # Shared per-IP counters stay out of the owned allow-list.
         for key in shared_ip_prefixes():
             self.assertNotIn(f"$keys[] = '{key}'", platform)
 

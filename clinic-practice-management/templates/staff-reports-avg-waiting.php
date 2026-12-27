@@ -359,6 +359,7 @@ echo wp_json_encode( $cpms_reports_board_config ); // phpcs:ignore WordPress.Sec
         });
     }
     function runReport(type) {
+        if (input.validity && !input.validity.valid) return;
         if (submit.disabled || durationAction.disabled || walkInAction.disabled) return;
         var clinic = chosenClinic();
         if (!clinic) {

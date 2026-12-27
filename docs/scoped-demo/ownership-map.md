@@ -432,4 +432,42 @@ Two observations worth recording, because both were real defects found by the ne
 
 ## Addendum — patient login ownership
 
-`cpms_patient_logins` follows the tenant rule on `clinic_id`, as in `cpms_patient_user_links`. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection. DOC-DEBT: a kind-discriminated teardown rule may be decided later. The updated inventory contains **62** known tables.
+`cpms_patient_logins` follows the tenant rule on `clinic_id`, as in `cpms_patient_user_links`. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection. DOC-DEBT: a kind-discriminated teardown rule may be decided later. The updated inventory contains **67** known tables.
+
+## Addendum — recall, holiday and building-setup ownership (schema 2026_12_25_0038)
+
+Five tables entered production after the inventory above was reviewed. Each was
+classified by hand against its own migration DDL and the production code that
+writes it; none was added by regenerating the manifest.
+
+| Table | Actual ownership anchor(s) | Columns that name another entity | Scoped teardown rule |
+|---|---|---|---|
+| `cpms_building_staff_requests` | `C` (mandatory boundary `clinic_id`), `O` (`organization_id` also present) | `clinic_id`, `organization_id`, `requested_by`, `resolved_by` | Tenant rule on `clinic_id`; the two user columns are actor references, never ownership. |
+| `cpms_building_totals_grants` | `C` (mandatory boundary `clinic_id`) — **no `id` column**, primary key `(clinic_id, organization_id)` | `clinic_id`, `organization_id`, `granted_by`, `revoked_by` | Deleted by its **composite key** (`clinic_id`, `organization_id`) only. |
+| `cpms_clinic_holidays` | `C` (mandatory boundary `clinic_id`) | `clinic_id`, `created_by_wp_user_id` | Tenant rule on `clinic_id`; the actor column is a dependency reference, never ownership. |
+| `cpms_manager_requests` | `C` (mandatory boundary `clinic_id`), `O` (`organization_id` also present) | `clinic_id`, `organization_id`, `requested_by`, `target_user`, `approved_by` | Tenant rule on `clinic_id`; the three user columns are actor references, never ownership. |
+| `cpms_recalls` | `C` (mandatory boundary `clinic_id`) | `clinic_id`, `patient_id`, `clinician_id`, `sms_message_id`, `cancel_appointment_id`, `created_by_wp_user_id` | Tenant rule on `clinic_id`. Declared foreign keys to `cpms_clinics`, `cpms_patients`, `cpms_clinicians` (CASCADE) and to `cpms_sms_messages`, `cpms_appointments` (SET NULL) fix its place in `DELETE_ORDER`: it is removed before every one of those parents. |
+
+All five are **operational** inventory and **deletable**: each holds per-Clinic
+business rows, not install-time state, and none is seeded by `MigrationRunner`.
+All five carry `clinic_id NOT NULL`, so all five take the mandatory **tenant**
+boundary on `clinic_id`. Four have a surrogate `id` and are deleted by it;
+`cpms_building_totals_grants` has none and is deleted by its primary key, which
+is why it is also listed in `COMPOSITE_KEY_TABLES`.
+
+Two reviewed observations are recorded here rather than silently absorbed:
+
+* `cpms_recalls.sms_message_id` and `cpms_recalls.cancel_appointment_id` are
+  declared foreign keys (to `cpms_sms_messages` and `cpms_appointments`) but
+  neither column name is in the companion's global `OWNERSHIP_COLUMNS` map, so
+  neither is declared as an ownership column. Ownership of a recall row rests on
+  its `clinic_id` alone, which is the stronger and sufficient boundary.
+* `cpms_building_staff_requests` (`requested_by`, `resolved_by`),
+  `cpms_manager_requests` (`requested_by`, `target_user`, `approved_by`) and
+  `cpms_building_totals_grants` (`granted_by`, `revoked_by`) store WordPress user
+  ids under names that do not end in `_wp_user_id`, so they are outside
+  `USER_REFERENCE_COLUMNS`. They are **not** ownership anchors either way — the
+  tenant boundary is `clinic_id` — but a future change that deletes synthetic
+  users should extend the actor-reference scan to these five names. DOC-DEBT.
+
+The updated inventory contains **67** known tables.

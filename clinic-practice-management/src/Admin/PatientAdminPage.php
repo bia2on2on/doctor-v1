@@ -105,7 +105,7 @@ final class PatientAdminPage
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::PATIENT_READ)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $notice = get_transient(self::NOTICE_KEY);
@@ -152,7 +152,7 @@ final class PatientAdminPage
         if ( isset( $_SERVER['REQUEST_METHOD'] ) && sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) === 'POST' ) {
             $nonce = isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
             if ( ! wp_verify_nonce( $nonce, self::SEARCH_NONCE_ACTION ) ) {
-                wp_die( 'دسترسی ندارید', 403 );
+                RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
             }
             $q = isset( $_POST['q'] ) ? sanitize_text_field( wp_unslash( $_POST['q'] ) ) : '';
         }
@@ -194,9 +194,45 @@ final class PatientAdminPage
             if ( $edit_id > 0 ) {
                 $is_config = current_user_can( RolesAndCapabilities::CONFIG );
                 if ( ! self::can_edit() && ! $is_config ) {
-                    wp_die( 'دسترسی ندارید', 403 );
+                    RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
                 }
                 self::render_edit_section( $edit_id, $is_config );
+
+                // CPMS-20261224-052 (box B1) — the next-visit block on the
+                // patient page: create, change, cancel and the history.
+                // CPMS-20261224-065 (part C3) — read the Clinic from this user's
+                // own membership. App::scope() throws ScopeRequiredException when
+                // the installation holds several practices and no explicit scope is
+                // bound, and swallowing that here made the whole return-reminder
+                // block disappear from the patient page on such a site.
+                $cpms_recall_clinic = \ClinicCore\Admin\RecallPanel::clinic_id_for_user( (int) get_current_user_id() );
+                if ( $cpms_recall_clinic > 0 ) {
+                    $cpms_recall_actor     = (int) get_current_user_id();
+                    $cpms_recall_standing  = App::recall_access()->standing( $cpms_recall_actor, $cpms_recall_clinic );
+                    $cpms_recall_clinician = 0;
+                    if ( $cpms_recall_standing !== null ) {
+                        $cpms_recall_limit = $cpms_recall_standing['clinician_limit'];
+                        if ( $cpms_recall_limit !== null ) {
+                            $cpms_recall_clinician = (int) $cpms_recall_limit;
+                        } else {
+                            // Staff are not clinician-limited: the reminder is
+                            // recorded against the patient's own doctor in this
+                            // Clinic, taken from their most recent visit.
+                            $cpms_recall_clinician = (int) App::db()->fetchValue(
+                                'SELECT clinician_id FROM ' . App::db()->table( 'cpms_visits' )
+                                . ' WHERE clinic_id = %d AND patient_id = %d ORDER BY id DESC LIMIT 1',
+                                [ $cpms_recall_clinic, $edit_id ]
+                            );
+                        }
+                    }
+                    \ClinicCore\Admin\RecallPanel::render_patient_panel(
+                        $cpms_recall_actor,
+                        $cpms_recall_clinic,
+                        (int) $edit_id,
+                        $cpms_recall_clinician
+                    );
+                }
+
                 echo '</div>';
                 return;
             }
@@ -320,7 +356,7 @@ final class PatientAdminPage
     public static function handle_export(): void {
         $user_id = (int) get_current_user_id();
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_READ ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::EXPORT_NONCE_ACTION );
 
@@ -343,7 +379,7 @@ final class PatientAdminPage
                 RolesAndCapabilities::PATIENT_READ
             );
         } catch ( AuthorizationException ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $user = wp_get_current_user();
@@ -375,7 +411,7 @@ final class PatientAdminPage
     public static function handleCreate(): void
     {
         if (!is_user_logged_in() || !current_user_can(RolesAndCapabilities::PATIENT_CREATE)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer(self::NONCE_ACTION);
 
@@ -473,7 +509,7 @@ final class PatientAdminPage
     public static function handle_update(): void {
         $user_id = (int) get_current_user_id();
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_UPDATE ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::EDIT_NONCE_ACTION );
 
@@ -485,17 +521,17 @@ final class PatientAdminPage
         if ( ScopeContext::tryGet() === null ) {
             $requested_clinic_id = AdminClinicSelector::requested_clinic_id( is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
             if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
-                wp_die( 'دسترسی ندارید', 403 );
+                RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
             }
             if ( null !== $requested_clinic_id ) {
                 $clinic_scope = AdminClinicSelector::establish( $user_id, $requested_clinic_id, RolesAndCapabilities::PATIENT_UPDATE );
                 if ( null === $clinic_scope ) {
-                    wp_die( 'دسترسی ندارید', 403 );
+                    RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
                 }
             } else {
                 $clinic_scope = self::resolve_unique_scope( $user_id, RolesAndCapabilities::PATIENT_UPDATE );
                 if ( null === $clinic_scope ) {
-                    wp_die( 'دسترسی ندارید', 403 );
+                    RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
                 }
             }
             App::replaceExplicitScope( $clinic_scope );
@@ -505,15 +541,15 @@ final class PatientAdminPage
 
         $patient_id = isset( $_POST['patient_id'] ) ? absint( $_POST['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         if ( $patient_id <= 0 ) {
-            wp_die( 'بیمار یافت نشد', 404 );
+            RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
         }
 
         try {
             $current = App::patientService()->get( $patient_id );
         } catch ( BookingException $e ) {
-            wp_die( 'بیمار یافت نشد', 404 );
+            RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $in = array();
@@ -541,7 +577,7 @@ final class PatientAdminPage
         } catch ( BookingException $e ) {
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             if ( 'CLINIC_NOT_FOUND' === $e->errorCode ) {
-                wp_die( 'بیمار یافت نشد', 404 );
+                RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
             }
             $notice = 'خطا: ' . $e->getMessage();
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
@@ -576,7 +612,7 @@ final class PatientAdminPage
     public static function handle_correct_mobile(): void {
         $user_id = (int) get_current_user_id();
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::MOBILE_CORRECT_NONCE );
 
@@ -585,17 +621,17 @@ final class PatientAdminPage
         if ( ScopeContext::tryGet() === null ) {
             $requested_clinic_id = AdminClinicSelector::requested_clinic_id( is_array( $_POST ) ? wp_unslash( $_POST ) : [] );
             if ( null !== $requested_clinic_id && $requested_clinic_id <= 0 ) {
-                wp_die( 'دسترسی ندارید', 403 );
+                RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
             }
             if ( null !== $requested_clinic_id ) {
                 $clinic_scope = AdminClinicSelector::establish( $user_id, $requested_clinic_id, RolesAndCapabilities::CONFIG );
                 if ( null === $clinic_scope ) {
-                    wp_die( 'دسترسی ندارید', 403 );
+                    RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
                 }
             } else {
                 $clinic_scope = self::resolve_unique_scope( $user_id, RolesAndCapabilities::CONFIG );
                 if ( null === $clinic_scope ) {
-                    wp_die( 'دسترسی ندارید', 403 );
+                    RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
                 }
             }
             App::replaceExplicitScope( $clinic_scope );
@@ -605,15 +641,15 @@ final class PatientAdminPage
 
         $patient_id = isset( $_POST['patient_id'] ) ? absint( $_POST['patient_id'] ) : 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
         if ( $patient_id <= 0 ) {
-            wp_die( 'بیمار یافت نشد', 404 );
+            RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
         }
 
         try {
             App::patientService()->get( $patient_id );
         } catch ( BookingException $e ) {
-            wp_die( 'بیمار یافت نشد', 404 );
+            RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $raw = isset( $_POST['mobile'] ) && is_scalar( $_POST['mobile'] ) ? (string) wp_unslash( $_POST['mobile'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
@@ -633,7 +669,7 @@ final class PatientAdminPage
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- BookingException exposes the published error-code API.
             $error_code = $e->errorCode;
             if ( 'CLINIC_NOT_FOUND' === $error_code ) {
-                wp_die( 'بیمار یافت نشد', 404 );
+                RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
             }
             $notice = 'خطا: ' . $e->getMessage();
             if ( 'CLINIC_LICENSE_BLOCKED' === $error_code ) {
@@ -668,22 +704,22 @@ final class PatientAdminPage
         } elseif ( $is_config ) {
             self::assert_config_access( (int) get_current_user_id() );
         } else {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         try {
             $patient = App::patientService()->get( $edit_id );
         } catch ( BookingException $e ) {
-            wp_die( 'بیمار یافت نشد', 404 );
+            RefusalNotice::die_with( 'no_patient_found', 404 ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same 404, now explained.
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         try {
             // render() scope را برای همین درخواست می‌بندد؛ اینجا فقط همان مقدارِ لینکِ مرورگر را بازتاب می‌کنیم.
             $edit_clinic_id = (int) App::scope()->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         if ( $can_edit ) {
@@ -760,9 +796,9 @@ final class PatientAdminPage
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
             App::authorization_service()->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::PATIENT_UPDATE );
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         } catch ( AuthorizationException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
     }
 
@@ -775,9 +811,9 @@ final class PatientAdminPage
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope exposes the published clinicId property.
             App::authorization_service()->authorize( $user_id, (int) $scope->clinicId, RolesAndCapabilities::CONFIG );
         } catch ( ScopeRequiredException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         } catch ( AuthorizationException $e ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
     }
 

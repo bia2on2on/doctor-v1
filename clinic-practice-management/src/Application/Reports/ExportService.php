@@ -439,12 +439,22 @@ final class ExportService
         $rows = is_array($result['rows'] ?? null) ? $result['rows'] : [];
         if ($rows !== []) {
             $columns = array_keys($rows[0]);
-            $lines[] = self::csvRow($columns);
-            foreach ($rows as $r) {
-                $lines[] = self::csvRow(array_map(
-                    static fn ($v): string => $v === null ? '' : (is_bool($v) ? ($v ? '1' : '0') : (string) $v),
-                    array_map(static fn (string $c) => $r[$c] ?? '', $columns)
-                ));
+            $display_columns = array_map(
+                static fn ( string $column ): string => 'method' === $column ? 'روش پرداخت' : $column,
+                $columns
+            );
+
+            $lines[] = self::csvRow( $display_columns );
+            foreach ( $rows as $row ) {
+                $cells = [];
+                foreach ( $columns as $column ) {
+                    $value = $row[ $column ] ?? '';
+                    if ( 'method' === $column && is_scalar( $value ) ) {
+                        $value = self::payment_method_label( (string) $value );
+                    }
+                    $cells[] = null === $value ? '' : ( is_bool( $value ) ? ( $value ? '1' : '0' ) : (string) $value );
+                }
+                $lines[] = self::csvRow( $cells );
             }
             $lines[] = '';
         }
@@ -456,19 +466,31 @@ final class ExportService
         }
         if (isset($result['by_method']) && is_array($result['by_method'])) {
             $lines[] = '';
-            $lines[] = self::csvRow(['method', 'payments', 'gross', 'refunded', 'net']);
-            foreach ($result['by_method'] as $m) {
-                $lines[] = self::csvRow([
-                    $m['method'] ?? '',
-                    (string) ($m['payments'] ?? 0),
-                    (string) ($m['gross'] ?? 0),
-                    (string) ($m['refunded'] ?? 0),
-                    (string) ($m['net'] ?? 0),
-                ]);
+            $lines[] = self::csvRow( ['روش پرداخت', 'تعداد پرداخت', 'مبلغ ناخالص', 'بازپرداخت', 'مبلغ خالص'] );
+            foreach ( $result['by_method'] as $method_row ) {
+                $lines[] = self::csvRow(
+                    [
+                        self::payment_method_label( (string) ( $method_row['method'] ?? '' ) ),
+                        (string) ( $method_row['payments'] ?? 0 ),
+                        (string) ( $method_row['gross'] ?? 0 ),
+                        (string) ( $method_row['refunded'] ?? 0 ),
+                        (string) ( $method_row['net'] ?? 0 ),
+                    ]
+                );
             }
         }
 
         return "\xEF\xBB\xBF" . implode("\r\n", $lines) . "\r\n";
+    }
+
+    private static function payment_method_label( string $method ): string {
+        return [
+            'cash'         => 'نقدی',
+            'card_to_card' => 'کارت به کارت',
+            'card_pos'     => 'کارتخوان',
+            'online'       => 'آنلاین',
+            'other'        => 'سایر',
+        ][ $method ] ?? $method;
     }
 
     /**

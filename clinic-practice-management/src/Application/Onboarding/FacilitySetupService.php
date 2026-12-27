@@ -192,8 +192,8 @@ final class FacilitySetupService {
      *
      * @return array<string, mixed>|null
      */
-    public function plan( int $actor_id, int $organization_id ): ?array {
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
+    public function plan( int $actor_id, int $organization_id, ?int $run_clinic_id = null ): ?array {
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
 
         return $this->read_plan( $organization_id );
     }
@@ -203,10 +203,10 @@ final class FacilitySetupService {
      *
      * @return array<string, mixed>
      */
-    public function start( int $actor_id, int $organization_id, string $facility_type, string $structure, string $display_name ): array {
+    public function start( int $actor_id, int $organization_id, string $facility_type, string $structure, string $display_name, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE, $run_clinic_id );
 
         if ( ! FacilityTypeCatalog::is_valid( $facility_type ) ) {
             throw new FacilitySetupException( 'invalid_facility', 'نوع مرکز معتبر نیست.' );
@@ -309,9 +309,9 @@ final class FacilitySetupService {
      *
      * @return array<string, mixed>
      */
-    public function add_site( int $actor_id, int $organization_id, string $label, string $address ): array {
+    public function add_site( int $actor_id, int $organization_id, string $label, string $address, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
         $label   = trim( $label );
         $address = trim( $address );
         if ( '' === $label || mb_strlen( $label ) > 120 ) {
@@ -351,10 +351,10 @@ final class FacilitySetupService {
      *
      * @return array<string, mixed> The plan entry of the Clinic.
      */
-    public function add_clinic( int $actor_id, int $organization_id, string $request_key, string $name, string $site_key, string $timezone ): array {
+    public function add_clinic( int $actor_id, int $organization_id, string $request_key, string $name, string $site_key, string $timezone, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE, $run_clinic_id );
         $this->assert_request_key( $request_key );
         $name = trim( $name );
         if ( '' === $name || mb_strlen( $name ) > 150 ) {
@@ -373,7 +373,7 @@ final class FacilitySetupService {
         $this->mutate(
             $actor_id,
             $organization_id,
-            function ( ?array $plan ) use ( $actor_id, $organization_id, $request_key, $name, $site_key, $timezone, &$result ): array {
+            function ( ?array $plan ) use ( $actor_id, $organization_id, $request_key, $name, $site_key, $timezone, $run_clinic_id, &$result ): array {
                 $plan = self::require_plan( $plan );
                 if ( 'hospital_network' === (string) $plan['flow'] && (int) $plan['outpatient_ack_by'] <= 0 ) {
                     throw new FacilitySetupException( 'ack_required', 'پیش از ایجاد درمانگاه، محدودهٔ فقط سرپایی بیمارستان را صریحاً تأیید کنید.' );
@@ -388,7 +388,7 @@ final class FacilitySetupService {
                 if ( count( $plan['clinics'] ) >= self::MAX_CLINICS ) {
                     throw new FacilitySetupException( 'limit', 'حداکثر ۵۰ درمانگاه در یک راه‌اندازی.' );
                 }
-                $entry                = $this->create_held_clinic( $actor_id, $organization_id, $request_key, $name, self::site( $plan, $site_key ), $timezone );
+                $entry                = $this->create_held_clinic( $actor_id, $organization_id, $request_key, $name, self::site( $plan, $site_key ), $timezone, $run_clinic_id );
                 $plan['clinics'][]    = $entry;
                 $plan['activated_at'] = '';
                 $result               = $entry;
@@ -408,7 +408,7 @@ final class FacilitySetupService {
      * @param array<string, mixed> $site
      * @return array<string, mixed> The plan entry.
      */
-    private function create_held_clinic( int $actor_id, int $organization_id, string $request_key, string $name, array $site, string $timezone ): array {
+    private function create_held_clinic( int $actor_id, int $organization_id, string $request_key, string $name, array $site, string $timezone, ?int $run_clinic_id = null ): array {
         $slug          = 'org' . $organization_id . '-' . substr( hash( 'sha256', $organization_id . ':' . $request_key ), 0, 12 );
         $location_name = mb_substr( $name . ' — ' . (string) $site['label'], 0, 190 );
         $address       = '' !== (string) $site['address'] ? (string) $site['address'] : null;
@@ -420,7 +420,7 @@ final class FacilitySetupService {
         $clinic_id   = 0;
         $location_id = 0;
         try {
-            $created     = $this->provisioning->provision_held( $actor_id, $organization_id, $name, $slug, $timezone, $location_name, $address, null );
+            $created     = $this->provisioning->provision_held( $actor_id, $organization_id, $name, $slug, $timezone, $location_name, $address, null, $run_clinic_id );
             $clinic_id   = (int) $created['clinic_id'];
             $location_id = (int) $created['location_id'];
         } catch ( InvalidArgumentException $e ) {
@@ -500,10 +500,10 @@ final class FacilitySetupService {
      *
      * @return array<string, mixed> The Clinic's plan entry.
      */
-    public function authorize_manager_designation( int $actor_id, int $organization_id, string $clinic_key ): array {
+    public function authorize_manager_designation( int $actor_id, int $organization_id, string $clinic_key, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_CLINIC_MANAGER );
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_CLINIC_MANAGER, $run_clinic_id );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
 
         return $this->clinic_entry( $organization_id, $clinic_key );
     }
@@ -513,15 +513,15 @@ final class FacilitySetupService {
      *
      * @return array{clinic_id:int, membership_id:int, noop:bool, audit_id:int|null}
      */
-    public function designate_manager( int $actor_id, int $organization_id, string $clinic_key, int $target_user_id ): array {
+    public function designate_manager( int $actor_id, int $organization_id, string $clinic_key, int $target_user_id, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
         // Authorize before identifying: nothing about the target user is evaluated
         // before this passes, so a caller without the authority cannot tell
         // existing from nonexistent users.
-        $entry = $this->authorize_manager_designation( $actor_id, $organization_id, $clinic_key );
+        $entry = $this->authorize_manager_designation( $actor_id, $organization_id, $clinic_key, $run_clinic_id );
 
         try {
-            return $this->provisioning->designate_clinic_manager( $actor_id, $organization_id, (int) $entry['clinic_id'], $target_user_id );
+            return $this->provisioning->designate_clinic_manager( $actor_id, $organization_id, (int) $entry['clinic_id'], $target_user_id, $run_clinic_id );
         } catch ( InvalidArgumentException $e ) {
             throw new FacilitySetupException( 'user_not_found', 'کاربر انتخاب‌شده یافت نشد؛ عضویتی ایجاد نشد.' );
         } catch ( RuntimeException $e ) {
@@ -1201,6 +1201,12 @@ final class FacilitySetupService {
             'booking.max_future_days'       => max( 1, min( 365, (int) $input['future'] ) ),
             'booking.cancel_deadline_hours' => max( 0, min( 168, (int) $input['cancel'] ) ),
         ];
+        // مهلت جابه‌جایی نوبت اختیاری است: فقط وقتی فرستاده شود نوشته می‌شود،
+        // تا مسیر فعلی ویزارد دقیقاً همان کلیدهای قبلی را بنویسد. صفحهٔ
+        // «تنظیمات ← نوبت‌دهی» (ClinicSettingsService) نویسندهٔ اصلی این کلید است.
+        if ( isset( $input['reschedule'] ) && is_scalar( $input['reschedule'] ) && '' !== trim( (string) $input['reschedule'] ) ) {
+            $policy['booking.reschedule_deadline_hours'] = max( 0, min( 168, (int) $input['reschedule'] ) );
+        }
 
         $settings = $this->settings->forClinic( $clinic_id );
         // The completed-steps merge is read-modify-write: compute it from a
@@ -1280,8 +1286,8 @@ final class FacilitySetupService {
      *
      * @return array{plan: array<string, mixed>, clinics: list<array<string, mixed>>, blocking: list<string>, ready: bool}
      */
-    public function review( int $actor_id, int $organization_id ): array {
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY );
+    public function review( int $actor_id, int $organization_id, ?int $run_clinic_id = null ): array {
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY, $run_clinic_id );
         $plan = self::require_plan( $this->read_plan( $organization_id ) );
         // Type-adaptive required steps (FacilityTypeCatalog::plan_rules): the
         // hospital outpatient acknowledgment and the per-Clinic operational
@@ -1354,15 +1360,15 @@ final class FacilitySetupService {
      *
      * @return array{activated: list<int>, plan: array<string, mixed>}
      */
-    public function activate( int $actor_id, int $organization_id, bool $confirmed ): array {
+    public function activate( int $actor_id, int $organization_id, bool $confirmed, ?int $run_clinic_id = null ): array {
         $this->assert_settings_writable();
-        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE );
+        $this->assert_organization( $actor_id, $organization_id, OrganizationClinicProvisioningService::CAPABILITY_LIFECYCLE, $run_clinic_id );
         if ( ! $confirmed ) {
             throw new FacilitySetupException( 'confirm_required', 'برای فعال‌سازی، بازبینی را صریحاً تأیید کنید.' );
         }
 
         return $this->db->transactional(
-            function () use ( $actor_id, $organization_id ): array {
+            function () use ( $actor_id, $organization_id, $run_clinic_id ): array {
                 // Serialize the review-to-activation boundary with every facility
                 // mutation before reading the plan or any readiness evidence.
                 $organization = $this->db->fetchRowForUpdate(
@@ -1373,7 +1379,7 @@ final class FacilitySetupService {
                     throw new FacilitySetupException( 'denied', 'ساختمان پزشکان فعال نیست؛ فعال‌سازی انجام نشد.' );
                 }
 
-                $review = $this->review( $actor_id, $organization_id );
+                $review = $this->review( $actor_id, $organization_id, $run_clinic_id );
                 if ( ! $review['ready'] ) {
                     throw new FacilitySetupException( 'not_ready', 'فعال‌سازی انجام نشد: ' . implode( ' ', $review['blocking'] ) );
                 }
@@ -1381,7 +1387,7 @@ final class FacilitySetupService {
                 $activated = [];
                 foreach ( $review['clinics'] as $clinic ) {
                     try {
-                        $this->provisioning->set_clinic_status( $actor_id, $organization_id, (int) $clinic['clinic_id'], true );
+                        $this->provisioning->set_clinic_status( $actor_id, $organization_id, (int) $clinic['clinic_id'], true, $run_clinic_id );
                     } catch ( RuntimeException $e ) {
                         if ( 'organization clinic lifecycle denied' === $e->getMessage() ) {
                             throw new FacilitySetupException( 'denied', 'فعال‌سازی درمانگاه مجاز نیست (اختیار ساختمان پزشکان چرخهٔ عمر لازم است).' );
@@ -1531,7 +1537,7 @@ final class FacilitySetupService {
     /**
      * Organization authority for one capability (DENY > GRANT > preset) + active Organization.
      */
-    private function assert_organization( int $actor_id, int $organization_id, string $permission ): void {
+    private function assert_organization( int $actor_id, int $organization_id, string $permission, ?int $run_clinic_id = null ): void {
         if ( $actor_id <= 0 || $organization_id <= 0 ) {
             throw new FacilitySetupException( 'denied', 'ساختمان پزشکان باید صریحاً انتخاب شود.' );
         }
@@ -1539,7 +1545,7 @@ final class FacilitySetupService {
             'SELECT status FROM ' . $this->db->table( 'cpms_organizations' ) . ' WHERE id = %d LIMIT 1',
             [ $organization_id ]
         );
-        if ( 'active' !== (string) $status || ! $this->provisioning->can( $actor_id, $organization_id, $permission ) ) {
+        if ( 'active' !== (string) $status || ! $this->provisioning->can( $actor_id, $organization_id, $permission, $run_clinic_id ) ) {
             throw new FacilitySetupException( 'denied', 'برای این ساختمان پزشکان اختیار ساختمان پزشکان لازم را ندارید؛ نقش مدیر وردپرس به‌تنهایی کافی نیست.' );
         }
     }
@@ -1757,6 +1763,10 @@ final class FacilitySetupService {
         if ( 1 !== preg_match( self::REQUEST_KEY_PATTERN, $request_key ) ) {
             throw new FacilitySetupException( 'invalid_request', 'درخواست نامعتبر است؛ فرم را دوباره باز کنید.' );
         }
+    }
+
+    public function is_medical_building( int $organization_id ): bool {
+        return 'medical_building' === ( $this->read_plan( $organization_id )['flow'] ?? '' );
     }
 
     /**

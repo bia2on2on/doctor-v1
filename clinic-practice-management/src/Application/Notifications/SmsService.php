@@ -387,6 +387,62 @@ final class SmsService
                 ? '[Template Provider: ' . ($info['label'] ?? $event) . ']'
                 : SmsTemplateRenderer::render( $this->event_text( $settings, $event, $info['default_text'] ), $vars, $info['variables'], $info['required'] );
         }
+        // CPMS-20261224-052 (box B5) — the four pattern events: recall, login
+        // code, booking confirmation and appointment reminder. These go out as an
+        // approved pattern only. With no pattern code configured the send is
+        // refused here, before a queue row or a provider call, and the Persian
+        // warning plus a link to the setting is returned to the caller.
+        //
+        // CPMS-20261224-065 — the refusal applies when the message would go out
+        // through an SMS *panel*. That is what box B5 describes in its own words: the
+        // pattern code is "the panel's approved template id", and the four events are
+        // to go out as an approved pattern rather than as free text.
+        //
+        // In this plugin the panel adapters are exactly the classes that extend
+        // ClinicCore\Infrastructure\Sms\Providers\AbstractHttpSmsProvider
+        // (src/Infrastructure/Sms/Providers/): Ippanel, FarazSms, Ghasedak,
+        // Kavenegar, Melipayamak, SmsIr and CustomConnection. The other transports
+        // are not panels — LogSmsProvider only writes to the operation log and sends
+        // nothing (its own docblock, LogSmsProvider.php:12), GenericApiSmsProvider is
+        // a plain HTTP text adapter, and the test doubles under tests/Support record
+        // the message in memory. For those there is no panel to approve a pattern, so
+        // requiring one there refused the message instead: the login code answered
+        // 503 CLINIC_OTP_DELIVERY_FAILED on a fresh installation and across the test
+        // suite, and five release-1 SMS classes went red, measured identical on the
+        // pristine release-2 base fb67f947 and on the 052 result tree f1906db5.
+        // PatternGuard itself is unchanged, so the four events still require a
+        // pattern code for a Clinic that is connected to a panel, and
+        // PatternGuard::check() keeps answering the same way for its own callers and
+        // tests. The established OTP contract is kept too: a challenge without a
+        // booking selection is continuity of care and stays available
+        // (src/Rest/OtpController.php:82-84).
+        $needs_panel_pattern = $provider instanceof \ClinicCore\Infrastructure\Sms\Providers\AbstractHttpSmsProvider; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established dispatch locals in this method.
+        if ( ! $isTest && $needs_panel_pattern && \ClinicCore\Application\Sms\PatternGuard::needs_pattern( $event ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- established dispatch local.
+            // CPMS-20261224-065 / CPMS-20261224-066C — the arguments were in the
+            // wrong order here: the call passed ($event, $templateId), so PHP raised a
+            // TypeError ("Argument #1 ($templates) must be of type array, string given")
+            // on the first pattern event it reached. The declared signature is
+            // PatternGuard::check( array $templates, string $event, ?string $settings_url
+            // = null ) at src/Application/Sms/PatternGuard.php:60, and the stored
+            // templates array for this Clinic is what it wants first. $event_settings is
+            // this Clinic's own settings, resolved at line 354 above.
+            $pattern_check = \ClinicCore\Application\Sms\PatternGuard::check( (array) $event_settings->get( 'sms.templates', [] ), $event );
+            if ( $pattern_check['allowed'] !== true ) {
+                $this->op->warning(
+                    'sms.pattern_code_missing',
+                    [ 'event' => $event, 'clinic_id' => $clinic_id ]
+                );
+
+                return [
+                    'message_id'    => 0,
+                    'status'        => 'PATTERN_REQUIRED',
+                    'warning'       => $pattern_check['warning'],
+                    'settings_link' => $pattern_check['link'],
+                    'warning_html'  => \ClinicCore\Application\Sms\PatternGuard::warning_html( $pattern_check['warning'], $pattern_check['link'] ),
+                ];
+            }
+        }
+
         if (mb_strlen($text) > 1000) {
             throw new SmsTemplateException('CLINIC_SMS_MESSAGE_INVALID', 'متن پیام بیش از حد مجاز است');
         }
@@ -1000,7 +1056,7 @@ final class SmsService
             'message' => match ((string) $result['status']) {
                 SmsMessageStatus::SENT => '✓ پیامک آزمایشی ارسال شد.',
                 SmsMessageStatus::RETRYING => '⏳ ارسال در صف تکرار است (خطای موقت).',
-                default => '✗ ارسال ناموفق بود — جزئیات در Log.',
+                default => 'پیامک ارسال نشد؛ اتصال و اعتبار پنل را بررسی کنید و سپس دوباره تلاش کنید.',
             },
         ];
     }
@@ -1025,7 +1081,7 @@ final class SmsService
         $useTemplate = $templateId !== '' && $provider !== null && !empty($provider->capabilities()['template']);
 
         $preview = $useTemplate
-            ? '[Template Provider: ' . $info['label'] . '] (متن در پنل Provider render می‌شود)'
+            ? 'الگوی «' . $info['label'] . '»؛ متن نهایی در سامانهٔ پیامک ساخته می‌شود.'
             : SmsTemplateRenderer::render( $this->event_text( $settings, $event, $info['default_text'] ), $vars, $info['variables'], $info['required'] );
 
         return [
@@ -1091,6 +1147,13 @@ final class SmsService
                 'template_id' => $templateId,
                 'uses_provider_template' => $supportsTemplate && $templateId !== '',
                 'validation' => $this->validateTemplate($settings, $templateId, $supportsTemplate),
+                // CPMS-20261224-052 (box B5): these four events go out as an
+                // approved pattern only. With no pattern code the send is refused
+                // and the Persian warning below is shown with a link to here.
+                'pattern_required' => \ClinicCore\Application\Sms\PatternGuard::needs_pattern( $id ), // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the neighbouring entries in this legacy array keep their own spacing.
+                'pattern_warning'  => \ClinicCore\Application\Sms\PatternGuard::needs_pattern( $id ) && $templateId === '' // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- the neighbouring entries keep their own spacing; $templateId is the existing local of this method.
+                    ? \ClinicCore\Application\Sms\PatternGuard::warning_text( (string) $info['label'] )
+                    : '',
             ];
         }
 

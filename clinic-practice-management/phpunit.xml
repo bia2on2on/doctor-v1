@@ -18,4 +18,16 @@
             <directory suffix=".php">src</directory>
         </include>
     </source>
+    <!-- CPMS-20261224-065: the Unit suite used to abort part way through with
+         "Allowed memory size of 134217728 bytes exhausted" inside
+         src/Domain/Backup/RestoreDumpReader.php when PHP ran with the 128M CLI
+         default, so the suite produced no summary line. The repository
+         already runs its heavier test scripts with a raised ceiling
+         (.github/workflows/ci.yml passes -d memory_limit=1G), so the same
+         ceiling is declared here and the suite can reach its own summary.
+         This raises a resource limit only: no test method, assertion or
+         expectation is changed by it. -->
+    <php>
+        <ini name="memory_limit" value="1G"/>
+    </php>
 </phpunit>

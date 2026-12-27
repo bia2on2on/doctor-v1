@@ -29,7 +29,10 @@ final class CpmsDb
      * عمق تراکنش‌های بازِ همین اتصال (فقط برای transactional()). صفر = هیچ
      * تراکنش CpmsDb فعال نیست. مقدار همیشه در finally کاهش می‌یابد.
      */
-    private int $tx_depth = 0;
+    private int $tx_depth              = 0;
+    private bool $watch_snapshot       = false;
+    private bool $snapshot_conflict    = false;
+    private bool $snapshot_rolled_back = false;
 
     private ?bool $snapshot_isolation  = null;
     private mixed $snapshot_connection = null;
@@ -86,6 +89,10 @@ final class CpmsDb
      */
     private function ensureNoSqlError(): void
     {
+        if ( $this->watch_snapshot && '' !== $this->wpdb->last_error && $this->wpdb->__get( 'dbh' ) instanceof \mysqli && 1020 === $this->wpdb->__get( 'dbh' )->errno ) {
+            $this->snapshot_conflict = true;
+            throw new RuntimeException( 'Transaction snapshot conflict.' );
+        }
         if ($this->strict && $this->wpdb->last_error !== '') {
             throw new RuntimeException(
                 $this->nid_guard_depth > 0 ? self::NID_SAFE_ERROR : 'SQL error: ' . $this->wpdb->last_error
@@ -659,6 +666,31 @@ final class CpmsDb
         return 'STATEMENT' !== strtoupper( (string) ( $rows[0]['format'] ?? 'STATEMENT' ) );
     }
 
+    /** تکرار محدود فقط پس از خطای ۱۰۲۰ و بازگشت موفق تراکنش بیرونی. */
+    public function transactional_snapshot_retry( callable $callback ): mixed {
+        if ( 0 !== $this->tx_depth || $this->watch_snapshot ) {
+            return $this->transactional( $callback );
+        }
+        $this->watch_snapshot = true;
+        try {
+            for ( $attempt = 0; ; ++$attempt ) {
+                $this->snapshot_conflict    = false;
+                $this->snapshot_rolled_back = false;
+                try {
+                    return $this->transactional( $callback );
+                } catch ( Throwable $error ) {
+                    if ( 0 !== $attempt || ! $this->snapshot_rolled_back ) {
+                        throw $error;
+                    }
+                }
+            }
+        } finally {
+            $this->watch_snapshot       = false;
+            $this->snapshot_conflict    = false;
+            $this->snapshot_rolled_back = false;
+        }
+    }
+
     /**
      * Transaction + Row Lock انتخابی.
      *
@@ -696,9 +728,15 @@ final class CpmsDb
         try {
             try {
                 $result = $callback();
+                if ( $this->watch_snapshot && $this->snapshot_conflict ) {
+                    throw new RuntimeException( 'Transaction snapshot conflict.' );
+                }
             } catch ( \Throwable $e ) {
                 try {
                     $this->undo( $savepoint );
+                    if ( null === $savepoint && $this->watch_snapshot && $this->snapshot_conflict ) {
+                        $this->snapshot_rolled_back = true;
+                    }
                 } catch ( \Throwable $rollback_ex ) {
                     throw new RuntimeException( 'transaction rollback failed: ' . $rollback_ex->getMessage(), 0, $e );
                 }

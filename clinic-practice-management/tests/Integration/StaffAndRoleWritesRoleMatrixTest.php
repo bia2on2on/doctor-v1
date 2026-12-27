@@ -11,6 +11,7 @@ use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Repository\CustomRoleRepository;
+use ClinicCore\Tests\Integration\Fixtures\RefusalPageAssert;
 use WP_UnitTestCase;
 
 /**
@@ -25,7 +26,11 @@ use WP_UnitTestCase;
  */
 final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
 {
-    private const PAGE_MESSAGE = 'دسترسی ندارید';
+    /** Heading of the capability refusal (RefusalNotice 'no_capability'). */
+    private const CAPABILITY_REFUSAL_TITLE = 'شما به این بخش دسترسی ندارید';
+
+    /** Heading of the patient-record refusal (RefusalNotice 'patient_page_refused'). */
+    private const PATIENTS_REFUSAL_TITLE = 'شما به پروندهٔ بیماران دسترسی ندارید';
     private const CUSTOM_ROLE  = 'cpms_matrix_nocap';
 
     /** @var list<string> */
@@ -164,15 +169,16 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * These pages deny through wp_die('دسترسی ندارید', 403). WordPress moves an
-     * integer second argument into the response code, so the browser receives
-     * HTTP 403 with that message.
+     * These pages deny through RefusalNotice::die_with(), which calls wp_die()
+     * with the explanatory refusal page and a 403 response. WordPress moves the
+     * integer into the response code, so the browser receives HTTP 403 with a
+     * page that names the refusal, explains why and says who can put it right.
      */
-    private function assertPageDenial(array $result, string $actor): void
+    private function assertPageDenial(array $result, string $actor, string $refusal_title): void
     {
         self::assertTrue($result['died'], $actor . ' must be stopped by the handler guard');
         self::assertSame(403, $result['code'], $actor . ' denial carries the page 403 status');
-        self::assertSame(self::PAGE_MESSAGE, $result['message'], $actor . ' denial message');
+        RefusalPageAssert::is_explanatory_refusal($result['message'], $refusal_title, $actor . ' denial message');
         self::assertSame('', $result['redirect'], $actor . ' denial does not redirect');
     }
 
@@ -279,7 +285,7 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
 
         if (!in_array($actor, self::ROLE_WRITE_ALLOWED, true)) {
             if ($actor === 'anonymous') {
-                $this->assertPageDenial($result, $actor);
+                $this->assertPageDenial($result, $actor, self::CAPABILITY_REFUSAL_TITLE);
                 self::assertNull($created, 'anonymous creates no custom role');
 
                 return;
@@ -412,7 +418,7 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
 
         if (!in_array($actor, self::ROLE_WRITE_ALLOWED, true)) {
             if ($actor === 'anonymous') {
-                $this->assertPageDenial($result, $actor);
+                $this->assertPageDenial($result, $actor, self::CAPABILITY_REFUSAL_TITLE);
                 self::assertSame($before, $after, 'anonymous leaves the stored capability set untouched');
 
                 return;
@@ -551,7 +557,7 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
         $after = $this->clinicianNames();
 
         if (!in_array($actor, self::ROLE_WRITE_ALLOWED, true)) {
-            $this->assertPageDenial($result, $actor);
+            $this->assertPageDenial($result, $actor, self::CAPABILITY_REFUSAL_TITLE);
             self::assertSame($before, $after, $actor . ' clinician denial leaves the profile rows untouched');
             self::assertNotContains($name, $after, $actor . ' creates no clinician profile');
 
@@ -672,7 +678,7 @@ final class StaffAndRoleWritesRoleMatrixTest extends WP_UnitTestCase
         $after = $this->patientFirstNames();
 
         if ($actor !== 'secretary') {
-            $this->assertPageDenial($result, $actor);
+            $this->assertPageDenial($result, $actor, self::PATIENTS_REFUSAL_TITLE);
             self::assertSame($before, $after, $actor . ' patient-create denial leaves the patient rows untouched');
             self::assertSame(0, $this->patientsWithMobile($mobile), $actor . ' denial stores no patient with the posted mobile');
 

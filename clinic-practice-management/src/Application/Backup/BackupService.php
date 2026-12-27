@@ -550,7 +550,9 @@ final class BackupService
      * license_install id 1, audit_seq id 1), the MIGRATION_START,
      * MIGRATION_DONE, CPMS_ACTIVATED, PHASE2_TZ_DIVERGENCE and LOGIN_FAILED
      * operational-log messages, the jobs.last_tick_at setting, recurring job
-     * rows regardless of status or attempt count, and rate-limit window rows.
+     * rows (plus the per-Clinic recall.reminder root scheduled for the default
+     * Clinic on a fresh install) regardless of status or attempt count, and
+     * rate-limit window rows.
      * Column string comparisons use CAST(... AS BINARY) so case and trailing
      * spaces are byte-exact; NULL checks are unchanged.
      */
@@ -583,8 +585,9 @@ final class BackupService
             return [] !== $this->db->fetch_all_strict( 'SELECT 1 FROM %i WHERE `key` IS NULL OR CAST(`key` AS BINARY) <> %s LIMIT 1', [ $table, 'jobs.last_tick_at' ] );
         }
         if ( $table === $this->db->table( 'cpms_jobs' ) ) {
-            $types = array_keys( App::RECURRING_JOBS );
-            $in    = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
+            $types   = array_keys( App::RECURRING_JOBS );
+            $types[] = \ClinicCore\Application\Jobs\RecallReminderHandler::JOB;
+            $in      = implode( ', ', array_fill( 0, count( $types ), '%s' ) );
 
             return [] !== $this->db->fetch_all_strict(
                 "SELECT 1 FROM %i WHERE type IS NULL OR CAST(type AS BINARY) NOT IN ($in) LIMIT 1",

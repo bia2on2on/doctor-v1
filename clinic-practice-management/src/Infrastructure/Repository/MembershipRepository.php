@@ -84,11 +84,28 @@ final class MembershipRepository {
     }
 
     /**
+     * Per-request memo of active_for_user() results, keyed by user id.
+     *
+     * Within one request the active memberships of a user do not change, so
+     * repeated lookups (menu rendering, authorization checks) reuse the first
+     * result. Cleared at request end by flush_active_cache().
+     *
+     * @var array<int, list<array<string, mixed>>>|null
+     */
+    private static ?array $active_for_user_cache = null;
+
+    /**
      * همهٔ عضویت‌های فعال یک کاربر + نام کلینیک (برای انتخاب Clinic در UI آینده).
      *
      * @return list<array<string, mixed>>
      */
     public function active_for_user( int $wp_user_id ): array {
+        if ( null === self::$active_for_user_cache ) {
+            self::$active_for_user_cache = [];
+        }
+        if ( array_key_exists( $wp_user_id, self::$active_for_user_cache ) ) {
+            return self::$active_for_user_cache[ $wp_user_id ];
+        }
         $rows = $this->db->fetchAll(
             'SELECT m.id, m.clinic_id, m.wp_user_id, m.role_key, m.scope_mode, m.status, m.is_primary,' .
             ' c.name AS clinic_name, c.slug AS clinic_slug' .
@@ -98,8 +115,20 @@ final class MembershipRepository {
             ' ORDER BY m.is_primary DESC, m.clinic_id ASC LIMIT 500',
             [ $wp_user_id ]
         );
+        $result                                     = is_array( $rows ) ? $rows : [];
+        self::$active_for_user_cache[ $wp_user_id ] = $result;
 
-        return is_array( $rows ) ? $rows : [];
+        return $result;
+    }
+
+    /**
+     * Drop the per-request active_for_user memo.
+     *
+     * Static state survives the request in a long-lived PHP process, so the
+     * memo must be cleared at request end.
+     */
+    public static function flush_active_cache(): void {
+        self::$active_for_user_cache = null;
     }
 
     /**
@@ -270,13 +299,15 @@ final class MembershipRepository {
             return $this->db->insert( 'cpms_clinic_memberships', $fields );
         }
 
-        return $this->db->transactional(
+        $result = $this->db->transactional(
             function () use ( $fields, $role_key ): bool {
                 $this->lock_assignable_definition( (int) ( $fields['clinic_id'] ?? 0 ), $role_key );
 
                 return $this->db->insert( 'cpms_clinic_memberships', $fields );
             }
         );
+        self::flush_active_cache();
+        return $result;
     }
 
     /**
@@ -291,7 +322,9 @@ final class MembershipRepository {
             ClinicLifecyclePolicy::assert_accepts_new_membership( $this->db, $this->clinic_id_for_write( $where ) );
         }
         if ( ! array_key_exists( 'role_key', $data ) ) {
-            return $this->db->update( 'cpms_clinic_memberships', $data, $where );
+            $result = $this->db->update( 'cpms_clinic_memberships', $data, $where );
+            self::flush_active_cache();
+            return $result;
         }
         // A role write must address one durable membership, never a bulk selector.
         $membership_id = (int) ( $where['id'] ?? 0 );
@@ -305,7 +338,7 @@ final class MembershipRepository {
         $clinic_id = (int) $membership['clinic_id'];
         $role_key  = (string) $data['role_key'];
 
-        return $this->db->transactional(
+        $result = $this->db->transactional(
             function () use ( $data, $where, $membership_id, $clinic_id, $role_key ): int {
                 // Consistent business lock order: destination definition first,
                 // then exact membership. Built-in destinations need no definition.
@@ -318,6 +351,8 @@ final class MembershipRepository {
                 return $this->db->update( 'cpms_clinic_memberships', $data, $where );
             }
         );
+        self::flush_active_cache();
+        return $result;
     }
 
     /**
@@ -394,6 +429,7 @@ final class MembershipRepository {
             ' ON DUPLICATE KEY UPDATE effect = VALUES(effect)',
             [ $membership_id, $capability, $effect, $this->db->nowUtcSql() ]
         );
+        self::flush_active_cache();
     }
 
     public function remove_capability( int $membership_id, string $capability ): void {
@@ -404,6 +440,7 @@ final class MembershipRepository {
                 'capability'    => $capability,
             ]
         );
+        self::flush_active_cache();
     }
 
     // ---------------- Membership↔Location ----------------
@@ -434,6 +471,7 @@ final class MembershipRepository {
                 ]
             );
         }
+        self::flush_active_cache();
     }
 
     /**

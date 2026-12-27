@@ -511,11 +511,22 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         // capture form (the payment was taken outside CPMS — by a card reader at
         // the desk or otherwise — and is recorded by hand here). It must stay a
         // pure label: no reader/device integration vocabulary and no `online`
-        // payment appear anywhere in the module (asserted by the stricter
-        // Phase12Slice3StaffFinancePaymentTest tripwire).
-        foreach (['terminal', 'online'] as $no_integration) {
+        // payment may be offered for capture anywhere in the module (asserted
+        // by the stricter Phase12Slice3StaffFinancePaymentTest tripwire, which
+        // also requires the historical `online` display label to remain
+        // readable in receipts — display is not capture). The form-insensitive
+        // regex tier below (FIX-SCOPE-2 item 3) covers quoting/spacing variants.
+        foreach (['terminal'] as $no_integration) {
             self::assertStringNotContainsString($no_integration, $template, 'no card/POS or online integration may appear: ' . $no_integration);
         }
+        // FIX-FINAL-4 item 3 — stop chasing capture forms: the ONLY allowed
+        // `online` occurrences are the exact historical display label in
+        // the two label maps. Remove that exact text; afterwards no
+        // `online` (case-insensitive) may remain anywhere in the template.
+        $historical_label = "online: 'آنلاین'";
+        self::assertSame(2, substr_count($template, $historical_label), 'historical online label must be present in both label maps');
+        $template_without_label = str_replace($historical_label, '', $template);
+        self::assertStringNotContainsStringIgnoringCase('online', $template_without_label, 'no online beyond the historical display label may remain');
         foreach (['void_', 'voidReason', 'settle', 'waive', 'refund', 'adjustment', 'reissue'] as $forbidden) {
             self::assertStringNotContainsString($forbidden, $template, 'forbidden finance action vocabulary must not appear: ' . $forbidden);
         }

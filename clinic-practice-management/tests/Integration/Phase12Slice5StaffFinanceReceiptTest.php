@@ -1108,12 +1108,31 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         ] as $required) {
             self::assertStringContainsString($required, $template, 'the module must expose the Slice 5 receipt contract: ' . $required);
         }
-        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'online', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
+        // FIX-SCOPE-2 item 2 — the RECEIPT methodLabel map itself must carry
+        // the historical `online` label (Slice 3 pins the board map; this
+        // pins the receipt helper specifically, within its own body).
+        $methodLabelPos = strpos($template, 'function methodLabel(method)');
+        self::assertNotFalse($methodLabelPos, 'the receipt methodLabel helper must exist');
+        $methodLabelBody = substr($template, (int) $methodLabelPos, 400);
+        self::assertStringContainsString("online: 'آنلاین'", $methodLabelBody, 'historical online payments stay readable in receipts with a Persian label');
+        // `online` is forbidden as a capture offering in any quoting/spacing
+        // or option-text form (regex tier below, FIX-SCOPE-2 item 3), per the
+        // Phase12Slice3/Day2 contract: historical online payments keep their
+        // Persian display label but are never offered for capture here.
+        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
             if ('device' === $forbidden) {
                 continue;
             }
             self::assertStringNotContainsString($forbidden, strtolower($template), 'out-of-scope vocabulary must not appear: ' . $forbidden);
         }
+        // FIX-FINAL-4 item 3 — stop chasing capture forms: the ONLY allowed
+        // `online` occurrences are the exact historical display label in
+        // the two label maps. Remove that exact text; afterwards no
+        // `online` (case-insensitive) may remain anywhere in the template.
+        $historical_label = "online: 'آنلاین'";
+        self::assertSame(2, substr_count($template, $historical_label), 'historical online label must be present in both label maps');
+        $template_without_label = str_replace($historical_label, '', $template);
+        self::assertStringNotContainsStringIgnoringCase('online', $template_without_label, 'no online beyond the historical display label may remain');
         $scanned = str_replace('width=device-width', 'width=viewport', strtolower($template));
         self::assertSame(1, substr_count(strtolower($template), 'device'), 'the only "device" occurrence is the standard viewport declaration');
         self::assertStringNotContainsString('device', $scanned, 'device/provider vocabulary must not appear beyond the viewport declaration');

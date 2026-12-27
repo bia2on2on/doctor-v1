@@ -1302,7 +1302,11 @@ final class ClinicLifecycleManagementTest extends WP_UnitTestCase {
             self::assertArrayHasKey( 'flow', $type );
         }
         self::assertFalse( \ClinicCore\Application\Onboarding\FacilityTypeCatalog::flow_supports_inpatient( 'hospital_network' ), 'inpatient/HIS remains unsupported for hospital flow' );
-        self::assertFalse( \ClinicCore\Application\Onboarding\FacilityTypeCatalog::supports_multi_clinic_provisioning(), 'facility catalog never provisions clinics' );
+        // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24):
+        // the medical building is opened in the single setup wizard. The catalogue itself
+        // still performs no provisioning - the existing FacilitySetupService path does -
+        // so the twelve types and the inpatient refusal above stay exactly as they were.
+        self::assertTrue( \ClinicCore\Application\Onboarding\FacilityTypeCatalog::supports_multi_clinic_provisioning(), 'facility catalog opens the medical building in the single setup wizard (ADR-0032)' );
     }
 
     /**
@@ -1504,7 +1508,30 @@ final class ClinicLifecycleManagementTest extends WP_UnitTestCase {
 
         $target      = $this->extra_subscriber();
         wp_set_current_user( $this->managerA );
-        $designated  = $provision->designate_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target );
+        try {
+            $provision->designate_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target );
+            self::fail( 'unapproved designation' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        $pending = $provision->request_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target );
+        self::assertNull( $this->membership_status( $this->clinicA, $target ) );
+        wp_set_current_user( $this->managerA );
+        try {
+            $provision->approve_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $pending['request_id'] );
+            self::fail( 'requester without practice authority' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'manager approval denied', $e->getMessage() );
+        }
+        try {
+            $provision->request_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $this->managerA );
+            self::fail( 'self appointment request' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        wp_set_current_user( $this->clinicMember );
+        $designated = $provision->approve_clinic_manager( $this->clinicMember, $this->orgA, $this->clinicA, $pending['request_id'] );
+        wp_set_current_user( $this->managerA );
         $this->membershipRows[] = (int) $designated['membership_id'];
         self::assertSame( 'active', $this->membership_status( $this->clinicA, $target ), 'control: an ACTIVE Clinic accepts a designated manager' );
 
@@ -1565,7 +1592,30 @@ final class ClinicLifecycleManagementTest extends WP_UnitTestCase {
         self::assertSame( ClinicLifecyclePolicy::STATE_ACTIVE, ClinicLifecyclePolicy::state_of( $db, $this->clinicA ) );
         $service->reactivate_membership( $staff_membership );
         self::assertSame( 'active', $this->membership_status( $this->clinicA, $staff ), 'reactivation of the Clinic restores membership reactivation' );
-        $redesignated = $provision->designate_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target2 );
+        try {
+            $provision->designate_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target2 );
+            self::fail( 'unapproved designation' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        $pending = $provision->request_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $target2 );
+        self::assertNull( $this->membership_status( $this->clinicA, $target2 ) );
+        wp_set_current_user( $this->managerA );
+        try {
+            $provision->approve_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $pending['request_id'] );
+            self::fail( 'requester without practice authority' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'manager approval denied', $e->getMessage() );
+        }
+        try {
+            $provision->request_clinic_manager( $this->managerA, $this->orgA, $this->clinicA, $this->managerA );
+            self::fail( 'self appointment request' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        wp_set_current_user( $this->clinicMember );
+        $redesignated = $provision->approve_clinic_manager( $this->clinicMember, $this->orgA, $this->clinicA, $pending['request_id'] );
+        wp_set_current_user( $this->managerA );
         $this->membershipRows[] = (int) $redesignated['membership_id'];
         self::assertSame( 'active', $this->membership_status( $this->clinicA, $target2 ), 'reactivation of the Clinic restores manager designation' );
         $this->membershipRows[] = $service->create_membership( $this->clinicA, $late, RolesAndCapabilities::ROLE_SECRETARY );
@@ -1770,7 +1820,30 @@ final class ClinicLifecycleManagementTest extends WP_UnitTestCase {
         // below is the lifecycle boundary and not a capability regression.
         $target = $this->extra_subscriber();
         wp_set_current_user( $split );
-        $ok = $service->designate_clinic_manager( $split, $this->orgA, $this->clinicA, $target );
+        try {
+            $service->designate_clinic_manager( $split, $this->orgA, $this->clinicA, $target );
+            self::fail( 'unapproved designation' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        $pending = $service->request_clinic_manager( $split, $this->orgA, $this->clinicA, $target );
+        self::assertNull( $this->membership_status( $this->clinicA, $target ) );
+        wp_set_current_user( $split );
+        try {
+            $service->approve_clinic_manager( $split, $this->orgA, $this->clinicA, $pending['request_id'] );
+            self::fail( 'requester without practice authority' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'manager approval denied', $e->getMessage() );
+        }
+        try {
+            $service->request_clinic_manager( $split, $this->orgA, $this->clinicA, $split );
+            self::fail( 'self appointment request' );
+        } catch ( RuntimeException $e ) {
+            self::assertSame( 'practice manager approval required', $e->getMessage() );
+        }
+        wp_set_current_user( $this->clinicMember );
+        $ok = $service->approve_clinic_manager( $this->clinicMember, $this->orgA, $this->clinicA, $pending['request_id'] );
+        wp_set_current_user( $split );
         $this->membershipRows[] = (int) $ok['membership_id'];
         self::assertSame( 'active', $this->membership_status( $this->clinicA, $target ), 'control: GRANT(designation) works on an ACTIVE Clinic' );
 

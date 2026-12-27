@@ -102,7 +102,8 @@ final class PrivateStorageReachability {
     }
 
     private function cache_key(): string {
-        return self::TRANSIENT_PREFIX . md5(
+        return self::TRANSIENT_PREFIX . hash(
+            'sha256',
             implode( '|', [ $this->root, $this->site_url, $this->abspath, (string) $this->document_root ] )
         );
     }

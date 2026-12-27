@@ -196,6 +196,7 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
         $this->serve_from_disk($root, 404);
 
         $first  = $this->inspect($root, $docroot, $docroot . '/site');
+        self::assertSame( $first, get_transient( $this->cacheKeys[0] ) );
         $second = $this->inspect($root, $docroot, $docroot . '/site');
 
         self::assertSame($first, $second, 'پاسخِ کش‌شده همان نتیجه است.');
@@ -241,7 +242,7 @@ final class PrivateStorageReachabilityTest extends WP_UnitTestCase
         $reachability = new PrivateStorageReachability( $root, 'http://example.test', $abspath, $documentRoot );
 
         $prefix = (string) ( new \ReflectionClass( PrivateStorageReachability::class ) )->getConstant( 'TRANSIENT_PREFIX' );
-        $this->cacheKeys[] = $prefix . md5( implode( '|', [ $root, 'http://example.test', $abspath, (string) $documentRoot ] ) );
+        $this->cacheKeys[] = $prefix . hash( 'sha256', implode( '|', [ $root, 'http://example.test', $abspath, (string) $documentRoot ] ) );
 
         return $reachability->inspect();
     }

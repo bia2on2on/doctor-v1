@@ -21,7 +21,13 @@ final class PatientLoginsMigrationTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const VERSION      = '2026_11_20_0032';
-    private const HEAD_VERSION = '2026_11_20_0034';
+    // CPMS-20261224-065 (combined tree) — schema-head expectation updated, no method
+    // deleted and no assertion removed. OLD: '2026_11_20_0034'. NEW: '2026_12_25_0038', because this combine
+    // delivers 0035 (building practices, CPMS-20261224-030e), 0037 (recall and
+    // pattern SMS, CPMS-20261224-052) and 0038 (clinic holidays,
+    // CPMS-20261224-059), and 0038 is the last of the three.
+    // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
+    private const HEAD_VERSION = '2026_12_26_0039';
     private const TABLE        = 'cpms_patient_logins';
 
     protected function setUp(): void

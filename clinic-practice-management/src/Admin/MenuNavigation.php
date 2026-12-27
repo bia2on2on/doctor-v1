@@ -11,8 +11,9 @@ use ClinicCore\Domain\Time\PersianDigits;
 final class MenuNavigation {
 	private const GROUPS = array(
 		'daily'    => array( 'کار روزانه', 'dashicons-dashboard', array( 'cpms-dashboard' => 'پیشخوان', 'cpms-patients' => 'بیماران', 'cpms-finance' => 'دریافت و تسویه', 'cpms-reports' => 'گزارش‌ها', 'cpms-queue' => 'صف امروز', 'cpms-doctor' => 'امروز پزشک', 'cpms-patient-csv-import' => 'درون‌ریزی بیماران' ) ),
+		'building' => array( 'مطب‌ها', 'dashicons-building', array( 'cpms-organizations&section=building' => 'مطب‌ها' ) ),
 		'people'   => array( 'افراد و محل‌ها', 'dashicons-groups', array( 'cpms-clinicians' => 'پزشکان و شیفت‌ها', 'cpms-staff' => 'کارکنان و دسترسی‌ها', 'cpms-locations' => 'شعبه‌ها', 'cpms-roles' => 'مجوزهای پیشرفته' ) ),
-		'settings' => array( 'تنظیمات', 'dashicons-admin-settings', array( 'cpms-settings&section=practice' => 'اطلاعات مطب', 'cpms-settings&section=booking' => 'نوبت‌دهی', 'cpms-settings&section=files' => 'پرونده و فایل‌ها', 'cpms-settings&section=fees' => 'مالی', 'cpms-settings&tab=sms' => 'پیامک', 'cpms-settings&section=retention' => 'ورود و نگهداری داده' ) ),
+		'settings' => array( 'تنظیمات', 'dashicons-admin-settings', array( 'cpms-settings&section=practice' => 'اطلاعات مطب', 'cpms-settings&section=booking' => 'نوبت‌دهی', 'cpms-settings&section=files' => 'پرونده و فایل‌ها', 'cpms-settings&section=fees' => 'مالی', 'cpms-settings&section=appearance' => 'ظاهر', 'cpms-settings&section=print' => 'چاپ اسناد', 'cpms-settings&tab=sms' => 'پیامک', 'cpms-settings&section=retention' => 'ورود و نگهداری داده' ) ),
 		'pages'    => array( 'برگه‌های افزونه', 'dashicons-admin-page', array( 'cpms-settings&section=owned' => 'مدیریت برگه‌ها', 'cpms-settings&section=codes' => 'کدهای آماده' ) ),
 		'health'   => array( 'سلامت سیستم', 'dashicons-heart', array( 'cpms-system&section=status' => 'وضعیت فعلی', 'cpms-system&section=backup' => 'پشتیبان‌گیری', 'cpms-system&section=update' => 'به‌روزرسانی', 'cpms-system&section=license' => 'مجوز' ) ),
 		'start'    => array( 'شروع کار', 'dashicons-flag', array( 'cpms-wizard' => 'راهنمای راه‌اندازی' ) ),
@@ -27,10 +28,12 @@ final class MenuNavigation {
 		'cpms-staff'      => 'کارکنان و اختیار هر عضو را در مطب انتخاب کنید.',
 		'cpms-locations'  => 'اطلاعات شعبه‌های همین مطب را ببینید و تغییر دهید.',
 		'cpms-wizard'     => 'مراحل آماده‌سازی مطب را به ترتیب دنبال کنید.',
-		'practice'        => 'نشانی و اطلاعات تماس مطب انتخابی را ببینید.',
-		'booking'         => 'مدت، ظرفیت و مهلت‌های نوبت‌دهی این مطب را ببینید.',
-		'files'           => 'محدودیت فعلی فایل و زمان نگهداری پرونده را ببینید.',
+		'practice'        => 'نام، نشانی و تلفن مطب را ببینید و تغییر دهید.',
+		'booking'         => 'مهلت‌ها و سقف نوبت آنلاین این مطب را تعیین کنید.',
+		'files'           => 'محدودیت فعلی فایل‌های این مطب را ببینید.',
 		'fees'            => 'فهرست خدمات و نرخ ثبت‌شده برای این مطب را ببینید.',
+		'appearance'      => 'نشانِ (لوگوی) همین مطب را بارگذاری یا بردارید.',
+		'print'           => 'اندازهٔ کاغذ و سربرگ و پانوشتِ اسناد چاپی همین مطب را تنظیم کنید.',
 		'retention'       => 'مدت اعتبار رمز ورود و نگهداری داده‌های مطب را ببینید.',
 		'sms'             => 'فرستنده و پیام‌های مطب را تنظیم کنید.',
 		'status'          => 'وضعیت میزبان و کارهای زمان‌بندی‌شده را بررسی کنید.',
@@ -51,6 +54,11 @@ final class MenuNavigation {
 	public static function sidebar(): void {
 		$parent = CpmsAdminMenu::parent_slug();
 		$rows   = array_column( $GLOBALS['submenu'][ $parent ] ?? array(), null, 2 );
+		if ( P3BuildingPractices::buildings() ) {
+			$rows['cpms-organizations'] = array( 'مطب‌ها', 'read', 'cpms-organizations' );
+		} else {
+			unset( $rows['cpms-organizations'] );
+		}
 		if ( empty( $rows ) ) {
 			return;
 		}
@@ -123,19 +131,73 @@ final class MenuNavigation {
 		echo '</nav>';
 	}
 
+	/**
+	 * نشانکِ نتیجهٔ ذخیرهٔ بخش‌های P2 — فقط‌خواندنی و بدونِ اثرِ جانبی.
+	 *
+	 * با filter_input خوانده می‌شود تا پاک‌سازی همان‌جا در مرزِ ورودی انجام شود و
+	 * این فایلِ مشترک هیچ استثنای سبک‌نویسیِ تازه‌ای نگیرد.
+	 */
+	private static function posted_notice(): string {
+		$notice = filter_input( INPUT_GET, 'cpms_p2_notice', FILTER_SANITIZE_FULL_SPECIAL_CHARS );
+
+		return is_string( $notice ) ? $notice : '';
+	}
+
 	public static function settings( string $section ): bool {
 		$labels = self::GROUPS['settings'][2];
 		$key    = 'cpms-settings&section=' . $section;
 		if ( ! isset( $labels[ $key ] ) ) {
 			return false;
 		}
-		$user  = get_current_user_id();
-		$id    = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- گزینش مطب برای نمایش
+		$user    = get_current_user_id();
+		$id      = AdminClinicSelector::requested_clinic_id( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- گزینش مطب برای نمایش
+		$choices = AdminClinicSelector::choices( $user, Caps::CONFIG );
+		if ( null === $id ) {
+			// کاربرِ تک‌مطبی نباید مطب را خودش انتخاب کند؛ فقط وقتی هیچ مطبی
+			// خواسته نشده و دقیقاً یک گزینهٔ مجاز هست. مجوز دوباره بررسی می‌شود.
+			$sole = AdminClinicSelector::sole_choice( $user, Caps::CONFIG );
+			if ( null !== $sole ) {
+				$id = $sole;
+			}
+		}
 		$scope = AdminClinicSelector::establish( $user, $id, Caps::CONFIG );
 		echo '<div class="wrap" dir="rtl"><h1>' . esc_html( $labels[ $key ] ) . '</h1><p>' . esc_html( self::DESCRIPTIONS[ $section ] ) . '</p>';
-		AdminClinicSelector::render_selector( 'cpms-settings', 'cpms-menu-clinic', AdminClinicSelector::choices( $user, Caps::CONFIG ), $scope ? (int) $id : 0, 'مطب', array( 'section' => $section ) );
+		if ( 'files' === $section ) {
+			// زمان نگهداری پرونده دیگر در این توضیح نیست؛ به بخشِ خودش پیوند می‌خورد.
+			$retention_url = admin_url( 'admin.php?page=cpms-settings&section=retention' );
+			if ( null !== $id && $id > 0 ) {
+				$retention_url = add_query_arg( 'clinic_id', $id, $retention_url );
+			}
+			echo '<p><a href="' . esc_url( $retention_url ) . '">' . esc_html( 'مدت نگهداری پرونده و سابقهٔ حسابرسی در بخش «ورود و نگهداری داده» است؛ آنجا ببینید.' ) . '</a></p>';
+		}
+		AdminClinicSelector::render_selector( 'cpms-settings', 'cpms-menu-clinic', $choices, $scope ? (int) $id : 0, 'مطب', array( 'section' => $section ) );
 		if ( ! $scope ) {
-			echo '<p>برای دیدن اطلاعات، یک مطب مجاز را انتخاب کنید.</p></div>';
+			if ( array() === $choices ) {
+				AdminClinicSelector::render_no_practice_notice();
+			} else {
+				echo '<p>برای دیدن اطلاعات، یک مطب مجاز را انتخاب کنید.</p>';
+			}
+			echo '</div>';
+			return true;
+		}
+		if ( 'retention' === $section ) {
+			echo '<p>حدود رمز یک‌بارمصرف فقط خواندنی است. ورود دومرحله‌ای کارکنان: بدهی. مدت نگهداری پرونده و سابقهٔ حسابرسی اطلاعاتی است؛ حذف خودکار انجام نمی‌شود.</p>';
+		}
+		// P2-028: «پرونده و فایل‌ها»، «مالی» و «ظاهر» دیگر فقط‌خواندنی نیستند؛ بدنه و
+		// ذخیرهٔ آن‌ها در کلاسِ خودشان است تا ویرایشِ این فایلِ مشترک کمینه بماند.
+		if ( PracticeSettingsP2::handles( $section ) ) {
+			PracticeSettingsP2::render_notice( self::posted_notice() );
+			PracticeSettingsP2::render( $section, (int) $id, (int) $user );
+			echo '</div>';
+
+			return true;
+		}
+		// بخش‌هایی که خودشان فرم دارند (P1: «اطلاعات مطب» و «نوبت‌دهی»؛ بخش‌های
+		// بسته‌های موازی از همین ثبت‌نام رد می‌شوند) — نوشتن با ClinicSettingsPage
+		// است، نه با این نما؛ اعتبارسنجی و ممیزی همان‌جا انجام می‌شود.
+		if ( ClinicSettingsPage::owns( $section ) ) {
+			ClinicSettingsPage::render_section( $section, (int) $scope->clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ClinicScope::$clinicId is the published scope API.
+			echo '</div>';
 			return true;
 		}
 		$values = array();
@@ -155,7 +217,7 @@ final class MenuNavigation {
 			$fields   = array(
 				'booking'   => array( 'مدت هر نوبت (دقیقه)' => 'booking.duration_default_min', 'ظرفیت هر نوبت' => 'booking.slot_capacity_default', 'بازهٔ رزرو (روز)' => 'booking.max_future_days', 'حداقل فاصله تا نوبت (ساعت)' => 'booking.min_lead_hours', 'مهلت لغو (ساعت)' => 'booking.cancel_deadline_hours' ),
 				'files'     => array( 'حجم هر فایل (بایت)' => 'files.max_upload_bytes', 'نگهداری پرونده (سال)' => 'retention.record_years' ),
-				'retention' => array( 'اعتبار رمز ورود (ثانیه)' => 'otp.ttl_sec', 'نگهداری سابقهٔ تغییرات (سال)' => 'retention.audit_years', 'حداکثر بازهٔ گزارش (روز)' => 'reports.max_range_days' ),
+				'retention' => array( 'اعتبار رمز ورود (ثانیه)' => 'otp.ttl_sec', 'نگهداری سابقهٔ تغییرات (سال)' => 'retention.audit_years', 'نگهداری پرونده (سال)' => 'retention.record_years' ),
 			);
 			$settings = App::settingsFactory()->forClinic( (int) $id );
 			foreach ( $fields[ $section ] as $label => $field ) {

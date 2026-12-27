@@ -48,7 +48,7 @@ final class CpmsJalaliDateAssetsTest extends WP_UnitTestCase
 
     public function testJalaliDateAssetsEnqueueOnlyOnAllowlistedCpmsPages(): void
     {
-        foreach (['cpms-wizard', 'cpms-clinicians', 'cpms-staff'] as $slug) {
+        foreach (['cpms-wizard', 'cpms-clinicians', 'cpms-staff', 'cpms-reports'] as $slug) {
             wp_dequeue_script('cpms-jalali-date');
             wp_dequeue_style('cpms-jalali-date');
             $_GET['page'] = $slug;

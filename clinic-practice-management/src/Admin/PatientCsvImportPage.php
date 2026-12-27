@@ -490,7 +490,7 @@ final class PatientCsvImportPage {
 
     private static function require_capability(): void {
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::PATIENT_CREATE ) ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
     }
 

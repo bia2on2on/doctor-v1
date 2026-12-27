@@ -17,16 +17,17 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
 /**
  * @return bool
  */
-function cpms_m0002_column_exists(CpmsDb $db, string $shortTable, string $column): bool
-{
-    $full = $db->table('cpms_' . $shortTable);
-    $count = $db->fetchValue(
-        'SELECT COUNT(*) FROM information_schema.columns
-         WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s',
-        [$full, $column]
-    );
+if ( ! function_exists( 'cpms_m0002_column_exists' ) ) {
+    function cpms_m0002_column_exists( CpmsDb $db, string $short_table, string $column ): bool {
+        $full  = $db->table( 'cpms_' . $short_table );
+        $count = $db->fetchValue(
+            'SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema = DATABASE() AND table_name = %s AND column_name = %s',
+            [ $full, $column ]
+        );
 
-    return (int) $count > 0;
+        return (int) $count > 0;
+    }
 }
 
 return [

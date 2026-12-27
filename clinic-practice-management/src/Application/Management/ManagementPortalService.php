@@ -597,12 +597,12 @@ final class ManagementPortalService {
 			return self::failure();
 		}
 		try {
-			$this->organizations->designate_clinic_manager( $actor_wp_user_id, $organization_id, $clinic_id, $target_wp_user_id );
+			$decision = $this->organizations->request_clinic_manager( $actor_wp_user_id, $organization_id, $clinic_id, $target_wp_user_id );
 		} catch ( \Throwable $e ) {
 			return self::failure();
 		}
 
-		return array( 'ok' => true, 'message' => 'مدیر درمانگاه تعیین شد.' );
+		return array( 'ok' => true, 'message' => isset( $decision['request_id'] ) ? 'درخواست برای تأیید مدیر مطب ثبت شد.' : 'مدیر درمانگاه تعیین شد.' );
 	}
 
 	/**
@@ -923,7 +923,7 @@ final class ManagementPortalService {
 			// write + its own audit on a SAVEPOINT); this outer boundary also
 			// covers the portal-level audit event, so a failed portal audit
 			// rolls the role assignment and the inner audit back together.
-			$this->db()->transactional(
+			$this->db()->transactional_snapshot_retry(
 				function () use ( $actor_wp_user_id, $trusted, $target_wp_user_id, $role_key ) {
 					App::custom_role_assignment_service()->assign( $actor_wp_user_id, $trusted, $target_wp_user_id, $role_key );
 

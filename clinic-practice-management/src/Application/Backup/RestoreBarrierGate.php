@@ -28,6 +28,10 @@ final class RestoreBarrierGate {
         add_filter( 'rest_authentication_errors', [ self::class, 'guard_rest' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Register on an existing WordPress core hook.
         add_filter( 'rest_pre_dispatch', [ self::class, 'guard_rest' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Register on an existing WordPress core hook.
         add_filter( 'pre_do_shortcode_tag', [ self::class, 'guard_shortcode' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Register on an existing WordPress core hook.
+        add_action( 'shutdown', [ RestoreBarrierStore::class, 'flush_memo' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Drop the per-request presence memo at request end.
+        add_action( 'add_option_' . RestoreBarrierStore::OPTION, [ RestoreBarrierStore::class, 'flush_memo' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- External option writes must not be served from a stale memo.
+        add_action( 'update_option_' . RestoreBarrierStore::OPTION, [ RestoreBarrierStore::class, 'flush_memo' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- External option writes must not be served from a stale memo.
+        add_action( 'delete_option_' . RestoreBarrierStore::OPTION, [ RestoreBarrierStore::class, 'flush_memo' ], PHP_INT_MAX ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- External option deletes must not be served from a stale memo.
     }
 
     public static function guard_rest( mixed $result ): mixed {

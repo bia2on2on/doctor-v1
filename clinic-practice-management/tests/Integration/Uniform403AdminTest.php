@@ -8,6 +8,7 @@ use ClinicCore\Admin\ClinicReceptionRecoveryPage;
 use ClinicCore\Admin\SettingsAdmin;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Tests\Integration\Fixtures\IranV1Fixture;
+use ClinicCore\Tests\Integration\Fixtures\RefusalPageAssert;
 use WP_UnitTestCase;
 
 require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
@@ -25,7 +26,11 @@ require_once __DIR__ . '/Fixtures/IranV1Fixture.php';
 final class Uniform403AdminTest extends WP_UnitTestCase {
     use IranV1Fixture;
 
-    private const UNIFORM_MSG = 'دسترسی ندارید';
+    /** The heading the reception-recovery refusal carries (RefusalNotice 'clinic_not_allowed'). */
+    private const RECOVERY_REFUSAL_TITLE = 'به این مطب دسترسی ندارید';
+
+    /** The heading the capability refusal carries (RefusalNotice 'no_capability'). */
+    private const CAPABILITY_REFUSAL_TITLE = 'شما به این بخش دسترسی ندارید';
 
     private int $clinic = 0;
     private int $otherClinic = 0;
@@ -129,7 +134,7 @@ final class Uniform403AdminTest extends WP_UnitTestCase {
         // Fails without: the wp_die branch in ClinicReceptionRecoveryPage::handle_assign.
         self::assertTrue( $denied['died'], 'item 3 forbidden — the handler must die' );
         self::assertSame( 403, $denied['code'], 'item 3 forbidden — response code' );
-        self::assertSame( self::UNIFORM_MSG, $denied['message'], 'item 3 forbidden — message' );
+        RefusalPageAssert::is_explanatory_refusal( $denied['message'], self::RECOVERY_REFUSAL_TITLE, 'item 3 forbidden — message' );
         self::assertSame( '', $denied['redirect'], 'item 3 forbidden — no friendly redirect' );
     }
 
@@ -164,7 +169,7 @@ final class Uniform403AdminTest extends WP_UnitTestCase {
         // Fails without: the capability branch added in SettingsAdmin::save.
         self::assertTrue( $denied['died'], 'item 7 forbidden — the handler must die' );
         self::assertSame( 403, $denied['code'], 'item 7 forbidden — response code' );
-        self::assertSame( self::UNIFORM_MSG, $denied['message'], 'item 7 forbidden — message' );
+        RefusalPageAssert::is_explanatory_refusal( $denied['message'], self::CAPABILITY_REFUSAL_TITLE, 'item 7 forbidden — message' );
         self::assertSame( '', $denied['redirect'], 'item 7 forbidden — no redirect' );
     }
 

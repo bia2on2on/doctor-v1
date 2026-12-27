@@ -234,12 +234,14 @@ final class CpmsAdminMenu {
 			return;
 		}
 		if ( ! self::has_capability_gated_page() ) {
-			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			// CPMS-20261224-059 (box D) — same refusal and 403, now explained.
+			RefusalNotice::die_with( 'no_page_for_you' );
 			return;
 		}
 
 		if ( ! self::has_any_accessible_page() ) {
-			wp_die( 'دسترسی ندارید', '', array( 'response' => 403 ) );
+			// CPMS-20261224-059 (box D) — same refusal and 403, now explained.
+			RefusalNotice::die_with( 'no_page_for_you' );
 			return;
 		}
 		echo '<div class="wrap" dir="rtl"><h1>مدیریت مطب</h1><ul>';

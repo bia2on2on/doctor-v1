@@ -47,7 +47,7 @@ final class PrescriptionPrintPage
     public static function render(): void
     {
         if ( ! CpmsAdminMenu::current_user_has_doctor_right( RolesAndCapabilities::RX_READ ) ) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $visit_id = isset( $_GET['visit_id'] ) ? absint( $_GET['visit_id'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- GET فقط-خواندن؛ مجوز/مالکیت سمت سرویس؛ تغییرات اینجا نیست
@@ -63,6 +63,7 @@ final class PrescriptionPrintPage
         // behaviour: no binding, and the service refuses through its own gates.
         $previous_scope = ScopeContext::tryGet();
         $scope_bound    = false;
+        $visit_clinic   = 0;
         if ( $previous_scope === null ) {
             $visit        = ( new VisitRepository( App::db() ) )->find( $visit_id );
             $visit_clinic = null === $visit ? 0 : (int) ( $visit['clinic_id'] ?? 0 );
@@ -92,6 +93,19 @@ final class PrescriptionPrintPage
         $rx = $data['prescription'];
         $status = (string) $rx['status'];
         $printed_at_fa = CpmsUi::jalali_date_time( (string) $data['printed_at_utc'], 'UTC' );
+
+        // 067 — تنظیمات چاپِ همان مطبِ نسخه: اندازهٔ کاغذ و سربرگ/پانوشتِ اضافه.
+        // مقدارِ ناشناختهٔ کاغذ به A4 برمی‌گردد؛ متنِ خالی یعنی بدونِ سربرگ/پانوشتِ اضافه
+        // (خروجیِ امروز حفظ می‌شود). کلیدها در App::register() با register_group ثبت شده‌اند.
+        $print_clinic_id = ( null !== $previous_scope )
+            ? (int) $previous_scope->clinicId // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+            : $visit_clinic;
+        $print_settings  = $print_clinic_id > 0 ? App::settingsFactory()->forClinic( $print_clinic_id ) : null;
+        $print_paper_raw = null === $print_settings ? 'A4' : (string) $print_settings->get( 'print.paper', 'A4' );
+        $print_paper     = 'A5' === $print_paper_raw ? 'A5' : 'A4';
+        $print_body_max  = 'A5' === $print_paper ? '460px' : '800px';
+        $print_rx_header = null === $print_settings ? '' : (string) $print_settings->get( 'print.rx_header', '' );
+        $print_rx_footer = null === $print_settings ? '' : (string) $print_settings->get( 'print.rx_footer', '' );
         ?>
 <html dir="rtl" lang="fa">
 <head>
@@ -99,7 +113,10 @@ final class PrescriptionPrintPage
     <title>نسخه <?php echo esc_html((string) $rx['prescription_number']); ?></title>
     <style>
         * { box-sizing: border-box; }
-        body { font-family: -apple-system, "Segoe UI", Tahoma, "Iranian Sans", Tahoma, sans-serif; color: #111; margin: 24px auto; max-width: 800px; }
+        @page { size: <?php echo ( 'A5' === $print_paper ? 'A5' : 'A4' ); ?> portrait; margin: 14mm; }
+        body { font-family: -apple-system, "Segoe UI", Tahoma, "Iranian Sans", Tahoma, sans-serif; color: #111; margin: 24px auto; max-width: <?php echo esc_html( $print_body_max ); ?>; }
+        .rx-extra-header { margin: 0 0 10px; font-size: 13px; color: #222; white-space: pre-line; }
+        .rx-extra-footer { margin: 18px 0 0; font-size: 12px; color: #333; white-space: pre-line; }
         .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 10px; }
         .clinic h1 { font-size: 21px; margin: 0 0 4px; }
         .clinic small { color: #444; }
@@ -132,6 +149,10 @@ final class PrescriptionPrintPage
 <?php elseif ($status === 'draft') : ?>
     <div class="watermark" style="color: rgba(240,150,0,.3)">پیش‌نویس</div>
 <?php endif; ?>
+
+		<?php if ( '' !== $print_rx_header ) : ?>
+		    <div class="rx-extra-header"><?php echo esc_html( $print_rx_header ); ?></div>
+		<?php endif; ?>
 
 <div class="head">
     <div class="clinic">
@@ -213,6 +234,10 @@ final class PrescriptionPrintPage
     <div class="line">امضای پزشک</div>
     <div class="line" dir="ltr"></div>
 </div>
+
+		<?php if ( '' !== $print_rx_footer ) : ?>
+		    <div class="rx-extra-footer"><?php echo esc_html( $print_rx_footer ); ?></div>
+		<?php endif; ?>
 
 <div class="footer">
     چاپ‌شده در <?php echo esc_html( $printed_at_fa ); ?> UTC — سیستم مدیریت مطب (CPMS) —

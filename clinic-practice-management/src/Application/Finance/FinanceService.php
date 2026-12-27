@@ -37,7 +37,7 @@ final class FinanceService
     /** Internal-only signal set by issue_invoice_from_pricing(). */
     private bool $issuing_pricing_invoice = false;
 
-    private const PAYMENT_METHODS = ['cash', 'card_pos', 'online', 'other'];
+    private const PAYMENT_METHODS = ['cash', 'card_to_card', 'card_pos'];
 
     public function __construct(
         private readonly CpmsDb $db,
@@ -541,8 +541,8 @@ final class FinanceService
         if ($amount === null || $amount <= 0) {
             throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ پرداخت باید عدد صحیح مثبت باشد', 422);
         }
-        if (!in_array($method, self::PAYMENT_METHODS, true)) {
-            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'روش پرداخت نامعتبر است (cash/card_pos/online/other)', 422);
+        if ( ! in_array( $method, self::PAYMENT_METHODS, true ) ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'روش پرداخت نامعتبر است.', 422 );
         }
 
         $this->assert_own_invoice( $actorUserId, $invoiceId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.

@@ -69,7 +69,7 @@ final class GenericApiSmsProvider implements SmsProviderInterface
 
     public function label(): string
     {
-        return 'Generic API (پنل دلخواه)';
+        return 'اتصال دلخواه پیامک';
     }
 
     public function capabilities(): array
@@ -95,8 +95,8 @@ final class GenericApiSmsProvider implements SmsProviderInterface
     public function authFields(): array
     {
         return [
-            'api_key' => ['label' => 'API Key', 'secret' => true, 'required' => true],
-            'bearer_token' => ['label' => 'Bearer Token', 'secret' => true, 'required' => true],
+            'api_key'      => ['label' => 'کلید دسترسی', 'secret' => true, 'required' => true],
+            'bearer_token' => ['label' => 'رمز دسترسی', 'secret' => true, 'required' => true],
             'username' => ['label' => 'نام کاربری', 'secret' => false, 'required' => false],
             'password' => ['label' => 'رمز عبور', 'secret' => true, 'required' => false],
         ];
@@ -106,7 +106,7 @@ final class GenericApiSmsProvider implements SmsProviderInterface
     {
         $endpoint = (string) ($this->config()['endpoint'] ?? '');
         if ($endpoint === '') {
-            return ['ok' => false, 'message' => '✗ Endpoint پنل پیامک تنظیم نشده است.'];
+            return ['ok' => false, 'message' => '✗ نشانی پنل پیامک تنظیم نشده است.'];
         }
         SsrfGuard::assertSafe($endpoint);
 
@@ -114,32 +114,32 @@ final class GenericApiSmsProvider implements SmsProviderInterface
         if ($status === 'unreachable') {
             return [
                 'ok' => false,
-                'message' => '✗ به پنل پیامک دسترسی نداریم (Timeout/DNS).',
+                'message'   => '✗ به پنل پیامک دسترسی نداریم.',
                 'technical' => 'unreachable: ' . $endpoint,
             ];
         }
 
-        $httpCode = (int) ($status['http_code'] ?? 0);
-        if (in_array($httpCode, [401, 403], true)) {
+        $http_code = (int) ( $status['http_code'] ?? 0 );
+        if ( in_array( $http_code, [401, 403], true ) ) {
             return [
                 'ok' => false,
-                'message' => '✗ شناسه ورود/API Key نامعتبر است.',
-                'technical' => 'http_' . $httpCode,
+                'message'   => '✗ مشخصات ورود یا کلید دسترسی نامعتبر است.',
+                'technical' => 'http_' . $http_code,
             ];
         }
 
-        if ( $httpCode < 200 || $httpCode >= 300 ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy local.
+        if ( $http_code < 200 || $http_code >= 300 ) {
             return [
                 'ok'        => false,
-                'message'   => '✗ پنل پیامک پاسخ موفق تأیید نکرد (HTTP ' . $httpCode . ').', // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy local.
-                'technical' => 'http_' . $httpCode, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy local.
+                'message'   => 'پنل پیامک اتصال را تأیید نکرد.',
+                'technical' => 'http_' . $http_code,
             ];
         }
 
         return [
             'ok' => true,
-            'message' => '✓ اتصال برقرار شد (HTTP ' . $httpCode . ').',
-            'technical' => 'http_' . $httpCode,
+            'message'   => 'اتصال برقرار شد.',
+            'technical' => 'http_' . $http_code,
         ];
     }
 
@@ -182,9 +182,9 @@ final class GenericApiSmsProvider implements SmsProviderInterface
      */
     private function send(array $creds, string $mobile, string $message, string $templateId, array $opts, array $variables = []): array
     {
-        $endpoint = (string) ($this->config()['endpoint'] ?? '');
-        if ($endpoint === '') {
-            throw new SmsSendException('Endpoint پنل پیامک تنظیم نشده است', false, 'CLINIC_SMS_NOT_CONFIGURED');
+        $endpoint = (string) ( $this->config()['endpoint'] ?? '' );
+        if ( $endpoint === '' ) {
+            throw new SmsSendException( 'نشانی پنل پیامک تنظیم نشده است', false, 'CLINIC_SMS_NOT_CONFIGURED' );
         }
         SsrfGuard::assertSafe($endpoint);
 
@@ -193,27 +193,28 @@ final class GenericApiSmsProvider implements SmsProviderInterface
 
         $status = $this->httpCall($endpoint, (string) ($this->config()['http_method'] ?? 'POST'), $creds, $body, $timeout, null);
         if ($status === 'unreachable') {
-            throw new SmsSendException('پنل پیامک در دسترس نیست (Timeout/اتصال قطع)', true, 'CLINIC_SMS_PROVIDER_UNREACHABLE');
+            throw new SmsSendException( 'پنل پیامک در دسترس نیست؛ اتصال برقرار نشد', true, 'CLINIC_SMS_PROVIDER_UNREACHABLE' );
         }
 
-        $httpCode = (int) ($status['http_code'] ?? 0);
-        $decoded = json_decode((string) ($status['body'] ?? ''), true);
-        $errorText = $this->responseError($decoded, (string) ($status['body'] ?? ''));
+        $http_code  = (int) ( $status['http_code'] ?? 0 );
+        $decoded    = json_decode( (string) ( $status['body'] ?? '' ), true );
+        $decoded    = is_array( $decoded ) ? $decoded : [];
+        $error_text = $this->responseError( $decoded, (string) ( $status['body'] ?? '' ) );
 
-        if ($httpCode === 429) {
+        if ( $http_code === 429 ) {
             throw new SmsSendException('محدودیت ارسال پنل فعال است', true, 'CLINIC_SMS_RATE_LIMITED');
         }
-        if ($httpCode >= 500) {
-            throw new SmsSendException('خطای موقت پنل پیامک (HTTP ' . $httpCode . ')', true, 'CLINIC_SMS_PROVIDER_ERROR', ['http' => $httpCode]);
+        if ( $http_code >= 500 ) {
+            throw new SmsSendException( 'پنل پیامک موقتاً در دسترس نیست؛ دوباره تلاش کنید.', true, 'CLINIC_SMS_PROVIDER_ERROR', ['http' => $http_code] );
         }
-        if ($httpCode >= 400 || $this->successFlag($decoded) === false) {
-            $perm = $errorText !== '' && (str_contains(strtolower($errorText), 'credit') || str_contains(strtolower($errorText), 'balance') || str_contains($errorText, 'اعتبار'));
+        if ( $http_code < 200 || $http_code >= 300 || $this->successFlag( $decoded ) === false ) {
+            $perm = $error_text !== '' && ( str_contains( strtolower( $error_text ), 'credit' ) || str_contains( strtolower( $error_text ), 'balance' ) || str_contains( $error_text, 'اعتبار' ) );
 
             throw new SmsSendException(
-                $errorText !== '' ? $errorText : 'پنل پیامک خطا را برگرداند (HTTP ' . $httpCode . ')',
+                $perm ? 'اعتبار پنل پیامک کافی نیست.' : 'پنل پیامک ارسال را تأیید نکرد؛ تنظیمات اتصال را بررسی کنید.',
                 !$perm,
                 $perm ? 'CLINIC_SMS_NO_CREDIT' : 'CLINIC_SMS_PROVIDER_ERROR',
-                ['http' => $httpCode, 'error' => mb_substr($errorText, 0, 200)]
+                [ 'http' => $http_code ]
             );
         }
 
@@ -229,7 +230,7 @@ final class GenericApiSmsProvider implements SmsProviderInterface
 
         // محافظت: هرگونه نشانه Code/PHP در Template ممنوع
         if (preg_match('/<\?|eval\s*\(|function\s*\(|@/i', $template)) {
-            throw new SmsSendException('Request Template حاوی محتوای مجاز نیست', false, 'CLINIC_SMS_MAPPING_INVALID');
+            throw new SmsSendException( 'قالب درخواست دارای محتوای غیرمجاز است', false, 'CLINIC_SMS_MAPPING_INVALID' );
         }
 
         $map = [
@@ -257,8 +258,11 @@ final class GenericApiSmsProvider implements SmsProviderInterface
     {
         $response = $this->config()['response'] ?? [];
         $field = (string) ($response['success_field'] ?? '');
-        if ($field === '' || !isset($decoded[$field])) {
-            return null; // بدون معیار → روی HTTP Status تکیه کن
+        if ( '' === $field ) {
+            return null; // بدون معیار، وضعیت درخواست ملاک است.
+        }
+        if ( ! isset( $decoded[ $field ] ) || ! is_scalar( $decoded[ $field ] ) ) {
+            return false;
         }
         $values = $response['success_values'] ?? [];
         if (!is_array($values) || $values === []) {
@@ -310,53 +314,40 @@ final class GenericApiSmsProvider implements SmsProviderInterface
     private function httpCall(string $url, string $method, array $creds, ?string $body, ?int $timeout, ?string $templateId)
     {
         $headers = [
-            'Content-Type: application/json; charset=utf-8',
-            'Accept: application/json',
+            'Content-Type' => 'application/json; charset=utf-8',
+            'Accept'       => 'application/json',
         ];
-        $this->applyAuth($headers, $creds);
+        $auth_headers = [];
+        $this->applyAuth( $auth_headers, $creds );
+        foreach ( $auth_headers as $line ) {
+            [ $name, $value ] = explode( ':', $line, 2 );
+            $headers[ $name ] = ltrim( $value );
+        }
         foreach ((array) ($this->config()['extra_headers'] ?? []) as $name => $value) {
             if (is_string($name) && is_scalar($value)) {
-                $headers[] = $name . ': ' . (string) $value;
+                $headers[ $name ] = (string) $value;
             }
         }
 
-        $context = stream_context_create([
-            'http' => [
-                'method' => $method,
-                'header' => implode("\r\n", $headers),
-                'content' => $body,
-                'timeout' => $timeout ?? 5,
-                'ignore_errors' => true,
-            ],
-        ]);
-
-        $responseBody = @file_get_contents($url, false, $context);
-        if ($responseBody === false) {
+        $response = wp_remote_post(
+            $url,
+            [
+                'method'             => $method,
+                'headers'            => $headers,
+                'body'               => $body,
+                'timeout'            => $timeout ?? 5,
+                'redirection'        => 0,
+                'reject_unsafe_urls' => true,
+            ]
+        );
+        if ( is_wp_error( $response ) ) {
             return 'unreachable';
         }
 
-        $httpCode = 0;
-        // PHP 8.4+ exposes the last HTTP-wrapper headers via an explicit
-        // function; the magic $http_response_header local is deprecated as of
-        // PHP 8.5 (removed in 9.0) and merely naming it triggers a compile-time
-        // deprecation even inside an unexecuted branch. The legacy fallback
-        // therefore never writes the variable name: it reads the same local
-        // through get_defined_vars() on PHP 8.1-8.3 only. A failed fetch already
-        // returned 'unreachable' above, so stale headers from an earlier request
-        // can never be parsed here.
-        // phpcs:disable WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceAfterOpenParenthesis,WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis,PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket -- PSR compact style in this file; security, SQL, i18n and escaping sniffs stay active.
-        if (function_exists('http_get_last_response_headers')) {
-            $responseHeaders = http_get_last_response_headers();
-        } else {
-            $legacyLocals    = get_defined_vars();
-            $responseHeaders = $legacyLocals['http_response_header'] ?? null;
-        }
-        if (is_array($responseHeaders) && isset($responseHeaders[0]) && preg_match('/\s(\d{3})\s/', (string) $responseHeaders[0], $m)) {
-            $httpCode = (int) $m[1];
-        }
-        // phpcs:enable
-
-        return ['http_code' => $httpCode, 'body' => (string) $responseBody];
+        return [
+            'http_code' => wp_remote_retrieve_response_code( $response ),
+            'body'      => wp_remote_retrieve_body( $response ),
+        ];
     }
 
     /**

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Onboarding\FirstPracticeSetupException;
 use ClinicCore\Application\Onboarding\FirstPracticeSetupService;
 use ClinicCore\Bootstrap\App;
@@ -60,7 +63,7 @@ final class FirstPracticeSetupPage {
 
     public static function render(): void {
         if ( ! current_user_can( 'manage_options' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $notice    = self::pull_notice();
@@ -192,7 +195,7 @@ final class FirstPracticeSetupPage {
 
     public static function handle_recovery(): void {
         if ( ! current_user_can( 'manage_options' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if (
             ! isset( $_POST['_wpnonce'] )
@@ -250,7 +253,7 @@ final class FirstPracticeSetupPage {
 
     public static function handle(): void {
         if ( ! current_user_can( 'manage_options' ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         if (
             ! isset( $_POST['_wpnonce'] )

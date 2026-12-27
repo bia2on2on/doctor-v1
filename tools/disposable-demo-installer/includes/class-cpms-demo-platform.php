@@ -701,6 +701,37 @@ class Platform {
 	}
 
 	/**
+	 * Derive an OTP window key with the production keyed HMAC carrier.
+	 *
+	 * The prefix includes its colon. A missing key produces null so teardown
+	 * can fail closed instead of inventing a different ownership key.
+	 *
+	 * @param string $prefix Window prefix, including colon.
+	 * @param string $mobile Normalized synthetic mobile.
+	 * @return string|null
+	 */
+	public function otp_rate_limit_key( string $prefix, string $mobile ): ?string {
+		$key = '';
+		if ( defined( 'CPMS_NID_HMAC_KEY' ) ) {
+			$constant = constant( 'CPMS_NID_HMAC_KEY' );
+			if ( is_string( $constant ) && '' !== $constant ) {
+				$key = $constant;
+			}
+		}
+		if ( '' === $key && function_exists( 'get_option' ) ) {
+			$existing = get_option( 'cpms_nid_hmac_key', '' );
+			if ( is_string( $existing ) && '' !== $existing ) {
+				$key = $existing;
+			}
+		}
+		if ( '' === $key ) {
+			return null;
+		}
+
+		return $prefix . hash_hmac( 'sha256', 'otp:' . $mobile, $key );
+	}
+
+	/**
 	 * Compute the exact list of entity-scoped `window_key` values exclusively
 	 * owned by the fixture (S-3).
 	 *
@@ -716,23 +747,23 @@ class Platform {
 		$keys           = array();
 		$patient_mobile = (string) ( $scope['patient_mobile'] ?? '' );
 		if ( 1 === preg_match( '/^0900\d{7}$/', $patient_mobile ) ) {
-			$keys[] = 'otp-day:' . $patient_mobile;
-			$keys[] = 'otp-hour:' . $patient_mobile;
-			// Schema 0031 serialises OTP issuance with an UPSERT guard row keyed
-			// by `sha256(mobile)` (OtpService::request). It is bound to exactly
-			// the same synthetic `0900` mobile as the day/hour counters above, so
-			// it is fixture-owned by the same proof. Without it the teardown's
-			// fail-closed foreign-row check would block the cleanup it protects.
-			$keys[] = 'otp-send-guard:' . hash( 'sha256', $patient_mobile );
+			foreach ( array( 'otp-day:', 'otp-hour:', 'otp-send-guard:' ) as $prefix ) {
+				$key = $this->otp_rate_limit_key( $prefix, $patient_mobile );
+				if ( null !== $key ) {
+					$keys[] = $key;
+				}
+			}
 		}
 
 		$user_ids = array_values( array_filter( array_map( 'intval', (array) ( $scope['user_ids'] ?? array() ) ), static fn ( int $v ): bool => $v > 0 ) );
 		foreach ( $user_ids as $uid ) {
 			$keys[] = 'booking-' . $uid;
+			$keys[] = 'booking-prepare-' . $uid;
 			$keys[] = 'files:upload:' . $uid;
 			$keys[] = 'rt_notif_' . $uid;
 			$keys[] = 'rt_queue_' . $uid;
 			$keys[] = 'rt_queue_portal_' . $uid;
+			$keys[] = 'sms-patient-' . $uid;
 			$keys[] = 'sms-test-' . $uid;
 			$keys[] = 'sms-send-' . $uid;
 			$keys[] = 'sms-tmpl-' . $uid;
@@ -1346,7 +1377,7 @@ class Platform {
 	}
 
 	/**
-	 * @param string $code Code length default 6.
+	 * @param string $unused Reserved for compatibility; the code length is six.
 	 * @return string
 	 */
 	public function generate_otp_code( string $unused = '' ): string {
@@ -1632,7 +1663,7 @@ class Platform {
 	}
 
 	/**
-	 * @return list<string> CPMS role keys used by the demo personas.
+	 * @return array{patient:string,doctor:string,receptionist:string,accountant:string,clinic_manager:string} CPMS role keys used by the demo personas.
 	 */
 	public function role_keys(): array {
 		return array(

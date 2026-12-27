@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Onboarding\OrganizationClinicProvisioningService;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Geography\IranProvinceCityCatalog;
@@ -53,7 +56,7 @@ final class ClinicManagementPage {
     public static function render(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $actor_id = (int) get_current_user_id();
@@ -216,7 +219,7 @@ final class ClinicManagementPage {
     public static function handle_update(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::NONCE_UPDATE );
 
@@ -261,7 +264,7 @@ final class ClinicManagementPage {
     public static function handle_lifecycle(): void {
 
         if ( ! is_user_logged_in() ) {
-            wp_die( esc_html__( 'دسترسی ندارید.', 'cpms' ), 403 );
+            RefusalNotice::die_with( 'clinic_not_allowed' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( self::NONCE_LIFECYCLE );
 

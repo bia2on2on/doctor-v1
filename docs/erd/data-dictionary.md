@@ -452,7 +452,7 @@
 | invoice_id | BIGINT UNSIGNED | | | **FK→invoices RESTRICT** |
 | patient_id | BIGINT UNSIGNED | | | |
 | amount | DECIMAL(12,2) | | | |
-| method | ENUM('cash','card_pos','online','other') | | | |
+| method | ENUM('cash','card_pos','online','other','card_to_card') | | | ثبت جدید فقط با `cash`، `card_to_card` و `card_pos`؛ `online` و `other` برای ردیف‌های قبلی حفظ می‌شوند. |
 | transaction_ref | VARCHAR(128) | N | | (POS/bank) |
 | idempotency_key | VARCHAR(128) | | | **U(invoice_id, idempotency_key)** — K-3 |
 | status | ENUM('captured','voided','refunded') | | 'captured' | |

@@ -31,10 +31,10 @@
   },
   "compatibility": {
     "companion_plugin_version": "1.0.0",
-    "companion_schema_pin": "2026_11_20_0034",
+    "companion_schema_pin": "2026_12_26_0039",
     "core_plugin": "clinic-practice-management/clinic-practice-management.php",
-    "migration_count": 34,
-    "production_schema_head": "2026_11_20_0034"
+    "migration_count": 38,
+    "production_schema_head": "2026_12_26_0039"
   },
   "contract_version": 1,
   "critical_options": {
@@ -168,6 +168,11 @@
         "clinic/v1/patients/(?P<id>\\d+)",
         "clinic/v1/patients/(?P<patient_id>\\d+)/files",
         "clinic/v1/patients/search",
+        "clinic/v1/public/clinics/(?P<clinic_id>\\d+)/clinicians/(?P<id>\\d+)/photo",
+        "clinic/v1/recalls",
+        "clinic/v1/recalls/(?P<id>\\d+)",
+        "clinic/v1/recalls/history/(?P<patient_id>\\d+)",
+        "clinic/v1/recalls/options",
         "clinic/v1/reports",
         "clinic/v1/reports/exports",
         "clinic/v1/reports/exports/(?P<id>\\d+)/download",
@@ -175,6 +180,8 @@
         "clinic/v1/sms/balance",
         "clinic/v1/sms/logs",
         "clinic/v1/sms/providers",
+        "clinic/v1/sms/send-to-patient",
+        "clinic/v1/sms/sending-window",
         "clinic/v1/sms/settings",
         "clinic/v1/sms/status",
         "clinic/v1/sms/templates",
@@ -185,6 +192,7 @@
         "clinic/v1/availability",
         "clinic/v1/booking/confirm",
         "clinic/v1/booking/hold",
+        "clinic/v1/booking/prepare-clinic",
         "clinic/v1/booking/quote",
         "clinic/v1/booking/resume",
         "clinic/v1/doctor/portal/clinics",
@@ -193,6 +201,11 @@
         "clinic/v1/doctor/portal/prescriptions/(?P<id>\\d+)/finalize",
         "clinic/v1/doctor/portal/prescriptions/history",
         "clinic/v1/doctor/portal/rt/queue",
+        "clinic/v1/doctor/portal/schedules",
+        "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
+        "clinic/v1/doctor/portal/slots/close",
+        "clinic/v1/doctor/portal/slots/day",
+        "clinic/v1/doctor/portal/slots/reopen",
         "clinic/v1/doctor/portal/today",
         "clinic/v1/doctor/portal/visits/(?P<id>\\d+)/complete",
         "clinic/v1/doctor/portal/visits/(?P<id>\\d+)/files",
@@ -215,10 +228,10 @@
         "clinic/v1/otp/request",
         "clinic/v1/otp/verify",
         "clinic/v1/patient/enroll",
-        "clinic/v1/patient/me",
         "clinic/v1/patient/link-record",
-        "clinic/v1/patient/register",
+        "clinic/v1/patient/me",
         "clinic/v1/patient/my-records",
+        "clinic/v1/patient/register",
         "clinic/v1/payments/(?P<id>\\d+)/refund",
         "clinic/v1/payments/(?P<id>\\d+)/void",
         "clinic/v1/prescriptions",
@@ -226,6 +239,7 @@
         "clinic/v1/queue",
         "clinic/v1/rt/notifications",
         "clinic/v1/rt/queue",
+        "clinic/v1/secretary/awaiting",
         "clinic/v1/secretary/today",
         "clinic/v1/staff/portal/reception/appointments",
         "clinic/v1/staff/portal/reception/appointments/(?P<id>\\d+)/cancel",
@@ -238,6 +252,9 @@
         "clinic/v1/staff/portal/reception/patients",
         "clinic/v1/staff/portal/reception/patients/search",
         "clinic/v1/staff/portal/reception/slots",
+        "clinic/v1/staff/portal/reception/slots/close",
+        "clinic/v1/staff/portal/reception/slots/day",
+        "clinic/v1/staff/portal/reception/slots/reopen",
         "clinic/v1/staff/portal/reception/upcoming",
         "clinic/v1/staff/portal/reception/walk-ins",
         "clinic/v1/visits/(?P<id>\\d+)",
@@ -252,17 +269,7 @@
         "clinic/v1/visits/(?P<id>\\d+)/reopen",
         "clinic/v1/visits/(?P<id>\\d+)/status",
         "clinic/v1/visits/checkin",
-        "clinic/v1/visits/walk-in",
-        "clinic/v1/booking/prepare-clinic",
-        "clinic/v1/doctor/portal/schedules",
-        "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
-        "clinic/v1/doctor/portal/slots/close",
-        "clinic/v1/doctor/portal/slots/day",
-        "clinic/v1/doctor/portal/slots/reopen",
-        "clinic/v1/secretary/awaiting",
-        "clinic/v1/staff/portal/reception/slots/close",
-        "clinic/v1/staff/portal/reception/slots/day",
-        "clinic/v1/staff/portal/reception/slots/reopen"
+        "clinic/v1/visits/walk-in"
       ],
       "status": "demonstrable",
       "tables": [],
@@ -490,6 +497,9 @@
     ],
     "tenant": {
       "cpms_appointments": "clinic_id",
+      "cpms_building_staff_requests": "clinic_id",
+      "cpms_building_totals_grants": "clinic_id",
+      "cpms_clinic_holidays": "clinic_id",
       "cpms_clinic_memberships": "clinic_id",
       "cpms_clinical_notes": "clinic_id",
       "cpms_clinicians": "clinic_id",
@@ -501,6 +511,7 @@
       "cpms_idempotency_keys": "clinic_id",
       "cpms_invoices": "clinic_id",
       "cpms_locations": "clinic_id",
+      "cpms_manager_requests": "clinic_id",
       "cpms_medical_attachments": "clinic_id",
       "cpms_message_threads": "clinic_id",
       "cpms_messages": "clinic_id",
@@ -516,6 +527,7 @@
       "cpms_patients": "clinic_id",
       "cpms_payments": "clinic_id",
       "cpms_prescriptions": "clinic_id",
+      "cpms_recalls": "clinic_id",
       "cpms_recommendations": "clinic_id",
       "cpms_schedule": "clinic_id",
       "cpms_schedule_exceptions": "clinic_id",
@@ -574,7 +586,7 @@
     ]
   },
   "rest_routes": {
-    "count": 118,
+    "count": 137,
     "namespace": "clinic/v1",
     "paths": [
       "clinic/v1/appointments",
@@ -586,6 +598,7 @@
       "clinic/v1/availability",
       "clinic/v1/booking/confirm",
       "clinic/v1/booking/hold",
+      "clinic/v1/booking/prepare-clinic",
       "clinic/v1/booking/quote",
       "clinic/v1/booking/resume",
       "clinic/v1/config/schedule-exceptions",
@@ -600,6 +613,11 @@
       "clinic/v1/doctor/portal/prescriptions/(?P<id>\\d+)/finalize",
       "clinic/v1/doctor/portal/prescriptions/history",
       "clinic/v1/doctor/portal/rt/queue",
+      "clinic/v1/doctor/portal/schedules",
+      "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
+      "clinic/v1/doctor/portal/slots/close",
+      "clinic/v1/doctor/portal/slots/day",
+      "clinic/v1/doctor/portal/slots/reopen",
       "clinic/v1/doctor/portal/today",
       "clinic/v1/doctor/portal/visits/(?P<id>\\d+)/complete",
       "clinic/v1/doctor/portal/visits/(?P<id>\\d+)/files",
@@ -630,8 +648,10 @@
       "clinic/v1/otp/request",
       "clinic/v1/otp/verify",
       "clinic/v1/patient/enroll",
+      "clinic/v1/patient/link-record",
       "clinic/v1/patient/me",
       "clinic/v1/patient/my-records",
+      "clinic/v1/patient/register",
       "clinic/v1/patients",
       "clinic/v1/patients/(?P<id>\\d+)",
       "clinic/v1/patients/(?P<patient_id>\\d+)/files",
@@ -640,17 +660,25 @@
       "clinic/v1/payments/(?P<id>\\d+)/void",
       "clinic/v1/prescriptions",
       "clinic/v1/prescriptions/(?P<id>\\d+)/finalize",
+      "clinic/v1/public/clinics/(?P<clinic_id>\\d+)/clinicians/(?P<id>\\d+)/photo",
       "clinic/v1/queue",
+      "clinic/v1/recalls",
+      "clinic/v1/recalls/(?P<id>\\d+)",
+      "clinic/v1/recalls/history/(?P<patient_id>\\d+)",
+      "clinic/v1/recalls/options",
       "clinic/v1/reports",
       "clinic/v1/reports/exports",
       "clinic/v1/reports/exports/(?P<id>\\d+)/download",
       "clinic/v1/rt/notifications",
       "clinic/v1/rt/queue",
       "clinic/v1/search",
+      "clinic/v1/secretary/awaiting",
       "clinic/v1/secretary/today",
       "clinic/v1/sms/balance",
       "clinic/v1/sms/logs",
       "clinic/v1/sms/providers",
+      "clinic/v1/sms/send-to-patient",
+      "clinic/v1/sms/sending-window",
       "clinic/v1/sms/settings",
       "clinic/v1/sms/status",
       "clinic/v1/sms/templates",
@@ -679,6 +707,9 @@
       "clinic/v1/staff/portal/reception/patients",
       "clinic/v1/staff/portal/reception/patients/search",
       "clinic/v1/staff/portal/reception/slots",
+      "clinic/v1/staff/portal/reception/slots/close",
+      "clinic/v1/staff/portal/reception/slots/day",
+      "clinic/v1/staff/portal/reception/slots/reopen",
       "clinic/v1/staff/portal/reception/upcoming",
       "clinic/v1/staff/portal/reception/walk-ins",
       "clinic/v1/visits",
@@ -1105,6 +1136,98 @@
       "surrogate_id": true,
       "teardown_class": "runner_managed",
       "teardown_mode": "never"
+    },
+    "cpms_building_staff_requests": {
+      "deletion_key": [
+        "id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "organization_id": {
+          "set": "org_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "since": "2026_12_24_0035",
+      "surrogate_id": true,
+      "teardown_class": "deletable",
+      "teardown_mode": "surrogate_id"
+    },
+    "cpms_building_totals_grants": {
+      "deletion_key": [
+        "clinic_id",
+        "organization_id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "organization_id": {
+          "set": "org_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "clinic_id",
+        "organization_id"
+      ],
+      "since": "2026_12_24_0035",
+      "surrogate_id": false,
+      "teardown_class": "deletable",
+      "teardown_mode": "composite_key"
+    },
+    "cpms_clinic_holidays": {
+      "deletion_key": [
+        "id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [
+        {
+          "column": "clinic_id",
+          "on_delete": "",
+          "references_column": "id",
+          "references_table": "cpms_clinics"
+        }
+      ],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "since": "2026_12_25_0038",
+      "surrogate_id": true,
+      "teardown_class": "deletable",
+      "teardown_mode": "surrogate_id"
     },
     "cpms_clinic_memberships": {
       "deletion_key": [
@@ -1814,6 +1937,35 @@
       "surrogate_id": true,
       "teardown_class": "preserved_anchor",
       "teardown_mode": "never"
+    },
+    "cpms_manager_requests": {
+      "deletion_key": [
+        "id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "organization_id": {
+          "set": "org_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "since": "2026_12_24_0035",
+      "surrogate_id": true,
+      "teardown_class": "deletable",
+      "teardown_mode": "surrogate_id"
     },
     "cpms_medical_attachments": {
       "deletion_key": [
@@ -2630,6 +2782,70 @@
       "surrogate_id": false,
       "teardown_class": "global_selective",
       "teardown_mode": "dedicated_allowlist"
+    },
+    "cpms_recalls": {
+      "deletion_key": [
+        "id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [
+        {
+          "column": "clinic_id",
+          "on_delete": "CASCADE",
+          "references_column": "id",
+          "references_table": "cpms_clinics"
+        },
+        {
+          "column": "patient_id",
+          "on_delete": "CASCADE",
+          "references_column": "id",
+          "references_table": "cpms_patients"
+        },
+        {
+          "column": "clinician_id",
+          "on_delete": "CASCADE",
+          "references_column": "id",
+          "references_table": "cpms_clinicians"
+        },
+        {
+          "column": "sms_message_id",
+          "on_delete": "SET NULL",
+          "references_column": "id",
+          "references_table": "cpms_sms_messages"
+        },
+        {
+          "column": "cancel_appointment_id",
+          "on_delete": "SET NULL",
+          "references_column": "id",
+          "references_table": "cpms_appointments"
+        }
+      ],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "clinician_id": {
+          "set": "clinician_ids",
+          "via": "global"
+        },
+        "patient_id": {
+          "set": "patient_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "id"
+      ],
+      "since": "2026_12_24_0037",
+      "surrogate_id": true,
+      "teardown_class": "deletable",
+      "teardown_mode": "surrogate_id"
     },
     "cpms_recommendations": {
       "deletion_key": [

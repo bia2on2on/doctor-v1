@@ -31,7 +31,7 @@ namespace ClinicCore\Application\Jobs;
 final class JobScopeRegistry
 {
     /**
-     * طبقهٔ scope هر نوعِ Jobِ ثبت‌شده — ۱۶ نوعِ واقعیِ `App::dispatcher()`.
+     * طبقهٔ scope هر نوعِ Jobِ ثبت‌شده — ۱۷ نوعِ واقعیِ `App::dispatcher()`.
      *
      * @var array<string, JobScopeClass::TENANT|JobScopeClass::SYSTEM|JobScopeClass::SWEEP>
      */
@@ -42,6 +42,7 @@ final class JobScopeRegistry
         'appointment.cancel_notify' => JobScopeClass::TENANT,
         // payload {clinic_id} ⇒ الگوی کاریِ موجودِ ExportService (بدون تغییر)
         'report.export' => JobScopeClass::TENANT,
+		'recall.reminder'           => JobScopeClass::TENANT,
 
         // ---- S: installation-scoped (جدول/پیکربندی بدون بُعد tenant) ----
         'cleanup.otp' => JobScopeClass::SYSTEM,

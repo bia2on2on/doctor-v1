@@ -96,7 +96,8 @@ final class ReportsAdminPage {
         'open' => 'باز',
         'partial' => 'پرداخت جزئی',
         'cash' => 'نقدی',
-        'card_pos' => 'کارت‌خوان',
+        'card_to_card' => 'کارت به کارت',
+        'card_pos' => 'کارتخوان',
         'online' => 'آنلاین',
         'other' => 'سایر',
         // مقدارهای تفکیکی: قدمت مطالبات (بازه‌های روز)
@@ -144,7 +145,8 @@ final class ReportsAdminPage {
         'partial'                => 'پرداخت جزئی',
         // روش پرداخت
         'cash'                   => 'نقدی',
-        'card_pos'               => 'کارت‌خوان',
+        'card_to_card'           => 'کارت به کارت',
+        'card_pos'               => 'کارتخوان',
         'online'                 => 'آنلاین',
         'other'                  => 'سایر',
         // وضعیت پیگیری
@@ -233,7 +235,7 @@ final class ReportsAdminPage {
 
     public static function render(): void {
         if ( ! current_user_can( RolesAndCapabilities::REPORT_READ ) ) {
-            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
             return;
         }
 
@@ -247,7 +249,7 @@ final class ReportsAdminPage {
                 return;
             }
         } catch ( \Throwable $exception ) {
-            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
             return;
         }
         // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- domain property.
@@ -334,7 +336,7 @@ final class ReportsAdminPage {
             </div>
             <?php
         } catch ( \Throwable $exception ) {
-            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         } finally {
             App::replaceExplicitScope( $previous );
         }
@@ -373,7 +375,7 @@ final class ReportsAdminPage {
     /** PatientAdminPage::handle_export follows the same admin-post guard. */
     private static function export_guard( string $nonce ): void {
         if ( ! is_user_logged_in() || ! current_user_can( RolesAndCapabilities::REPORT_READ ) || ! current_user_can( RolesAndCapabilities::EXPORT ) ) {
-            wp_die( 'دسترسی ندارید', '', [ 'response' => 403 ] );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( $nonce );
     }

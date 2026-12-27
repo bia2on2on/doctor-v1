@@ -21,6 +21,9 @@ final class SmsEvents
     public const PATIENT_BINDING_VERIFIED = 'patient_binding_verified';
     public const VISIT_THANK_YOU = 'visit_thank_you'; // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- the neighbouring constants keep their existing spacing.
 
+    /** CPMS-20261224-052 (box B5): the return reminder has its own pattern. */
+    public const RECALL = 'recall';
+
     /**
      * Events that stay disabled until a Clinic enables them explicitly.
      * The shared `sms.templates` switch defaults to enabled; these events
@@ -42,6 +45,7 @@ final class SmsEvents
         'appointment_date' => 'تاریخ نوبت',
         'appointment_time' => 'ساعت نوبت',
         'clinic_name' => 'نام مطب',
+        'recall_date' => 'تاریخ برگشت', // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the neighbouring entries in this legacy list keep their own spacing.
     ];
 
     /**
@@ -100,6 +104,12 @@ final class SmsEvents
                 'variables'    => ['patient_name', 'clinic_name'],
                 'required'     => ['patient_name', 'clinic_name'],
                 'default_text' => '{{patient_name}} عزیز، از اعتماد شما به {{clinic_name}} سپاسگزاریم. برایتان سلامتی و بهبودی کامل آرزومندیم.',
+            ],
+            self::RECALL => [ // phpcs:ignore WordPress.Arrays.MultipleStatementAlignment.DoubleArrowNotAligned -- the neighbouring registry entries keep their existing spacing.
+                'label'        => 'یادآور برگشت بیمار',
+                'variables'    => ['patient_name', 'doctor_name', 'clinic_name', 'recall_date'],
+                'required'     => ['patient_name', 'doctor_name', 'recall_date'],
+                'default_text' => '{{patient_name}} عزیز، زمان ویزیت بعدی شما نزد {{doctor_name}} در {{clinic_name}} روز {{recall_date}} است. برای هماهنگی نوبت با مطب تماس بگیرید.',
             ],
         ];
     }

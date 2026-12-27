@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Bootstrap\App;
@@ -192,7 +195,7 @@ final class RoleCapabilitiesPage
     public static function render(): void
     {
         if (!self::isSecurityOwner()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $notice = get_transient(self::NOTICE_KEY);
@@ -209,10 +212,10 @@ final class RoleCapabilitiesPage
     <?php endif; ?>
 
     <div class="notice notice-info inline"><p>
-        دسترسی‌ها با <strong>Role Preset</strong> قابل‌فهم تعریف می‌شوند؛ برای ویرایش دقیقِ هر
-        Capability از <strong>Advanced Permissions</strong> (جمع‌شونده) استفاده کنید. تغییرات
-        <strong>عمدی و ماندگار</strong> ثبت می‌شوند (Override — ADR-0030) و توسط Self-healing حذف
-        نمی‌شوند؛ هر تغییر در Audit با ذکر کاربر، زمان و تفاضل ثبت می‌شود.
+        دسترسی‌ها با <strong>الگوی نقش</strong> قابل‌فهم تعریف می‌شوند؛ برای ویرایش دقیقِ هر
+        مجوز از بخش <strong>مجوزهای پیشرفته</strong> (جمع‌شونده) استفاده کنید. تغییرات
+        <strong>عمدی و ماندگار</strong> ثبت می‌شوند و توسط ترمیم خودکار حذف نمی‌شوند؛ هر تغییر
+        در رویدادنگاری با ذکر کاربر، زمان و تفاوت ثبت می‌شود.
         <span class="cpms-sensitive">⚠️ = Capability حساس (P-11).</span>
     </p></div>
 
@@ -317,7 +320,7 @@ final class RoleCapabilitiesPage
             </details>
 
             <details class="cpms-details cpms-advanced" style="margin-top:14px">
-                <summary>Advanced Permissions — ویرایش دقیق Capabilities</summary>
+                <summary>مجوزهای پیشرفته — ویرایش دقیق مجوزها</summary>
                 <p class="description">برای نقش‌های مخاطب‌حساس توصیه می‌شود دسترسی‌های غیرضروری را خاموش کنید. این بخش به‌صورت گروه‌های جمع‌شونده و کم‌تراکم ارائه می‌شود؛ در ابتدا همهٔ گروه‌ها بسته‌اند و هر گروه را فقط در صورت نیاز باز کنید.</p>
                 <div class="cpms-danger-box cpms-advanced-warning">
                     <strong>⚠️ هشدار امنیتی:</strong> تغییر دسترسی‌ها عمدی و ماندگار است و می‌تواند به توانایی‌های حساس (P-11) مربوط باشد؛ هر تغییر در Audit با ذکر کاربر ثبت می‌شود.
@@ -390,7 +393,7 @@ final class RoleCapabilitiesPage
     public static function save(): void
     {
         if (!self::isSecurityOwner()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer(self::NONCE_ACTION);
 
@@ -777,7 +780,7 @@ final class RoleCapabilitiesPage
     public static function reset(): void
     {
         if (!self::isSecurityOwner()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer('cpms_reset_role_caps_' . (string) ($_GET['role'] ?? ''));
 

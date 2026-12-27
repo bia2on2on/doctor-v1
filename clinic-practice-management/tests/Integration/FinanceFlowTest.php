@@ -315,6 +315,58 @@ final class FinanceFlowTest extends WP_UnitTestCase
         }
     }
 
+    public function testNewCapturesRejectHistoricalPaymentMethods(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+
+        foreach (['online', 'other'] as $legacyMethod) {
+            try {
+                $this->finance()->recordPayment(
+                    $this->secretaryUserId,
+                    (int) $invoice['id'],
+                    ['amount' => 1000, 'method' => $legacyMethod],
+                    $this->uuid()
+                );
+                $this->fail('Expected CLINIC_VALIDATION_FAILED for new ' . $legacyMethod . ' payment');
+            } catch (FinanceException $exception) {
+                $this->assertSame('CLINIC_VALIDATION_FAILED', $exception->errorCode);
+                $this->assertSame(422, $exception->httpStatus);
+            }
+        }
+
+        $payment = $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $invoice['id'],
+            ['amount' => 1000, 'method' => 'card_to_card'],
+            $this->uuid()
+        );
+        $this->assertSame('card_to_card', $payment['payment']['method']);
+        $this->assertSame(
+            1,
+            (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_payments') . ' WHERE invoice_id = %d',
+                [(int) $invoice['id']]
+            )
+        );
+    }
+
+    public function testCardToCardRevenueHasItsOwnSummaryBucket(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $invoice['id'],
+            ['amount' => 100000, 'method' => 'card_to_card'],
+            $this->uuid()
+        );
+
+        $today = gmdate('Y-m-d');
+        $summary = $this->finance()->summary($this->secretaryUserId, $today, $today);
+        $this->assertSame(100000, $summary['revenue']['by_method']['card_to_card']);
+        $this->assertArrayHasKey('online', $summary['revenue']['by_method']);
+        $this->assertArrayHasKey('other', $summary['revenue']['by_method']);
+    }
+
     public function testOverpaymentRejectedWithBalance(): void
     {
         $invoice = $this->makeInvoice(500000);
@@ -383,6 +435,40 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(
             $first->get_data()['data']['payment_id'],
             $replay->get_data()['data']['payment_id']
+        );
+    }
+
+    public function testRestPaymentRouteAcceptsOnlyTheThreeNewMethods(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        wp_set_current_user($this->secretaryUserId);
+
+        foreach (['online', 'other'] as $legacyMethod) {
+            $response = $this->dispatch(
+                'POST',
+                self::NS . '/invoices/' . $invoice['id'] . '/payments',
+                ['amount' => 1000, 'method' => $legacyMethod],
+                ['Idempotency-Key' => $this->uuid()]
+            );
+            $this->assertSame(400, $response->get_status(), 'REST schema must reject legacy method ' . $legacyMethod);
+        }
+
+        foreach (['cash', 'card_to_card', 'card_pos'] as $method) {
+            $response = $this->dispatch(
+                'POST',
+                self::NS . '/invoices/' . $invoice['id'] . '/payments',
+                ['amount' => 1000, 'method' => $method],
+                ['Idempotency-Key' => $this->uuid()]
+            );
+            $this->assertSame(201, $response->get_status(), $method . ' must be accepted for a new payment');
+        }
+
+        $this->assertSame(
+            3,
+            (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_payments') . ' WHERE invoice_id = %d',
+                [(int) $invoice['id']]
+            )
         );
     }
 
@@ -466,7 +552,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
     public function testRefundPartialThenFull(): void
     {
         $invoice = $this->makeInvoice(500000);
-        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'online'], $this->uuid());
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'card_to_card'], $this->uuid());
 
         // جزئی — تراکنش captured می‌ماند
         $r1 = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 150000]);

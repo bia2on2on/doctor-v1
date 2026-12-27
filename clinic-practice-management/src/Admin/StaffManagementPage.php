@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Application\Roles\CustomRoleAssignmentException;
@@ -113,7 +116,7 @@ final class StaffManagementPage
     public static function render(): void
     {
         if (!current_user_can(RolesAndCapabilities::CONFIG)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         $notice       = get_transient( self::NOTICE_KEY );
@@ -141,7 +144,7 @@ final class StaffManagementPage
         ?>
         <div class="wrap" dir="rtl">
             <h1>کاربران و دسترسی‌ها</h1>
-            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های CPMS در مطب انتخاب‌شده. انتخاب مطب باید صریح باشد؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و GRANT/DENY برای عضویت مبتنی بر مطب هستند، نه Organization یا Location. مدیر WordPress (administrator) از این‌جا قابل تغییر نیست و صرفاً administrator بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
+            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های همین افزونه در مطب انتخاب‌شده. انتخاب مطب باید صریح باشد؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و مجوز دادن یا نگرفتن برای عضویت مبتنی بر مطب هستند، نه Organization یا Location. مدیر وردپرس (مدیر کل) از این‌جا قابل تغییر نیست و صرفاً مدیر کل بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
 
             <?php if ( $clinic_choices !== [] ) : ?>
                 <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" class="cpms-autofocus">
@@ -154,7 +157,7 @@ final class StaffManagementPage
                         <?php endforeach; ?>
                     </select>
                     <button type="submit" class="button">اعمال مطب</button>
-                    <p class="description">انتخاب فقط context است؛ سرور در هر write عضویت فعال و `cpms_config` را دوباره بررسی می‌کند.</p>
+                    <p class="description">انتخاب فقط زمینهٔ نمایش است؛ سرور در هر نوشتن عضویت فعال و `cpms_config` را دوباره بررسی می‌کند.</p>
                 </form>
             <?php else : ?>
                 <div class="notice notice-error"><p>برای مدیریت پرسنل، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است.</p></div>
@@ -365,7 +368,7 @@ final class StaffManagementPage
     public static function save(): void
     {
         if (!is_user_logged_in()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         // current_user_can() is not Clinic authorization; the scoped write guard below is authoritative.
         check_admin_referer(self::NONCE_ACTION);
@@ -424,7 +427,7 @@ final class StaffManagementPage
         $raw_user_id = isset( $_GET['user_id'] ) && is_scalar( $_GET['user_id'] ) ? wp_unslash( (string) $_GET['user_id'] ) : '0';
         $user_id     = absint( $raw_user_id );
         if (!is_user_logged_in()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( 'cpms_staff_toggle_' . $user_id );
 
@@ -455,7 +458,7 @@ final class StaffManagementPage
         $raw_user_id = isset( $_GET['user_id'] ) && is_scalar( $_GET['user_id'] ) ? wp_unslash( (string) $_GET['user_id'] ) : '0';
         $user_id     = absint( $raw_user_id );
         if (!is_user_logged_in()) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( 'cpms_staff_password_' . $user_id );
 
@@ -1180,7 +1183,7 @@ final class StaffManagementPage
 
     private static function handle_custom_role_assignment( bool $suspended_only ): void {
         if ( ! is_user_logged_in() ) {
-            wp_die( 'دسترسی ندارید', 403 );
+            RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
         check_admin_referer( $suspended_only ? self::NONCE_REASSIGN_SUSPENDED : self::NONCE_ASSIGN );
 

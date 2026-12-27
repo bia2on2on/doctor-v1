@@ -44,7 +44,13 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     private const UPGRADE_FROM_VERSION = '2026_10_31_0031';
     private const PATIENT_LOGINS_VERSION = '2026_11_20_0032';
     private const HOLD_GUARD_VERSION = '2026_11_20_0033';
-    private const HEAD_VERSION = '2026_11_20_0034';
+    // CPMS-20261224-065 (combined tree) — schema-head expectation updated, no method
+    // deleted and no assertion removed. OLD: '2026_12_24_0035'. NEW: '2026_12_25_0038', because this combine
+    // delivers 0035 (building practices, CPMS-20261224-030e), 0037 (recall and
+    // pattern SMS, CPMS-20261224-052) and 0038 (clinic holidays,
+    // CPMS-20261224-059), and 0038 is the last of the three.
+    // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
+    private const HEAD_VERSION = '2026_12_26_0039';
 
     private bool $didDdl = false;
 
@@ -294,7 +300,22 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
 
             $applied = App::migrations()->migrate();
 
-            self::assertSame([self::PATIENT_LOGINS_VERSION, self::HOLD_GUARD_VERSION, self::HEAD_VERSION], $applied);
+            // CPMS-20261224-065 (combined tree) — migration-sequence expectation updated.
+            // OLD: [PATIENT_LOGINS, HOLD_GUARD, '2026_11_20_0034', HEAD_VERSION(=0035)].
+            // NEW: the same three plus 0035, 0037, 0038 and 0039 in runner order, ending at the
+            // combined head. The seeded-row assertions around this line are unchanged.
+            self::assertSame(
+                [
+                    self::PATIENT_LOGINS_VERSION,
+                    self::HOLD_GUARD_VERSION,
+                    '2026_11_20_0034',
+                    '2026_12_24_0035',
+                    '2026_12_24_0037',
+                    '2026_12_25_0038',
+                    self::HEAD_VERSION,
+                ],
+                $applied
+            );
             self::assertSame(self::HEAD_VERSION, App::migrations()->currentVersion());
             self::assertFalse(App::migrations()->has_pending_migrations());
 

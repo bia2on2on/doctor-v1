@@ -142,7 +142,17 @@ final class SmsConfigRoleMatrixTest extends WP_UnitTestCase
             } else {
                 self::assertTrue($result['died'], $role . ' page denial');
                 self::assertSame(403, $result['code'], $role . ' page denial response code');
-                self::assertSame('دسترسی ندارید', $result['message'], $role . ' page message');
+                // CPMS-20261224-065 (combined tree) — behaviour-change expectation
+                // updated, no method deleted and no assertion removed.
+                // OLD: the whole message was the bare string 'دسترسی ندارید'.
+                // NEW: CPMS-20261224-059 replaced the bare wp_die text on this screen with
+                // the shared RefusalNotice explanation (src/Admin/RefusalNotice.php), so the
+                // message is now an HTML notice that still carries the same refusal phrase.
+                // The check below still proves the same three facts as before — the render
+                // died, the response code is 403 and no page HTML was produced — and it also
+                // proves the refusal names its reason, which the old literal did not.
+                self::assertStringContainsString('دسترسی ندارید', (string) $result['message'], $role . ' page message');
+                self::assertStringContainsString('شما به تنظیمات پیامک دسترسی ندارید', (string) $result['message'], $role . ' page message reason');
                 self::assertSame('', $result['html'], $role . ' denied page output');
             }
         }

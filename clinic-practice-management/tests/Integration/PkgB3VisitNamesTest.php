@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Visits\VisitService;
 use ClinicCore\Bootstrap\App;
@@ -113,6 +114,23 @@ final class PkgB3VisitNamesTest extends WP_UnitTestCase
         self::assertSame(1, $wpdb->rows_affected);
 
         $this->secretaryUserId = $this->makeUser('pkgb3_secretary', 'cpms_secretary');
+        // With an explicit scope established below, the durable membership is
+        // the role authority (VisitService::roleForUser) — a WP role alone no
+        // longer counts. Seed the secretary's active Clinic 1 membership,
+        // exactly as RestClinicContext would find it after a real login.
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_clinic_memberships'
+                . ' (clinic_id, wp_user_id, role_key, scope_mode, status, is_primary, created_at, updated_at)'
+                . ' VALUES (%d, %d, %s, "clinic", "active", 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                self::CLINIC_ID,
+                $this->secretaryUserId,
+                'cpms_secretary',
+                App::db()->nowUtcSql(),
+                App::db()->nowUtcSql()
+            )
+        );
+        self::assertSame(1, $wpdb->rows_affected, 'fixture: secretary Clinic 1 membership');
 
         // Second Clinic (same Organization) + its own clinician and patient: the
         // visit rows of the cross-Clinic cases point at THESE ids while their own
@@ -131,6 +149,13 @@ final class PkgB3VisitNamesTest extends WP_UnitTestCase
             ),
             'fixture: the foreign patient really belongs to the second Clinic'
         );
+
+        // Production REST entry points always establish an explicit request
+        // scope (RestClinicContext) before calling VisitService. Mirror that
+        // boundary here: with two Clinics installed, implicit system
+        // resolution correctly fails closed, and the resolver cache is
+        // invalidated by the direct-SQL inserts above.
+        ScopeContext::set(ClinicScope::forClinic(self::CLINIC_ID));
 
     }
 

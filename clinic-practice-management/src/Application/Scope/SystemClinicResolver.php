@@ -35,7 +35,6 @@ final class SystemClinicResolver
         if (self::$cached instanceof ClinicScope) {
             return self::$cached;
         }
-
         $count = (int) $db->fetchValue(
             'SELECT COUNT(*) FROM ' . $db->table('cpms_clinics')
         );

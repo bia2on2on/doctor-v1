@@ -35,7 +35,7 @@ use WP_UnitTestCase;
  */
 final class OrganizationPatientIdentityActivationTest extends WP_UnitTestCase {
 
-    private const LATEST_MIGRATION = '2026_11_20_0034';
+    private const LATEST_MIGRATION = '2026_12_26_0039';
 
     private PatientIdentityActivator $activator;
     private PatientIdentityService $identityService;

@@ -40,7 +40,8 @@ final class LicenseRenewalFormVisibilityTest extends WP_UnitTestCase
 {
     use LicenseRenewalFixture;
 
-    private const PAGE_MESSAGE = 'دسترسی ندارید';
+    // The no-capability refusal must include its reason and the safe next step.
+    private const PAGE_MESSAGE = '<div dir="rtl" style="max-width:640px;margin:2rem auto;font-family:Tahoma,sans-serif;line-height:1.9"><h1 style="font-size:1.4rem">شما به این بخش دسترسی ندارید</h1><p><strong>چرا:</strong> این صفحه به یک مجوز مشخص نیاز دارد و آن مجوز به حساب شما داده نشده است.</p><p><strong>چه کسی می‌تواند درستش کند:</strong> مدیر مطب از صفحهٔ «کاربران و دسترسی‌ها» می‌تواند مجوز را اضافه کند.</p><p>برای دیدن صفحهٔ مربوطه دسترسی ندارید؛ همین متن را به مدیر مطب بدهید.</p></div>';
     private const RENEWAL_HINT = 'تمدید یا جایگزینی سند';
     private const VALID_SENTENCE = 'سند مجوز معتبر است.';
 

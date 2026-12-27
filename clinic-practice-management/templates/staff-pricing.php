@@ -22,6 +22,9 @@ use ClinicCore\Bootstrap\App;
 
 $cpms_pricing_user_id = (int) get_current_user_id();
 $cpms_pricing_clinics = array();
+// 067 — واحدِ نمایشِ مبلغِ هر مطب («ui.currency»): مبلغِ ذخیره‌شده و payload
+// ریال می‌ماند؛ فقط نمایش و ورودیِ فرم همان مطب تبدیل می‌شود (۱ تومان = ۱۰ ریال).
+$cpms_pricing_money_units = array();
 foreach ( App::membership_service()->active_memberships_for_user( $cpms_pricing_user_id ) as $cpms_membership ) {
     $cpms_cid = (int) ( $cpms_membership['clinic_id'] ?? 0 );
     if ( $cpms_cid > 0 ) {
@@ -29,12 +32,20 @@ foreach ( App::membership_service()->active_memberships_for_user( $cpms_pricing_
             'id'   => $cpms_cid,
             'name' => (string) ( $cpms_membership['clinic_name'] ?? ( 'مطب ' . $cpms_cid ) ),
         );
+        $cpms_pricing_unit_raw  = '';
+        try {
+            $cpms_pricing_unit_raw = (string) App::settingsFactory()->forClinic( $cpms_cid )->get( 'ui.currency' );
+        } catch ( \Throwable ) {
+            $cpms_pricing_unit_raw = '';
+        }
+        $cpms_pricing_money_units[ (string) $cpms_cid ] = 'toman' === $cpms_pricing_unit_raw ? 'toman' : 'rial';
     }
 }
 $cpms_pricing_config      = array(
-    'rest_root' => esc_url_raw( untrailingslashit( rest_url( 'clinic/v1' ) ) ),
-    'nonce'     => (string) wp_create_nonce( 'wp_rest' ),
-    'clinics'   => $cpms_pricing_clinics,
+    'rest_root'   => esc_url_raw( untrailingslashit( rest_url( 'clinic/v1' ) ) ),
+    'nonce'       => (string) wp_create_nonce( 'wp_rest' ),
+    'clinics'     => $cpms_pricing_clinics,
+    'money_units' => $cpms_pricing_money_units,
 );
 $cpms_pricing_config_json = wp_json_encode( $cpms_pricing_config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE );
 if ( ! is_string( $cpms_pricing_config_json ) ) {
@@ -95,7 +106,7 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
 <main class="cpms-pricing" data-role="pricing-root" aria-labelledby="cpms-pricing-title">
     <section class="cpms-pricing__panel" aria-label="تعرفه پیشفرض ویزیت">
         <h2 class="cpms-pricing__heading" id="cpms-pricing-title">تعرفه پیشفرض ویزیت پزشک</h2>
-        <p class="cpms-pricing__hint">مبالغ فقط به <strong>ریال</strong> و عدد صحیح وارد میشوند. تعرفه فقط برای ویزیتهای جدید همان پزشک، مطب و موقعیت اعمال میشود؛ فاکتورهای پرداختشده تغییر نمیکنند.</p>
+        <p class="cpms-pricing__hint">مبالغ به <strong data-cpms-money-unit>ریال</strong> وارد میشوند. تعرفه فقط برای ویزیتهای جدید همان پزشک، مطب و موقعیت اعمال میشود؛ فاکتورهای پرداختشده تغییر نمیکنند.</p>
         <div class="cpms-pricing__fields">
             <label class="cpms-pricing__field">مطب
                 <select class="cpms-pricing__select" data-role="pricing-clinic" aria-label="انتخاب مطب"></select>
@@ -103,8 +114,8 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
             <label class="cpms-pricing__field" data-role="pricing-clinician-field" hidden>پزشک
                 <select class="cpms-pricing__select" data-role="pricing-clinician" aria-label="انتخاب پزشک"></select>
             </label>
-            <label class="cpms-pricing__field">تعرفه پیشفرض (ریال)
-                <input class="cpms-pricing__input" type="number" min="0" step="1" inputmode="numeric" data-role="pricing-default-amount" aria-label="تعرفه پیشفرض به ریال">
+            <label class="cpms-pricing__field">تعرفه پیشفرض (<span data-cpms-money-unit>ریال</span>)
+                <input class="cpms-pricing__input" type="number" min="0" step="any" inputmode="decimal" data-role="pricing-default-amount" data-cpms-money-aria="تعرفه پیشفرض به" aria-label="تعرفه پیشفرض به ریال">
             </label>
             <label class="cpms-pricing__field">موقعیت عملیاتی
                 <select class="cpms-pricing__select" data-role="pricing-default-location" aria-label="موقعیت عملیاتی تعرفه">
@@ -127,7 +138,7 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
             <h4 class="cpms-pricing__heading">خدمات و درمانهای اضافی</h4>
             <div class="cpms-pricing__table-wrap">
                 <table class="cpms-pricing__table">
-                    <thead><tr><th>شرح خدمت</th><th>مبلغ واحد (ریال)</th><th>تعداد</th><th>جمع (ریال)</th><th>توضیح</th><th>اقدام</th></tr></thead>
+                    <thead><tr><th>شرح خدمت</th><th>مبلغ واحد (<span data-cpms-money-unit>ریال</span>)</th><th>تعداد</th><th>جمع (<span data-cpms-money-unit>ریال</span>)</th><th>توضیح</th><th>اقدام</th></tr></thead>
                     <tbody data-role="pricing-charges"></tbody>
                 </table>
             </div>
@@ -136,8 +147,8 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
                     <label class="cpms-pricing__field">شرح خدمت
                         <input class="cpms-pricing__input" type="text" maxlength="255" required data-role="pricing-charge-description" aria-label="شرح خدمت">
                     </label>
-                    <label class="cpms-pricing__field">مبلغ واحد (ریال)
-                        <input class="cpms-pricing__input" type="number" min="1" step="1" required data-role="pricing-charge-amount" aria-label="مبلغ خدمت به ریال">
+                    <label class="cpms-pricing__field">مبلغ واحد (<span data-cpms-money-unit>ریال</span>)
+                        <input class="cpms-pricing__input" type="number" min="1" step="any" required data-role="pricing-charge-amount" data-cpms-money-aria="مبلغ خدمت به" aria-label="مبلغ خدمت به ریال">
                     </label>
                     <label class="cpms-pricing__field">تعداد
                         <input class="cpms-pricing__input" type="number" min="0.01" max="100" step="0.01" value="1" data-role="pricing-charge-quantity" aria-label="تعداد خدمت">
@@ -152,8 +163,8 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
             </form>
             <form class="cpms-pricing__form" data-role="pricing-override-form">
                 <div class="cpms-pricing__fields">
-                    <label class="cpms-pricing__field">تعرفه این ویزیت (ریال) — جایگزین پیشفرض
-                        <input class="cpms-pricing__input" type="number" min="0" step="1" required data-role="pricing-override-amount" aria-label="تعرفه اختصاصی ویزیت به ریال">
+                    <label class="cpms-pricing__field">تعرفه این ویزیت (<span data-cpms-money-unit>ریال</span>) — جایگزین پیشفرض
+                        <input class="cpms-pricing__input" type="number" min="0" step="any" required data-role="pricing-override-amount" data-cpms-money-aria="تعرفه اختصاصی ویزیت به" aria-label="تعرفه اختصاصی ویزیت به ریال">
                     </label>
                     <div class="cpms-pricing__field"><button type="submit" class="cpms-pricing__btn" data-role="pricing-override-save">ثبت تعرفه ویزیت</button></div>
                 </div>
@@ -161,7 +172,7 @@ if ( ! is_string( $cpms_pricing_config_json ) ) {
             <h4 class="cpms-pricing__heading" style="margin-top:14px">فاکتور و پرداخت</h4>
             <div class="cpms-pricing__table-wrap">
                 <table class="cpms-pricing__table">
-                    <thead><tr><th>شرح قلم فاکتور</th><th>تعداد</th><th>مبلغ واحد (ریال)</th><th>مبلغ (ریال)</th></tr></thead>
+                    <thead><tr><th>شرح قلم فاکتور</th><th>تعداد</th><th>مبلغ واحد (<span data-cpms-money-unit>ریال</span>)</th><th>مبلغ (<span data-cpms-money-unit>ریال</span>)</th></tr></thead>
                     <tbody data-role="pricing-invoice-items"></tbody>
                 </table>
             </div>
@@ -214,9 +225,46 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (text !== undefined && text !== null) el.textContent = String(text);
         return el;
     }
-    // Every amount keeps the «ریال» unit here: the <thead> declares the unit but
-    // the per-cell `data-label` (the small-screen label) does not, so dropping it
-    // from the cell text would render amounts without a unit on mobile.
+    // 067 — واحدِ نمایشِ مبلغِ همان مطبِ انتخاب‌شده: payload ریال می‌ماند؛ فقط
+    // نمایش و ورودیِ فرم تبدیل می‌شود (۱ تومان = ۱۰ ریال). thead/برچسب‌هایِ
+    // data-label واحد را از MONEY_LABEL می‌گیرند تا متنِ سلول بی‌واحد نماند.
+    var MONEY_UNITS = (config && config.money_units) || {};
+    function moneyUnit() {
+        return MONEY_UNITS[String(state.clinicId)] === 'toman' ? 'toman' : 'rial';
+    }
+    function moneyLabel() {
+        return moneyUnit() === 'toman' ? 'تومان' : 'ریال';
+    }
+    // ریالِ ذخیره‌شده → مقدارِ نمایش (تومان: تقسیم بر ۱۰، حداکثر یک رقمِ اعشار)
+    function dispVal(value) {
+        var v = Math.round(Number(value || 0));
+        return moneyUnit() === 'toman' ? v / 10 : v;
+    }
+    // مقدارِ نمایش (ورودی فرم) → ریالِ ذخیره‌شده (عدد صحیح)
+    function toRial(value) {
+        var n = Number(value || 0);
+        return moneyUnit() === 'toman' ? Math.round(n * 10) : Math.round(n);
+    }
+    // ورودیِ واحدِ نمایش → عددِ ریالِ ذخیره‌شده؛ خطای اعشارِ بیش از یک رقم
+    function checkDispMoney(value) {
+        var n = Number(value);
+        if (!isFinite(n) || n < 0) { return 'مبلغ باید عدد غیرمنفی (' + moneyLabel() + ') باشد.'; }
+        if (moneyUnit() === 'toman' && Math.round(n * 10) !== n * 10) { return 'مبلغ در حالت تومان حداکثر یک رقم اعشار می‌پذیرد.'; }
+        if (moneyUnit() !== 'toman' && Math.floor(n) !== n) { return 'مبلغ باید عدد صحیح (' + moneyLabel() + ') باشد.'; }
+        return null;
+    }
+    // نمایشِ مبلغِ payload با واحدِ همین مطب (جایگزینِ rial() در همهٔ نمایش‌ها)
+    function dispMoney(value) {
+        var v = dispVal(value);
+        var cur = moneyUnit() === 'toman' ? 'تومان' : 'IRR';
+        if (money) return money.format(v, cur);
+        return String(v === null || v === undefined ? '—' : v) + ' ' + moneyLabel();
+    }
+    // برچسبِ واحدِ متن‌های ثابت صفحه + aria-label ورودی‌ها را هم‌راستا می‌کند
+    function refreshUnitLabels() {
+        document.querySelectorAll('[data-cpms-money-unit]').forEach(function (el) { el.textContent = moneyLabel(); });
+        document.querySelectorAll('[data-cpms-money-aria]').forEach(function (el) { el.setAttribute('aria-label', String(el.getAttribute('data-cpms-money-aria')) + ' ' + moneyLabel()); });
+    }
     function rial(value) {
         if (money) return money.rial(value);
         return String(value === null || value === undefined ? '—' : value) + ' ریال';
@@ -267,11 +315,11 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (data.default_fee === null || data.default_fee === undefined) {
             fee = 'تعرفه پیشفرض فعلی: تنظیم نشده';
         } else if (!Number(data.location_id)) {
-            fee = 'تعرفه پیشفرض فعلی (کلی مطب): ' + rial(data.default_fee);
+            fee = 'تعرفه پیشفرض فعلی (کلی مطب): ' + dispMoney(data.default_fee);
         } else if (data.default_fee_is_location_own) {
-            fee = 'تعرفهٔ این محل: ' + rial(data.default_fee);
+            fee = 'تعرفهٔ این محل: ' + dispMoney(data.default_fee);
         } else {
-            fee = 'تعرفهٔ کلی مطب؛ برای این محل تعرفهٔ جدا ثبت نشده است: ' + rial(data.default_fee);
+            fee = 'تعرفهٔ کلی مطب؛ برای این محل تعرفهٔ جدا ثبت نشده است: ' + dispMoney(data.default_fee);
         }
         return head + fee + ' — سیاست: ' + (data.fee_policy || 'تعرفه هر ویزیت هنگام پذیرش ثبت میشود');
     }
@@ -366,7 +414,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
                 return loadContext();
             }
             contextLabel.textContent = contextLabelText(data);
-            document.querySelector('[data-role="pricing-default-amount"]').value = data.default_fee === null ? '' : String(data.default_fee);
+            document.querySelector('[data-role="pricing-default-amount"]').value = data.default_fee === null ? '' : String(dispVal(data.default_fee));
             if (!data.can_edit) setStatus('دسترسی ویرایش تعرفه برای این حساب فعال نیست.', 'error');
         });
     }
@@ -412,14 +460,14 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         billingNode.hidden = false;
         document.querySelector('[data-role="pricing-visit-title"]').textContent = 'صورتحساب ویزیت ' + data.visit_id + ' — ' + (data.patient_name || '');
         statsNode.textContent = '';
-        stat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : rial(data.default_fee));
-        stat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + rial(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee)));
-        stat('تعرفه اختصاصی این ویزیت', data.override_fee === null ? 'بدون تغییر' : rial(data.override_fee));
-        stat('تعرفه اعمالشده ویزیت', rial(data.effective_fee === null ? 0 : data.effective_fee));
-        stat('جمع خدمات اضافی', rial(data.charges_total));
-        stat('جمع کل', rial(data.expected_total));
-        stat('مبلغ پرداختشده', rial(data.paid_amount));
-        stat('مانده بدهی', rial(data.remaining_balance));
+        stat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : dispMoney(data.default_fee));
+        stat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + dispMoney(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : dispMoney(data.snapshot_fee)));
+        stat('تعرفه اختصاصی این ویزیت', data.override_fee === null ? 'بدون تغییر' : dispMoney(data.override_fee));
+        stat('تعرفه اعمالشده ویزیت', dispMoney(data.effective_fee === null ? 0 : data.effective_fee));
+        stat('جمع خدمات اضافی', dispMoney(data.charges_total));
+        stat('جمع کل', dispMoney(data.expected_total));
+        stat('مبلغ پرداختشده', dispMoney(data.paid_amount));
+        stat('مانده بدهی', dispMoney(data.remaining_balance));
         stat('وضعیت پرداخت', data.payment_status_label);
         stat('منبع تعرفه', feeSourceLabel(data.fee_source));
         stat('سیاست تعرفه', data.fee_policy || 'تغییر تعرفه پیشفرض، ویزیتهای ثبتشده را تغییر نمیدهد');
@@ -436,9 +484,9 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         charges.forEach(function (charge) {
             var row = document.createElement('tr');
             row.appendChild(cell(charge.description, 'شرح'));
-            row.appendChild(cell(rial(charge.unit_amount), 'مبلغ واحد'));
+            row.appendChild(cell(dispMoney(charge.unit_amount), 'مبلغ واحد'));
             row.appendChild(cell(String(charge.quantity), 'تعداد'));
-            row.appendChild(cell(rial(charge.line_total), 'جمع'));
+            row.appendChild(cell(dispMoney(charge.line_total), 'جمع'));
             row.appendChild(cell(charge.note || '—', 'توضیح'));
             var actionCell = document.createElement('td');
             actionCell.dataset.label = 'اقدام';
@@ -473,8 +521,8 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             var row = document.createElement('tr');
             row.appendChild(cell(item.description, 'شرح'));
             row.appendChild(cell(String(item.quantity), 'تعداد'));
-            row.appendChild(cell(rial(item.unit_price), 'مبلغ واحد'));
-            row.appendChild(cell(rial(item.amount), 'مبلغ'));
+            row.appendChild(cell(dispMoney(item.unit_price), 'مبلغ واحد'));
+            row.appendChild(cell(dispMoney(item.amount), 'مبلغ'));
             itemsNode.appendChild(row);
         });
 
@@ -513,8 +561,8 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         }).then(function (value) {
             if (value === null || state.visitId !== visitId) return null;
             description = value;
-            return window.CpmsDialog.prompt('مبلغ واحد (ریال)', {
-                value: String(charge.unit_amount),
+            return window.CpmsDialog.prompt('مبلغ واحد (' + moneyLabel() + ')', {
+                value: String(dispVal(charge.unit_amount)),
                 required: true,
                 requiredMessage: 'مبلغ واحد الزامی است.'
             });
@@ -528,8 +576,10 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             });
         }).then(function (quantity) {
             if (quantity === null || state.visitId !== visitId) return;
+            var amountError = checkDispMoney(amount);
+            if (amountError) { setStatus(amountError, 'error'); return; }
             mutate('/staff/portal/pricing/visits/' + visitId + '/charges/' + charge.id, 'PUT', {
-                description: description, amount: Number(amount), quantity: Number(quantity), note: charge.note || ''
+                description: description, amount: toRial(Number(amount)), quantity: Number(quantity), note: charge.note || ''
             }, 'خدمت به‌روز شد.');
         });
     }
@@ -552,6 +602,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     clinicSelect.addEventListener('change', function () {
         state.clinicId = Number(clinicSelect.value || 0);
         state.visitId = 0; state.billing = null; billingNode.hidden = true;
+        refreshUnitLabels();
         connect().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });
     });
     clinicianSelect.addEventListener('change', function () {
@@ -570,7 +621,9 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     document.querySelector('[data-role="pricing-save-default"]').addEventListener('click', function () {
         var amount = Number(document.querySelector('[data-role="pricing-default-amount"]').value);
         var locationId = Number(document.querySelector('[data-role="pricing-default-location"]').value || 0);
-        var payload = { amount: amount, location_id: locationId };
+        var defaultFeeError = checkDispMoney(amount);
+        if (defaultFeeError) { setStatus(defaultFeeError, 'error'); return; }
+        var payload = { amount: toRial(amount), location_id: locationId };
         if (state.clinicianId) payload.clinician_id = state.clinicianId;
         request('/staff/portal/pricing/default-fee', 'POST', payload)
             .then(function () { return connect().then(function () { setStatus('تعرفه ذخیره شد.', ''); }); })
@@ -579,9 +632,12 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     document.querySelector('[data-role="pricing-charge-form"]').addEventListener('submit', function (event) {
         event.preventDefault();
         if (!state.visitId) { setStatus('ابتدا یک ویزیت انتخاب کنید.', 'error'); return; }
+        var chargeAmount = Number(document.querySelector('[data-role="pricing-charge-amount"]').value);
+        var chargeError = checkDispMoney(chargeAmount);
+        if (chargeError) { setStatus(chargeError, 'error'); return; }
         mutate('/staff/portal/pricing/visits/' + state.visitId + '/charges', 'POST', {
             description: document.querySelector('[data-role="pricing-charge-description"]').value,
-            amount: Number(document.querySelector('[data-role="pricing-charge-amount"]').value),
+            amount: toRial(chargeAmount),
             quantity: Number(document.querySelector('[data-role="pricing-charge-quantity"]').value || 1),
             note: document.querySelector('[data-role="pricing-charge-note"]').value
         }, 'خدمت اضافه شد.');
@@ -590,11 +646,15 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     document.querySelector('[data-role="pricing-override-form"]').addEventListener('submit', function (event) {
         event.preventDefault();
         if (!state.visitId) { setStatus('ابتدا یک ویزیت انتخاب کنید.', 'error'); return; }
+        var overrideAmount = Number(document.querySelector('[data-role="pricing-override-amount"]').value);
+        var overrideError = checkDispMoney(overrideAmount);
+        if (overrideError) { setStatus(overrideError, 'error'); return; }
         mutate('/staff/portal/pricing/visits/' + state.visitId + '/consultation-fee', 'POST', {
-            amount: Number(document.querySelector('[data-role="pricing-override-amount"]').value)
+            amount: toRial(overrideAmount)
         }, 'تعرفه ویزیت ثبت شد.');
     });
     renderClinics();
+    refreshUnitLabels();
     connect().catch(function (error) { setStatus(error.message || 'دریافت اطلاعات ناموفق بود.', 'error'); });
     window.setInterval(function () {
         if (document.visibilityState !== 'visible' || !state.visitId) return;

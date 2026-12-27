@@ -118,9 +118,16 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
         'invoice',
     ];
 
-    /** Finance/device vocabulary this slice must NOT grow into the module. */
+    /**
+     * Finance/device vocabulary this slice must NOT grow into the module.
+     * `online` is forbidden as a capture offering in any quoting/spacing or
+     * option-text form (regex tier at the usage site, FIX-SCOPE-2 item 3), matching
+     * the Phase12Slice3/Day2 contract: historical online payments keep their
+     * Persian display label (`online: 'آنلاین'`) but are never offered for
+     * capture in the module.
+     */
     private const FORBIDDEN_MODULE_VOCABULARY = [
-        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'online',
+        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue',
         'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant',
     ];
 
@@ -826,6 +833,14 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
             }
             self::assertStringNotContainsString($forbidden, strtolower($template), 'out-of-scope vocabulary must not appear: ' . $forbidden);
         }
+        // FIX-FINAL-4 item 3 — stop chasing capture forms: the ONLY allowed
+        // `online` occurrences are the exact historical display label in
+        // the two label maps. Remove that exact text; afterwards no
+        // `online` (case-insensitive) may remain anywhere in the template.
+        $historical_label = "online: 'آنلاین'";
+        self::assertSame(2, substr_count($template, $historical_label), 'historical online label must be present in both label maps');
+        $template_without_label = str_replace($historical_label, '', $template);
+        self::assertStringNotContainsStringIgnoringCase('online', $template_without_label, 'no online beyond the historical display label may remain');
         // The single standard HTML5 viewport token (`width=device-width`) is
         // core responsive markup, not integration vocabulary: neutralize
         // exactly that token; any other `device` occurrence still fails, and

@@ -1068,8 +1068,26 @@
 				var matching = slots.filter(function (slot) {
 					return toInt(slot && slot.location_id) === toInt(locationId);
 				});
+				// CPMS-20261224-065 part C1 — a closed day carries no slot on purpose.
+				// It is kept (with its Persian note) so the calendar can say "closed"
+				// instead of dropping the day. It contributes no bookable slot.
+				var isClosed = !!day && day.closed === true;
 				if (matching.length > 0) {
-					filtered.push({ date: day.date, jalali: day.jalali, slots: matching });
+					filtered.push({
+						date: day.date,
+						jalali: day.jalali,
+						slots: matching,
+						closed: isClosed,
+						closed_note: isNonEmptyString(day.closed_note) ? day.closed_note : ''
+					});
+				} else if (isClosed) {
+					filtered.push({
+						date: day.date,
+						jalali: day.jalali,
+						slots: [],
+						closed: true,
+						closed_note: isNonEmptyString(day.closed_note) ? day.closed_note : ''
+					});
 				}
 			}
 			return filtered;
@@ -1124,20 +1142,44 @@
 
 		/* ---------------- A1: مرورِ نوبت‌های آزاد (مسیرِ موجود) ---------------- */
 
+		/**
+		 * CPMS-20261224-065 part C1 — mark a rendered day as closed and show the
+		 * Persian note the server sent. A closed day renders no slot button, so it
+		 * is not pickable, and it is labelled rather than left blank.
+		 */
+		function applyClosedState(dayNode, day) {
+			if (!dayNode || !day || day.closed !== true) {
+				return false;
+			}
+			dayNode.setAttribute('data-closed', 'true');
+			var note = isNonEmptyString(day.closed_note) ? day.closed_note : 'تعطیل — این روز مطب تعطیل است و نوبت‌دهی ندارد.';
+			var noteNode = dayNode.querySelector('[data-fill="closed-note"]');
+			if (noteNode) {
+				noteNode.textContent = note;
+				noteNode.hidden = false;
+			}
+			return true;
+		}
+
 		function buildDay(day) {
 			if (!day || typeof day !== 'object') {
 				return null;
 			}
 
 			var slots = Array.isArray(day.slots) ? day.slots : [];
-			if (slots.length === 0) {
+			// CPMS-20261224-065 part C1 — a closed day has no slots on purpose; it is
+			// rendered so the Persian "closed" note is visible.
+			var isClosed = day.closed === true;
+			if (slots.length === 0 && !isClosed) {
 				return null;
 			}
+
 
 			var dayNode = templateNode(root, 'day');
 			if (!dayNode) {
 				return null;
 			}
+			applyClosedState(dayNode, day);
 
 			// برچسب Jalali **همان‌طور که سرور فرستاده** — بدون هیچ تبدیلی.
 			var label = isNonEmptyString(day.jalali) ? day.jalali : (isNonEmptyString(day.date) ? day.date : '');
@@ -1147,6 +1189,7 @@
 			var rendered = 0;
 
 			for (var i = 0; i < slots.length; i++) {
+				if (isClosed) { break; }
 				var slotNode = buildSlot(day, slots[i]);
 				if (slotNode && slotsHost) {
 					slotsHost.appendChild(slotNode);
@@ -1154,7 +1197,7 @@
 				}
 			}
 
-			return rendered > 0 ? dayNode : null;
+			return rendered > 0 || isClosed ? dayNode : null;
 		}
 
 		function buildSlot(day, slot) {
@@ -1242,7 +1285,9 @@
 					}
 				}
 				cell.setAttribute('data-date', entry.date);
-				if (rendered === 0) {
+				// CPMS-20261224-065 part C1 — the closed day is labelled, not bookable.
+				var closedCell = dayData ? applyClosedState(cell, dayData) : false;
+				if (closedCell || rendered === 0) {
 					cell.setAttribute('data-empty', 'true');
 				}
 				daysHost.appendChild(cell);
@@ -1871,6 +1916,7 @@
 				var details = root.querySelector('[data-role="reg-details"]');
 				if (details) {
 					details.hidden = false;
+					enhanceRegistrationDate(root.querySelector('[data-role="reg-birth-date"]'));
 				}
 				setNodeMessage(status, '');
 				var givenInput = root.querySelector('[data-role="reg-given-name"]');
@@ -1883,7 +1929,22 @@
 			});
 		}
 
-		function regSubmit() {
+		function enhanceRegistrationDate(input) {
+		if (input && input.getAttribute('data-cpms-registration-date') === '1') {
+			import('./cpms-registration-date.mjs').then(function (module) { return module.attach(input); }).catch(function () {
+				input.readOnly = true;
+				if (!input.parentNode.querySelector('[data-calendar-retry]')) {
+					var retry = document.createElement('a');
+					retry.setAttribute('data-calendar-retry', '1');
+					retry.href = window.location.href;
+					retry.textContent = 'تقویم بارگیری نشد؛ برای تلاش دوباره صفحه را باز کنید.';
+					input.parentNode.appendChild(retry);
+				}
+			});
+		}
+	}
+
+	function regSubmit() {
 			var mobileInput = root.querySelector('[data-role="reg-mobile"]');
 			var givenInput = root.querySelector('[data-role="reg-given-name"]');
 			var familyInput = root.querySelector('[data-role="reg-family-name"]');
@@ -1929,8 +1990,8 @@
 				nidInput.focus();
 				return;
 			}
-			if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
-				setNodeMessage(status, 'تاریخ تولد را به صورت YYYY-MM-DD وارد کنید.');
+			if ((birthInput.validity && !birthInput.validity.valid) || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) {
+				setNodeMessage(status, 'تاریخ تولد معتبر وارد کنید.');
 				birthInput.focus();
 				return;
 			}

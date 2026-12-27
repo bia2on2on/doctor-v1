@@ -96,7 +96,8 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
   self::assertSame('نام کلینیک', $generic['name_label'], 'legacy installs without a selection keep the previous wording');
   self::assertSame('', $generic['guidance'], 'legacy installs get no invented guidance');
   self::assertSame($generic, FacilityTypeCatalog::type_profile('forged_type'));
-  self::assertFalse(FacilityTypeCatalog::supports_multi_clinic_provisioning());
+  // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24).
+  self::assertTrue(FacilityTypeCatalog::supports_multi_clinic_provisioning());
  }
  public function testReceptionFinanceUsersStepIsExplicitlyOptionalAndNeverUnenforceableRequired(): void {
   foreach (['simple_practice','multi_doctor_clinic','hospital_network','medical_building'] as $flow) {
@@ -211,10 +212,13 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
   $uid3 = self::factory()->user->create(['role'=>'administrator']);
   $this->switchActorWithMembership($uid3, $clinicId);
   $html = $this->renderStep('review');
-  self::assertStringContainsString('data-cpms-multi-clinic-blocked',$html,'medical-building disclosure resumes for a third admin');
+  // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24): the
+  // resumed disclosure is now the OPEN one - the medical building is set up in this
+  // wizard - and it resumes identically for a third admin.
+  self::assertStringContainsString('data-cpms-building-provisioning-open="1"',$html,'medical-building disclosure resumes for a third admin (ADR-0032)');
   self::assertStringContainsString('data-cpms-building-handoff="1"',$html,'review step carries the explicit Organization Manager provisioning handoff');
   self::assertStringContainsString('page=cpms-organizations',$html);
-  self::assertStringContainsString('هیچ محدودهٔ مستأجری از اینجا حدس زده نمی‌شود',$html);
+  self::assertStringContainsString('هر مطب یک درمانگاه مستقل با مرز دادهٔ جداگانه است',$html,'review states that each practice is its own Clinic with its own data boundary');
  }
  public function testStoredStructureIsResumableForAnotherAuthorizedAdminWithoutWrites(): void {
   $uid = $this->authorize();
@@ -223,12 +227,14 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
   // compatibility policy; 'other' + medical_building is the sanctioned combo.
   self::assertSame('', CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'other','structure'=>'medical_building'],$uid));
   self::assertSame('medical_building',(string)App::settings()->get('setup.facility_structure'));
-  self::assertSame(['facility','clinic','locations','review','finish'], array_column(CpmsSetupWizard::active_steps(),'id'), 'the selecting admin sees the stored adaptive flow');
+  // ADR-0032: the medical-building flow now carries its own two steps - the building
+  // identity with its manager, then the practices - instead of the single-Clinic ones.
+  self::assertSame(['facility','building','practices','review','finish'], array_column(CpmsSetupWizard::active_steps(),'id'), 'the selecting admin sees the stored adaptive flow');
   $other = self::factory()->user->create(['role'=>'administrator']);
   $this->switchActorWithMembership($other, $clinicId);
-  self::assertSame(['facility','clinic','locations','review','finish'], array_column(CpmsSetupWizard::active_steps(),'id'), 'stored structure must drive the same adaptive flow for every authorized manager');
+  self::assertSame(['facility','building','practices','review','finish'], array_column(CpmsSetupWizard::active_steps(),'id'), 'stored structure must drive the same adaptive flow for every authorized manager');
   $html = $this->renderStep('review');
-  self::assertStringContainsString('data-cpms-multi-clinic-blocked',$html,'the stored medical-building structure drives the fail-closed disclosure for the other admin');
+  self::assertStringContainsString('data-cpms-building-provisioning-open="1"',$html,'the stored medical-building structure drives the ADR-0032 disclosure for the other admin');
   self::assertSame('',(string) get_user_meta($other,'cpms_onboarding_facility_type',true),'reading the flow must never write user-meta for the other admin');
   self::assertSame('',(string) get_user_meta($other,'cpms_onboarding_structure',true));
   self::assertSame('other',(string)App::settings()->get('setup.facility_type'));
@@ -375,23 +381,29 @@ final class FacilityAdaptiveFlowEvolutionTest extends WP_UnitTestCase {
   self::assertSame('',(string) get_user_meta($admin,'cpms_onboarding_facility_type',true));
   $_POST = $prev;
  }
- public function testMedicalBuildingFinishStaysFailClosedAndDisclosesProvisioningHandoff(): void {
-  $uid = $this->authorize();
-  self::assertSame('', CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'other','structure'=>'medical_building'],$uid));
-  $before = $this->tenantSnapshot();
-  $html = $this->renderStep('facility');
-  self::assertStringContainsString('data-cpms-multi-clinic-blocked',$html);
-  self::assertStringContainsString('page=cpms-organizations',$html,'multi-Clinic provisioning stays behind the Organization Manager screen');
-  $html = $this->renderStep('review');
-  self::assertStringContainsString('data-cpms-building-handoff="1"',$html,'review states the explicit provisioning handoff: no tenant scope is guessed here');
-  self::assertStringContainsString('درمانگاه مستقلِ جدید نمی‌سازد',$html);
-  $ref = new \ReflectionMethod(CpmsSetupWizard::class,'saveFinish'); $ref->setAccessible(true);
-  $err = $ref->invoke(null, App::settings(), $uid);
-  self::assertNotSame('',$err,'medical building completion must stay fail-closed in the wizard');
-  self::assertFalse((bool)App::settings()->get(CpmsSetupWizard::COMPLETE_KEY,false));
-  self::assertSame($before,$this->tenantSnapshot(),'the refused finish must not create or alter any Clinic row');
-  self::assertFalse(FacilityTypeCatalog::flow_supports_provisioning('medical_building'));
- }
+public function testMedicalBuildingFinishStaysFailClosedUntilARealBuildingRunAndDisclosesProvisioning(): void {
+ $uid = $this->authorize();
+ self::assertSame('', CpmsSetupWizard::save_facility(App::settings(),['facility_type'=>'other','structure'=>'medical_building'],$uid));
+ $before = $this->tenantSnapshot();
+ $html = $this->renderStep('facility');
+ // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24): the
+ // wizard now states, in beginner-readable Persian, that the medical building IS
+ // set up here, and the Organization Manager screen stays reachable.
+ self::assertStringContainsString('data-cpms-building-provisioning-open="1"',$html,'ADR-0032: the wizard discloses that the building is set up in this wizard');
+ self::assertStringContainsString('page=cpms-organizations',$html,'the Organization Manager screen stays reachable for the building list and its lifecycle');
+ // Refusal kept: the closed marker stays in the source as the fail-closed branch.
+ self::assertStringContainsString('data-cpms-multi-clinic-blocked',(string)file_get_contents(dirname(__DIR__,2).'/src/Admin/CpmsSetupWizard.php'),'the fail-closed branch stays in the wizard source');
+ $html = $this->renderStep('review');
+ self::assertStringContainsString('data-cpms-building-handoff="1"',$html,'review states the provisioning of the medical building: no tenant scope is guessed here');
+ self::assertStringContainsString('هر مطب یک درمانگاه مستقل با مرز دادهٔ جداگانه است',$html);
+ $ref = new \ReflectionMethod(CpmsSetupWizard::class,'saveFinish'); $ref->setAccessible(true);
+ $err = $ref->invoke(null, App::settings(), $uid);
+ self::assertNotSame('',$err,'an open gate without a real building run must still be refused');
+ self::assertStringContainsString('راه‌اندازی ساختمان پزشکان هنوز کامل نیست',(string)$err,'the refusal names the missing real building run');
+ self::assertFalse((bool)App::settings()->get(CpmsSetupWizard::COMPLETE_KEY,false));
+ self::assertSame($before,$this->tenantSnapshot(),'the refused finish must not create or alter any Clinic row');
+ self::assertTrue(FacilityTypeCatalog::flow_supports_provisioning('medical_building'));
+}
  public function testHospitalStructureOverrideCanNeverBypassOutpatientSafety(): void {
   $uid = $this->authorize();
   $before = $this->tenantSnapshot();

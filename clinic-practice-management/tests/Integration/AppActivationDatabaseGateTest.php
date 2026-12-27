@@ -37,6 +37,9 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
     /** @var array<string, mixed> */
     private array $globalsBackup = [];
 
+    /** cpms_jobs MAX(id) at setUp: only rows above it are this test's to delete. */
+    private int $jobsBaselineId = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -46,6 +49,9 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
         // migrations this class exercises never run through the harness's
         // temporary-table rewrite (no shadow tables on the shared connection).
         $this->withRealTables(static fn (): array => App::migrations()->migrate());
+        $this->jobsBaselineId = (int) App::db()->fetchValue(
+            'SELECT COALESCE(MAX(id), 0) FROM ' . App::db()->table('cpms_jobs')
+        );
         App::reset_database_compatibility_state_for_tests();
         delete_transient('cpms_migrate_lock');
 
@@ -71,6 +77,25 @@ final class AppActivationDatabaseGateTest extends WP_UnitTestCase
             }
             wp_set_current_user(0);
             parent::tearDown();
+            // The F1 activation worker is a separate PHP process on the same DB:
+            // its supported-mode activate_plugin() runs App::activate() ->
+            // scheduleRecurringJobs(), which commits the recurring seed jobs
+            // (autocommit in the worker) outside this process's transaction, so
+            // the parent rollback above cannot remove them. Delete exactly
+            // those worker-seeded queued rows now (after the rollback, so the
+            // delete autocommits and cannot be resurrected; no COMMIT of the
+            // parent transaction, which would also commit unrelated state).
+            // Left queued, they are due jobs for every later test that claims
+            // from the shared queue. FIX-SCOPE-2 item 4 — scoped to rows above
+            // this test's setUp baseline: rows other tests committed earlier
+            // are theirs to clean up, not this tearDown's to purge.
+            $seedTypes    = array_merge(array_keys(App::RECURRING_JOBS), ['recall.reminder']);
+            $placeholders = implode(',', array_fill(0, count($seedTypes), '%s'));
+            App::db()->query(
+                'DELETE FROM ' . App::db()->table('cpms_jobs')
+                . ' WHERE status = %s AND type IN (' . $placeholders . ') AND id > %d',
+                array_merge([\ClinicCore\Infrastructure\Queue\JobQueue::QUEUED], $seedTypes, [$this->jobsBaselineId])
+            );
         }
     }
 

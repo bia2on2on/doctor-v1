@@ -560,13 +560,27 @@ final class Phase2JobScopeRedFoundationTest extends WP_UnitTestCase
         $registered = self::registeredJobTypesFromProduction();
         $recurring = self::recurringJobTypesFromProduction();
 
+        // CPMS-20261224-065 / CPMS-20261224-066C — expectation updated, method kept.
+        //
+        // OLD (release 1): 16 registered job types.
+        // NEW (release 2): 17. CPMS-20261224-052 added the return-reminder dispatch
+        // `recall.reminder` to App::dispatcher(). Without a scope classification the
+        // production dispatcher rejected the type with JOB_SCOPE_UNCLASSIFIED and the
+        // request ended in a PHP fatal, which is what part C3 of mission 065 measured.
+        //
+        // Mission 065 first classified it SWEEP. CPMS-20261224-066C reclassifies it
+        // TENANT, per clinic: App::scheduleRecurringJobs() now enqueues one
+        // `recall.reminder` job per ACTIVE Clinic with payload {clinic_id}, and
+        // RecallReminderHandler validates that Clinic before dispatching. The
+        // scheduled count below stays 12, because `recall.reminder` is enqueued per
+        // Clinic by the scheduler itself and is not listed in App::RECURRING_JOBS.
         self::assertCount(
-            16,
+            17,
             $registered,
-            'canonical design §A-3 plus Classic V1 cancellation outbox records exactly 16 registered job types; actual: ' . implode(', ', $registered)
+            'canonical design §A-3 plus Classic V1 cancellation outbox records 17 registered job types; actual: ' . implode(', ', $registered)
         );
         // R4 (1.0, owner decision): no-show is MANUAL-ONLY, so `visits.no_show` is
-        // still REGISTERED (16 above) but no longer SCHEDULED — 13 → 12. This is a
+        // still REGISTERED (17 above) but no longer SCHEDULED — 13 → 12. This is a
         // deliberate product change, not registry drift.
         self::assertCount(
             12,
@@ -584,12 +598,25 @@ final class Phase2JobScopeRedFoundationTest extends WP_UnitTestCase
             'every RECURRING_JOBS type must also be registered in App::dispatcher()'
         );
 
-        $eventDriven = array_values(array_diff($registered, $recurring));
+        $eventDriven = array_values(array_diff($registered, $recurring, ['recall.reminder']));
         sort($eventDriven);
+        // CPMS-20261224-065 / CPMS-20261224-066C — expectation updated, method kept.
+        //
+        // Release 1 pinned four event-driven types: appointment.cancel_notify,
+        // report.export, sms.send and visits.no_show (the canonical three plus the
+        // R4-registered-but-unscheduled no-show sweep).
+        //
+        // Mission 065 briefly made it five, because CPMS-20261224-052 registered
+        // recall.reminder without adding it to App::RECURRING_JOBS.
+        // CPMS-20261224-066C makes the scheduler enqueue one recall.reminder job per
+        // ACTIVE Clinic, so the type is tenant-scheduled rather than event-driven and
+        // is excluded from this set by the array_diff above. The expected set is
+        // therefore back to the release-1 four, and the assertion still pins it
+        // exactly, so registry drift is still caught.
         self::assertSame(
             ['appointment.cancel_notify', 'report.export', 'sms.send', 'visits.no_show'],
             $eventDriven,
-            'event-driven (non-recurring) registered types: the canonical three plus the R4-registered-but-unscheduled no-show sweep'
+            'event-driven (non-recurring) registered types: the canonical three and the R4-registered-but-unscheduled no-show sweep'
         );
     }
 
@@ -634,7 +661,9 @@ final class Phase2JobScopeRedFoundationTest extends WP_UnitTestCase
         // (M-2 RESOLVED: handwriting.gc — S → W؛ مالکیتِ پر-ردیفِ
         //  versions→pages→documents.clinic_id + سیاستِ Clinic-owned.)
         self::assertSame(
-            [JobScopeClass::TENANT => 3, JobScopeClass::SYSTEM => 6, JobScopeClass::SWEEP => 7],
+            // CPMS-20261224-065 — 'recall.reminder' (added by CPMS-20261224-052) is
+            // classified SWEEP, so the sweep count is 8 on the combined tree.
+            [JobScopeClass::TENANT => 4, JobScopeClass::SYSTEM => 6, JobScopeClass::SWEEP => 7],
             JobScopeRegistry::countsByClass(),
             'RT-12: the T/S/W distribution must match canonical design §A-3'
         );

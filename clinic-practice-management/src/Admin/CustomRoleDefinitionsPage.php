@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Roles\CustomRoleManagementException;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -72,7 +75,7 @@ final class CustomRoleDefinitionsPage {
 
 	public static function render(): void {
 		if ( ! current_user_can( 'read' ) ) {
-			wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+			RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 
 		$actor  = (int) get_current_user_id();
@@ -611,7 +614,7 @@ final class CustomRoleDefinitionsPage {
 
 	private static function assert_entry(): void {
 		if ( ! current_user_can( 'read' ) ) {
-			wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), 403 );
+			RefusalNotice::die_with( 'no_capability' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
 		}
 	}
 

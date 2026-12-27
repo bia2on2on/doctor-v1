@@ -131,21 +131,24 @@ final class FacilityAwareStepTitlesAndHeadingTest extends WP_UnitTestCase {
     }
 
     /** @dataProvider facilityHeadingCases */
-    public function testActiveStepHeadingNamesTheSelectedFacilityAndStep(string $facility, string $structure): void {
+    public function testActiveStepHeadingNamesTheSelectedFacilityAndStep(string $facility, string $structure, string $step_id = 'clinic', string $fallback_title = 'اطلاعات کلینیک'): void {
         $uid = $this->authorize();
         $this->selectFacility($uid, $facility, $structure);
-        $html = $this->renderStep('clinic');
+        $html = $this->renderStep($step_id);
         $expected = FacilityTypeCatalog::wizard_heading($facility) . ' — '
-            . FacilityTypeCatalog::step_title($facility, 'clinic', 'اطلاعات کلینیک');
+            . FacilityTypeCatalog::step_title($facility, $step_id, $fallback_title);
         self::assertStringContainsString($expected, $html);
     }
 
     public static function facilityHeadingCases(): array {
         return [
-            'practice' => ['doctor_practice', 'single'],
-            'hospital' => ['hospital', 'hospital_network'],
-            'medical building' => ['other', 'medical_building'],
-            'dental' => ['dental_clinic', 'multi_doctor'],
+            'practice' => ['doctor_practice', 'single', 'clinic', 'اطلاعات کلینیک'],
+            'hospital' => ['hospital', 'hospital_network', 'clinic', 'اطلاعات کلینیک'],
+            // ADR-0032 (owner requirement approved by the technical manager, 2026-12-24):
+            // the medical building is opened in this wizard, so its flow now carries its
+            // own «ساختمان پزشکان» step instead of the single-Clinic «اطلاعات کلینیک» step.
+            'medical building' => ['other', 'medical_building', 'building', 'ساختمان پزشکان'],
+            'dental' => ['dental_clinic', 'multi_doctor', 'clinic', 'اطلاعات کلینیک'],
         ];
     }
 

@@ -8,7 +8,7 @@
  *          existing finance boundary.
  * Slice 3: bounded manual capture of one payment (partial or the exact
  *          remaining balance) against an existing invoice of the CURRENT
- *          trusted Location. Manual entry only — cash / card_pos / other are
+ *          trusted Location. New captures use cash / card_to_card / card_pos and are
  *          recorded by hand from what the operator reads off the payment
  *          instrument; nothing is captured automatically and no hardware is
  *          involved. The mutation delegates to the existing finance boundary.
@@ -119,6 +119,35 @@ if ( empty( $cpms_staff_embed ) ) {
     body.cpms-finance-printing [data-role="finance-receipt-hint"] { display: none !important; }
 }
 </style>
+<?php
+// Pack B — the actor's active memberships travel with the page, exactly as the
+// pricing module carries them, so the board can name its trusted Clinic in the
+// first request instead of waiting for an answer unavailable without one.
+$cpms_finance_board_clinics = array();
+foreach ( \ClinicCore\Bootstrap\App::membership_service()->active_memberships_for_user( (int) get_current_user_id() ) as $cpms_finance_membership ) {
+    $cpms_finance_cid = (int) ( $cpms_finance_membership['clinic_id'] ?? 0 );
+    if ( $cpms_finance_cid > 0 ) {
+        $cpms_finance_board_clinics[] = array(
+            'id'   => $cpms_finance_cid,
+            'name' => (string) ( $cpms_finance_membership['clinic_name'] ?? ( 'مطب ' . $cpms_finance_cid ) ),
+        );
+    }
+}
+// 067 — واحدِ نمایشِ مبلغِ هر مطبِ عضویت‌دار («ui.currency»): مبلغِ ذخیره‌شده و
+// payload ریال می‌ماند؛ فقط نمایش و ورودیِ فرم همان مطب تبدیل می‌شود (۱ تومان = ۱۰ ریال).
+$cpms_finance_cid         = (int) ( $cpms_finance_board_clinics[0]['id'] ?? 0 );
+$cpms_finance_money_units = array();
+foreach ( $cpms_finance_board_clinics as $cpms_finance_board_clinic ) {
+    try {
+        $cpms_finance_board_unit_raw = (string) \ClinicCore\Bootstrap\App::settingsFactory()->forClinic( (int) $cpms_finance_board_clinic['id'] )->get( 'ui.currency' );
+        $cpms_finance_money_units[ (string) $cpms_finance_board_clinic['id'] ] = 'toman' === $cpms_finance_board_unit_raw ? 'toman' : 'rial';
+    } catch ( \Throwable ) {
+        $cpms_finance_money_units[ (string) $cpms_finance_board_clinic['id'] ] = 'rial';
+    }
+}
+$cpms_finance_unit       = $cpms_finance_money_units[ (string) $cpms_finance_cid ] ?? 'rial';
+$cpms_finance_unit_label = 'toman' === $cpms_finance_unit ? 'تومان' : 'ریال';
+?>
 <main class="cpms-finance-board" data-role="finance-root" aria-labelledby="cpms-finance-board-title">
     <section class="cpms-finance-board__panel" aria-label="محدودهٔ عملیاتی مالی">
         <h2 class="cpms-finance-board__heading" id="cpms-finance-board-title">مالی — موقعیت عملیاتی جاری</h2>
@@ -144,7 +173,7 @@ if ( empty( $cpms_staff_embed ) ) {
         </div>
         <form class="cpms-finance-board__form" data-role="finance-issue-form" hidden>
             <p class="cpms-finance-board__target" data-role="finance-issue-target" aria-live="polite"></p>
-            <p class="cpms-finance-board__hint">مبالغ به ریال؛ جمع فاکتور در سرور محاسبه می‌شود.</p>
+            <p class="cpms-finance-board__hint">مبالغ به <span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>؛ جمع فاکتور در سرور محاسبه می‌شود.</p>
             <div class="cpms-finance-board__fields">
                 <label class="cpms-finance-board__field">شرح خدمت
                     <input type="text" maxlength="255" required data-role="finance-issue-description" aria-label="شرح خدمت">
@@ -152,8 +181,8 @@ if ( empty( $cpms_staff_embed ) ) {
                 <label class="cpms-finance-board__field">تعداد
                     <input type="number" min="0.5" step="0.5" value="1" required data-role="finance-issue-quantity" aria-label="تعداد">
                 </label>
-                <label class="cpms-finance-board__field">مبلغ واحد (ریال)
-                    <input type="number" min="0" step="1" required data-role="finance-issue-unit-price" aria-label="مبلغ واحد به ریال">
+                <label class="cpms-finance-board__field">مبلغ واحد (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)
+                    <input type="number" min="0" step="any" required data-role="finance-issue-unit-price">
                 </label>
             </div>
             <div class="cpms-finance-board__form-actions">
@@ -173,19 +202,19 @@ if ( empty( $cpms_staff_embed ) ) {
     </section>
     <section class="cpms-finance-board__panel" data-role="finance-billing" aria-label="صورتحساب تفصیلی ویزیت" hidden>
         <h2 class="cpms-finance-board__heading">صورتحساب تفصیلی ویزیت <span data-role="finance-billing-visit"></span></h2>
-        <p class="cpms-finance-board__hint">همه مبالغ به ریال است. تعرفه ویزیت پزشک، تعرفه اختصاصی بیمار و خدمات درمانی اضافی جداگانه نمایش داده میشوند. فاکتور نهایی و پرداختهای ثبتشده تغییر نمیکنند.</p>
+        <p class="cpms-finance-board__hint">همه مبالغ به <span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span> است. تعرفه ویزیت پزشک، تعرفه اختصاصی بیمار و خدمات درمانی اضافی جداگانه نمایش داده میشوند. فاکتور نهایی و پرداختهای ثبتشده تغییر نمیکنند.</p>
         <div class="cpms-finance-board__billing-stats" data-role="finance-billing-stats"></div>
         <h3 class="cpms-finance-board__heading">خدمات درمانی اضافی</h3>
         <div class="cpms-finance-board__table-wrap">
             <table class="cpms-finance-board__table">
-                <thead><tr><th>شرح</th><th>مبلغ واحد (ریال)</th><th>تعداد</th><th>جمع (ریال)</th><th>توضیح</th></tr></thead>
+                <thead><tr><th>شرح</th><th>مبلغ واحد (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)</th><th>تعداد</th><th>جمع (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)</th><th>توضیح</th></tr></thead>
                 <tbody data-role="finance-billing-charges"></tbody>
             </table>
         </div>
         <h3 class="cpms-finance-board__heading" style="margin-top:12px">اقلام فاکتور</h3>
         <div class="cpms-finance-board__table-wrap">
             <table class="cpms-finance-board__table">
-                <thead><tr><th>شرح</th><th>تعداد</th><th>مبلغ واحد (ریال)</th><th>مبلغ (ریال)</th></tr></thead>
+                <thead><tr><th>شرح</th><th>تعداد</th><th>مبلغ واحد (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)</th><th>مبلغ (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)</th></tr></thead>
                 <tbody data-role="finance-billing-items"></tbody>
             </table>
         </div>
@@ -201,14 +230,14 @@ if ( empty( $cpms_staff_embed ) ) {
         <form class="cpms-finance-board__form" data-role="finance-pay-form">
             <p class="cpms-finance-board__target" data-role="finance-pay-target" aria-live="polite"></p>
             <div class="cpms-finance-board__fields">
-                <label class="cpms-finance-board__field">مبلغ (ریال)
-                    <input type="number" min="1" step="1" required data-role="finance-pay-amount" aria-label="مبلغ پرداخت به ریال">
+                <label class="cpms-finance-board__field">مبلغ (<span data-cpms-money-unit><?php echo esc_html( $cpms_finance_unit_label ); ?></span>)
+                    <input type="number" min="1" step="any" required data-role="finance-pay-amount">
                 </label>
                 <label class="cpms-finance-board__field">روش پرداخت
                     <select data-role="finance-pay-method" aria-label="روش پرداخت">
-                        <option value="cash">نقد</option>
-                        <option value="card_pos">کارت‌خوان — ثبت دستی</option>
-                        <option value="other">سایر</option>
+                        <option value="cash">نقدی</option>
+                        <option value="card_to_card">کارت به کارت</option>
+                        <option value="card_pos">کارتخوان</option>
                     </select>
                 </label>
                 <label class="cpms-finance-board__field">شمارهٔ پیگیری (اختیاری)
@@ -282,24 +311,18 @@ if ( empty( $cpms_staff_embed ) ) {
 </main>
 <script type="application/json" id="cpms-finance-board-config">
 <?php
-// Pack B — the actor's active memberships travel with the page, exactly as the
-// pricing module carries them, so the board can name its trusted Clinic in the
-// first request instead of waiting for an answer unavailable without one.
-$cpms_finance_board_clinics = array();
-foreach ( \ClinicCore\Bootstrap\App::membership_service()->active_memberships_for_user( (int) get_current_user_id() ) as $cpms_finance_membership ) {
-    $cpms_finance_cid = (int) ( $cpms_finance_membership['clinic_id'] ?? 0 );
-    if ( $cpms_finance_cid > 0 ) {
-        $cpms_finance_board_clinics[] = array(
-            'id'   => $cpms_finance_cid,
-            'name' => (string) ( $cpms_finance_membership['clinic_name'] ?? ( 'مطب ' . $cpms_finance_cid ) ),
-        );
-    }
-}
+// Pack B — the actor's active memberships travel with the page (hoisted above
+// the markup so the static unit labels render without JavaScript), exactly as
+// the pricing module carries them, so the board can name its trusted Clinic in
+// the first request instead of waiting for an answer unavailable without one.
 $cpms_finance_board_config = array(
     'rest_root' => esc_url_raw( untrailingslashit( rest_url( 'clinic/v1' ) ) ),
     'nonce'     => esc_attr( wp_create_nonce( 'wp_rest' ) ),
     'clinics'   => $cpms_finance_board_clinics,
 );
+// 067 — نقشهٔ واحدِ نمایشِ هر مطب («ui.currency») به‌صورتِ کلیدِ جدا؛ بلوکِ
+// Pack B دست‌نخورده می‌ماند و فقط payload یک کلید بیشتر دارد.
+$cpms_finance_board_config['money_units'] = $cpms_finance_money_units;
 echo wp_json_encode( $cpms_finance_board_config ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- JSON config is encoded by wp_json_encode.
 ?>
 </script>
@@ -462,9 +485,9 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     function renderInvoice(invoice) {
         if (!invoice) return '<span class="cpms-finance-board__muted">فاکتور ثبت نشده</span>';
         return '<span class="cpms-finance-board__invoice"><strong>' + esc(invoiceStatusLabel(invoice.status)) + '</strong>' +
-            '<span>کل: ' + esc(moneyText(invoice.total, invoice.currency)) + '</span>' +
-            '<span>پرداخت‌شده: ' + esc(moneyText(invoice.paid, invoice.currency)) + '</span>' +
-            '<span>باقی‌مانده: ' + esc(moneyText(invoice.remaining, invoice.currency)) + '</span></span>';
+            '<span>کل: ' + esc(moneyDisp(invoice.total, invoice.currency)) + '</span>' +
+            '<span>پرداخت‌شده: ' + esc(moneyDisp(invoice.paid, invoice.currency)) + '</span>' +
+            '<span>باقی‌مانده: ' + esc(moneyDisp(invoice.remaining, invoice.currency)) + '</span></span>';
     }
     function operationalStamp(visit) {
         return esc(visit.operational_date) + (visit.jalali_date ? ' · ' + esc(visit.jalali_date) : '') + ' · ' + esc(visit.operational_time);
@@ -504,7 +527,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (!state.canCapture || !invoiceId) return;
         state.selectedInvoice = Number(invoiceId);
         state.paymentKey = paymentKey();
-        payTargetNode.textContent = 'فاکتور ' + patientName + ' — باقی‌ماندهٔ سرور: ' + moneyText(remaining, currency);
+        payTargetNode.textContent = 'فاکتور ' + patientName + ' — باقی‌ماندهٔ سرور: ' + moneyDisp(remaining, currency);
         payAmountInput.value = '';
         payMethodSelect.value = 'cash';
         payRefInput.value = '';
@@ -625,7 +648,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     function openCheckoutForm(visitId, patientName, remaining, currency) {
         if (!state.canCheckOut || !visitId) return;
         state.selectedCheckoutVisit = Number(visitId);
-        var summary = remaining ? ' — فاکتور: باقی‌ماندهٔ سرور ' + moneyText(remaining, currency) : ' — بدون فاکتور فعال';
+        var summary = remaining ? ' — فاکتور: باقی‌ماندهٔ سرور ' + moneyDisp(remaining, currency) : ' — بدون فاکتور فعال';
         checkoutTargetNode.textContent = 'خروج بیمار ' + patientName + summary;
         checkoutSubmitNode.disabled = false;
         checkoutPanel.hidden = false;
@@ -647,7 +670,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         return '<p class="cpms-finance-board__receipt-row"><span class="cpms-finance-board__muted">' + esc(label) + '</span><span>' + esc(value) + '</span></p>';
     }
     function methodLabel(method) {
-        var labels = { cash: 'نقد', card_pos: 'کارت‌خوان — ثبت دستی', other: 'سایر' };
+        var labels = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', online: 'آنلاین', other: 'سایر' };
         return labels[method] || method;
     }
     // The receipt body is a bounded projection of the server's durable
@@ -660,13 +683,13 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         var payments = Array.isArray(receipt.payments) ? receipt.payments : [];
         var itemRows = items.map(function (item) {
             return '<tr><td>' + esc(item.description) + '</td><td>' + esc(item.quantity) + '</td><td>' +
-                esc(moneyText(item.unit_price, currency)) + '</td><td>' + esc(moneyText(item.amount, currency)) +
+                esc(moneyDisp(item.unit_price, currency)) + '</td><td>' + esc(moneyDisp(item.amount, currency)) +
                 '</td></tr>';
         }).join('');
         var paymentRows = payments.map(function (payment) {
             return receiptRow(
                 String(payment.payment_number || '') + ' · ' + methodLabel(String(payment.method || '')) + ' · ' +
-                    moneyText(payment.amount, currency),
+                    moneyDisp(payment.amount, currency),
                 String(payment.paid_at || '') + (payment.jalali_paid_at ? ' · ' + String(payment.jalali_paid_at) : '')
             );
         }).join('');
@@ -678,12 +701,12 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             receiptRow('شمارهٔ فاکتور', receipt.invoice_number || '') +
             receiptRow('تاریخ فاکتور', String(receipt.invoice_date || '') + (receipt.jalali_invoice_date ? ' · ' + String(receipt.jalali_invoice_date) : '')) +
             '<table class="cpms-finance-board__receipt-table"><thead><tr><th>شرح</th><th>تعداد</th><th>مبلغ واحد</th><th>مبلغ</th></tr></thead><tbody>' + itemRows + '</tbody></table>' +
-            receiptRow('جمع جزء', moneyText(totals.subtotal, currency)) +
-            receiptRow('تخفیف', moneyText(totals.discount, currency)) +
-            receiptRow('مالیات', moneyText(totals.tax, currency)) +
-            '<p class="cpms-finance-board__receipt-row cpms-finance-board__receipt-total"><span>مبلغ کل</span><span>' + esc(moneyText(totals.total, currency)) + '</span></p>' +
-            receiptRow('پرداخت‌شده', moneyText(totals.paid_amount, currency)) +
-            receiptRow('باقی‌مانده', moneyText(totals.balance, currency)) +
+            receiptRow('جمع جزء', moneyDisp(totals.subtotal, currency)) +
+            receiptRow('تخفیف', moneyDisp(totals.discount, currency)) +
+            receiptRow('مالیات', moneyDisp(totals.tax, currency)) +
+            '<p class="cpms-finance-board__receipt-row cpms-finance-board__receipt-total"><span>مبلغ کل</span><span>' + esc(moneyDisp(totals.total, currency)) + '</span></p>' +
+            receiptRow('پرداخت‌شده', moneyDisp(totals.paid_amount, currency)) +
+            receiptRow('باقی‌مانده', moneyDisp(totals.balance, currency)) +
             paymentRows;
     }
     function openReceipt(visitId) {
@@ -781,6 +804,38 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (money && typeof money.rial === 'function') return money.rial(value);
         return String(value === null || value === undefined ? '—' : value) + ' ریال';
     }
+    // 067 — واحدِ نمایشِ مبلغِ همان مطبِ انتخاب‌شده: payload ریال می‌ماند؛ فقط
+    // نمایش و ورودی تبدیل می‌شود (۱ تومان = ۱۰ ریال). برچسب‌هایِ ثابت صفحه هم
+    // با تغییرِ مطب با refreshUnitLabels هم‌راستا می‌شوند.
+    var MONEY_UNITS = (config && config.money_units) || {};
+    function moneyUnit() {
+        return MONEY_UNITS[String(state.clinicId)] === 'toman' ? 'toman' : 'rial';
+    }
+    var MONEY_UNIT = moneyUnit();
+    var MONEY_LABEL = moneyUnit() === 'toman' ? 'تومان' : 'ریال';
+    function refreshUnitLabels() {
+        MONEY_UNIT = moneyUnit();
+        MONEY_LABEL = moneyUnit() === 'toman' ? 'تومان' : 'ریال';
+        document.querySelectorAll('[data-cpms-money-unit]').forEach(function (el) { el.textContent = MONEY_LABEL; });
+    }
+    // ریالِ ذخیره‌شده → مقدارِ نمایش (تومان: تقسیم بر ۱۰، حداکثر یک رقمِ اعشار)
+    function dispVal(value) {
+        var v = Math.round(Number(value || 0));
+        return moneyUnit() === 'toman' ? v / 10 : v;
+    }
+    // مقدارِ نمایش (ورودی فرم) → ریالِ ذخیره‌شده (عدد صحیح)
+    function toRial(value) {
+        var n = Number(value || 0);
+        return moneyUnit() === 'toman' ? Math.round(n * 10) : Math.round(n);
+    }
+    // نمایشِ مبلغِ payload با واحدِ همین مطب. CpmsMoney: کدِ IRR خودش «ریال»
+    // می‌شود؛ مسیرِ تنزل‌شده (asset نیامده) برچسبِ فارسیِ واحد را نگه می‌دارد
+    // تا هیچ مبلغی بی‌واحد رندر نشود.
+    function moneyDisp(value, currency) {
+        var v = dispVal(value);
+        if (money) return money.format(v, moneyUnit() === 'toman' ? MONEY_LABEL : (currency || 'IRR'));
+        return String(v === null || v === undefined ? '—' : v) + ' ' + MONEY_LABEL;
+    }
     // Amount whose cell label ALREADY carries the unit («مبلغ واحد (ریال)»):
     // digits only, never the unit twice. The degraded (no helper) path keeps
     // the unit so no amount is ever rendered without it.
@@ -803,25 +858,25 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         billingPanel.hidden = false;
         billingVisitNode.textContent = '— ' + (data.patient_name || '') + ' (ویزیت ' + Number(data.visit_id) + ')';
         billingStatsNode.innerHTML = [
-            billingStat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : rial(data.default_fee)),
-            billingStat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + rial(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : rial(data.snapshot_fee))),
-            billingStat('تعرفه اختصاصی ویزیت', data.override_fee === null ? 'بدون تغییر' : rial(data.override_fee)),
-            billingStat('تعرفه ویزیت اعمالشده', rial(data.effective_fee === null ? 0 : data.effective_fee)),
+            billingStat('تعرفه پیشفرض پزشک', data.default_fee === null ? 'تنظیم نشده' : moneyDisp(data.default_fee)),
+            billingStat('تعرفه ثبتشده هنگام پذیرش', data.snapshot_fee === null && typeof data.override_fee === 'number' ? 'مبلغ فعلی ویزیت: ' + moneyDisp(data.override_fee) : (data.snapshot_fee === null ? 'ثبت نشده' : moneyDisp(data.snapshot_fee))),
+            billingStat('تعرفه اختصاصی ویزیت', data.override_fee === null ? 'بدون تغییر' : moneyDisp(data.override_fee)),
+            billingStat('تعرفه ویزیت اعمالشده', moneyDisp(data.effective_fee === null ? 0 : data.effective_fee)),
             billingStat('منبع تعرفه', feeSourceLabel(data.fee_source)),
             billingStat('سیاست تعرفه', data.fee_policy || 'تغییر تعرفه پیش‌فرض، ویزیت‌های ثبت‌شده را تغییر نمی‌دهد'),
-            billingStat('جمع خدمات اضافی', rial(data.charges_total)),
-            billingStat('جمع کل اقلام', rial(data.expected_total)),
-            billingStat('مبلغ پرداختشده', rial(data.paid_amount)),
-            billingStat('مانده بدهی', rial(data.remaining_balance)),
+            billingStat('جمع خدمات اضافی', moneyDisp(data.charges_total)),
+            billingStat('جمع کل اقلام', moneyDisp(data.expected_total)),
+            billingStat('مبلغ پرداختشده', moneyDisp(data.paid_amount)),
+            billingStat('مانده بدهی', moneyDisp(data.remaining_balance)),
             billingStat('وضعیت پرداخت', data.payment_status_label)
         ].join('');
         var charges = Array.isArray(data.charges) ? data.charges : [];
         billingChargesNode.innerHTML = charges.length ? charges.map(function (charge) {
             return '<tr>' +
                 '<td data-label="شرح">' + esc(charge.description) + '</td>' +
-                '<td data-label="مبلغ واحد (ریال)">' + esc(num(charge.unit_amount)) + '</td>' +
+                '<td data-label="مبلغ واحد (' + MONEY_LABEL + ')">' + esc(num(dispVal(charge.unit_amount))) + '</td>' +
                 '<td data-label="تعداد">' + esc(charge.quantity) + '</td>' +
-                '<td data-label="جمع (ریال)">' + esc(num(charge.line_total)) + '</td>' +
+                '<td data-label="جمع (' + MONEY_LABEL + ')">' + esc(num(dispVal(charge.line_total))) + '</td>' +
                 '<td data-label="توضیح">' + esc(charge.note || '—') + '</td>' +
                 '</tr>';
         }).join('') : '<tr><td class="cpms-finance-board__empty" colspan="5">خدمت اضافی ثبت نشده است.</td></tr>';
@@ -830,8 +885,8 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             return '<tr>' +
                 '<td data-label="شرح">' + esc(item.description) + '</td>' +
                 '<td data-label="تعداد">' + esc(item.quantity) + '</td>' +
-                '<td data-label="مبلغ واحد (ریال)">' + esc(num(item.unit_price)) + '</td>' +
-                '<td data-label="مبلغ (ریال)">' + esc(num(item.amount)) + '</td>' +
+                '<td data-label="مبلغ واحد (' + MONEY_LABEL + ')">' + esc(num(dispVal(item.unit_price))) + '</td>' +
+                '<td data-label="مبلغ (' + MONEY_LABEL + ')">' + esc(num(dispVal(item.amount))) + '</td>' +
                 '</tr>';
         }).join('') : '<tr><td class="cpms-finance-board__empty" colspan="4">فاکتوری صادر نشده است.</td></tr>';
         billingAutoNode.hidden = !(state.canIssue && !data.invoice && data.effective_fee !== null);
@@ -895,12 +950,14 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         var unitPrice = Number(priceInput.value);
         if (!description) { setStatus('شرح خدمت الزامی است.', 'error'); return; }
         if (!isFinite(quantity) || quantity <= 0) { setStatus('تعداد باید بزرگ‌تر از صفر باشد.', 'error'); return; }
-        if (!isFinite(unitPrice) || unitPrice < 0 || Math.floor(unitPrice) !== unitPrice) { setStatus('مبلغ واحد باید عدد صحیح غیرمنفی (ریال) باشد.', 'error'); return; }
+        if (!isFinite(unitPrice) || unitPrice < 0) { setStatus('مبلغ واحد باید عدد غیرمنفی (' + MONEY_LABEL + ') باشد.', 'error'); return; }
+        if (moneyUnit() === 'toman' && Math.round(unitPrice * 10) !== unitPrice * 10) { setStatus('مبلغ واحد در حالت تومان حداکثر یک رقم اعشار می‌پذیرد.', 'error'); return; }
+        if (moneyUnit() !== 'toman' && Math.floor(unitPrice) !== unitPrice) { setStatus('مبلغ واحد باید عدد صحیح غیرمنفی (' + MONEY_LABEL + ') باشد.', 'error'); return; }
         state.mutating = true;
         submitNode.disabled = true;
         return enqueue(function () {
             return request('/staff/portal/finance/visits/' + Number(state.selectedVisit) + '/invoice', 'POST', {
-                items: [{ description: description, quantity: quantity, unit_price: unitPrice }]
+                items: [{ description: description, quantity: quantity, unit_price: toRial(unitPrice) }]
             }).then(function (result) {
                 state.mutating = false;
                 submitNode.disabled = false;
@@ -926,15 +983,23 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         if (!state.selectedInvoice) { setStatus('ابتدا یک فاکتور را انتخاب کنید.', 'error'); return; }
         var amount = Number(payAmountInput.value);
         var method = String(payMethodSelect.value || '');
-        if (!isFinite(amount) || amount <= 0 || Math.floor(amount) !== amount) {
-            setStatus('مبلغ پرداخت باید عدد صحیح مثبت (ریال) باشد.', 'error');
+        if (!isFinite(amount) || amount <= 0) {
+            setStatus('مبلغ پرداخت باید عدد مثبت (' + MONEY_LABEL + ') باشد.', 'error');
             return;
         }
-        if (method !== 'cash' && method !== 'card_pos' && method !== 'other') {
+        if (moneyUnit() === 'toman' && Math.round(amount * 10) !== amount * 10) {
+            setStatus('مبلغ پرداخت در حالت تومان حداکثر یک رقم اعشار می‌پذیرد.', 'error');
+            return;
+        }
+        if (moneyUnit() !== 'toman' && Math.floor(amount) !== amount) {
+            setStatus('مبلغ پرداخت باید عدد صحیح مثبت (' + MONEY_LABEL + ') باشد.', 'error');
+            return;
+        }
+        if (method !== 'cash' && method !== 'card_to_card' && method !== 'card_pos') {
             setStatus('روش پرداخت را انتخاب کنید.', 'error');
             return;
         }
-        var body = { amount: amount, method: method };
+        var body = { amount: toRial(amount), method: method };
         var reference = String(payRefInput.value || '').trim();
         if (reference) body.transaction_ref = reference;
         var key = state.paymentKey || paymentKey();
@@ -953,7 +1018,12 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
                 var data = payload(result);
                 var replay = data && data.idempotent_replay === true;
                 closePayForm();
-                setStatus(replay ? 'این پرداخت پیش‌تر ثبت شده بود؛ همان رکورد بازخوانی شد.' : 'پرداخت ' + rial(amount) + ' ثبت شد.', '');
+                // 067 — برچسبِ پیام با واحدِ نمایش؛ guardِ همانِ moneyText تا
+                // assetِ ناقص پیامِ موفق را نشکند (مسیرِ تنزل‌شده: ارقام لاتین).
+                var paidLabel = (money && typeof money.format === 'function')
+                    ? moneyText(amount, MONEY_LABEL)
+                    : String(amount === null || amount === undefined ? '—' : amount) + ' ' + MONEY_LABEL;
+                setStatus(replay ? 'این پرداخت پیش‌تر ثبت شده بود؛ همان رکورد بازخوانی شد.' : 'پرداخت ' + paidLabel + ' ثبت شد.', '');
                 refreshAll();
             }).catch(function () {
                 state.mutating = false;
@@ -1005,7 +1075,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
 
     var reconLabels = ['شماره پرداخت', 'شماره فاکتور', 'روش پرداخت', 'مبلغ خالص', 'تاریخ و ساعت عملیاتی'];
     function paymentMethodLabel(method) {
-        var map = { cash: 'نقد', card_pos: 'کارت‌خوان — ثبت دستی', other: 'سایر' };
+        var map = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', online: 'آنلاین', other: 'سایر' };
         return map[method] || method;
     }
     function resetReconciliation() {
@@ -1022,6 +1092,10 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         }
         var qsParts = [];
         if (!useToday) {
+            if ([reconFromInput, reconToInput].some(function (field) { return field && !field.validity.valid; })) {
+                setStatus('تاریخ بازه را به شمسی و به‌صورت کامل وارد کنید.', 'error');
+                return;
+            }
             var fromVal = reconFromInput && reconFromInput.value ? String(reconFromInput.value).trim() : '';
             var toVal = reconToInput && reconToInput.value ? String(reconToInput.value).trim() : '';
             if (fromVal) qsParts.push('from=' + encodeURIComponent(fromVal));
@@ -1051,10 +1125,11 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             }
             if (reconSummaryNode) {
                 reconSummaryNode.innerHTML =
-                    '<div class="cpms-finance-board__recon-card"><span>جمع دریافتی ثبت‌شده (' + Number(totals.captured_count || 0) + ' مورد)</span><strong>' + esc(moneyText(totals.captured_total, cur)) + '</strong></div>' +
-                    '<div class="cpms-finance-board__recon-card"><span>نقد</span><strong>' + esc(moneyText(totals.cash_total, cur)) + '</strong></div>' +
-                    '<div class="cpms-finance-board__recon-card"><span>کارت‌خوان — ثبت دستی</span><strong>' + esc(moneyText(totals.card_pos_total, cur)) + '</strong></div>' +
-                    '<div class="cpms-finance-board__recon-card"><span>سایر روش‌ها</span><strong>' + esc(moneyText(totals.other_total, cur)) + '</strong></div>' +
+                    '<div class="cpms-finance-board__recon-card"><span>جمع دریافتی ثبت‌شده (' + Number(totals.captured_count || 0) + ' مورد)</span><strong>' + esc(moneyDisp(totals.captured_total, cur)) + '</strong></div>' +
+                    '<div class="cpms-finance-board__recon-card"><span>نقدی</span><strong>' + esc(moneyDisp(totals.cash_total, cur)) + '</strong></div>' +
+                    '<div class="cpms-finance-board__recon-card"><span>کارت به کارت</span><strong>' + esc(moneyDisp(totals.card_to_card_total, cur)) + '</strong></div>' +
+                    '<div class="cpms-finance-board__recon-card"><span>کارتخوان</span><strong>' + esc(moneyDisp(totals.card_pos_total, cur)) + '</strong></div>' +
+                    '<div class="cpms-finance-board__recon-card"><span>سایر روش‌ها</span><strong>' + esc(moneyDisp(totals.other_total, cur)) + '</strong></div>' +
                     '<div class="cpms-finance-board__recon-card"><span>فاکتورهای صادرشده (' + Number(totals.issued_count || 0) + ' مورد)</span><strong>' + esc(moneyText(totals.invoiced_total, cur)) + '</strong></div>' +
                     '<div class="cpms-finance-board__recon-card"><span>ماندهٔ باز (' + Number(totals.open_count || 0) + ' فاکتور باز)</span><strong>' + esc(moneyText(totals.outstanding_balance, cur)) + '</strong></div>';
                 reconSummaryNode.hidden = false;
@@ -1200,6 +1275,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
             var context = payload(result);
             state.clinicId = Number(context.clinic_id || 0) || state.clinicId;
             if (clinicSelect && state.clinicId) clinicSelect.value = String(state.clinicId);
+            refreshUnitLabels();
             state.locations = Array.isArray(context.locations) ? context.locations : [];
             state.locationId = Number(context.location_id || 0) || null;
             state.canIssue = context.can_issue_invoice === true;
@@ -1220,12 +1296,14 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
     }
     if (clinicSelect) {
         clinicSelect.addEventListener('change', function () {
+        refreshUnitLabels();
             selectClinic(clinicSelect.value);
             resetForClinicChange();
             loadContext();
         });
     }
     renderClinics();
+    refreshUnitLabels();
     loadContext();
 }());
 </script>

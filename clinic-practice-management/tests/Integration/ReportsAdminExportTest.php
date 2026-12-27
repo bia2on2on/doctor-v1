@@ -130,6 +130,35 @@ final class ReportsAdminExportTest extends WP_UnitTestCase {
         $this->assertStringContainsString( "\"'\n=SUM(1)\"", $csv );
     }
 
+    public function test_csv_translates_new_and_historical_payment_methods(): void {
+        $actor = self::factory()->user->create( [ 'role' => 'subscriber' ] );
+        $result = [
+            'label' => 'درآمد',
+            'type' => 'revenue',
+            'scope' => 'clinic',
+            'rows' => [
+                [ 'method' => 'cash' ],
+                [ 'method' => 'card_to_card' ],
+                [ 'method' => 'card_pos' ],
+                [ 'method' => 'online' ],
+                [ 'method' => 'other' ],
+            ],
+            'by_method' => [
+                [ 'method' => 'card_to_card', 'payments' => 1, 'gross' => 100, 'refunded' => 0, 'net' => 100 ],
+                [ 'method' => 'online', 'payments' => 1, 'gross' => 50, 'refunded' => 0, 'net' => 50 ],
+                [ 'method' => 'other', 'payments' => 1, 'gross' => 25, 'refunded' => 0, 'net' => 25 ],
+            ],
+        ];
+        $csv = ExportService::buildCsv( $result, $actor );
+
+        foreach ( [ 'نقدی', 'کارت به کارت', 'کارتخوان', 'آنلاین', 'سایر' ] as $label ) {
+            $this->assertStringContainsString( $label, $csv );
+        }
+        foreach ( [ 'cash', 'card_to_card', 'card_pos', 'online', 'other' ] as $raw ) {
+            $this->assertStringNotContainsString( $raw, $csv, 'CSV method values are Persian display names: ' . $raw );
+        }
+    }
+
     public function test_export_refuses_missing_capability(): void {
         $user = self::factory()->user->create( [ 'role' => 'subscriber' ] );
         wp_set_current_user( $user );

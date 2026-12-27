@@ -166,7 +166,9 @@ final class FacilityTypeCatalog {
      *    so a selected hospital can never be downgraded to a flow that skips
      *    the outpatient-only disclosure, the health step or the explicit
      *    acknowledgment ('single'/'multi_doctor'/'medical_building' are refused).
-     * Multi-Clinic medical_building provisioning stays fail-closed elsewhere.
+     * Multi-Clinic medical_building provisioning runs in the single setup wizard
+     * under the ADR-0032 administrator building-setup run, and in the
+     * Organization facility-setup journey.
      */
     public static function structure_is_compatible( string $facility_id, string $structure ): bool {
         if ( $structure === '' ) {
@@ -228,17 +230,28 @@ final class FacilityTypeCatalog {
     public static function flow_steps( string $flow ): array {
         return match ( $flow ) {
             'simple_practice' => ['نوع مرکز', 'نام مطب', 'مکان اصلی و مکان‌های بیشتر در صورت نیاز', 'تنظیم پزشک', 'منشی (اختیاری)', 'برنامهٔ کاری', 'تنظیم رزرو نوبت', 'بازبینی آمادگی'],
-            'medical_building' => ['نوع مرکز', 'هویت ساختمان یا ساختمان پزشکان', 'تعداد مطب‌های مستقل', 'مدیریت مستقل هر مطب', 'مرز مستقل هر درمانگاه', 'انتساب صریح کارکنان', 'مکان‌ها', 'محدودهٔ بالینی و مالی جداگانه'],
+            'medical_building' => ['نوع مرکز', 'ساختمان پزشکان و مدیر آن', 'مطب‌های مستقل و مدیر هر مطب', 'بازبینی آمادگی'],
             'hospital_network' => ['نوع مرکز', 'ساختار ساختمان پزشکان', 'درمانگاه‌های سرپایی', 'مدیران مجاز', 'مکان‌ها', 'فرایندهای سرپایی پشتیبانی‌شده', 'بازبینی آمادگی'],
             default => ['نوع مرکز', 'هویت درمانگاه', 'تعداد پزشکان', 'مکان‌ها', 'کارکنان پذیرش و مالی (اختیاری)', 'برنامهٔ کاری', 'تنظیم رزرو نوبت', 'بازبینی آمادگی'],
         };
     }
 
+    /**
+     * Whether the single setup wizard can genuinely provision this flow end-to-end.
+     *
+     * ADR-0032 (owner requirement, approved by the technical manager, 2026-12-24):
+     * the medical building is provisionable IN the single setup wizard. The
+     * authority for that run is explicit and narrow — the WordPress administrator
+     * who runs this wizard, bounded to the Organization that owns the Clinic being
+     * set up (BuildingSetupRunService). The building manager is designated
+     * explicitly, each practice gets its own explicitly designated manager through
+     * the pre-existing designation path, and no step of it grants patient,
+     * clinical or financial access.
+     */
     public static function flow_supports_provisioning( string $flow ): bool {
-        // Independent Clinic creation exists in OrganizationClinicProvisioningService,
-        // but this wizard flow still cannot provision/configure a facility end-to-end.
-        // Keep this gate closed instead of marking an unprovisioned wizard complete.
-        return $flow !== 'medical_building';
+        // Unknown/empty flows stay fail-closed: only the four catalogue flows are
+        // provisionable, so a forged flow string is refused readiness here.
+        return in_array( $flow, [ 'simple_practice', 'multi_doctor_clinic', 'hospital_network', 'medical_building' ], true );
     }
 
     public static function flow_supports_inpatient( string $flow ): bool {
@@ -246,8 +259,13 @@ final class FacilityTypeCatalog {
         return $flow !== '' && false;
     }
 
+    /**
+     * ADR-0032 — the single setup wizard provisions more than one independent
+     * Clinic for the medical building flow (one Clinic per practice, created held
+     * and idempotent per server-issued request key through FacilitySetupService).
+     */
     public static function supports_multi_clinic_provisioning(): bool {
-        return false;
+        return true;
     }
 
     /**
@@ -258,7 +276,7 @@ final class FacilityTypeCatalog {
     public static function flow_step_ids( string $flow ): array {
         return match ( $flow ) {
             'simple_practice' => ['facility', 'clinic', 'locations', 'doctors', 'users', 'schedules', 'booking', 'review', 'finish'],
-            'medical_building' => ['facility', 'clinic', 'locations', 'review', 'finish'],
+            'medical_building' => ['facility', 'building', 'practices', 'review', 'finish'],
             'hospital_network' => ['facility', 'clinic', 'locations', 'doctors', 'users', 'schedules', 'booking', 'health', 'review', 'finish'],
             default => ['facility', 'clinic', 'locations', 'doctors', 'users', 'schedules', 'booking', 'review', 'finish'],
         };
@@ -279,9 +297,10 @@ final class FacilityTypeCatalog {
      *  - hospital_network: the PROVEN outpatient workflow — explicit outpatient
      *    acknowledgment plus (unchanged) one scheduled clinician and a booking
      *    policy per Clinic.
-     *  - medical_building: independent Clinic management only — manager +
-     *    Location per Clinic; clinicians/schedules/booking belong to each
-     *    Clinic's own manager and are never Organization-wide prerequisites.
+     *  - medical_building: independent Clinic management only — an explicitly
+     *    designated manager and a primary Location per practice Clinic;
+     *    clinicians/schedules/booking belong to each Clinic's own manager and are
+     *    not Organization-wide prerequisites.
      *
      * Manager designation and held-Clinic activation are universal: an explicit
      * manager is required for every flow (never inferred), and every Clinic is
@@ -308,7 +327,7 @@ final class FacilityTypeCatalog {
     public static function flow_required_step_ids( string $flow ): array {
         return match ( $flow ) {
             'simple_practice' => ['facility', 'clinic', 'locations', 'doctors', 'schedules', 'booking', 'review'],
-            'medical_building' => ['facility', 'clinic', 'locations', 'review'],
+            'medical_building' => ['facility', 'building', 'practices', 'review'],
             'hospital_network' => ['facility', 'clinic', 'locations', 'doctors', 'schedules', 'booking', 'health', 'review'],
             // 'users' (reception/finance staff) is deliberately OPTIONAL for every flow:
             // the step links to the staff screen and nothing verifies a real staff row here,

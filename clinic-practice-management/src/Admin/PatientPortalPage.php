@@ -329,7 +329,7 @@ final class PatientPortalPage
     public static function render(): void
     {
         if (!is_user_logged_in() || !self::isPatientOnly(wp_get_current_user())) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'patient_page_refused' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         if ( \ClinicCore\Bootstrap\RuntimeSchemaGate::is_blocked() ) {
@@ -474,6 +474,8 @@ final class PatientPortalPage
         if ( ! $reg_incomplete ) {
             $html .= self::link_record_section( $has_mobile_proof, $link_clinics, $profile_records );
             $html .= self::booking_section( $booking_clinics );
+        } else {
+            $html .= '<section id="booking"><h2>رزرو نوبت</h2><p>پیش از رزرو، <a href="#complete-registration">ثبت‌نام خود را کامل کنید</a>.</p></section>';
         }
         $html .= '<section class="cpms-pp-section" data-role="appointments-section" id="appointments" aria-labelledby="cpms-pp-appointments-heading">';
         $html .= '<h2 id="cpms-pp-appointments-heading">نوبت‌های من</h2>';
@@ -492,7 +494,7 @@ final class PatientPortalPage
             $html .= ' (تلفن: <b dir="ltr">' . esc_html( $phone ) . '</b>)';
         }
 
-        $html .= '. برای رزرو تازه از بخش «رزرو نوبت» همین پورتال استفاده کنید.</p></div>';
+        $html .= '. برای رزرو تازه از <a href="#booking">بخش رزرو نوبت</a> همین پورتال استفاده کنید.</p></div>';
         $html .= '</section>';
         $html .= self::enrollment_section( $enrollment_options );
         $html .= self::profile_section( $profile_records, $profile_initial, $login_mobile );
@@ -510,7 +512,7 @@ final class PatientPortalPage
     private static function visits_section( array $records, int $user_id ): string {
         $html  = '<section class="cpms-pp-section" id="visits" data-role="visits-section" aria-labelledby="cpms-visits-heading">';
         $html .= '<h1 id="cpms-visits-heading">' . esc_html__( 'ویزیت‌های من', 'cpms' ) . '</h1>';
-        $html .= '<p data-role="visits-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . '</p>';
+        $html .= '<p data-role="visits-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . ' <a href="#enrollment">رفتن به ثبت پرونده</a></p>';
         if ( count( $records ) > 1 ) {
             $html .= '<label for="cpms-visits-record">' . esc_html__( 'پرونده مطب را انتخاب کنید', 'cpms' ) . '</label>';
             $html .= '<select id="cpms-visits-record" data-role="visits-record-select"><option value="">' . esc_html__( 'انتخاب پرونده…', 'cpms' ) . '</option>';
@@ -550,7 +552,7 @@ final class PatientPortalPage
     private static function prescriptions_section( array $records, int $user_id ): string {
         $html  = '<section class="cpms-pp-section" id="prescriptions" data-role="prescriptions-section" aria-labelledby="cpms-prescriptions-heading">';
         $html .= '<h1 id="cpms-prescriptions-heading">' . esc_html__( 'نسخه‌های من', 'cpms' ) . '</h1>';
-        $html .= '<p data-role="prescriptions-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . '</p>';
+        $html .= '<p data-role="prescriptions-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . ' <a href="#enrollment">رفتن به ثبت پرونده</a></p>';
         if ( count( $records ) > 1 ) {
             $html .= '<label for="cpms-prescriptions-record">' . esc_html__( 'پرونده مطب را انتخاب کنید', 'cpms' ) . '</label>';
             $html .= '<select id="cpms-prescriptions-record" data-role="prescriptions-record-select"><option value="">' . esc_html__( 'انتخاب پرونده…', 'cpms' ) . '</option>';
@@ -641,7 +643,7 @@ final class PatientPortalPage
     private static function files_section( array $records, int $user_id ): string {
         $html  = '<section class="cpms-pp-section" id="files" data-role="files-section" aria-labelledby="cpms-files-heading">';
         $html .= '<h1 id="cpms-files-heading">' . esc_html__( 'فایل‌های من', 'cpms' ) . '</h1>';
-        $html .= '<p data-role="files-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . '</p>';
+        $html .= '<p data-role="files-empty-state"' . ( count( $records ) > 0 ? ' hidden' : '' ) . '>' . esc_html__( 'پرونده فعالی به حساب شما متصل نیست.', 'cpms' ) . ' <a href="#enrollment">رفتن به ثبت پرونده</a></p>';
         if ( count( $records ) > 1 ) {
             $html .= '<label for="cpms-files-record">' . esc_html__( 'پرونده مطب را انتخاب کنید', 'cpms' ) . '</label>';
             $html .= '<select id="cpms-files-record" data-role="files-record-select"><option value="">' . esc_html__( 'انتخاب پرونده…', 'cpms' ) . '</option>';
@@ -1210,7 +1212,7 @@ final class PatientPortalPage
 
         if ( $clinics === [] ) {
             $html .= '<div class="cpms-empty" data-role="booking-empty-state"><span class="cpms-empty-title">مرکز قابل رزروی پیدا نشد</span>';
-            $html .= '<span class="cpms-empty-desc">ابتدا پروندهٔ مجاز خود را در بخش ثبت پرونده فعال کنید یا با مرکز درمانی تماس بگیرید.</span></div>';
+            $html .= '<span class="cpms-empty-desc">ابتدا پروندهٔ مجاز خود را در <a href="#enrollment">بخش ثبت پرونده</a> فعال کنید یا با مرکز درمانی تماس بگیرید.</span></div>';
         } else {
             foreach ( $clinics as $clinic ) {
                 $html .= PublicBookingShortcode::render_for_patient_portal( (int) $clinic['id'] );
@@ -1428,8 +1430,8 @@ final class PatientPortalPage
         $html          .= '<input id="cpms-pp-complete-reg-nid" type="text" inputmode="numeric" maxlength="10" dir="ltr" data-role="complete-reg-national-id" required>';
         $html          .= '</div>';
         $html          .= '<div class="cpms-pp-link-record__field">';
-        $html          .= '<label for="cpms-pp-complete-reg-birth">تاریخ تولد (میلادی YYYY-MM-DD)</label>';
-        $html          .= '<input id="cpms-pp-complete-reg-birth" type="text" inputmode="numeric" maxlength="10" placeholder="YYYY-MM-DD" dir="ltr" autocomplete="bday" data-role="complete-reg-birth-date" required>';
+        $html          .= '<label for="cpms-pp-complete-reg-birth">تاریخ تولد</label>';
+        $html          .= '<input id="cpms-pp-complete-reg-birth" type="text" inputmode="numeric" maxlength="10" data-cpms-registration-date="1" placeholder="تاریخ تولد" dir="ltr" autocomplete="bday" data-role="complete-reg-birth-date" required>';
         $html          .= '</div>';
         $html          .= '<div class="cpms-pp-link-record__actions">';
         $html          .= '<button type="submit" class="cpms-pp-btn cpms-pp-btn--primary" data-role="complete-reg-submit">تکمیل ثبت‌نام و فعال‌سازی حساب</button>';

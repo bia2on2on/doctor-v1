@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace ClinicCore\Admin;
 
+// CPMS-20261224-059 (box D)
+use ClinicCore\Admin\RefusalNotice;
+
 use ClinicCore\Application\Clinic\ClinicProfileException;
 use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Onboarding\FacilitySetupService;
@@ -91,6 +94,33 @@ final class CpmsSetupWizard
     }
 
     /**
+     * ADR-0032 — the two steps that exist ONLY inside the medical-building flow of
+     * this wizard. They are deliberately NOT part of steps(): an install running a
+     * مطب or a درمانگاه must keep exactly the step registry it had before, so
+     * active_steps() adds these two only when FacilityTypeCatalog::flow_step_ids()
+     * asks for them (the medical_building flow).
+     *
+     * @return list<array{id:string,title:string,icon:string,required:bool}>
+     */
+    public static function building_steps(): array {
+        return [
+            ['id' => 'building', 'title' => 'ساختمان پزشکان', 'icon' => 'dashicons-admin-multisite', 'required' => true],
+            ['id' => 'practices', 'title' => 'مطب‌ها', 'icon' => 'dashicons-groups', 'required' => true],
+        ];
+    }
+
+    /**
+     * The step ids this wizard can handle: the legacy registry plus the two
+     * medical-building steps. Used where a step id is validated or looked up;
+     * steps() itself stays the untouched legacy registry.
+     *
+     * @return list<array{id:string,title:string,icon:string,required:bool}>
+     */
+    private static function step_registry(): array {
+        return array_merge( self::steps(), self::building_steps() );
+    }
+
+    /**
      * Clinic bound by bind_requested_clinic() for this request (0 = none). It is
      * honored only while the live ScopeContext still holds that same Clinic, so a
      * stale value can never widen has_clinic_local_config().
@@ -126,7 +156,7 @@ final class CpmsSetupWizard
         self::$explicit_clinic_id = 0;
 
         if (!current_user_can(RolesAndCapabilities::CONFIG)) {
-            wp_die('دسترسی ندارید', 403);
+            RefusalNotice::die_with( 'no_clinic_membership' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- CPMS-20261224-059 (box D): same refusal and 403, now explained.
         }
 
         // A present but malformed selector is never treated as an absent
@@ -323,7 +353,10 @@ final class CpmsSetupWizard
      * URL یک گام فقط از registry گام‌های ویزارد ساخته می‌شود.
      */
     private static function step_url( string $step_id ): string {
-        if ( ! in_array( $step_id, array_column( self::steps(), 'id' ), true ) ) {
+        // Validated against the FULL registry, so the two medical-building steps
+        // (ADR-0032) get a real step link. A legacy مطب or درمانگاه flow does not
+        // produces those ids, so its links are byte-identical to before.
+        if ( ! in_array( $step_id, array_column( self::step_registry(), 'id' ), true ) ) {
             return self::with_explicit_clinic( admin_url( 'admin.php?page=' . self::PAGE_SLUG ) );
         }
 
@@ -395,6 +428,12 @@ final class CpmsSetupWizard
                 break;
             case 'locations':
                 self::render_locations();
+                break;
+            case 'building':
+                self::render_building( $settings );
+                break;
+            case 'practices':
+                self::render_practices( $settings );
                 break;
             case 'sms':
                 self::renderSms($settings);
@@ -1127,13 +1166,21 @@ final class CpmsSetupWizard
 		$dur_min          = (int) $settings->get( 'booking.duration_default_min', 20 );
 		$duration_fa      = PersianDigits::format_int( $dur_min );
         ?>
-        <?php if ( self::current_flow() === 'medical_building' ) : ?>
+        <?php if ( self::current_flow() === 'medical_building' && FacilityTypeCatalog::flow_supports_provisioning( self::current_flow() ) ) : ?>
             <div class="notice notice-info inline" data-cpms-building-handoff="1" style="margin-bottom:12px;">
                 <p>
                     <strong>ساختمان پزشکی با چند مطب مستقل:</strong>
-                    این ویزارد فقط همین کلینیکِ دارای محدودهٔ صریح و مجاز را پیکربندی می‌کند و درمانگاه مستقلِ جدید نمی‌سازد؛ هیچ محدودهٔ مستأجری از اینجا حدس زده نمی‌شود.
-                    ایجاد هر کلینیک جدید (اتمی، با ممیزی) فقط با اختیار مدیر ساختمان پزشکان و انتخاب صریح ساختمان پزشکان در «ساختمان‌های پزشکان → مدیریت ساختمان پزشکان و درمانگاه‌ها» انجام می‌شود.
-                    پس از ایجاد، پیکربندی هر کلینیک با انتخاب صریح همان کلینیک و عضویت معتبر در آن ادامه می‌یابد؛ تکمیل راه‌اندازی ساختمان پزشکی در این ویزارد عمداً مسدود و امن باقی می‌ماند.
+                    ساختمان پزشکان در همین ویزارد راه‌اندازی می‌شود: نام ساختمان پزشکان و مدیر صریح آن در گام «ساختمان پزشکان»، و هر مطب با نام، تخصص و مدیر صریح خودش در گام «مطب‌ها».
+                    هر مطب یک درمانگاه مستقل با مرز دادهٔ جداگانه است، تا فعال‌سازی نهایی پذیرش نوبت ندارد، و مدیر ساختمان پزشکان به‌خودیِ خود مدیر هیچ مطبی نمی‌شود.
+                    تکمیل راه‌اندازی تنها زمانی ثبت می‌شود که ساختمان پزشکان و دست‌کم یک مطبِ دارای مدیر صریح واقعاً ثبت شده باشند.
+                </p>
+                <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">رفتن به «مدیریت ساختمان پزشکان و درمانگاه‌ها»</a></p>
+            </div>
+        <?php elseif ( self::current_flow() === 'medical_building' ) : ?>
+            <div class="notice notice-info inline" data-cpms-building-handoff="1" style="margin-bottom:12px;">
+                <p>
+                    <strong>ساختمان پزشکی با چند مطب مستقل:</strong>
+                    این ویزارد فقط همین کلینیکِ دارای محدودهٔ صریح و مجاز را پیکربندی می‌کند و درمانگاه مستقلِ جدید نمی‌سازد؛ ایجاد هر کلینیک جدید فقط با اختیار مدیر ساختمان پزشکان و انتخاب صریح ساختمان پزشکان در «ساختمان‌های پزشکان → مدیریت ساختمان پزشکان و درمانگاه‌ها» انجام می‌شود.
                 </p>
                 <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">رفتن به «مدیریت ساختمان پزشکان و درمانگاه‌ها»</a></p>
             </div>
@@ -1211,7 +1258,7 @@ final class CpmsSetupWizard
             <?php elseif ( $facility_chosen && ! $facility_type_valid ) : ?>
                 <p style="color:#b26b00;" data-cpms-facility-config-unverified="1" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ تنظیم نوع مرکز ذخیره‌شده قابل تأیید نیست؛ آمادگی جریان فعلی اعلام نمی‌شود. لطفاً تنظیم را بررسی و دوباره ذخیره کنید.<?php echo esc_html( $unverified_stale ); ?></p>
             <?php elseif ( $facility_chosen && ! $supports_flow ) : ?>
-                <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ تکمیل راه‌اندازی برای ساختمان/مجتمع پزشکی در این ویزارد به‌شکل ایمن مسدود است؛ ایجاد درمانگاه مستقل فقط از طریق اختیار صریح مدیر ساختمان پزشکان انجام می‌شود.<?php echo esc_html( $stale_note ); ?></p>
+                <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ این جریان در این ویزارد پشتیبانی نمی‌شود؛ ایجاد درمانگاه مستقل فقط با اختیار صریح مدیر ساختمان پزشکان انجام می‌شود.<?php echo esc_html( $stale_note ); ?></p>
             <?php elseif ( $facility_chosen && $missing_now !== [] ) : ?>
                 <p style="color:#b26b00;" data-cpms-stale-completion="<?php echo $stored_completed ? '1' : '0'; ?>">⚠️ پیش‌نیازهای الزامی جریان فعلی برآورده نشده است: <?php echo esc_html( implode( '، ', $missing_now ) ); ?>.<?php echo esc_html( $stale_note ); ?></p>
                 <?php self::render_prerequisite_links( $clinic_name, $doctor_count ); ?>
@@ -1221,6 +1268,16 @@ final class CpmsSetupWizard
             <?php endif; ?>
         </div>
         <?php
+        // CPMS-20261224-059 (box A) — the finish step says plainly when the SMS
+        // pattern codes are missing: login codes and reminders are not sent until
+        // the codes are entered, and the link goes to the guide.
+        $cpms_finish_clinic = 0;
+        try {
+            $cpms_finish_clinic = (int) App::scope()->clinicId;
+        } catch ( \Throwable $e ) {
+            $cpms_finish_clinic = 0;
+        }
+        SmsSetupGuideView::render_missing_warning( $cpms_finish_clinic, 'wizard' );
         self::form_tag( 'finish', 'تکمیل راه‌اندازی' );
         self::render_restart_form();
     }
@@ -1463,7 +1520,7 @@ final class CpmsSetupWizard
         $ids      = FacilityTypeCatalog::flow_step_ids( $flow );
         $required = FacilityTypeCatalog::flow_required_step_ids( $flow );
         $by_id    = [];
-        foreach ( self::steps() as $step ) {
+        foreach ( self::step_registry() as $step ) {
             $by_id[ $step['id'] ] = $step;
         }
         $active = [];
@@ -1495,7 +1552,7 @@ final class CpmsSetupWizard
         $raw = (string) ( $settings->get( 'setup.completed_steps', '' ) ?? '' );
         $ids = array_filter( array_map( 'trim', explode( ',', $raw ) ) );
 
-        return array_values( array_intersect( $ids, array_column( self::steps(), 'id' ) ) );
+        return array_values( array_intersect( $ids, array_column( self::step_registry(), 'id' ) ) );
     }
 
     public static function mark_step_completed( Settings $settings, string $step_id, int $updated_by ): void {
@@ -1505,7 +1562,7 @@ final class CpmsSetupWizard
         if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing public wizard API parameter name
             return;
         }
-        if ( ! in_array( $step_id, array_column( self::steps(), 'id' ), true ) ) {
+        if ( ! in_array( $step_id, array_column( self::step_registry(), 'id' ), true ) ) {
             return;
         }
         // Read-modify-write: the merged list must be computed from a
@@ -1571,6 +1628,31 @@ final class CpmsSetupWizard
                     }
 
                     return in_array( $step_id, self::completed_step_ids( $settings ), true );
+                case 'building':
+                    // Verified from the database and the run record, not from a
+                    // declared number: a building name AND an explicitly designated
+                    // building manager.
+                    $building_summary = self::building_run_summary( $settings );
+                    if ( null === $building_summary ) {
+                        return false;
+                    }
+
+                    return '' !== (string) $building_summary['building_name']
+                        && (int) $building_summary['building_manager_user_id'] > 0;
+                case 'practices':
+                    // At least one real practice Clinic, each with its own active
+                    // explicitly designated manager.
+                    $practice_summary = self::building_run_summary( $settings );
+                    if ( null === $practice_summary || [] === $practice_summary['practices'] ) {
+                        return false;
+                    }
+                    foreach ( $practice_summary['practices'] as $practice ) {
+                        if ( [] === (array) $practice['manager_user_ids'] ) {
+                            return false;
+                        }
+                    }
+
+                    return true;
                 case 'review':
                     return self::missing_required_steps( $settings ) === [];
                 case 'finish':
@@ -1597,7 +1679,7 @@ final class CpmsSetupWizard
         foreach ( self::active_steps() as $step ) {
             $titles[ $step['id'] ] = $step['title'];
         }
-        foreach ( self::steps() as $step ) {
+        foreach ( self::step_registry() as $step ) {
             if ( ! isset( $titles[ $step['id'] ] ) ) {
                 $titles[ $step['id'] ] = $step['title'];
             }
@@ -1929,8 +2011,10 @@ final class CpmsSetupWizard
             <?php if ( $flow === 'hospital_network' ) : ?>
                 <div class="notice notice-warning inline" data-cpms-inpatient-unsupported="1"><p>بخش بستری و سامانهٔ جامع بیمارستانی پشتیبانی نمی‌شود؛ این راه‌اندازی فقط درمانگاه‌ها و فرایندهای سرپایی را پوشش می‌دهد.</p></div>
             <?php endif; ?>
-            <?php if ( $flow === 'medical_building' ) : ?>
-                <div class="notice notice-info inline" data-cpms-multi-clinic-blocked="1"><p>ایجاد درمانگاه مستقل فقط با عضویت صریح مدیر ساختمان پزشکان و در محدودهٔ همان ساختمان پزشکان مجاز است؛ این اختیار دسترسی بالینی یا مالی ایجاد نمی‌کند. ایجاد درمانگاه: <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">مدیریت ساختمان پزشکان و درمانگاه‌ها</a>. این ویزارد فقط همین کلینیک را پیکربندی می‌کند؛ ساخت و پیکربندی درمانگاه‌های مستقل در راه‌اندازی ساختمان پزشکان انجام می‌شود.</p></div>
+            <?php if ( $flow === 'medical_building' && FacilityTypeCatalog::flow_supports_provisioning( $flow ) ) : ?>
+                <div class="notice notice-info inline" data-cpms-building-provisioning-open="1"><p>ساختمان پزشکان در همین ویزارد راه‌اندازی می‌شود. در گام‌های بعد نام ساختمان پزشکان و مدیر آن را ثبت می‌کنید، سپس هر مطب را با نام، تخصص و مدیر خودش می‌سازید. اختیار این کار با مدیر وردپرسی است که همین راه‌اندازی را اجرا می‌کند و عضویت فعال و مجوز پیکربندی همین مطب را دارد؛ مدیر ساختمان پزشکان و مدیر هر مطب صریحاً تعیین می‌شوند و هیچ‌کدام دسترسی بالینی، مالی یا پروندهٔ بیمار نمی‌گیرند. هر مطب یک درمانگاه مستقل با مرز دادهٔ جداگانه است و تا فعال‌سازی نهایی پذیرش نوبت ندارد. فهرست و چرخهٔ عمر ساختمان‌های پزشکان و درمانگاه‌ها: <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">مدیریت ساختمان پزشکان و درمانگاه‌ها</a>.</p></div>
+            <?php elseif ( $flow === 'medical_building' ) : ?>
+                <div class="notice notice-info inline" data-cpms-multi-clinic-blocked="1"><p>ایجاد درمانگاه مستقل فقط با عضویت صریح مدیر ساختمان پزشکان و در محدودهٔ همان ساختمان پزشکان مجاز است؛ این اختیار دسترسی بالینی یا مالی ایجاد نمی‌کند. ایجاد درمانگاه: <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-organizations' ) ); ?>">مدیریت ساختمان پزشکان و درمانگاه‌ها</a>.</p></div>
             <?php endif; ?>
             <?php if ( in_array( $flow, FacilitySetupService::FLOWS, true ) ) : ?>
                 <div class="notice notice-info inline" data-cpms-org-facility-journey="1"><p>راه‌اندازی چنددرمانگاهیِ ساختمان پزشکان (ساختمان‌ها، درمانگاه‌ها، مدیر هر درمانگاه، اتاق‌ها، پزشکان، برنامهٔ هفتگی، سیاست رزرو، بازبینی و فعال‌سازی) با اختیار صریح مدیر ساختمان پزشکان انجام می‌شود: <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . FacilitySetupPage::PAGE ) ); ?>">راه‌اندازی مرکز چنددرمانگاهی</a></p></div>
@@ -2534,6 +2618,297 @@ final class CpmsSetupWizard
         return '';
     }
 
+    // ================= ساختمان پزشکان (ADR-0032 — medical building) =================
+
+    /**
+     * The Clinic whose wizard is open (the run's scope), or 0.
+     */
+    private static function building_run_clinic_id( Settings $settings ): int {
+        try {
+
+            return (int) $settings->clinicId();
+        } catch ( \Throwable ) {
+            return 0;
+        }
+    }
+
+    /**
+     * Read-only summary of the ADR-0032 building run for this Clinic, or null when
+     * the run is unreadable. Read-only.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function building_run_summary( Settings $settings ): ?array {
+        $clinic_id = self::building_run_clinic_id( $settings );
+        if ( $clinic_id <= 0 ) {
+            return null;
+        }
+        try {
+            return App::building_setup_run_service()->summary( (int) get_current_user_id(), $clinic_id );
+        } catch ( \Throwable ) {
+            return null;
+        }
+    }
+
+    /**
+     * Persian list of WordPress accounts eligible to be designated as a building
+     * manager or a practice manager. Patient accounts are excluded here and refused
+     * again by the services; nothing is preselected.
+     *
+     * @return array<int, string> user id => label
+     */
+    private static function building_run_candidates(): array {
+        $out   = [];
+        $users = get_users( [ 'number' => 200, 'orderby' => 'display_name', 'order' => 'ASC', 'fields' => [ 'ID', 'user_login', 'display_name' ] ] );
+        foreach ( $users as $user ) {
+            $id = (int) ( $user->ID ?? 0 );
+            if ( $id <= 0 || \ClinicCore\Application\Patients\PatientAccountPolicy::is_patient_account( $id ) ) {
+                continue;
+            }
+            $out[ $id ] = (string) ( $user->display_name !== '' ? $user->display_name : $user->user_login ) . ' (' . (string) $user->user_login . ')';
+        }
+
+        return $out;
+    }
+
+    /**
+     * گام «ساختمان پزشکان» — نام ساختمان پزشکان و مدیر آن.
+     *
+     * ADR-0032. This step exists only in the medical-building flow. The authority is
+     * the WordPress administrator who runs this wizard (see BuildingSetupRunService),
+     * the building manager is designated explicitly from the account list, and that
+     * membership grants no بالینی، مالی یا دسترسی پروندهٔ بیمار.
+     */
+    private static function render_building( Settings $settings ): void {
+        $summary = self::building_run_summary( $settings );
+        ?>
+        <div class="card" data-cpms-building-step="1">
+            <h2>ساختمان پزشکان و مدیر آن</h2>
+            <p>در این گام نام ساختمان پزشکان را می‌نویسید و مدیر آن را صریحاً انتخاب می‌کنید.</p>
+            <p class="description">مدیر ساختمان پزشکان فقط اختیار مدیریت همین ساختمان پزشکان را می‌گیرد. این عضویت هیچ دسترسی بالینی، مالی یا پروندهٔ بیمار ایجاد نمی‌کند و نقش وردپرس هیچ کاربری تغییر نمی‌کند.</p>
+            <?php if ( null !== $summary && ! $summary['can_run'] ) : ?>
+                <div class="notice notice-warning inline" data-cpms-building-run-denied="1"><p>راه‌اندازی ساختمان پزشکان از این حساب مجاز نیست. برای اجرای آن، حساب شما باید مدیر وردپرس باشد و عضویت فعال همراه با مجوز پیکربندی همین مطب را داشته باشد. هیچ تغییری ثبت نمی‌شود.</p></div>
+            <?php elseif ( null !== $summary && (int) $summary['organization_id'] <= 0 ) : ?>
+                <div class="notice notice-warning inline" data-cpms-building-run-no-organization="1"><p>این مطب به هیچ ساختمان پزشکان فعالی تعلق ندارد، بنابراین ساختمان پزشکان از این‌جا راه‌اندازی نمی‌شود. ابتدا ساختمان پزشکان را بسازید یا آن را فعال کنید.</p></div>
+            <?php endif; ?>
+            <?php
+            self::open_step_form( 'building' );
+            $building_name = null !== $summary ? (string) $summary['building_name'] : '';
+            $manager_id    = null !== $summary ? (int) $summary['building_manager_user_id'] : 0;
+            ?>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th><label for="cpms-building-name">نام ساختمان پزشکان</label></th>
+                    <td>
+                        <input type="text" id="cpms-building-name" name="building_name" class="regular-text" maxlength="120" required value="<?php echo esc_attr( $building_name ); ?>">
+                        <p class="description">همین نام در بازبینی و در فهرست ساختمان‌های پزشکان دیده می‌شود.</p>
+                    </td>
+                </tr>
+                <tr>
+                    <th><label for="cpms-building-manager">مدیر ساختمان پزشکان</label></th>
+                    <td>
+                        <select id="cpms-building-manager" name="building_manager_user_id" required>
+                            <option value="">— انتخاب صریح کاربر —</option>
+                            <?php foreach ( self::building_run_candidates() as $candidate_id => $candidate_label ) : ?>
+                                <option value="<?php echo (int) $candidate_id; ?>" <?php selected( $manager_id, (int) $candidate_id ); ?>><?php echo esc_html( $candidate_label ); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="description">هیچ حسابی به‌صورت پیش‌فرض انتخاب نمی‌شود. حساب‌های بیمار در این فهرست نمی‌آیند.</p>
+                    </td>
+                </tr>
+            </table>
+            <p class="submit">
+                <button type="submit" class="button button-primary button-large">ذخیرهٔ ساختمان پزشکان</button>
+                <button type="submit" name="wizard_building_continue" value="1" class="button button-primary button-large">ذخیره و رفتن به گام بعد</button>
+                <a class="button" href="<?php echo esc_url( self::step_url( 'review' ) ); ?>">پرش به بازبینی</a>
+            </p>
+            <?php
+            self::close_step_form();
+            if ( '' !== $building_name && $manager_id > 0 ) {
+                echo '<p data-cpms-building-saved="1">✅ ساختمان پزشکان «' . esc_html( $building_name ) . '» ثبت شد و مدیر آن به‌صورت صریح تعیین شد.</p>';
+            }
+            ?>
+        </div>
+        <?php
+    }
+
+    /**
+     * گام «مطب‌ها» — مطب‌های مستقل، هرکدام با نام، تخصص و مدیر خودش.
+     *
+     * ADR-0032. هر مطب یک درمانگاه مستقل است که در حالت «نگه‌داشته» ساخته می‌شود و تا
+     * فعال‌سازی نهایی پذیرش نوبت ندارد. ثبت دوبارهٔ همان فرم (بارگذاری دوباره یا دکمهٔ
+     * بازگشت) مطب تکراری نمی‌سازد، چون هر فرم یک کلید درخواست یک‌بارمصرف دارد.
+     */
+    private static function render_practices( Settings $settings ): void {
+        $summary   = self::building_run_summary( $settings );
+        $practices = null !== $summary ? (array) $summary['practices'] : [];
+        ?>
+        <div class="card" data-cpms-practices-step="1">
+            <h2>مطب‌های ساختمان پزشکان</h2>
+            <p>هر مطب را با نام و تخصص خودش اضافه کنید و مدیر همان مطب را صریحاً تعیین کنید. یک یا چند مطب لازم است.</p>
+            <p class="description">هر مطب یک درمانگاه مستقل با مرز دادهٔ جداگانه است. مدیر ساختمان پزشکان به‌خودیِ خود مدیر هیچ مطبی نمی‌شود؛ اگر مطبی متعلق به خودِ اوست، همان یک مطب را با گزینهٔ «متعلق به مدیر ساختمان پزشکان» انتخاب کنید.</p>
+            <?php if ( null === $summary || '' === (string) $summary['building_name'] ) : ?>
+                <div class="notice notice-warning inline" data-cpms-practices-need-building="1"><p>پیش از افزودن مطب، نام ساختمان پزشکان و مدیر آن را در گام «ساختمان پزشکان» ثبت کنید.</p></div>
+                <p><a class="button button-primary" href="<?php echo esc_url( self::step_url( 'building' ) ); ?>">رفتن به گام ساختمان پزشکان</a></p>
+            <?php else : ?>
+                <?php if ( [] !== $practices ) : ?>
+                    <h3>مطب‌های ثبت‌شده</h3>
+                    <table class="widefat striped" data-cpms-practice-list="1">
+                        <thead><tr><th>نام مطب</th><th>تخصص</th><th>مدیر مطب</th><th>وضعیت</th></tr></thead>
+                        <tbody>
+                        <?php foreach ( $practices as $practice ) : ?>
+                            <tr data-cpms-practice-row="<?php echo (int) $practice['clinic_id']; ?>">
+                                <td><?php echo esc_html( (string) $practice['name'] ); ?></td>
+                                <td><?php echo '' !== (string) $practice['specialty'] ? esc_html( (string) $practice['specialty'] ) : '—'; ?></td>
+                                <td>
+                                    <?php
+                                    $manager_ids = (array) $practice['manager_user_ids'];
+                                    if ( [] === $manager_ids ) {
+                                        echo '<span style="color:#b26b00;">تعیین نشده</span>';
+                                    } else {
+                                        $names = [];
+                                        foreach ( $manager_ids as $manager_user_id ) {
+                                            $user    = get_userdata( (int) $manager_user_id );
+                                            $names[] = false !== $user ? (string) $user->user_login : '#' . (int) $manager_user_id;
+                                        }
+                                        echo esc_html( implode( '، ', $names ) );
+                                        if ( ! empty( $practice['own_practice'] ) ) {
+                                            echo ' <span data-cpms-own-practice="1">(متعلق به مدیر ساختمان پزشکان)</span>';
+                                        }
+                                    }
+                                    ?>
+                                </td>
+                                <td>نگه‌داشته‌شده تا فعال‌سازی نهایی</td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php endif; ?>
+                <h3>افزودن مطب</h3>
+                <?php self::open_step_form( 'practices' ); ?>
+                <input type="hidden" name="practice_request_key" value="<?php echo esc_attr( \ClinicCore\Application\Onboarding\FacilitySetupService::new_request_key() ); ?>">
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th><label for="cpms-practice-name">نام مطب</label></th>
+                        <td><input type="text" id="cpms-practice-name" name="practice_name" class="regular-text" maxlength="150" required></td>
+                    </tr>
+                    <tr>
+                        <th><label for="cpms-practice-specialty">تخصص این مطب</label></th>
+                        <td>
+                            <input type="text" id="cpms-practice-specialty" name="practice_specialty" class="regular-text" maxlength="190">
+                            <p class="description">اختیاری است؛ برای نمونه «عمومی»، «دندانپزشکی» یا «قلب».</p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th><label for="cpms-practice-manager">مدیر این مطب</label></th>
+                        <td>
+                            <select id="cpms-practice-manager" name="practice_manager_user_id">
+                                <option value="">— انتخاب صریح کاربر —</option>
+                                <?php foreach ( self::building_run_candidates() as $candidate_id => $candidate_label ) : ?>
+                                    <option value="<?php echo (int) $candidate_id; ?>"><?php echo esc_html( $candidate_label ); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <p class="description">مدیر مطب فقط اختیار همین مطب را می‌گیرد و به پروندهٔ بیمار دسترسی پایه نمی‌گیرد.</p>
+                            <label style="display:block;margin-top:6px;">
+                                <input type="checkbox" name="practice_manager_is_building_manager" value="1">
+                                این مطب متعلق به مدیر ساختمان پزشکان است و خودِ او مدیر همین مطب هم باشد.
+                            </label>
+                            <p class="description">این گزینه فقط همین یک مطب را به مدیر ساختمان پزشکان می‌دهد و هیچ مطب دیگری را تغییر نمی‌دهد.</p>
+                        </td>
+                    </tr>
+                </table>
+                <p class="submit">
+                    <button type="submit" class="button button-primary button-large">افزودن این مطب</button>
+                    <?php if ( [] !== $practices ) : ?>
+                        <button type="submit" name="wizard_practices_continue" value="1" class="button button-primary button-large">ادامه به بازبینی</button>
+                    <?php endif; ?>
+                    <a class="button" href="<?php echo esc_url( self::step_url( 'review' ) ); ?>">پرش به بازبینی</a>
+                </p>
+                <?php self::close_step_form(); ?>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    /**
+     * ذخیرهٔ گام «ساختمان پزشکان».
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function save_building( Settings $settings, array $post, int $updated_by ): string {
+        if ( self::license_settings_write_blocked() ) {
+            return self::LICENSE_BLOCKED_MESSAGE;
+        }
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) {
+            return 'برای ذخیره در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $clinic_id = self::building_run_clinic_id( $settings );
+        if ( $clinic_id <= 0 ) {
+            return 'مطب جاری مشخص نیست؛ ساختمان پزشکان ثبت نشد.';
+        }
+        $building_name = isset( $post['building_name'] ) && is_string( $post['building_name'] ) ? sanitize_text_field( $post['building_name'] ) : '';
+        $manager_id    = isset( $post['building_manager_user_id'] ) ? (int) $post['building_manager_user_id'] : 0;
+
+        try {
+            App::building_setup_run_service()->save_building( $updated_by, $clinic_id, $building_name, $manager_id );
+        } catch ( \ClinicCore\Application\Onboarding\FacilitySetupException $e ) {
+            return $e->getMessage();
+        } catch ( \Throwable ) {
+            return 'ثبت ساختمان پزشکان انجام نشد؛ لطفاً دوباره تلاش کنید و تغییری ثبت نشد.';
+        }
+        self::mark_step_completed( $settings, 'building', $updated_by );
+
+        return '';
+    }
+
+    /**
+     * ذخیرهٔ گام «مطب‌ها» — افزودن یک مطب با مدیر صریح.
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function save_practices( Settings $settings, array $post, int $updated_by ): string {
+        if ( self::license_settings_write_blocked() ) {
+            return self::LICENSE_BLOCKED_MESSAGE;
+        }
+        if ( ! self::has_clinic_local_config( $updated_by, $settings->clinicId() ) ) {
+            return 'برای ذخیره در راه‌اندازی، عضویت فعال در همین مطب و مجوز پیکربندی لازم است.';
+        }
+        $clinic_id = self::building_run_clinic_id( $settings );
+        if ( $clinic_id <= 0 ) {
+            return 'مطب جاری مشخص نیست؛ مطبی ثبت نشد.';
+        }
+        $request_key = isset( $post['practice_request_key'] ) && is_string( $post['practice_request_key'] ) ? strtolower( trim( sanitize_text_field( $post['practice_request_key'] ) ) ) : '';
+        $name        = isset( $post['practice_name'] ) && is_string( $post['practice_name'] ) ? sanitize_text_field( $post['practice_name'] ) : '';
+        $specialty   = isset( $post['practice_specialty'] ) && is_string( $post['practice_specialty'] ) ? sanitize_text_field( $post['practice_specialty'] ) : '';
+        $manager_id  = isset( $post['practice_manager_user_id'] ) ? (int) $post['practice_manager_user_id'] : 0;
+        $is_own      = isset( $post['practice_manager_is_building_manager'] ) && '1' === (string) $post['practice_manager_is_building_manager'];
+
+        // «ادامه به بازبینی» بدون افزودن مطب تازه: فقط وقتی پذیرفته است که دست‌کم یک
+        // مطب واقعی با مدیر تعیین‌شده وجود داشته باشد.
+        if ( '' === $name && isset( $post['wizard_practices_continue'] ) ) {
+            $summary = self::building_run_summary( $settings );
+            if ( null === $summary || [] === (array) $summary['practices'] ) {
+                return 'هنوز هیچ مطبی ثبت نشده است؛ دست‌کم یک مطب با مدیر صریح لازم است.';
+            }
+            self::mark_step_completed( $settings, 'practices', $updated_by );
+
+            return '';
+        }
+
+        try {
+            App::building_setup_run_service()->add_practice( $updated_by, $clinic_id, $request_key, $name, $specialty, $manager_id, $is_own );
+        } catch ( \ClinicCore\Application\Onboarding\FacilitySetupException $e ) {
+            return $e->getMessage();
+        } catch ( \Throwable ) {
+            return 'ثبت مطب انجام نشد؛ لطفاً دوباره تلاش کنید و مطبی ایجاد نشد.';
+        }
+        if ( self::step_is_complete( 'practices', $settings ) ) {
+            self::mark_step_completed( $settings, 'practices', $updated_by );
+        }
+
+        return '';
+    }
+
     public static function save(): void {
         if ( ! current_user_can( RolesAndCapabilities::CONFIG )
             || ! isset( $_POST['_wpnonce'] )
@@ -2563,7 +2938,7 @@ final class CpmsSetupWizard
             exit;
         }
         $step  = trim( (string) sanitize_key( wp_unslash( $_POST['step'] ?? 'welcome' ) ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
-        $valid = array_column( self::steps(), 'id' );
+        $valid = array_column( self::step_registry(), 'id' );
         if ( ! in_array( $step, $valid, true ) ) {
             wp_die( 'گام نامعتبر', 400 );
         }
@@ -2617,6 +2992,14 @@ final class CpmsSetupWizard
                     break;
                 case 'health':
                     $error = self::save_health( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- checkbox revalidated in save_health
+                    break;
+                case 'building':
+                    $error     = self::save_building( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                    $stay_here = ! isset( $_POST['wizard_building_continue'] );
+                    break;
+                case 'practices':
+                    $error     = self::save_practices( $settings, (array) wp_unslash( $_POST ), (int) get_current_user_id() );
+                    $stay_here = ! isset( $_POST['wizard_practices_continue'] );
                     break;
                 case 'finish':
                     $error = self::saveFinish( $settings, (int) get_current_user_id() );
@@ -3183,6 +3566,13 @@ final class CpmsSetupWizard
             if ( ! FacilityTypeCatalog::flow_supports_provisioning( self::current_flow() ) ) {
                 return 'این مرحلهٔ ویزارد هنوز درمانگاه‌های مستقل را به‌صورت تطبیقی راه‌اندازی نمی‌کند. مدیر ساختمان پزشکانِ دارای عضویت صریح می‌تواند درمانگاه را از صفحهٔ «ساختمان‌های پزشکان و درمانگاه‌ها» ایجاد کند؛ برای ادامهٔ پیکربندی هر درمانگاه، انتخاب صریح محدوده لازم است.';
             }
+            // ADR-0032 — an open gate is not evidence of anything: the medical
+            // building completes only when a real building run exists, i.e. a
+            // building identity with an explicitly designated manager AND at least
+            // one real practice Clinic, each with its own active designated manager.
+            if ( 'medical_building' === self::current_flow() && ! self::building_run_is_genuinely_complete( $settings ) ) {
+                return 'راه‌اندازی ساختمان پزشکان هنوز کامل نیست: نام ساختمان پزشکان و مدیر صریح آن را در گام «ساختمان پزشکان»، و دست‌کم یک مطب با مدیر صریح خودش را در گام «مطب‌ها» ثبت کنید. تا آن زمان تکمیل راه‌اندازی ثبت نمی‌شود و هیچ مطبی فعال نمی‌شود.';
+            }
             $missing = self::missing_required_steps( $settings );
             if ( $missing !== [] ) {
                 return 'پیش‌نیازهای الزامی برآورده نشده است: ' . implode( '، ', $missing );
@@ -3194,6 +3584,19 @@ final class CpmsSetupWizard
         $settings->set(self::COMPLETE_KEY, true, $updatedBy);
 
         return '';
+    }
+
+    /**
+     * ADR-0032 — آیا راه‌اندازی ساختمان پزشکان واقعاً کامل است؟ هر بخش از دادهٔ واقعی
+     * خوانده می‌شود، نه از یک عدد یا نشانگر ذخیره‌شده.
+     */
+    private static function building_run_is_genuinely_complete( Settings $settings ): bool {
+        $summary = self::building_run_summary( $settings );
+        if ( null === $summary || empty( $summary['can_run'] ) ) {
+            return false;
+        }
+
+        return ! empty( $summary['complete'] );
     }
 
     /**

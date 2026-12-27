@@ -18,16 +18,46 @@ final class JobQueueTest extends WP_UnitTestCase
 {
     private \ClinicCore\Infrastructure\Queue\JobQueue $queue;
 
+    /** @var list<int> Job ids created by this class, tracked at enqueue time. */
+    private static array $ownJobIds = [];
+
+    /** Every job type this class enqueues (grep `enqueue('` in this file). */
+    private const OWN_JOB_TYPES = [
+        'test.job', 'test.later', 'test.flaky', 'test.low', 'test.high', 'test.stale',
+        'test.count', 'test.doomed', 'test.lostlock', 'test.ownerfail', 'test.finalfail',
+        'test.nid_retryable', 'test.nid_retryable_valid', 'test.nid_terminal', 'test.nid_terminal_valid',
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
         App::migrations()->migrate();
         $this->queue = App::jobs();
+        // FIX-SCOPE-2 item 4 — isolate only this class's own rows. Foreign
+        // committed rows (activation worker seed jobs, fork-child side
+        // effects) are their owners' cleanup duty; the former broad
+        // `status IN ("queued", "processing")` purge deleted them inside
+        // this transaction (rolled back at tearDown) and hid their leaks.
+        // The precondition now fails loudly instead of purging.
+        $this->deleteOwnJobRows();
+        $this->assertNoForeignClaimableJobs();
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            // Post-rollback (autocommit): rows this class committed outside
+            // its transaction (e.g. after a migration DDL implicit commit in
+            // setUp) are removed here so later classes never claim them.
+            $this->deleteOwnJobRows();
+        }
     }
 
     public function testEnqueueClaimComplete(): void
     {
-        $jobId = $this->queue->enqueue('test.job', ['x' => 1]);
+        $jobId = $this->enqueueJob('test.job', ['x' => 1]);
         $job = $this->queue->claim('worker-test');
         $this->assertNotNull($job);
         $this->assertSame((string) $jobId, (string) $job['id']);
@@ -39,13 +69,13 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFutureJobNotClaimed(): void
     {
-        $this->queue->enqueue('test.later', [], (new \DateTimeImmutable('+1 hour', new \DateTimeZone('UTC'))));
+        $this->enqueueJob('test.later', [], (new \DateTimeImmutable('+1 hour', new \DateTimeZone('UTC'))));
         $this->assertNull($this->queue->claim('worker-test'));
     }
 
     public function testFailRetriesWithBackoffThenFails(): void
     {
-        $jobId = $this->queue->enqueue('test.flaky', [], null, 5, 2); // max 2 attempts
+        $jobId = $this->enqueueJob('test.flaky', [], null, 5, 2); // max 2 attempts
 
         $job = $this->queue->claim('w');
         $this->queue->fail((int) $job['id'], 'boom-1');
@@ -67,8 +97,8 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testPriorityOrdering(): void
     {
-        $this->queue->enqueue('test.low', [], null, 1);
-        $this->queue->enqueue('test.high', [], null, 9);
+        $this->enqueueJob('test.low', [], null, 1);
+        $this->enqueueJob('test.high', [], null, 9);
 
         $first = $this->queue->claim('w');
         $this->assertSame('test.high', $first['type']);
@@ -77,7 +107,7 @@ final class JobQueueTest extends WP_UnitTestCase
     public function testReleaseStaleLocks(): void
     {
         global $wpdb;
-        $jobId = $this->queue->enqueue('test.stale');
+        $jobId = $this->enqueueJob('test.stale');
         $job = $this->queue->claim('dead-worker');
         $this->assertNotNull($job);
 
@@ -109,8 +139,8 @@ final class JobQueueTest extends WP_UnitTestCase
             $calls += (int) ($payload['n'] ?? 1);
         });
 
-        $this->queue->enqueue('test.count', ['n' => 2]);
-        $this->queue->enqueue('test.count', ['n' => 3]);
+        $this->enqueueJob('test.count', ['n' => 2]);
+        $this->enqueueJob('test.count', ['n' => 3]);
 
         $processed = $dispatcher->tick(10);
         $this->assertSame(2, $processed);
@@ -201,7 +231,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailedJobAlertsOpLog(): void
     {
-        $jobId = $this->queue->enqueue('test.doomed', [], null, 5, 1);
+        $jobId = $this->enqueueJob('test.doomed', [], null, 5, 1);
         $job = $this->queue->claim('w');
         $this->queue->fail((int) $job['id'], 'final-error');
 
@@ -218,7 +248,7 @@ final class JobQueueTest extends WP_UnitTestCase
     public function testFailWithLostLockDoesNotTouchJob(): void
     {
         // F1-6 — Worker کهنه بعد از چرخش قفل حق تغییر سرنوشت Job را ندارد
-        $jobId = $this->queue->enqueue('test.lostlock', [], null, 5, 3);
+        $jobId = $this->enqueueJob('test.lostlock', [], null, 5, 3);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -241,7 +271,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailWithOwnerWorkerSchedulesRetry(): void
     {
-        $jobId = $this->queue->enqueue('test.ownerfail', [], null, 5, 3);
+        $jobId = $this->enqueueJob('test.ownerfail', [], null, 5, 3);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -260,7 +290,7 @@ final class JobQueueTest extends WP_UnitTestCase
 
     public function testFailFinalWithOwnerWorkerMarksFailed(): void
     {
-        $jobId = $this->queue->enqueue('test.finalfail', [], null, 5, 1);
+        $jobId = $this->enqueueJob('test.finalfail', [], null, 5, 1);
         $job = $this->queue->claim('w1');
         $this->assertNotNull($job);
 
@@ -307,14 +337,13 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = '0499999999';
         self::assertSame('[nid-redacted]', NationalIdValidator::redact_digits($nid), 'precondition: the fixture NID is exactly 10 ASCII digits, so redact_digits() masks it');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_retryable', static function (array $payload) use ($nid): void {
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
         });
 
-        $jobId = $this->queue->enqueue('test.nid_retryable', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_retryable', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -334,14 +363,13 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
         self::assertTrue(NationalIdValidator::isValid($nid), 'precondition: the helper returns a checksum-valid NID');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_retryable_valid', static function (array $payload) use ($nid): void {
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
         });
 
-        $jobId = $this->queue->enqueue('test.nid_retryable_valid', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_retryable_valid', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -361,14 +389,13 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = '0498888888';
         self::assertSame('[nid-redacted]', NationalIdValidator::redact_digits($nid), 'precondition: the fixture NID is exactly 10 ASCII digits, so redact_digits() masks it');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_terminal', static function (array $payload) use ($nid): void {
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
         });
 
-        $jobId = $this->queue->enqueue('test.nid_terminal', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_terminal', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -389,14 +416,13 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
         self::assertTrue(NationalIdValidator::isValid($nid), 'precondition: the helper returns a checksum-valid NID');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_terminal_valid', static function (array $payload) use ($nid): void {
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
         });
 
-        $jobId = $this->queue->enqueue('test.nid_terminal_valid', [], null, 99, 3);
+        $jobId = $this->enqueueJob('test.nid_terminal_valid', [], null, 99, 3);
         $dispatcher->tick(1);
 
         $row = $this->dbRow($jobId);
@@ -413,28 +439,65 @@ final class JobQueueTest extends WP_UnitTestCase
     }
 
     /**
-     * claim() takes the highest-priority claimable row (ORDER BY priority DESC,
-     * id ASC, JobQueue.php:87-89) and this class never purges, so an earlier
-     * test's queued row could be claimed by tick(1). The scope is the tightest
-     * that is still correct: a scoped row has the same status and run_after
-     * predicate as claim() (JobQueue.php:86), so only rows that cannot be
-     * claimed at all are left alone. The driver returns int|false, so false is
-     * asserted before the count is used, and the count is returned ONCE (no
-     * callback); the test transaction rolls back.
+     * Enqueue through the queue and remember the new job id, so cleanup
+     * deletes only rows this class created (FIX-REVIEW-3 item 4) —
+     * never by job type, which could hide another owner's leaked rows.
      */
-    private function purgeClaimableJobs(): int
+    private function enqueueJob(string $type, array $payload = [], ?\DateTimeImmutable $runAfter = null, int $priority = 5, int $maxAttempts = 3): int
+    {
+        $id = $this->queue->enqueue($type, $payload, $runAfter, $priority, $maxAttempts);
+        self::$ownJobIds[] = $id;
+
+        return $id;
+    }
+
+    /**
+     * Delete ONLY the job rows this class created (ids tracked at
+     * enqueue time, all statuses). Used in setUp (hide own committed
+     * leftovers from a DDL-broken transaction) and in tearDown after
+     * the rollback (remove own rows committed outside the transaction
+     * so no later class can claim them).
+     */
+    private function deleteOwnJobRows(): void
+    {
+        if (self::$ownJobIds === []) {
+            return;
+        }
+
+        global $wpdb;
+
+        $placeholders = implode(',', array_fill(0, count(self::$ownJobIds), '%d'));
+        $wpdb->query(
+            $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE id IN (' . $placeholders . ')',
+                ...self::$ownJobIds
+            )
+        );
+        self::$ownJobIds = [];
+    }
+
+    /**
+     * claim()/tick() take the highest-priority due queued row of ANY type
+     * (ORDER BY priority DESC, id ASC, JobQueue.php:87-89), so a foreign
+     * committed leftover would be claimed instead of this fixture's job.
+     * Foreign rows are their owners' cleanup duty (post-rollback deletes,
+     * like AppActivationDatabaseGateTest); this precondition fails loudly
+     * instead of purging them (FIX-SCOPE-2 item 4). The scope is claim()'s
+     * own predicate (JobQueue.php:86) minus this class's own types.
+     */
+    private function assertNoForeignClaimableJobs(): void
     {
         global $wpdb;
 
-        $deleted = $wpdb->query(
-            $wpdb->prepare(
-                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE status = %s AND run_after <= %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $placeholders = implode(',', array_fill(0, count(self::OWN_JOB_TYPES), '%s'));
+        $foreign = (int) $wpdb->get_var(
+            $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_jobs WHERE status = %s AND run_after <= %s AND type NOT IN (' . $placeholders . ')',
                 'queued',
-                App::db()->nowUtcSql()
+                App::db()->nowUtcSql(),
+                ...self::OWN_JOB_TYPES
             )
         );
-        self::assertNotFalse($deleted, 'the isolation DELETE must not fail');
-
-        return (int) $deleted;
+        self::assertSame(0, $foreign, 'precondition: no earlier test left a claimable foreign job that claim()/tick(1) could take instead');
     }
 }

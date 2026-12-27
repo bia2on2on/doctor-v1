@@ -21,7 +21,13 @@ final class StaffMessagingPricingMigrationTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const VERSION = '2026_10_27_0030';
-    private const HEAD_VERSION = '2026_11_20_0034';
+    // CPMS-20261224-065 (combined tree) — schema-head expectation updated, no method
+    // deleted and no assertion removed. OLD: '2026_11_20_0034'. NEW: '2026_12_25_0038', because this combine
+    // delivers 0035 (building practices, CPMS-20261224-030e), 0037 (recall and
+    // pattern SMS, CPMS-20261224-052) and 0038 (clinic holidays,
+    // CPMS-20261224-059), and 0038 is the last of the three.
+    // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
+    private const HEAD_VERSION = '2026_12_26_0039';
 
     private const TABLES = [
         'cpms_message_threads',
@@ -162,7 +168,13 @@ final class StaffMessagingPricingMigrationTest extends WP_UnitTestCase
         $this->withRealTables(function () use ($db): void {
             // Roll back later independent migrations before simulating the exact 0029
             // baseline. This test only drops disposable later schemas, not history.
+            // CPMS-20261224-065 (combined tree) — migration-sequence expectation updated.
+            // The rollback chain includes payment methods 0039 ahead of 0038, 0037 and 0035. No assertion removed, none weakened.
             self::assertSame(self::HEAD_VERSION, App::migrations()->rollbackOne());
+            self::assertSame('2026_12_25_0038', App::migrations()->rollbackOne());
+            self::assertSame('2026_12_24_0037', App::migrations()->rollbackOne());
+            self::assertSame('2026_12_24_0035', App::migrations()->rollbackOne());
+            self::assertSame('2026_11_20_0034', App::migrations()->rollbackOne());
             self::assertSame('2026_11_20_0033', App::migrations()->rollbackOne());
             self::assertSame('2026_11_20_0032', App::migrations()->rollbackOne());
             self::assertSame('2026_10_31_0031', App::migrations()->rollbackOne());

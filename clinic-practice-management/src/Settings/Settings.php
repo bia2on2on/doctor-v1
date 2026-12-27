@@ -28,6 +28,16 @@ final class Settings
     public const DEFAULTS = [
         // UI
         'ui.calendar' => 'jalali', // enum: jalali|gregorian — فقط Presentation
+        // واحدِ نمایشِ مبلغ در صفحه‌ها و اسناد چاپی (067): فقط لایهٔ نمایش را
+        // عوض می‌کند؛ مبلغِ ذخیره‌شده و payloadهای REST به ریال می‌مانند.
+        // خواننده: MoneyDisplay + صفحه‌های مالی (منشی/پورتال/تعرفه).
+        'ui.currency'                                 => 'rial', // enum: rial|toman
+        // چاپ اسناد (067) — نسخهٔ نوشتاری و رسید مالی
+        'print.paper'                                 => 'A4', // enum: A4|A5 — اندازهٔ کاغذ هر دو سند
+        'print.rx_header'                             => '', // سربرگِ اضافهٔ نسخهٔ چاپی؛ خالی = بدون سربرگِ اضافه
+        'print.rx_footer'                             => '', // پانوشتِ اضافهٔ نسخهٔ چاپی؛ خالی = بدون پانوشتِ اضافه
+        'print.rc_header'                             => '', // سربرگِ اضافهٔ رسید؛ خالی = بدون سربرگِ اضافه
+        'print.rc_footer'                             => '', // پانوشتِ اضافهٔ رسید؛ خالی = بدون پانوشتِ اضافه
         // OTP (تصمیم F1-D3: TTL 2 دقیقه)
         'otp.ttl_sec' => 120,
         'otp.max_attempts' => 5,
@@ -37,7 +47,7 @@ final class Settings
         'otp.hourly_max' => 10,
         // سقف درخواستِ OTP از یک IP در هر ساعت (شمارندهٔ 'otp-ip:') — پیش‌فرض
         // همان رفتارِ قبلی (۱۰)؛ خواننده: OtpService::clamp_ip_hourly_max.
-        'otp.ip_hourly_max'                 => 10,
+        'otp.ip_hourly_max'                           => 10,
         // رزرو (تصمیم F1-D3 + D4: مدت قابل تنظیم، Snapshot در Booking)
         'booking.duration_default_min' => 20, // پیش‌فرض کلینیک (لایه 1 ADR-0017)
         'booking.slot_capacity_default' => 1,
@@ -46,6 +56,10 @@ final class Settings
         'booking.cancel_deadline_hours' => 24, // SRS FR-4.9 (پیش‌فرض 24 ساعت)
         'booking.reschedule_deadline_hours' => 24, // SRS FR-4.10 (همان قوانین)
         'booking.hold_ttl_sec' => 600,
+        // سقف نوبت فعال هر حساب بیمار در رزرو آنلاین (فقط مسیر خودِ بیمار؛
+        // ثبت توسط منشی/پزشک شمرده نمی‌شود). خواننده:
+        // BookingService::account_active_appointment_cap().
+        'booking.max_active_appointments_per_account' => 2,
         'booking.buffer_pre_default_min' => 0, // V2
         'booking.buffer_post_default_min' => 0, // V2
         // یادآوری
@@ -63,7 +77,7 @@ final class Settings
         // settings row sets this key to a true value AND the Clinic/lifecycle,
         // Organization and Location gates pass. Absent row ⇒ false ⇒ never
         // listed. There is intentionally no "list every active Clinic" default.
-        'public.listing_opt_in'             => false,
+        'public.listing_opt_in'                       => false,
         // دست‌خط
         'hw.local_retain' => 'off', // off|last|always
         'hw.autosave_sec' => 5,

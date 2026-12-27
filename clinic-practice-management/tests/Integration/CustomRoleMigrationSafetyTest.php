@@ -37,7 +37,10 @@ final class CustomRoleMigrationSafetyTest extends WP_UnitTestCase
      * assertions below still target 0024 explicitly; "head" assertions target
      * this version.
      */
-    private const HEAD_VERSION = '2026_11_20_0034';
+    // The previous combined head was 0038 (after migrations 0035 and 0037).
+    // CPMS-20261224-086: OLD '2026_12_25_0038' -> NEW '2026_12_26_0039'
+    // after adding card_to_card; no assertion was removed or weakened.
+    private const HEAD_VERSION = '2026_12_26_0039';
 
     protected function setUp(): void
     {
