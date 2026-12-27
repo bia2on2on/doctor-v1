@@ -58,6 +58,8 @@ from pathlib import Path
 
 MAX_IDENTIFIERS = 20
 MAX_SUITES = 250
+MAX_SKIPPED_IDENTIFIERS = 100
+SKIP_MESSAGE_MAX = 160
 MAX_RECORDS = 10
 MAX_CHAIN = 12
 MAX_WALK_LEAVES = 40
@@ -532,6 +534,42 @@ def failing_entries(root):
     return entries
 
 
+def _skip_message_text(raw):
+    """One-line, length-bounded skip/incomplete message.
+
+    Digit runs that could carry a phone number or national ID and any
+    path or URL are masked before the text leaves this script, the same
+    way the rest of the evidence projection never prints raw values.
+    """
+    if raw is None:
+        return '(no message)'
+    text = re.sub(r'https?://\S+', '[url]', str(raw), flags=re.IGNORECASE)
+    text = re.sub(r'(?:[A-Za-z]:)?(?:[\\/][\w.\-]+){2,}', '[path]', text)
+    text = re.sub(r'(?:\d[ -]?){6,}\d', '[masked-digits]', text)
+    text = re.sub(r'\s+', ' ', text).strip()
+    if len(text) > SKIP_MESSAGE_MAX:
+        text = text[:SKIP_MESSAGE_MAX - 3].rstrip() + '...'
+    return text or '(no message)'
+
+
+def skipped_entries(root):
+    """(ident, kind, message) for skipped or incomplete test cases."""
+    entries = []
+    seen = set()
+    for case in root.findall('.//testcase'):
+        for tag in ('skipped', 'incomplete'):
+            node = case.find(tag)
+            if node is None:
+                continue
+            ident = class_method_ident(case.get('class'), case.get('name')) or '(unknown)'
+            key = (ident, tag)
+            if key in seen:
+                continue
+            seen.add(key)
+            entries.append((ident, tag, _skip_message_text(node.get('message') or node.text)))
+    return entries
+
+
 _SUMMARY_RE = re.compile(r'^(OK \(|OK, but|FAILURES!|ERRORS!|WARNINGS!)')
 
 
@@ -577,6 +615,13 @@ def cmd_junit(args):
         categories[category] = categories.get(category, 0) + 1
     print('failing_tests_capped_{}={}'.format(
         MAX_IDENTIFIERS, ';'.join(identifiers) if identifiers else 'none'))
+    skipped = skipped_entries(root)
+    if skipped:
+        shown = skipped[:MAX_SKIPPED_IDENTIFIERS]
+        for ident, kind, message in shown:
+            print('skipped_or_incomplete_test={} kind={} message={}'.format(ident, kind, message))
+        if len(skipped) > len(shown):
+            print('skipped_or_incomplete_tests_truncated={}'.format(len(skipped) - len(shown)))
     if categories:
         print('error_categories={}'.format(
             ' '.join('{}={}'.format(k, categories[k]) for k, v in sorted(categories.items()))))
