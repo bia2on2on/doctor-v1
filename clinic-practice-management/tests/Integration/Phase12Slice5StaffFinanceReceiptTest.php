@@ -1108,15 +1108,31 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         ] as $required) {
             self::assertStringContainsString($required, $template, 'the module must expose the Slice 5 receipt contract: ' . $required);
         }
-        // `online` is forbidden as a capture offering (`value="online"`), per
-        // the Phase12Slice3/Day2 contract: historical online payments keep
-        // their Persian display label but are never offered for capture here.
-        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'value="online"', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
+        // FIX-SCOPE-2 item 2 — the RECEIPT methodLabel map itself must carry
+        // the historical `online` label (Slice 3 pins the board map; this
+        // pins the receipt helper specifically, within its own body).
+        $methodLabelPos = strpos($template, 'function methodLabel(method)');
+        self::assertNotFalse($methodLabelPos, 'the receipt methodLabel helper must exist');
+        $methodLabelBody = substr($template, (int) $methodLabelPos, 400);
+        self::assertStringContainsString("online: 'آنلاین'", $methodLabelBody, 'historical online payments stay readable in receipts with a Persian label');
+        // `online` is forbidden as a capture offering in any quoting/spacing
+        // or option-text form (regex tier below, FIX-SCOPE-2 item 3), per the
+        // Phase12Slice3/Day2 contract: historical online payments keep their
+        // Persian display label but are never offered for capture here.
+        foreach (['waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant'] as $forbidden) {
             if ('device' === $forbidden) {
                 continue;
             }
             self::assertStringNotContainsString($forbidden, strtolower($template), 'out-of-scope vocabulary must not appear: ' . $forbidden);
         }
+        // FIX-SCOPE-2 item 3 — the `online` capture ban is form-insensitive:
+        // single/double/unquoted values and spaces around `=`/`:` in a
+        // value/method assignment, or an <option> text form, must not slip
+        // past (the old literal `value="online"` check missed those). The
+        // historical display label (`online: 'آنلاین'`) has no value/method
+        // assignment and stays allowed — display is not capture.
+        self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
+        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
         $scanned = str_replace('width=device-width', 'width=viewport', strtolower($template));
         self::assertSame(1, substr_count(strtolower($template), 'device'), 'the only "device" occurrence is the standard viewport declaration');
         self::assertStringNotContainsString('device', $scanned, 'device/provider vocabulary must not appear beyond the viewport declaration');

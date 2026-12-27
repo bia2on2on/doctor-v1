@@ -28,10 +28,11 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
         global $wpdb;
         $db = App::db();
         $wpdb->query('DELETE FROM ' . $db->table('cpms_jobs') . ' WHERE type LIKE "test.stale-budget%"');
-        // claim() returns the oldest due job in the shared queue; committed
-        // leftovers from earlier one-process tests (e.g. activation-worker
-        // seed jobs) must not be claimed instead of this fixture's job.
-        $wpdb->query('DELETE FROM ' . $db->table('cpms_jobs') . ' WHERE status IN ("queued", "processing")'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        // FIX-SCOPE-2 item 4 — the former broad `status IN ("queued",
+        // "processing")` purge deleted other tests' committed rows and hid
+        // their leaks. Only this class's own types are removed (setUp and
+        // tearDown); a foreign due row would now surface by being claimed
+        // ahead of this fixture's job and failing the id assertions.
     }
 
     private function dbRow(int $jobId): array

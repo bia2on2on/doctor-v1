@@ -514,10 +514,19 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         // payment may be offered for capture anywhere in the module (asserted
         // by the stricter Phase12Slice3StaffFinancePaymentTest tripwire, which
         // also requires the historical `online` display label to remain
-        // readable in receipts — display is not capture).
-        foreach (['terminal', 'value="online"'] as $no_integration) {
+        // readable in receipts — display is not capture). The form-insensitive
+        // regex tier below (FIX-SCOPE-2 item 3) covers quoting/spacing variants.
+        foreach (['terminal'] as $no_integration) {
             self::assertStringNotContainsString($no_integration, $template, 'no card/POS or online integration may appear: ' . $no_integration);
         }
+        // FIX-SCOPE-2 item 3 — the `online` capture ban is form-insensitive:
+        // single/double/unquoted values and spaces around `=`/`:` in a
+        // value/method assignment, or an <option> text form, must not slip
+        // past (the old literal `value="online"` check missed those). The
+        // historical display label (`online: 'آنلاین'`) has no value/method
+        // assignment and stays allowed — display is not capture.
+        self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
+        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
         foreach (['void_', 'voidReason', 'settle', 'waive', 'refund', 'adjustment', 'reissue'] as $forbidden) {
             self::assertStringNotContainsString($forbidden, $template, 'forbidden finance action vocabulary must not appear: ' . $forbidden);
         }

@@ -670,7 +670,7 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         return '<p class="cpms-finance-board__receipt-row"><span class="cpms-finance-board__muted">' + esc(label) + '</span><span>' + esc(value) + '</span></p>';
     }
     function methodLabel(method) {
-        var labels = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', other: 'سایر' };
+        var labels = { cash: 'نقدی', card_to_card: 'کارت به کارت', card_pos: 'کارتخوان', online: 'آنلاین', other: 'سایر' };
         return labels[method] || method;
     }
     // The receipt body is a bounded projection of the server's durable

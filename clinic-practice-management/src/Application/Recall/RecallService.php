@@ -65,6 +65,11 @@ final class RecallService {
             throw new DomainException( 'بازهٔ انتخاب‌شده معتبر نیست.' );
         }
 
+        // FIX-SCOPE-2 item 1 — defense-in-depth behind RecallAccess: the
+        // patient and clinician ids must belong to the clinic the recall is
+        // recorded under, whoever calls the service.
+        $this->assert_bindings_belong_to_clinic( $clinic_id, $patient_id, $clinician_id );
+
         $from = $this->today_jalali( $in['today_jalali'] ?? null );
         $due  = RecallPreset::resolve( $preset, $from, $in['custom_jalali'] ?? null );
 
@@ -135,6 +140,10 @@ final class RecallService {
         if ( $row === [] ) {
             throw new DomainException( 'یادآور پیدا نشد.' );
         }
+
+        // FIX-SCOPE-2 item 1 — a stored cross-clinic row stays immutable
+        // here too, not only at the REST/panel gate.
+        $this->assert_bindings_belong_to_clinic( $clinic_id, (int) $row['patient_id'], (int) $row['clinician_id'] );
 
         $status = (string) $row['status'];
         if ( ! in_array( $status, [ RecallStatus::WAITING, RecallStatus::FAILED ], true ) ) {
@@ -257,6 +266,36 @@ final class RecallService {
     // Read (box B1 history, box B3 list)
     // ================================================================
 
+    /**
+     * FIX-SCOPE-2 item 1 — tenant binding for recall creation/update: the
+     * patient row must belong to the clinic, and the clinician must be an
+     * active participant of the clinic (home clinic, or the clinician's
+     * user holds an active membership there) — the same belonging rule as
+     * MembershipRepository::clinician_participates_in(), expressed in SQL
+     * so the service stays independent of the repository.
+     */
+    private function assert_bindings_belong_to_clinic( int $clinic_id, int $patient_id, int $clinician_id ): void {
+        $patient_clinic = $this->db->fetchValue(
+            'SELECT clinic_id FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d',
+            [ $patient_id ]
+        );
+        if ( $patient_clinic === null || (int) $patient_clinic !== $clinic_id ) {
+            throw new DomainException( 'بیمار متعلق به این مطب نیست.' );
+        }
+
+        $clinician_ok = $this->db->fetchValue(
+            'SELECT CASE WHEN EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = %d AND c.is_active = 1 AND (c.clinic_id = %d'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = %d AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))'
+            . ' THEN 1 ELSE 0 END',
+            [ $clinician_id, $clinic_id, $clinic_id ]
+        );
+        if ( 1 !== (int) $clinician_ok ) {
+            throw new DomainException( 'پزشک متعلق به این مطب نیست.' );
+        }
+    }
+
     /** @return array<string, mixed> */
     public function find( int $clinic_id, int $recall_id ): array {
         $row = $this->db->fetchRow(
@@ -273,13 +312,21 @@ final class RecallService {
      * @return list<array<string, mixed>>
      */
     public function history( int $clinic_id, int $patient_id, ?int $clinician_id = null, int $limit = 50 ): array {
-        $params = [ $clinic_id, $patient_id ];
-        $sql    = 'SELECT * FROM ' . $this->db->table( 'cpms_recalls' ) . ' WHERE clinic_id = %d AND patient_id = %d';
+        // FIX-SCOPE-2 item 1 — history reads bind patient and clinician to
+        // the clinic too, so stored cross-clinic rows stay out of history.
+        $params = [ $clinic_id, $patient_id, $clinic_id, $clinic_id ];
+        $sql    = 'SELECT * FROM ' . $this->db->table( 'cpms_recalls' ) . ' r'
+            . ' WHERE r.clinic_id = %d AND r.patient_id = %d'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.id = r.patient_id AND p.clinic_id = %d)'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = r.clinician_id AND (c.clinic_id = %d'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))';
         if ( $clinician_id !== null && $clinician_id > 0 ) {
-            $sql     .= ' AND clinician_id = %d';
+            $sql     .= ' AND r.clinician_id = %d';
             $params[] = $clinician_id;
         }
-        $sql .= ' ORDER BY due_date DESC, id DESC LIMIT ' . max( 1, min( 200, $limit ) );
+        $sql .= ' ORDER BY r.due_date DESC, r.id DESC LIMIT ' . max( 1, min( 200, $limit ) );
         $rows = $this->db->fetchAll( $sql, $params );
 
         return is_array( $rows ) ? $rows : [];
@@ -339,13 +386,27 @@ final class RecallService {
                 break;
         }
 
+        // FIX-SCOPE-2 item 1 — reads bind joined rows to the recall's own
+        // clinic: a stored cross-clinic row (patient or clinician of another
+        // clinic) is excluded instead of leaking that clinic's name/mobile.
+        // Belonging for display keeps a deactivated home-clinic clinician
+        // visible; participation mirrors clinician_participates_in().
+        $where .= ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.id = r.patient_id AND p.clinic_id = r.clinic_id)'
+            . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
+            . ' WHERE c.id = r.clinician_id AND (c.clinic_id = r.clinic_id'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))';
+
         // cpms_patients stores the name as first_name/last_name (see migration
         // 0001), while cpms_clinicians stores a single full_name column.
         $sql = 'SELECT r.*, TRIM(CONCAT(COALESCE(p.first_name, \'\'), \' \', COALESCE(p.last_name, \'\'))) AS patient_name,'
             . ' p.mobile AS patient_mobile, c.full_name AS clinician_name'
             . ' FROM ' . $table . ' r'
-            . ' LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = r.patient_id'
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = r.patient_id AND p.clinic_id = r.clinic_id'
             . ' LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = r.clinician_id'
+            . ' AND (c.clinic_id = r.clinic_id'
+            . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
+            . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))'
             . $where
             . ' ORDER BY r.due_date ASC, r.id ASC LIMIT ' . max( 1, min( 500, $limit ) );
 

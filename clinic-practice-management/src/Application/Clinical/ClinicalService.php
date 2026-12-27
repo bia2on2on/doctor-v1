@@ -494,7 +494,11 @@ final class ClinicalService
         $correctionOf = isset($input['correction_of_prescription_id'])
             ? (int) $input['correction_of_prescription_id']
             : null;
-        if ($correctionOf !== null && $this->prescriptions->find($correctionOf) === null) {
+        // FIX-SCOPE-2 item 6 — the correction target must belong to the
+        // SAME clinic as the visit: existence alone let a doctor of clinic
+        // A link a new prescription to a prescription of clinic B.
+        $correctionTarget = $correctionOf !== null ? $this->prescriptions->find($correctionOf) : null;
+        if ($correctionOf !== null && ($correctionTarget === null || (int) ($correctionTarget['clinic_id'] ?? 0) !== (int) $visit['clinic_id'])) {
             throw ClinicalException::of('CLINIC_NOT_FOUND', 'نسخه اصلاح‌شده (correction_of) یافت نشد', 404);
         }
 

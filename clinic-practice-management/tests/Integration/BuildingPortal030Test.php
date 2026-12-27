@@ -19,28 +19,78 @@ final class BuildingPortal030Test extends WP_UnitTestCase {
         // Delete only this test's committed tenant here (same pattern as
         // AuditAppendConcurrencyTest::tearDown); a leftover clinic would break
         // the single-clinic assumption of every later test in the suite.
-        if($this->b1ClinicId!==null){
-            global $wpdb;$p=$wpdb->prefix;$clinic=$this->b1ClinicId;$org=$this->b1OrgId;
+        // FIX-SCOPE-2 item 4: each fixture piece is cleaned up independently
+        // (org-only / user-only partial creation included); the audit sequence
+        // is rewound ONLY when the deleted clinic rows are verified to be the
+        // chain tail with the seq head consistent — a mid-chain deletion or a
+        // seq/head mismatch is reported, never silently repaired (the former
+        // unconditional `seq = MAX(id)` hid exactly those); and every table
+        // the cleanup touches is asserted residue-free after COMMIT.
+        // Violations are collected so cleanup always runs to completion
+        // before the assertion fires (AuditAppendConcurrencyTest's rule).
+        $violations=[];
+        $clinic=$this->b1ClinicId;$org=$this->b1OrgId;$userIds=$this->b1UserIds;
+        if($clinic!==null||$org!==null||$userIds!==[]){
+            global $wpdb;$p=$wpdb->prefix;
+            $seqBefore=null;$maxBefore=null;$clinicAuditMin=null;
+            if($clinic!==null){
+                $seqBefore=(int)$wpdb->get_var('SELECT last_audit_id FROM '.$p.'cpms_audit_seq WHERE id = 1');
+                $maxBefore=(int)$wpdb->get_var('SELECT COALESCE(MAX(id),0) FROM '.$p.'cpms_audit_logs');
+                $minAudit=$wpdb->get_var($wpdb->prepare('SELECT MIN(id) FROM '.$p.'cpms_audit_logs WHERE clinic_id=%d',$clinic));
+                $clinicAuditMin=$minAudit===null?null:(int)$minAudit;
+                if($seqBefore!==$maxBefore){$violations[]='audit seq head mismatch before cleanup: seq='.$seqBefore.' max='.$maxBefore;}
+            }
             $wpdb->query('SET FOREIGN_KEY_CHECKS = 0');
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_capabilities WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_locations WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_capabilities WHERE role_def_id IN (SELECT id FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d)',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_audit_logs WHERE clinic_id=%d',$clinic));
-            $wpdb->query('UPDATE '.$p.'cpms_audit_seq SET last_audit_id = (SELECT COALESCE(MAX(id),0) FROM '.$p.'cpms_audit_logs) WHERE id = 1');
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_locations WHERE clinic_id=%d',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organization_memberships WHERE organization_id=%d',$org));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinics WHERE id=%d',$clinic));
-            $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organizations WHERE id=%d',$org));
+            if($clinic!==null){
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_capabilities WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_membership_locations WHERE membership_id IN (SELECT id FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d)',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_capabilities WHERE role_def_id IN (SELECT id FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d)',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_audit_logs WHERE clinic_id=%d',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_locations WHERE clinic_id=%d',$clinic));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_clinics WHERE id=%d',$clinic));
+            }
+            if($org!==null){
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organization_memberships WHERE organization_id=%d',$org));
+                $wpdb->query($wpdb->prepare('DELETE FROM '.$p.'cpms_organizations WHERE id=%d',$org));
+            }
             $wpdb->query('SET FOREIGN_KEY_CHECKS = 1');
-            foreach($this->b1UserIds as $uid){$wpdb->delete($wpdb->usermeta,['user_id'=>$uid],['%d']);$wpdb->delete($wpdb->users,['ID'=>$uid],['%d']);}
+            foreach($userIds as $uid){$wpdb->delete($wpdb->usermeta,['user_id'=>$uid],['%d']);$wpdb->delete($wpdb->users,['ID'=>$uid],['%d']);}
+            // Audit sequence: rewind only a verified tail deletion under a
+            // consistent head; anything else is a chain problem to REPORT.
+            if($clinic!==null&&$clinicAuditMin!==null){
+                $maxAfter=(int)$wpdb->get_var('SELECT COALESCE(MAX(id),0) FROM '.$p.'cpms_audit_logs');
+                if($maxAfter>=$clinicAuditMin){$violations[]='clinic audit rows were not the chain tail (min deleted='.$clinicAuditMin.', remaining max='.$maxAfter.'); seq left untouched';}
+                elseif($seqBefore===$maxBefore){$wpdb->query($wpdb->prepare('UPDATE '.$p.'cpms_audit_seq SET last_audit_id=%d WHERE id = 1',$maxAfter));}
+            }
             // Like AuditAppendConcurrencyTest::tearDown: COMMIT the removal so the
             // WP test rollback in parent::tearDown() cannot resurrect the rows.
             $wpdb->query('COMMIT');
             $this->b1ClinicId=null;$this->b1OrgId=null;$this->b1UserIds=[];
+            // Residue assertions: nothing this test committed may survive.
+            $counts=[];
+            if($clinic!==null){
+                $counts['clinics']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_clinics WHERE id=%d',$clinic));
+                $counts['clinic_memberships']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_clinic_memberships WHERE clinic_id=%d',$clinic));
+                $counts['custom_role_defs']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_custom_role_defs WHERE clinic_id=%d',$clinic));
+                $counts['audit_logs']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_audit_logs WHERE clinic_id=%d',$clinic));
+            }
+            if($org!==null){
+                $counts['organizations']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_organizations WHERE id=%d',$org));
+                $counts['organization_memberships']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$p.'cpms_organization_memberships WHERE organization_id=%d',$org));
+            }
+            foreach($userIds as $uid){
+                $counts['users']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$wpdb->users.' WHERE ID=%d',$uid));
+                $counts['usermeta']=(int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM '.$wpdb->usermeta.' WHERE user_id=%d',$uid));
+                if($counts['users']!==0){$violations[]='residue: users#'.$uid.'='.$counts['users'];}
+                if($counts['usermeta']!==0){$violations[]='residue: usermeta#'.$uid.'='.$counts['usermeta'];}
+                unset($counts['users'],$counts['usermeta']);
+            }
+            foreach($counts as $what=>$n){if($n!==0){$violations[]='residue: '.$what.'='.$n;}}
         }
         parent::tearDown();
+        self::assertSame([],$violations,'BuildingPortal030 cleanup violations: '.implode('; ',$violations));
     }
     public function test_building_rename_uses_org_authority_without_clinic_membership():void {
         $db=App::db();$now=$db->nowUtcSql();$org=$this->iv1_org();$clinic=$this->iv1_clinic($org);$foreign=$this->iv1_clinic($this->iv1_org());$actor=$this->iv1_user('subscriber','building');
@@ -73,7 +123,7 @@ final class BuildingPortal030Test extends WP_UnitTestCase {
     }
     public function test_snapshot_conflict_restarts_portal_transaction_without_reducing_isolation():void {
         global $wpdb;
-        $org=$this->iv1_org();$clinic=$this->iv1_clinic($org);$this->b1ClinicId=$clinic;$this->b1OrgId=$org;$manager=$this->iv1_user('cpms_manager','operator');$target=$this->iv1_user('subscriber','target');$this->b1UserIds=[$manager,$target];$this->iv1_membership($manager,$clinic,'cpms_manager');$mid=$this->iv1_membership($target,$clinic,'cpms_secretary');
+        $org=$this->iv1_org();$this->b1OrgId=$org;$clinic=$this->iv1_clinic($org);$this->b1ClinicId=$clinic;$manager=$this->iv1_user('cpms_manager','operator');$this->b1UserIds[]=$manager;$target=$this->iv1_user('subscriber','target');$this->b1UserIds[]=$target;$this->iv1_membership($manager,$clinic,'cpms_manager');$mid=$this->iv1_membership($target,$clinic,'cpms_secretary');
         wp_set_current_user($manager);$key='b1_'.bin2hex(random_bytes(3));(new CustomRoleRepository(App::db()))->define($clinic,$key,[],'نقش');
         self::assertNotFalse($wpdb->query('COMMIT'));
         // دو نشست مستقل باید ردیف‌های واقعی و ثبت‌شده را ببینند. فرایند فرزند وردپرس عادی را اجرا می‌کند.

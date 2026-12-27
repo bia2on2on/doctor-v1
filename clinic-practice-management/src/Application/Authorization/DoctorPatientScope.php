@@ -122,6 +122,18 @@ final class DoctorPatientScope {
 		return null === $limit || (int) ( $row['clinician_id'] ?? 0 ) === $limit;
 	}
 
+	/** Whether the patient row itself belongs to the given Clinic (tenant binding). */
+	public function patient_belongs_to_clinic( int $patient_id, int $clinic_id ): bool {
+		if ( $patient_id <= 0 || $clinic_id <= 0 ) {
+			return false;
+		}
+
+		return 1 === (int) $this->db->fetchValue(
+			'SELECT CASE WHEN EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' WHERE id = %d AND clinic_id = %d) THEN 1 ELSE 0 END',
+			array( $patient_id, $clinic_id )
+		);
+	}
+
 	public function allows_patient( int $actor_wp_user_id, int $clinic_id, int $patient_id ): bool {
 		$limit = $this->clinician_limit( $actor_wp_user_id, $clinic_id );
 		if ( null === $limit ) {

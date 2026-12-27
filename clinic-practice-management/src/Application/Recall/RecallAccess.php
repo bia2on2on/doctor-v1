@@ -111,6 +111,18 @@ final class RecallAccess {
             return false;
         }
 
+        // FIX-SCOPE-2 item 1 — the clinician must belong to THIS Clinic
+        // (home Clinic, or an active membership of the clinician's user in
+        // this Clinic): a secretary/manager of clinic A may not record a
+        // recall against a clinician of clinic B.
+        try {
+            if ( ! $this->memberships->clinician_participates_in( $clinician_id, $clinic_id ) ) {
+                return false;
+            }
+        } catch ( Throwable ) {
+            return false;
+        }
+
         return $this->patient_is_visible( $actor_user_id, $clinic_id, $patient_id );
     }
 
@@ -147,6 +159,15 @@ final class RecallAccess {
      */
     private function patient_is_visible( int $actor_user_id, int $clinic_id, int $patient_id ): bool {
         try {
+            // FIX-SCOPE-2 item 1 — tenant binding first: allows_patient()
+            // answers true immediately for every unlimited actor (secretary,
+            // manager), so without this check an actor of clinic A passes
+            // for a patient of clinic B. The patient row itself must belong
+            // to the actor's current Clinic.
+            if ( ! $this->patient_scope->patient_belongs_to_clinic( $patient_id, $clinic_id ) ) {
+                return false;
+            }
+
             return $this->patient_scope->allows_patient( $actor_user_id, $clinic_id, $patient_id );
         } catch ( Throwable ) {
             return false;

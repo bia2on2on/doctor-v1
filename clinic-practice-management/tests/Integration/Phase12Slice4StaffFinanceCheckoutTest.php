@@ -120,13 +120,14 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
 
     /**
      * Finance/device vocabulary this slice must NOT grow into the module.
-     * `online` is forbidden as a capture offering (`value="online"`), matching
+     * `online` is forbidden as a capture offering in any quoting/spacing or
+     * option-text form (regex tier at the usage site, FIX-SCOPE-2 item 3), matching
      * the Phase12Slice3/Day2 contract: historical online payments keep their
      * Persian display label (`online: 'آنلاین'`) but are never offered for
      * capture in the module.
      */
     private const FORBIDDEN_MODULE_VOCABULARY = [
-        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue', 'value="online"',
+        'waive', 'معافیت', 'void', 'refund', 'adjustment', 'reissue',
         'terminal', 'device', 'sdk', 'serial', 'usb', 'nfc', 'bluetooth', 'websocket', 'merchant',
     ];
 
@@ -832,6 +833,14 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
             }
             self::assertStringNotContainsString($forbidden, strtolower($template), 'out-of-scope vocabulary must not appear: ' . $forbidden);
         }
+        // FIX-SCOPE-2 item 3 — the `online` capture ban is form-insensitive:
+        // single/double/unquoted values and spaces around `=`/`:` in a
+        // value/method assignment, or an <option> text form, must not slip
+        // past (the old literal `value="online"` check missed those). The
+        // historical display label (`online: 'آنلاین'`) has no value/method
+        // assignment and stays allowed — display is not capture.
+        self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
+        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
         // The single standard HTML5 viewport token (`width=device-width`) is
         // core responsive markup, not integration vocabulary: neutralize
         // exactly that token; any other `device` occurrence still fails, and

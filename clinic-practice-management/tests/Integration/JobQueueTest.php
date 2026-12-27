@@ -18,18 +18,38 @@ final class JobQueueTest extends WP_UnitTestCase
 {
     private \ClinicCore\Infrastructure\Queue\JobQueue $queue;
 
+    /** Every job type this class enqueues (grep `enqueue('` in this file). */
+    private const OWN_JOB_TYPES = [
+        'test.job', 'test.later', 'test.flaky', 'test.low', 'test.high', 'test.stale',
+        'test.count', 'test.doomed', 'test.lostlock', 'test.ownerfail', 'test.finalfail',
+        'test.nid_retryable', 'test.nid_retryable_valid', 'test.nid_terminal', 'test.nid_terminal_valid',
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
         App::migrations()->migrate();
         $this->queue = App::jobs();
-        // claim() returns the oldest due job in the shared queue, so these
-        // assertions need an empty queue as precondition: earlier one-process
-        // tests may have committed queued rows (activation worker seed jobs,
-        // fork-child side effects) that rollback cannot remove. Other tests'
-        // jobs are theirs to clean up; here we only isolate the fixture.
-        global $wpdb;
-        $wpdb->query('DELETE FROM ' . App::db()->table('cpms_jobs') . ' WHERE status IN ("queued", "processing")'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        // FIX-SCOPE-2 item 4 — isolate only this class's own rows. Foreign
+        // committed rows (activation worker seed jobs, fork-child side
+        // effects) are their owners' cleanup duty; the former broad
+        // `status IN ("queued", "processing")` purge deleted them inside
+        // this transaction (rolled back at tearDown) and hid their leaks.
+        // The precondition now fails loudly instead of purging.
+        $this->deleteOwnJobRows();
+        $this->assertNoForeignClaimableJobs();
+    }
+
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            // Post-rollback (autocommit): rows this class committed outside
+            // its transaction (e.g. after a migration DDL implicit commit in
+            // setUp) are removed here so later classes never claim them.
+            $this->deleteOwnJobRows();
+        }
     }
 
     public function testEnqueueClaimComplete(): void
@@ -314,8 +334,7 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = '0499999999';
         self::assertSame('[nid-redacted]', NationalIdValidator::redact_digits($nid), 'precondition: the fixture NID is exactly 10 ASCII digits, so redact_digits() masks it');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_retryable', static function (array $payload) use ($nid): void {
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
@@ -341,8 +360,7 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
         self::assertTrue(NationalIdValidator::isValid($nid), 'precondition: the helper returns a checksum-valid NID');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_retryable_valid', static function (array $payload) use ($nid): void {
             throw new \RuntimeException('اعتبارسنجی ناموفق؛ کد ملی ' . $nid . ' رد شد');
@@ -368,8 +386,7 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = '0498888888';
         self::assertSame('[nid-redacted]', NationalIdValidator::redact_digits($nid), 'precondition: the fixture NID is exactly 10 ASCII digits, so redact_digits() masks it');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_terminal', static function (array $payload) use ($nid): void {
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
@@ -396,8 +413,7 @@ final class JobQueueTest extends WP_UnitTestCase
     {
         $nid = PatientTwoProofTestHelper::next_valid_national_id();
         self::assertTrue(NationalIdValidator::isValid($nid), 'precondition: the helper returns a checksum-valid NID');
-        $purged = $this->purgeClaimableJobs();
-        self::assertSame(0, $purged, 'precondition: no earlier test left a claimable job that tick(1) could take instead');
+        $this->assertNoForeignClaimableJobs();
         $dispatcher = new JobsDispatcher($this->queue, App::op(), true);
         $dispatcher->register('test.nid_terminal_valid', static function (array $payload) use ($nid): void {
             throw new JobPayloadInvalidException('JOB_PAYLOAD_INVALID', 'payload نامعتبر برای کد ملی ' . $nid . ' است', ['nid' => $nid]);
@@ -420,28 +436,46 @@ final class JobQueueTest extends WP_UnitTestCase
     }
 
     /**
-     * claim() takes the highest-priority claimable row (ORDER BY priority DESC,
-     * id ASC, JobQueue.php:87-89) and this class never purges, so an earlier
-     * test's queued row could be claimed by tick(1). The scope is the tightest
-     * that is still correct: a scoped row has the same status and run_after
-     * predicate as claim() (JobQueue.php:86), so only rows that cannot be
-     * claimed at all are left alone. The driver returns int|false, so false is
-     * asserted before the count is used, and the count is returned ONCE (no
-     * callback); the test transaction rolls back.
+     * Delete ONLY this class's own job rows (all statuses). Used in setUp
+     * (hide own committed leftovers from a DDL-broken transaction) and in
+     * tearDown after the rollback (remove own rows committed outside the
+     * transaction so no later class can claim them).
      */
-    private function purgeClaimableJobs(): int
+    private function deleteOwnJobRows(): void
     {
         global $wpdb;
 
-        $deleted = $wpdb->query(
-            $wpdb->prepare(
-                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE status = %s AND run_after <= %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-                'queued',
-                App::db()->nowUtcSql()
+        $placeholders = implode(',', array_fill(0, count(self::OWN_JOB_TYPES), '%s'));
+        $wpdb->query(
+            $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'DELETE FROM ' . $wpdb->prefix . 'cpms_jobs WHERE type IN (' . $placeholders . ')',
+                ...self::OWN_JOB_TYPES
             )
         );
-        self::assertNotFalse($deleted, 'the isolation DELETE must not fail');
+    }
 
-        return (int) $deleted;
+    /**
+     * claim()/tick() take the highest-priority due queued row of ANY type
+     * (ORDER BY priority DESC, id ASC, JobQueue.php:87-89), so a foreign
+     * committed leftover would be claimed instead of this fixture's job.
+     * Foreign rows are their owners' cleanup duty (post-rollback deletes,
+     * like AppActivationDatabaseGateTest); this precondition fails loudly
+     * instead of purging them (FIX-SCOPE-2 item 4). The scope is claim()'s
+     * own predicate (JobQueue.php:86) minus this class's own types.
+     */
+    private function assertNoForeignClaimableJobs(): void
+    {
+        global $wpdb;
+
+        $placeholders = implode(',', array_fill(0, count(self::OWN_JOB_TYPES), '%s'));
+        $foreign = (int) $wpdb->get_var(
+            $wpdb->prepare( // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_jobs WHERE status = %s AND run_after <= %s AND type NOT IN (' . $placeholders . ')',
+                'queued',
+                App::db()->nowUtcSql(),
+                ...self::OWN_JOB_TYPES
+            )
+        );
+        self::assertSame(0, $foreign, 'precondition: no earlier test left a claimable foreign job that claim()/tick(1) could take instead');
     }
 }
