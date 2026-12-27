@@ -261,8 +261,8 @@ final class ReportService
         $sql = 'SELECT a.id, a.reference_code, a.slot_date, a.slot_time, a.status, a.is_walkin_express,
                        a.patient_id, p.first_name, p.last_name, p.mrn, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_appointments') . ' a
-                LEFT JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE a.clinic_id = %d AND a.slot_date BETWEEN %s AND %s AND a.status IN (' .
                 implode(',', array_fill(0, count($statuses), '%s')) . ')';
         $params = array_merge([$this->trustedClinicId(), $range['from'], $range['to']], $statuses);
@@ -293,8 +293,8 @@ final class ReportService
                        a.cancelled_at, a.patient_id, p.first_name, p.last_name, p.mrn,
                        c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_appointments') . ' a
-                LEFT JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE a.clinic_id = %d AND a.slot_date BETWEEN %s AND %s
                   AND a.status IN (%s, %s)';
         $params = [$this->trustedClinicId(), $range['from'], $range['to'], 'cancelled_by_patient', 'cancelled_by_staff'];
@@ -335,8 +335,8 @@ final class ReportService
         $sql = 'SELECT a.id, a.reference_code, a.slot_date, a.slot_time, a.no_show_at,
                        a.patient_id, p.first_name, p.last_name, p.mrn, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_appointments') . ' a
-                LEFT JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = a.patient_id AND p.clinic_id = a.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = a.clinician_id AND (c.clinic_id = a.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = a.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE a.clinic_id = %d AND a.slot_date BETWEEN %s AND %s AND a.status = %s';
         $params = [$this->trustedClinicId(), $range['from'], $range['to'], 'no_show'];
         [$sql, $params] = $this->applyScope($sql, $params, 'a.clinician_id', $scopeMode, $clinicianId);
@@ -389,8 +389,8 @@ final class ReportService
         $sql = 'SELECT v.id, v.visit_date, v.status, v.source, v.check_in_at, v.checked_out_at,
                        v.patient_id, p.first_name, p.last_name, p.mrn, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_visits') . ' v
-                LEFT JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = v.patient_id AND p.clinic_id = v.clinic_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = v.clinician_id AND (c.clinic_id = v.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = v.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = v.patient_id AND p.clinic_id = v.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id AND (c.clinic_id = v.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = v.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE v.clinic_id = %d AND v.visit_date BETWEEN %s AND %s AND ' . $condition;
         $params = [$this->trustedClinicId(), $range['from'], $range['to']];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
@@ -639,7 +639,7 @@ final class ReportService
                        inv.created_at, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_invoices') . ' inv
                 LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = v.clinician_id AND (c.clinic_id = inv.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = inv.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id AND (c.clinic_id = inv.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = inv.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE inv.clinic_id = %d AND inv.status IN (%s, %s) AND inv.created_at <= %s';
         $params = [$this->trustedClinicId(), 'open', 'partial', $range['to'] . ' 23:59:59.999'];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
@@ -702,8 +702,8 @@ final class ReportService
         $sql = 'SELECT f.id, f.suggested_date, f.status, f.linked_appointment_id,
                        p.first_name, p.last_name, p.mrn, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_follow_ups') . ' f
-                LEFT JOIN ' . $this->db->table('cpms_patients') . ' p ON p.id = f.patient_id AND p.clinic_id = f.clinic_id
-                LEFT JOIN ' . $this->db->table('cpms_clinicians') . ' c ON c.id = f.clinician_id AND (c.clinic_id = f.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table('cpms_clinic_memberships') . ' m WHERE m.clinic_id = f.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
+                LEFT JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id = f.patient_id AND p.clinic_id = f.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = f.clinician_id AND (c.clinic_id = f.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = f.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE f.clinic_id = %d AND f.status = %s AND f.suggested_date BETWEEN %s AND %s';
         $params = [$this->trustedClinicId(), 'pending', $range['from'], $range['to']];
         [$sql, $params] = $this->applyScope($sql, $params, 'f.clinician_id', $scopeMode, $clinicianId);
