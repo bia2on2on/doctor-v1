@@ -111,8 +111,23 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
         \ClinicCore\Settings\Settings::flushCache();
         App::resetScope();
         \ClinicCore\Application\Scope\SystemClinicResolver::flush();
-        $this->purgeReserveRows();
         parent::tearDown();
+        // FIX-FINAL-4 item 4 — purge AFTER the framework rollback (see
+        // JobQueueStaleRetryBudgetTest) and assert zero residue.
+        $this->purgeReserveRows();
+        global $wpdb;
+        $leftoverClinics = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
+        self::assertSame(0, $leftoverClinics, 'zero residue: reserve clinics must be gone after tearDown');
+        $leftoverRecalls = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_recalls WHERE clinic_id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
+        self::assertSame(0, $leftoverRecalls, 'zero residue: reserve recalls must be gone after tearDown');
     }
 
     public function testSecretaryAndManagerCannotCreateCrossClinicRecall(): void
@@ -348,6 +363,121 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
         self::assertContains($ownId, $dueIds, 'own-clinic due row must be dispatchable');
         self::assertContains($sharedId, $dueIds, 'shared-clinician due row must stay dispatchable');
         self::assertNotContains($crossId, $dueIds, 'stored cross-binding row must not be due for dispatch');
+    }
+
+
+    // FIX-FINAL-4 item 1 — an inactive clinician must never receive a
+    // reminder, neither at dispatch selection nor when the row reaches
+    // the handler after deactivation (the race).
+    public function testInactiveClinicianIsExcludedFromDueForDispatch(): void
+    {
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $this->deactivateClinician($this->clinicianA);
+
+        $dueIds = [];
+        foreach (App::recall_service()->due_for_dispatch(self::CLINIC_A) as $dueRow) {
+            $dueIds[] = (int) $dueRow['id'];
+        }
+        self::assertNotContains($recallId, $dueIds, 'due_for_dispatch must require an active clinician');
+
+        $this->enableRecallSms();
+        $sent = App::recall_reminder_handler()(['clinic_id' => self::CLINIC_A]);
+        self::assertSame(0, $sent, 'job must not send a reminder for an inactive clinician');
+        $row = $this->recallRow($recallId);
+        self::assertSame('waiting', (string) $row['status'], 'inactive-clinician row is excluded at selection and stays waiting');
+        self::assertNull($row['sms_message_id']);
+        self::assertSame(0, $this->smsCountTo(self::PATIENT_A_MOBILE), 'no SMS row may be created for the inactive clinician');
+    }
+
+    public function testDispatchOneFailsClosedWhenClinicianDeactivatedAfterSelection(): void
+    {
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $this->deactivateClinician($this->clinicianA);
+        $this->enableRecallSms();
+
+        $sent = App::recall_reminder_handler()->dispatch_one(self::CLINIC_A, $recallId);
+        self::assertFalse($sent, 'handler must fail closed when the clinician lookup finds no active clinician (race)');
+        $row = $this->recallRow($recallId);
+        self::assertSame('failed', (string) $row['status'], 'fail-closed row is marked failed, not sent');
+        self::assertNull($row['sms_message_id']);
+        self::assertSame(0, $this->smsCountTo(self::PATIENT_A_MOBILE), 'no SMS with an empty doctor name may be sent');
+    }
+
+    // FIX-FINAL-4 item 2 — handler-level refusal: a cross row that somehow
+    // reaches dispatch_one (bypassing due_for_dispatch selection) must be
+    // refused by the handler itself.
+    public function testDispatchOneRefusesRowBoundToForeignClinician(): void
+    {
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianB, 'm1', true);
+        $this->enableRecallSms();
+
+        $sent = App::recall_reminder_handler()->dispatch_one(self::CLINIC_A, $recallId);
+        self::assertFalse($sent, 'handler must refuse a row bound to a clinician outside clinic A');
+        $row = $this->recallRow($recallId);
+        self::assertSame('failed', (string) $row['status'], 'refused cross row is marked failed by the handler');
+        self::assertNull($row['sms_message_id']);
+        self::assertSame(0, $this->smsCountTo(self::PATIENT_A_MOBILE), 'no SMS may be created for the foreign-clinician row');
+    }
+
+    // FIX-FINAL-4 item 2 — one dispatch run with a valid row and a cross
+    // row together: the valid row is sent, the cross row is not.
+    public function testMixedDispatchSendsValidRowAndSkipsCrossRow(): void
+    {
+        $validId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $crossId = $this->seedRecallRow(self::CLINIC_A, $this->patientB, $this->clinicianB, 'm1', true);
+        $this->enableRecallSms();
+
+        $sent = App::recall_reminder_handler()(['clinic_id' => self::CLINIC_A]);
+        self::assertSame(1, $sent, 'exactly the valid row must be sent in the mixed dispatch');
+
+        $validRow = $this->recallRow($validId);
+        self::assertSame('sent', (string) $validRow['status'], 'valid row must be marked sent');
+        self::assertNotNull($validRow['sms_message_id'], 'valid row must carry its SMS message id');
+
+        global $wpdb;
+        $varsJson = (string) $wpdb->get_var($wpdb->prepare(
+            'SELECT vars_json FROM ' . $wpdb->prefix . 'cpms_sms_messages WHERE clinic_id = %d AND event = %s AND context_type = %s AND context_id = %d ORDER BY id DESC LIMIT 1', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            \ClinicCore\Domain\Sms\SmsEvents::RECALL,
+            'recall',
+            $validId
+        ));
+        $vars = json_decode($varsJson, true);
+        self::assertIsArray($vars, 'precondition: stored SMS variables decode');
+        self::assertSame(self::CLINICIAN_A_NAME, (string) ($vars['doctor_name'] ?? ''), 'valid reminder carries the own clinician name');
+
+        $crossRow = $this->recallRow($crossId);
+        self::assertSame('waiting', (string) $crossRow['status'], 'cross row must stay waiting and unsent');
+        self::assertNull($crossRow['sms_message_id']);
+        self::assertSame(1, $this->smsCountTo(self::PATIENT_A_MOBILE), 'exactly one SMS to the clinic A mobile');
+        self::assertSame(0, $this->smsCountTo(self::PATIENT_B_MOBILE), 'no SMS to the clinic B mobile');
+    }
+
+    private function enableRecallSms(): void
+    {
+        $settings = App::settingsFactory()->forClinic(self::CLINIC_A);
+        $settings->set('sms.provider', 'log');
+        $settings->set('sms.templates', [\ClinicCore\Domain\Sms\SmsEvents::RECALL => ['enabled' => true, 'template_id' => 'demo-pattern']]);
+    }
+
+    private function deactivateClinician(int $clinicianId): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_clinicians SET is_active = 0 WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $clinicianId
+        ));
+    }
+
+    private function smsCountTo(string $mobile): int
+    {
+        global $wpdb;
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_sms_messages WHERE clinic_id = %d AND recipient = %s', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            $mobile
+        ));
     }
 
     // ================= helpers =================

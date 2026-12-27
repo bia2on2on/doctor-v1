@@ -477,7 +477,7 @@ final class RecallService {
             . ' WHERE r.clinic_id = %d AND r.status = %s AND r.sent_at IS NULL AND r.sms_message_id IS NULL AND r.remind_at_utc IS NOT NULL AND r.remind_at_utc <= %s'
             . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_patients' ) . ' p WHERE p.id = r.patient_id AND p.clinic_id = %d)'
             . ' AND EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
-            . ' WHERE c.id = r.clinician_id AND (c.clinic_id = %d'
+            . ' WHERE c.id = r.clinician_id AND c.is_active = 1 AND (c.clinic_id = %d'
             . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
             . ' WHERE m.clinic_id = r.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')))'
             . ' ORDER BY r.remind_at_utc ASC, r.id ASC LIMIT ' . max( 1, min( 500, $limit ) ),

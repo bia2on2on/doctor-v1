@@ -133,6 +133,14 @@ final class RecallReminderHandler {
             'SELECT id, name FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d',
             [ $clinic_id ]
         );
+        // FIX-FINAL-4 item 1 — fail closed: no active participating
+        // clinician (inactive, foreign, or deleted after selection) means
+        // no send — never an SMS with an empty doctor name.
+        if ( ! is_array( $clinician ) || trim( (string) ( $clinician['full_name'] ?? '' ) ) === '' ) {
+            $this->recalls->mark_failed( $clinic_id, $recall_id, 'نام پزشک برای ارسال یادآوری در دسترس نیست.' );
+
+            return false;
+        }
 
         $variables = $this->recalls->sms_variables(
             $row,

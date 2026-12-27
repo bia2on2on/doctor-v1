@@ -100,8 +100,23 @@ final class PrescriptionCorrectionClinicIsolationTest extends WP_UnitTestCase
         \ClinicCore\Settings\Settings::flushCache();
         App::resetScope();
         \ClinicCore\Application\Scope\SystemClinicResolver::flush();
-        $this->purgeReserveRows();
         parent::tearDown();
+        // FIX-FINAL-4 item 4 — purge AFTER the framework rollback (see
+        // JobQueueStaleRetryBudgetTest) and assert zero residue.
+        $this->purgeReserveRows();
+        global $wpdb;
+        $leftoverClinics = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
+        self::assertSame(0, $leftoverClinics, 'zero residue: reserve clinics must be gone after tearDown');
+        $leftoverPrescriptions = (int) $wpdb->get_var($wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . $wpdb->prefix . 'cpms_prescriptions WHERE clinic_id IN (%d, %d)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            self::CLINIC_A,
+            self::CLINIC_B
+        ));
+        self::assertSame(0, $leftoverPrescriptions, 'zero residue: reserve prescriptions must be gone after tearDown');
     }
 
     public function testCorrectionOfForeignClinicPrescriptionIsRefused(): void

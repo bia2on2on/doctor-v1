@@ -162,6 +162,73 @@ final class ReportsClinicIsolationTest extends WP_UnitTestCase
         $this->assertStringNotContainsString('IsoA', (string) json_encode($visitsB));
     }
 
+
+    // FIX-FINAL-4 item 5 — patient/clinician joins must also match the
+    // row's clinic_id: a stored-cross row (clinic A row bound to clinic B
+    // patient/clinician) must surface NO foreign identifiers, while a
+    // legitimate shared clinician (home B, active membership in A) still
+    // shows their name.
+    public function testStoredCrossIdentifiersBlankedAndSharedClinicianNameShows(): void
+    {
+        $foreignUser = $this->makeUser('rp_iso_foreign', 'cpms_doctor');
+        $foreignClinician = $this->insertClinician($this->clinicB, $foreignUser, 'Dr Foreign B');
+        // Shared: clinician home clinic B (one profile per WP user, so a
+        // dedicated user), holding an active membership in clinic A too.
+        $sharedUser = $this->makeUser('rp_iso_shared', 'cpms_doctor');
+        $sharedMembership = App::membership_service();
+        $sharedMembership->create_membership($this->clinicB, $sharedUser, 'cpms_doctor');
+        $sharedMembership->create_membership($this->clinicA, $sharedUser, 'cpms_doctor');
+        $sharedClinician = $this->insertClinician($this->clinicB, $sharedUser, 'Dr Shared HomeB');
+
+        $crossVisitId = $this->insertVisit($this->clinicA, $this->locA, $foreignClinician, $this->patientBId);
+        $sharedVisitId = $this->insertVisit($this->clinicA, $this->locA, $sharedClinician, $this->patientAId);
+        $crossApptId = $this->insertAppointment($this->clinicA, $foreignClinician, $this->patientBId);
+        $sharedApptId = $this->insertAppointment($this->clinicA, $sharedClinician, $this->patientAId);
+
+        global $wpdb;
+        $mrnB = (string) $wpdb->get_var($wpdb->prepare(
+            'SELECT mrn FROM ' . $wpdb->prefix . 'cpms_patients WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $this->patientBId
+        ));
+        self::assertNotSame('', $mrnB, 'precondition: clinic B patient MRN known');
+
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+
+        $visits = $this->payload($this->dispatch('GET', self::NS . '/reports/visits', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        $visitById = [];
+        foreach ((array) ($visits['rows'] ?? []) as $row) {
+            $visitById[(int) $row['id']] = $row;
+        }
+        self::assertArrayHasKey($crossVisitId, $visitById, 'precondition: stored-cross visit row is listed');
+        self::assertSame('', trim((string) $visitById[$crossVisitId]['patient_name']), 'stored-cross patient name must be blanked');
+        self::assertSame('', (string) $visitById[$crossVisitId]['mrn'], 'stored-cross patient MRN must be blanked');
+        self::assertSame('', (string) $visitById[$crossVisitId]['clinician_name'], 'foreign clinician name must be blanked');
+        self::assertArrayHasKey($sharedVisitId, $visitById, 'precondition: shared-clinician visit row is listed');
+        self::assertSame('Dr Shared HomeB', (string) $visitById[$sharedVisitId]['clinician_name'], 'shared clinician (home B, active membership in A) name must still show');
+        self::assertStringContainsString('IsoA', (string) $visitById[$sharedVisitId]['patient_name']);
+
+        $appts = $this->payload($this->dispatch('GET', self::NS . '/reports/appointments_today'));
+        $apptById = [];
+        foreach ((array) ($appts['rows'] ?? []) as $row) {
+            $apptById[(int) $row['id']] = $row;
+        }
+        self::assertArrayHasKey($crossApptId, $apptById, 'precondition: stored-cross appointment row is listed');
+        self::assertSame('', trim((string) $apptById[$crossApptId]['patient_name']), 'stored-cross appointment patient name must be blanked (CSV export source)');
+        self::assertSame('', (string) $apptById[$crossApptId]['mrn'], 'stored-cross appointment MRN must be blanked');
+        self::assertSame('', (string) $apptById[$crossApptId]['clinician_name'], 'foreign appointment clinician name must be blanked');
+        self::assertArrayHasKey($sharedApptId, $apptById, 'precondition: shared-clinician appointment row is listed');
+        self::assertSame('Dr Shared HomeB', (string) $apptById[$sharedApptId]['clinician_name'], 'shared clinician name must show on appointments too');
+
+        $encoded = (string) json_encode($visits) . (string) json_encode($appts);
+        self::assertStringNotContainsString('IsoB', $encoded, 'no clinic B patient identifier may leak');
+        self::assertStringNotContainsString('Dr Foreign B', $encoded, 'no foreign clinician name may leak');
+        self::assertStringNotContainsString($mrnB, $encoded, 'clinic B MRN must not leak');
+    }
+
     public function testMissingScopeFailsClosedWhenMultipleClinicsExist(): void
     {
         App::resetScope();
@@ -335,6 +402,32 @@ final class ReportsClinicIsolationTest extends WP_UnitTestCase
                 $now
             )
         );
+
+        return (int) $wpdb->insert_id;
+    }
+
+
+    private function insertAppointment(int $clinicId, int $clinicianId, int $patientId): int
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 0'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_appointments
+                     (clinic_id, reference_code, clinician_id, patient_id, slot_id, slot_date, slot_time, status, created_at, updated_at)
+                 VALUES (%d, %s, %d, %d, 0, %s, %s, "confirmed", %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $clinicId,
+                'ISO-' . bin2hex(random_bytes(6)),
+                $clinicianId,
+                $patientId,
+                $this->today,
+                '10:00:00',
+                $now,
+                $now
+            )
+        );
+        $wpdb->query('SET FOREIGN_KEY_CHECKS = 1'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 
         return (int) $wpdb->insert_id;
     }

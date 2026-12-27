@@ -519,16 +519,14 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         foreach (['terminal'] as $no_integration) {
             self::assertStringNotContainsString($no_integration, $template, 'no card/POS or online integration may appear: ' . $no_integration);
         }
-        // FIX-SCOPE-2 item 3 — the `online` capture ban is form-insensitive:
-        // single/double/unquoted values and spaces around `=`/`:` in a
-        // value/method assignment, or an <option> text form, must not slip
-        // past (the old literal `value="online"` check missed those). The
-        // historical display label (`online: 'آنلاین'`) has no value/method
-        // assignment and stays allowed — display is not capture.
-        self::assertDoesNotMatchRegularExpression('/\b(?:value|method)\s*[:=]\s*[\'"]?online[\'"]?(?![A-Za-z0-9_-])/i', $template, 'online must not be offered for capture in any quoting/spacing form');
-        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online\s*<\/option\s*>/i', $template, 'online must not be offered as option text either');
-        self::assertDoesNotMatchRegularExpression('/setAttribute\(\s*[\'"]value[\'"]\s*,\s*[\'"]online[\'"]\s*\)/i', $template, 'online must not be offered for capture via setAttribute either');
-        self::assertDoesNotMatchRegularExpression('/<option\b[^>]*>\s*online(?:\s*<[^>]*>)*\s*<\/option\s*>/i', $template, 'online must not be offered as option text with trailing markup either');
+        // FIX-FINAL-4 item 3 — stop chasing capture forms: the ONLY allowed
+        // `online` occurrences are the exact historical display label in
+        // the two label maps. Remove that exact text; afterwards no
+        // `online` (case-insensitive) may remain anywhere in the template.
+        $historical_label = "online: 'آنلاین'";
+        self::assertSame(2, substr_count($template, $historical_label), 'historical online label must be present in both label maps');
+        $template_without_label = str_replace($historical_label, '', $template);
+        self::assertStringNotContainsStringIgnoringCase('online', $template_without_label, 'no online beyond the historical display label may remain');
         foreach (['void_', 'voidReason', 'settle', 'waive', 'refund', 'adjustment', 'reissue'] as $forbidden) {
             self::assertStringNotContainsString($forbidden, $template, 'forbidden finance action vocabulary must not appear: ' . $forbidden);
         }

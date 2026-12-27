@@ -22,8 +22,22 @@ final class JobQueueStaleRetryBudgetTest extends WP_UnitTestCase
 
     protected function tearDown(): void
     {
-        $this->purgeTestJobs();
         parent::tearDown();
+        // FIX-FINAL-4 item 4 — purge AFTER the framework rollback: the
+        // DELETE runs in autocommit, so rows committed mid-test (claims
+        // commit) are really gone and cannot come back through a
+        // rollback; zero residue is asserted.
+        $ownIds = self::$ownJobIds;
+        $this->purgeTestJobs();
+        if ($ownIds !== []) {
+            global $wpdb;
+            $placeholders = implode(',', array_fill(0, count($ownIds), '%d'));
+            $residue = (int) $wpdb->get_var($wpdb->prepare(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_jobs') . ' WHERE id IN (' . $placeholders . ')', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                ...$ownIds
+            ));
+            self::assertSame(0, $residue, 'zero residue: committed test jobs must be gone after tearDown');
+        }
     }
 
     private function enqueueJob(string $type, array $payload = [], ?\DateTimeImmutable $runAfter = null, int $priority = 5, int $maxAttempts = 3): int
