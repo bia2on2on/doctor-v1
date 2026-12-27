@@ -14,7 +14,7 @@ use ClinicCore\Domain\Clinical\DoctorDisplayName;
  * - منو با cpms_queue_read (پزشک/منشی هر دو دارند؛ محتوای صفحه برای پزشک است)
  * - Queue View: صف امروزِ «کلینسین متصل به این کاربر» + Call/Recall/Start (E3–E5)
  *   + ورود به صفحه ویزیت — Polling کنترل‌شده 5s (ADR-0007) با توقف Tab مخفی
- * - Visit View: پرونده (E7) + ثبت یادداشت/Correction (E8/E9) + نسخه Draft/Finalize
+ * - Visit View: پرونده (E7) + ثبت یادداشت/Correction (E8/E9) + پیش‌نویس نسخه/Finalize
  *   (E10/E11) + توصیه/پیگیری (E12/E13) + پایان/بازگشایی (E14/E15) + فایل (E16/E17)
  * - هیچ PHI در HTML اولیه؛ همه از REST (Authorization لایه‌بندی‌شده)
  * - ویرایشگر دست‌خط (F7) صفحه مستقل DoctorHandwritingPage است — از این‌جا با
@@ -557,16 +557,16 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
             '</div>' + notesHtml +
         '</details>' +
 
-        '<details class="cpms-doc-section" open><summary>💊 نسخه دارویی (Draft → Finalize)</summary>' +
+        '<details class="cpms-doc-section" open><summary>💊 نسخهٔ دارویی (پیش‌نویس تا نهایی‌سازی)</summary>' +
             '<div class="cpms-doc-form" style="margin-bottom:12px">' +
                 '<div class="cpms-doc-row">' +
                     '<input id="cpms-doc-rx-generic" placeholder="نام ژنریک" style="flex:2">' +
-                    '<input id="cpms-doc-rx-dose" placeholder="دوز (مثلاً ۵۰۰mg)">' +
+                    '<input id="cpms-doc-rx-dose" placeholder="دوز (مثلاً ۵۰۰ میلی‌گرم)">' +
                     '<input id="cpms-doc-rx-freq" placeholder="بهرا‌ه‌برداری (مثلاً هر ۸ ساعت)">' +
                     '<input id="cpms-doc-rx-days" type="number" min="1" placeholder="مدت (روز)">' +
                 '</div>' +
                 '<div class="cpms-doc-row"><label><input type="checkbox" id="cpms-doc-rx-visible" checked> قابل نمایش به بیمار</label></div>' +
-                '<div><button class="button button-primary" data-act="add-rx">＋ ثبت نسخه Draft</button></div>' +
+                '<div><button class="button button-primary" data-act="add-rx">＋ ثبت پیش‌نویس نسخه</button></div>' +
             '</div>' + rxHtml +
         '</details>' +
 
@@ -687,7 +687,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                     is_patient_visible: document.getElementById('cpms-doc-rx-visible').checked
                 }).then(function (r) {
                     if (!created(r)) { notice(errMessage(r), 'error'); return; }
-                    notice('نسخه Draft ثبت شد — پس از بررسی نهایی‌سازی کنید.', 'success');
+                    notice('پیش‌نویس نسخه ثبت شد — پس از بررسی نهایی‌سازی کنید.', 'success');
                     loadRecord();
                 });
                 break;

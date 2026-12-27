@@ -465,16 +465,32 @@ final class SmsProviderRequestTest extends TestCase
 
     public function test_without_a_pattern_code_the_send_is_refused_with_a_persian_warning_and_a_link(): void
     {
-        $check = PatternGuard::check( [], SmsEvents::RECALL, 'https://clinic.example/wp-admin/admin.php?page=cpms-sms-settings' );
+        $previous = get_current_user_id();
+        $user_id  = wp_insert_user( [ 'user_login' => 'pattern_' . wp_generate_password( 8, false ), 'user_pass' => wp_generate_password() ] );
+        self::assertIsInt( $user_id );
+        try {
+            $actor = wp_set_current_user( $user_id );
+            $denied = PatternGuard::check( [], SmsEvents::RECALL );
+            self::assertSame( '', $denied['link'] );
+            $notice = PatternGuard::warning_html( 'یادآور برگشت بیمار' );
+            self::assertStringNotContainsString( 'href=', $notice );
+            self::assertStringContainsString( 'مدیر همین مطب', $notice );
+            $actor->add_cap( \ClinicCore\Auth\RolesAndCapabilities::SMS_CONFIG );
+            $check = PatternGuard::check( [], SmsEvents::RECALL, 'https://clinic.example/wp-admin/admin.php?page=cpms-sms' );
 
-        $this->assertFalse( $check['allowed'], 'box B5: no pattern code means no send' );
-        $this->assertSame( 'https://clinic.example/wp-admin/admin.php?page=cpms-sms-settings', $check['link'] );
-        $this->assertStringContainsString( 'ارسال نشد', $check['warning'] );
-        $this->assertStringContainsString( 'یادآور برگشت بیمار', $check['warning'] );
+            $this->assertFalse( $check['allowed'], 'box B5: no pattern code means no send' );
+            $this->assertSame( 'https://clinic.example/wp-admin/admin.php?page=cpms-sms', $check['link'] );
+            $this->assertStringContainsString( 'ارسال نشد', $check['warning'] );
+            $this->assertStringContainsString( 'یادآور برگشت بیمار', $check['warning'] );
 
-        $html = PatternGuard::warning_html( 'یادآور برگشت بیمار', $check['link'] );
-        $this->assertStringContainsString( 'رفتن به تنظیمات پیامک', $html );
-        $this->assertStringContainsString( 'cpms-sms-settings', $html );
+            $html = PatternGuard::warning_html( 'یادآور برگشت بیمار', $check['link'] );
+            $this->assertStringContainsString( 'رفتن به تنظیمات پیامک', $html );
+            $this->assertStringContainsString( 'cpms-sms', $html );
+            self::assertStringContainsString( 'page=cpms-sms', PatternGuard::settings_url() );
+        } finally {
+            wp_set_current_user( $previous );
+            wp_delete_user( $user_id );
+        }
     }
 
     public function test_with_a_pattern_code_the_send_is_allowed(): void

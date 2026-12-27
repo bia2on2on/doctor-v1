@@ -177,9 +177,9 @@ final class MultiClinicAdminPagesTest extends WP_UnitTestCase
         $html = $this->renderAs($this->multiManagerId, [SettingsAdmin::class, 'render']);
 
         self::assertStringContainsString('تعداد جداول cpms_', $html, 'installation-wide info renders without a Clinic');
-        self::assertStringContainsString('Retention اعلان‌ها', $html, 'installation-level notification retention stays visible');
+        self::assertStringContainsString('مدت نگهداری اعلان‌ها', $html, 'installation-level notification retention stays visible');
         self::assertStringContainsString('data-cpms-clinic-scope="required"', $html, 'explicit Clinic selection is requested');
-        self::assertStringNotContainsString('OTP TTL', $html, 'no Clinic-specific settings without explicit selection');
+        self::assertStringNotContainsString('مدت اعتبار رمز یک‌بارمصرف', $html, 'no Clinic-specific settings without explicit selection');
         self::assertStringNotContainsString('data-cpms-clinic-settings', $html);
         self::assertSelectorOffersExactly($html, 'cpms_settings_clinic', [$this->clinicA, $this->clinicB]);
         self::assertNoPreselectedClinic($html, 'cpms_settings_clinic');

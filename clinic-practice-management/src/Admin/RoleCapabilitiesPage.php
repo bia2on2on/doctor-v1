@@ -100,7 +100,7 @@ final class RoleCapabilitiesPage
         'cpms_finance_read' => 'مشاهده خلاصه مالی',
         'cpms_report_read' => 'مشاهده گزارش‌ها',
         'cpms_export' => 'خروجی CSV (حساس)',
-        'cpms_audit_read' => 'مشاهده Audit (حساس)',
+        'cpms_audit_read'          => 'مشاهدهٔ رویدادنگاری (حساس)',
         'cpms_search' => 'جستجوی بیمار',
         'cpms_config' => 'پیکربندی سیستم (فنی)',
         'cpms_sms_config' => 'تنظیمات پیامک (فنی)',
@@ -216,7 +216,7 @@ final class RoleCapabilitiesPage
         مجوز از بخش <strong>مجوزهای پیشرفته</strong> (جمع‌شونده) استفاده کنید. تغییرات
         <strong>عمدی و ماندگار</strong> ثبت می‌شوند و توسط ترمیم خودکار حذف نمی‌شوند؛ هر تغییر
         در رویدادنگاری با ذکر کاربر، زمان و تفاوت ثبت می‌شود.
-        <span class="cpms-sensitive">⚠️ = Capability حساس (P-11).</span>
+        <span class="cpms-sensitive">⚠️ = مجوز حساس (P-11).</span>
     </p></div>
 
     <!-- نقش بیمار: فقط اطلاعی -->
@@ -265,7 +265,7 @@ final class RoleCapabilitiesPage
                 <?php if ($isOverridden) : ?>
                     <span class="description">— تغییر یافته نسبت به پیش‌فرض
                         (<a href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=cpms_reset_role_caps&role=' . $role), 'cpms_reset_role_caps_' . $role)); ?>"
-                            data-cpms-confirm="بازگشت این نقش به Template پیش‌فرض افزونه؟ همهٔ تغییرات سفارشی بازنشانی می‌شود."><?php echo esc_html('بازگشت به پیش‌فرض'); ?></a>)
+                            data-cpms-confirm="بازگشت این نقش به الگوی پیش‌فرض افزونه؟ همهٔ تغییرات سفارشی بازنشانی می‌شود."><?php echo esc_html( 'بازگشت به پیش‌فرض' ); ?></a>)
                     </span>
                 <?php endif; ?>
             </h2>
@@ -288,7 +288,7 @@ final class RoleCapabilitiesPage
                     <div class="cpms-card">
                         <h2>✅ می‌تواند</h2>
                         <?php if ($enabled === []) : ?>
-                            <p class="description">هیچ Capability فعالی ندارد.</p>
+                            <p class="description">هیچ مجوز فعالی ندارد.</p>
                         <?php else : ?>
                             <ul style="margin:0;padding-inline-start:18px">
                                 <?php foreach ($enabled as $cap) : ?>
@@ -300,7 +300,7 @@ final class RoleCapabilitiesPage
                     <div class="cpms-card">
                         <h2>⛔ نمی‌تواند</h2>
                         <?php if ($disabled === []) : ?>
-                            <p class="description">هیچ Capability غیرفعالی ندارد.</p>
+                            <p class="description">هیچ مجوز غیرفعالی ندارد.</p>
                         <?php else : ?>
                             <ul style="margin:0;padding-inline-start:18px">
                                 <?php foreach ($disabled as $cap) : ?>
@@ -323,13 +323,13 @@ final class RoleCapabilitiesPage
                 <summary>مجوزهای پیشرفته — ویرایش دقیق مجوزها</summary>
                 <p class="description">برای نقش‌های مخاطب‌حساس توصیه می‌شود دسترسی‌های غیرضروری را خاموش کنید. این بخش به‌صورت گروه‌های جمع‌شونده و کم‌تراکم ارائه می‌شود؛ در ابتدا همهٔ گروه‌ها بسته‌اند و هر گروه را فقط در صورت نیاز باز کنید.</p>
                 <div class="cpms-danger-box cpms-advanced-warning">
-                    <strong>⚠️ هشدار امنیتی:</strong> تغییر دسترسی‌ها عمدی و ماندگار است و می‌تواند به توانایی‌های حساس (P-11) مربوط باشد؛ هر تغییر در Audit با ذکر کاربر ثبت می‌شود.
+                    <strong>⚠️ هشدار امنیتی:</strong> تغییر دسترسی‌ها عمدی و ماندگار است و می‌تواند به توانایی‌های حساس (P-11) مربوط باشد؛ هر تغییر در رویدادنگاری با ذکر کاربر ثبت می‌شود.
                 </div>
                 <p class="cpms-cap-search-field">
-                    <label class="cpms-cap-search-label" for="cpms-cap-search-<?php echo esc_attr($role); ?>">جستجو در Capability ها (فارسی یا فنی)</label>
+                    <label class="cpms-cap-search-label" for="cpms-cap-search-<?php echo esc_attr( $role ); ?>">جستجو در مجوزها (فارسی یا کلید فنی)</label>
                     <input type="search" id="cpms-cap-search-<?php echo esc_attr($role); ?>" class="cpms-cap-search regular-text"
                             data-scope="<?php echo esc_attr($role); ?>"
-                            placeholder="مثلاً: نسخه، پرداخت، نوبت…" aria-label="جستجوی Capability">
+                            placeholder="مثلاً: نسخه، پرداخت، نوبت…" aria-label="جستجوی مجوز">
                 </p>
                 <div class="cpms-cap-search-status" data-scope="<?php echo esc_attr($role); ?>" aria-live="polite"></div>
                 <?php foreach ( self::GROUPS as $group_title => $caps_in_group ) : ?>
@@ -380,7 +380,7 @@ final class RoleCapabilitiesPage
         return match ($role) {
             RolesAndCapabilities::ROLE_SECRETARY => 'مسئول پذیرش و صف: ثبت/جابه‌جایی نوبت، چک‌این، مالی روزانه و ارتباط با بیماران.',
             RolesAndCapabilities::ROLE_DOCTOR => 'جریان اصلی درمان: مشاهدهٔ صف و نوبت، مشاوره، نسخه، یادداشت بالینی و توصیهٔ پزشکی.',
-            RolesAndCapabilities::ROLE_PATIENT => 'بدون Capability — دسترسی فقط با مالکیت (فقط داده‌های خودش از طریق موبایل/OTP). این نقش عمداً قابل ویرایش نیست (P-5).',
+            RolesAndCapabilities::ROLE_PATIENT => 'بدون مجوز — دسترسی فقط با مالکیت (فقط داده‌های خودش از طریق موبایل و رمز یک‌بارمصرف). این نقش عمداً قابل ویرایش نیست (P-5).',
             RolesAndCapabilities::ROLE_ACCOUNTANT => 'امور مالی و گزارش‌های مالی را می‌بیند (فاکتور/پرداخت/مانده/گزارش مالی/خروجی مالی مجاز)؛ به اطلاعات بالینی و یادداشت خصوصی پزشک دسترسی ندارد.',
             RolesAndCapabilities::ROLE_MANAGER => 'کاربران، پزشکان، برنامه کاری و عملیات مطب را مدیریت می‌کند؛ یادداشت خصوصی پزشک، محتوای بالینی و نسخه/فایل پزشکی را نمی‌بیند. برای مدیریت مطب مجبور به ادمین وردپرس شدن نیست.',
             default => '',
@@ -422,7 +422,7 @@ final class RoleCapabilitiesPage
 
         $notice = $report === []
             ? 'بدون تغییر — دسترسی‌ها از قبل همین بود.'
-            : 'ذخیره شد (' . implode( '، ', $report ) . ') — در Audit ثبت شد.';
+            : 'ذخیره شد (' . implode( '، ', $report ) . ') — در رویدادنگاری ثبت شد.';
         set_transient( self::NOTICE_KEY, $notice, 60 );
 
         wp_safe_redirect( admin_url( 'admin.php?page=cpms-roles' ) );
@@ -775,7 +775,7 @@ final class RoleCapabilitiesPage
     }
 
     /**
-     * بازگشت نقش به Template پیش‌فرض کلاس (حذف Override) — لینک از همان صفحه.
+     * بازگشت نقش به الگوی پیش‌فرض کلاس (حذف Override) — لینک از همان صفحه.
      */
     public static function reset(): void
     {
@@ -805,7 +805,7 @@ final class RoleCapabilitiesPage
             }
         }
 
-        set_transient( self::NOTICE_KEY, 'نقش به Template پیش‌فرض بازگشت — در Audit ثبت شد.', 60 );
+        set_transient( self::NOTICE_KEY, 'نقش به الگوی پیش‌فرض بازگشت — در رویدادنگاری ثبت شد.', 60 );
         wp_safe_redirect( admin_url( 'admin.php?page=cpms-roles' ) );
         exit;
     }

@@ -431,7 +431,7 @@ final class RecallPanel {
             return;
         }
 
-        echo wp_kses_post( PatternGuard::warning_html( 'یادآور برگشت بیمار', $check['link'] ) );
+        echo wp_kses_post( PatternGuard::warning_html( 'یادآور برگشت بیمار', PatternGuard::settings_url( $clinic_id ) ) );
     }
 
     /** @param array<string, mixed> $row */

@@ -82,7 +82,7 @@ final class SpecialtySelectorField {
 		echo '<option value="' . esc_attr( MedicalSpecialtyCatalog::OTHER_SPECIALTY_SENTINEL ) . '"'
 			. ' data-cpms-specialty-other="1"'
 			. ( $is_custom ? ' selected' : '' ) . '>'
-			. 'سایر / Other — وارد کردن نام تخصص</option>';
+			. 'سایر — وارد کردن نام تخصص</option>';
 		echo '</select>';
 		echo '</div>';
 

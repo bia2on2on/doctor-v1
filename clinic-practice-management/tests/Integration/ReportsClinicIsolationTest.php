@@ -229,6 +229,27 @@ final class ReportsClinicIsolationTest extends WP_UnitTestCase
         self::assertStringNotContainsString($mrnB, $encoded, 'clinic B MRN must not leak');
     }
 
+    public function testInvoiceJoinsRequireTheSameClinic(): void
+    {
+        global $wpdb;
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+        $invoices = $wpdb->prefix . 'cpms_invoices';
+        $local = $wpdb->get_row($wpdb->prepare("SELECT id, visit_id FROM {$invoices} WHERE clinic_id = %d", $this->clinicA));
+        $other = $wpdb->get_row($wpdb->prepare("SELECT id, visit_id FROM {$invoices} WHERE clinic_id = %d", $this->clinicB));
+        $repo = new \ClinicCore\Infrastructure\Repository\PaymentRepository(App::db());
+        $payments = fn () => $repo->forRange($this->clinicA, $this->today, $this->today);
+        self::assertCount(1, $payments());
+        self::assertSame(1, $wpdb->update($invoices, ['status' => 'partial', 'balance' => 100], ['id' => $local->id]));
+        $report = fn () => App::reportService()->run($this->accountantUserId, 'open_balances', $this->today, $this->today);
+        self::assertSame('Dr Dual', $report()['rows'][0]['clinician_name']);
+        self::assertSame(1, $wpdb->update($invoices, ['visit_id' => $other->visit_id], ['id' => $local->id]));
+        self::assertSame(1, $wpdb->update($wpdb->prefix . 'cpms_payments', ['invoice_id' => $other->id], ['invoice_id' => $local->id]));
+        $rows = $report()['rows'];
+        self::assertCount(1, $rows);
+        self::assertSame(['', []], [$rows[0]['clinician_name'], $payments()]);
+    }
+
     public function testMissingScopeFailsClosedWhenMultipleClinicsExist(): void
     {
         App::resetScope();

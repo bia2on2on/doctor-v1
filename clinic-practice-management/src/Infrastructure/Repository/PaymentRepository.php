@@ -194,14 +194,14 @@ final class PaymentRepository
         $own    = '';
         $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
         if ( null !== $only_clinician_id ) {
-            $own      = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinician_id = %d)';
+            $own      = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id = inv.clinic_id AND ov.clinician_id = %d)';
             $params[] = $only_clinician_id;
         }
         $params[] = $limit;
 
         return $this->db->fetchAll(
             'SELECT pay.*, inv.invoice_number FROM ' . $this->db->table('cpms_payments') . ' pay' .
-            ' JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id' .
+            ' JOIN ' . $this->db->table( 'cpms_invoices' ) . ' inv ON inv.id = pay.invoice_id AND inv.clinic_id = pay.clinic_id' .
             ' WHERE pay.clinic_id = %d' .
             ' AND pay.paid_at >= %s AND pay.paid_at < %s' . $own .
             ' ORDER BY pay.id DESC LIMIT %d',

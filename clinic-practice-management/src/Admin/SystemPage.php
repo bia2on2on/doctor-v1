@@ -192,7 +192,7 @@ final class SystemPage
                 <div class="notice notice-error inline"><p>⛔ بخش سلامت با خطا مواجه شد (به‌جای Critical Error صفحه فقط این بخش را نشان نمی‌دهد):
                     <code><?php echo esc_html( $health_error ); ?></code></p></div>
             <?php else : ?>
-            <p>Host Capability:
+            <p>وضعیت پشتیبانی میزبان:
                 <strong>
                 <?php
                 echo esc_html(match ($health['host']['status']) {
@@ -393,9 +393,9 @@ final class SystemPage
             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="max-width:720px">
                 <?php wp_nonce_field('cpms_restore_preflight'); ?>
                 <input type="hidden" name="action" value="cpms_restore_preflight">
-                <p>۱) ابتدا <strong>preflight</strong> را اجرا کنید تا ببینید دقیقاً چه چیزی (جدول‌ها، ردیف‌ها، فایل‌ها، یکپارچگی) بازگردانی می‌شود و آیا امن است:</p>
+                <p>۱) ابتدا <strong>بررسی پیش از بازیابی</strong> را اجرا کنید تا ببینید دقیقاً چه چیزی (جدول‌ها، ردیف‌ها، فایل‌ها، یکپارچگی) بازگردانی می‌شود و آیا امن است:</p>
                 <p><label>شناسهٔ نسخه: <input type="text" name="backup_id" required dir="ltr"></label>
-                <button class="button">🔍 Preflight</button></p>
+                <button class="button">🔍 بررسی پیش از بازیابی</button></p>
             </form>
             <div class="notice notice-warning inline" style="max-width:720px">
                 <p><strong>⛔ هشدار:</strong> بازیابی، جدول‌های افزونه را از بکاپ بازمی‌گرداند و دادهٔ فعلی آن‌ها را جایگزین می‌کند (فایل‌های پیوست هم در صورت وجود در بکاپ). <strong>هستهٔ وردپرس تغییر نمی‌کند.</strong> قبل از اعمال، یک <strong>نسخهٔ ایمنی</strong> خودکار ساخته می‌شود.</p>
@@ -456,7 +456,7 @@ final class SystemPage
         self::guard('cpms_license_activate');
         $key = trim( (string) wp_unslash( $_POST['license_key'] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- guard() verified the nonce; the licence gateway must receive the key as typed.
         if ($key === '') {
-            self::notify('License Key خالی است');
+            self::notify( 'کلید مجوز خالی است' );
         }
         try {
             $meta = App::licenseService()->activateWithKey($key);
@@ -560,17 +560,17 @@ final class SystemPage
         $id = trim((string) ($_POST['backup_id'] ?? ''));
         $confirm = trim((string) ($_POST['confirm_text'] ?? ''));
         if (empty($_POST['ack'])) {
-            self::notify('باید تیک «تأیید هشدار» را بزنید — Restore انجام نشد');
+            self::notify( 'باید تیک «تأیید هشدار» را بزنید — بازیابی انجام نشد' );
         }
         if ($confirm !== 'RESTORE') {
-            self::notify('عبارت تأیید اشتباه است — Restore انجام نشد');
+            self::notify( 'عبارت تأیید اشتباه است — بازیابی انجام نشد' );
         }
         try {
             $pre = App::backupService()->restoreApply($id, true);
-            self::notify( 'Restore انجام شد (backup ' . $id . ') — روی نصب خالی Safety Backup ساخته نمی‌شود', true );
+            self::notify( 'بازیابی انجام شد (backup ' . $id . ') — روی نصب خالی Safety Backup ساخته نمی‌شود', true );
         } catch (\Throwable $e) {
             self::notify(
-                'Restore ناموفق. اگر Barrier بازیابی فعال مانده است، فرمان `bin/cpms restore teardown` را اجرا کنید و پیش از تلاش دوباره وضعیت پایگاه‌داده را بررسی کنید: ' . $e->getMessage()
+                'بازیابی ناموفق. اگر مانع بازیابی فعال مانده است، فرمان `bin/cpms restore teardown` را اجرا کنید و پیش از تلاش دوباره وضعیت پایگاه‌داده را بررسی کنید: ' . $e->getMessage()
             );
         }
     }
@@ -585,12 +585,12 @@ final class SystemPage
         $id = trim((string) ($_POST['backup_id'] ?? ''));
         try {
             $p = App::backupService()->restorePreflight($id);
-            $msg = 'Preflight ' . $id . ': جدول‌ها=' . $p['tables'] . '، ردیف‌ها=' . $p['rows'] . '، فایل‌ها=' . $p['storage_files'] .
+            $msg = 'بررسی پیش از بازیابی ' . $id . ': جدول‌ها=' . $p['tables'] . '، ردیف‌ها=' . $p['rows'] . '، فایل‌ها=' . $p['storage_files'] .
                 ' — یکپارچگی ' . ($p['integrity_ok'] ? 'سالم ✅' : 'ناسالم ⛔') . '، دیتابیس ' . ($p['db_reachable'] ? 'برقرار ✅' : 'ناموجود ⛔') .
                 '، ایمن برای بازیابی=' . ($p['restore_safe'] ? 'بله ✅' : 'خیر ⛔');
             self::notify($msg, (bool) $p['restore_safe']);
         } catch (\Throwable $e) {
-            self::notify('Preflight ناموفق: ' . $e->getMessage());
+            self::notify( 'بررسی پیش از بازیابی ناموفق: ' . $e->getMessage() );
         }
     }
 

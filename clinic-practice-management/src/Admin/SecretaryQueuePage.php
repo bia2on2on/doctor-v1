@@ -88,7 +88,7 @@ final class SecretaryQueuePage
         $config = [
             'rest_url' => esc_url_raw(rest_url('clinic/v1/')),
             'nonce' => wp_create_nonce('wp_rest'),
-            'poll_ms' => 3000, // منشی 3s (ADR-0007)
+            'poll_ms'      => 10000, // منشی 10s (ADR-0007, corrected in 102)
             'clinic_id'    => $active_clinic_id,
             'can_checkin' => current_user_can(RolesAndCapabilities::QUEUE_CHECKIN),
             'can_advance' => current_user_can(RolesAndCapabilities::QUEUE_ADVANCE),
@@ -143,7 +143,7 @@ final class SecretaryQueuePage
 
     <div class="cpms-q-toolbar">
         <button type="button" class="button button-primary" id="cpms-q-walkin-btn" title="میانبر: W">
-            ＋ مراجعه حضوری (Walk-in)
+            ＋ مراجعهٔ حضوری
         </button>
         <button type="button" class="button" id="cpms-q-checkin-btn" title="میانبر: C">
             ✓ چک‌این با نوبت
@@ -646,7 +646,7 @@ window.CPMS_Q = <?php echo wp_json_encode($config); ?>;
     function renderCheckinAppointments(appts, p) {
         var box = document.getElementById('cpms-q-checkin-appts');
         if (!appts.length) {
-            box.innerHTML = '<p class="description">نوبت تأییدشده‌ای برای امروز این بیمار پیدا نشد — از Walk-in استفاده کنید.</p>';
+            box.innerHTML = '<p class="description">نوبت تأییدشده‌ای برای امروز این بیمار پیدا نشد — از گزینهٔ مراجعهٔ حضوری استفاده کنید.</p>';
             return;
         }
         box.innerHTML = appts.map(function (a) {

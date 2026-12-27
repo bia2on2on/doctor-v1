@@ -144,7 +144,7 @@ final class StaffManagementPage
         ?>
         <div class="wrap" dir="rtl">
             <h1>کاربران و دسترسی‌ها</h1>
-            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های همین افزونه در مطب انتخاب‌شده. انتخاب مطب باید صریح باشد؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و مجوز دادن یا نگرفتن برای عضویت مبتنی بر مطب هستند، نه Organization یا Location. مدیر وردپرس (مدیر کل) از این‌جا قابل تغییر نیست و صرفاً مدیر کل بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
+            <p class="description">افزودن و مدیریت عضویت‌ها و نقش‌های همین افزونه در مطب انتخاب‌شده. انتخاب مطب باید صریح باشد؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود. نقش‌ها و مجوز دادن یا نگرفتن برای عضویت مبتنی بر مطب هستند، نه سازمان یا شعبه. مدیر وردپرس (مدیر کل) از این‌جا قابل تغییر نیست و صرفاً مدیر کل بودن هیچ دسترسی بالینی/مالی/پرونده‌ای ایجاد نمی‌کند.</p>
 
             <?php if ( $clinic_choices !== [] ) : ?>
                 <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" class="cpms-autofocus">
@@ -240,7 +240,7 @@ final class StaffManagementPage
                         <tr><th><label for="u_password">رمز عبور</label></th>
                             <td>
                                 <input type="password" id="u_password" name="password" class="regular-text" autocomplete="new-password" value="">
-                                <p class="description">برای «افزودن» خالی بگذارید تا رمز قوی تصادفی ساخته و یک‌بار نمایش داده شود؛ یا رمز دلخواه (حداقل ۱۰ کاراکتر شامل حرف و عدد) وارد کنید. رمز هرگز به‌صورت plaintext ذخیره نمی‌شود.</p>
+                                <p class="description">برای «افزودن» خالی بگذارید تا رمز قوی تصادفی ساخته و یک‌بار نمایش داده شود؛ یا رمز دلخواه (حداقل ۱۰ کاراکتر شامل حرف و عدد) وارد کنید. رمز هرگز به‌صورت متن خوانا ذخیره نمی‌شود.</p>
                             </td>
                         </tr>
                     </table>
@@ -263,7 +263,7 @@ final class StaffManagementPage
                             <tr><th><label for="cpms_existing_user">شناسهٔ حساب WordPress موجود</label></th>
                                 <td>
                                     <input type="number" id="cpms_existing_user" name="existing_user_id" min="1" step="1" required>
-                                    <p class="description">شناسهٔ پایدار کاربر را از حساب موجود بردارید؛ جست‌وجوی موبایل یا merge خودکار انجام نمی‌شود.</p>
+                                    <p class="description">شناسهٔ پایدار کاربر را از حساب موجود بردارید؛ جست‌وجوی موبایل یا ادغام خودکار انجام نمی‌شود.</p>
                                 </td>
                             </tr>
                             <tr><th><label for="cpms_existing_role">نقش عضویت در این مطب</label></th>
@@ -273,7 +273,7 @@ final class StaffManagementPage
                                             <option value="<?php echo esc_attr( $slug ); ?>"><?php echo esc_html( $label ); ?></option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <p class="description">نقش این عضویت به‌صورت مبتنی بر مطب اعمال می‌شود؛ Membership با مجوز یکی نیست.</p>
+                                    <p class="description">نقش این عضویت به‌صورت مبتنی بر مطب اعمال می‌شود؛ عضویت با مجوز یکی نیست.</p>
                                 </td>
                             </tr>
                         </table>
@@ -872,7 +872,7 @@ final class StaffManagementPage
      * افزودن حساب WordPress موجود به Clinic انتخاب‌شده، بدون ساخت حساب یا Clinician جدید.
      *
      * این عملیات فقط از شناسهٔ پایدار WordPress استفاده می‌کند؛ شمارهٔ موبایل
-     * هیچ‌گاه کلید merge خودکار نیست. Clinic و مجوز operator در همین مرز دوباره
+     * هیچ‌گاه کلید ادغام خودکار نیست. Clinic و مجوز operator در همین مرز دوباره
      * از persistence احراز می‌شوند و ساخت عضویت از MembershipService عبور می‌کند.
      *
      * @param array<string, mixed> $in

@@ -39,6 +39,9 @@ $cpms_staff_embed = isset( $cpms_staff_embed ) && true === $cpms_staff_embed;
 
 $cpms_user = wp_get_current_user(); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning -- legacy alignment
 $cpms_logged_in = ($cpms_user instanceof WP_User && (int) $cpms_user->ID > 0); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning,Generic.WhiteSpace.ArbitraryParenthesesSpacing.SpaceAfterOpen,Generic.WhiteSpace.ArbitraryParenthesesSpacing.SpaceBeforeClose -- legacy alignment
+// The shared staff shell supplies these two values in embed mode.
+/** @var bool $cpms_is_doctor */
+/** @var string $cpms_portal_url */
 if ( ! $cpms_staff_embed ) {
     $cpms_is_doctor = $cpms_logged_in && DoctorPortalShell::isDoctorUser($cpms_user); // phpcs:ignore Generic.Formatting.MultipleStatementAlignment.NotSameWarning,PEAR.Functions.FunctionCallSignature.SpaceAfterOpenBracket,PEAR.Functions.FunctionCallSignature.SpaceBeforeCloseBracket -- legacy alignment
 }
@@ -3319,7 +3322,7 @@ function start(){
     loadContext().then(function(){
         loadWeeklySchedule();
         if ( state.pollPaused && document.visibilityState === 'hidden' ) return;
-        state.timer = setInterval(pollQueue, 5000);
+        state.timer = setInterval(pollQueue, 10000);
     });
 }
 if ( document.readyState==='loading' ) document.addEventListener('DOMContentLoaded', start); else start();

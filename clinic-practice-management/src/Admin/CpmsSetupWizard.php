@@ -3376,6 +3376,8 @@ final class CpmsSetupWizard
         if ( [] !== $choices ) {
             echo '<p class="description" data-cpms-clinic-scope="required">برای ادامهٔ راه‌اندازی، مطب موردنظر را صریحاً انتخاب کنید؛ پیکربندی هر مطب جدا ذخیره می‌شود.</p>';
             AdminClinicSelector::render_selector( self::PAGE_SLUG, 'cpms_wizard_clinic', $choices, 0, 'مطب' );
+        } elseif ( ! current_user_can( 'manage_options' ) ) {
+            AdminClinicSelector::render_no_practice_notice();
         }
         if ( $rejected ) {
             echo '</div>';
