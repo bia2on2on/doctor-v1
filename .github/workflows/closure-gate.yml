@@ -98,7 +98,7 @@ jobs:
         run: |
           bash bin/build-release.sh
           mkdir -p "$GITHUB_WORKSPACE/closure-evidence"
-          cat dist/clinic-practice-management-1.0.0.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
+          cat dist/clinic-practice-management-1.0.1.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
 
       - name: Runtime probe — PHP ${{ matrix.php }} + WP 7.1.3 (fresh from ZIP)
         run: |
@@ -121,7 +121,7 @@ jobs:
           wp config shuffle-salts --allow-root
           wp config set WP_DEBUG false --raw --allow-root
           wp core install --url="http://php${{ matrix.php }}.closure.test" --title="Closure PHP ${{ matrix.php }}" --admin_user=cl_admin --admin_password='Closure-2026!' --admin_email=cl@closure.test --skip-email --allow-root
-          wp plugin install "$PLUGIN/dist/clinic-practice-management-1.0.0.zip" --activate --path="$WDIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { echo 'plugin install/activate FAILED'; cat /tmp/wp-plugin-install.log; exit 1; }
+          wp plugin install "$PLUGIN/dist/clinic-practice-management-1.0.1.zip" --activate --path="$WDIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { echo 'plugin install/activate FAILED'; cat /tmp/wp-plugin-install.log; exit 1; }
           WP_HOME="$WDIR" php "$WDIR/wp-content/plugins/clinic-practice-management/bin/cpms" migrate || true
 
           : > "$EVIDF"
@@ -156,7 +156,7 @@ jobs:
           $sto = (string) (getenv('STORAGE_OUT') ?: WP_CONTENT_DIR . '/closure-files');
           if (!is_dir($sto)) { mkdir($sto, 0750, true); }
           App::settings()->set('files.storage_path', $sto);
-          ok('plugin-version', defined('CPMS_VERSION') && CPMS_VERSION === '1.0.0', defined('CPMS_VERSION') ? (string) CPMS_VERSION : '?');
+          ok('plugin-version', defined('CPMS_VERSION') && CPMS_VERSION === '1.0.1', defined('CPMS_VERSION') ? (string) CPMS_VERSION : '?');
           $schema = App::migrations()->currentVersion();
           ok('schema-0032', $schema === '2026_12_26_0039', (string) $schema);
           $cpmsPrefixLike = addcslashes($wpdb->prefix . 'cpms_', '_%\\');
@@ -386,7 +386,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/clinic-practice-management"
           bash bin/build-release.sh
           mkdir -p "$GITHUB_WORKSPACE/closure-evidence" "$STORAGE_OUT" "$BACKUP_OUT"
-          cat dist/clinic-practice-management-1.0.0.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
+          cat dist/clinic-practice-management-1.0.1.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
           mysql -h127.0.0.1 -P3306 -uroot -proot -e "CREATE DATABASE \`$DB_MAIN\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
           rm -rf "$WP_DIR" /home/runner/wordpress
           curl -fsSL https://wordpress.org/wordpress-7.1.3.tar.gz -o /tmp/wp.tar.gz
@@ -396,7 +396,7 @@ jobs:
           wp config shuffle-salts --allow-root
           wp config set WP_DEBUG false --raw --allow-root
           wp core install --url="http://restore.closure.test" --title="Restore Apply Test" --admin_user=cl_admin --admin_password='Closure-2026!' --admin_email=cl@closure.test --skip-email --allow-root
-          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.0.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { cat /tmp/wp-plugin-install.log; exit 1; }
+          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.1.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { cat /tmp/wp-plugin-install.log; exit 1; }
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" migrate || true
           # storage خارج webroot + بکاپ‌ها (persisted در settings)
           cat > /tmp/configure.php <<'PHPEOF'
@@ -1041,7 +1041,7 @@ jobs:
           rm -rf "$WP_DIR/wp-content/plugins/clinic-practice-management"
           cd "$WP_DIR"
           wp core install --url="http://restore.closure.test" --title="Restore Apply Test" --admin_user=cl_admin --admin_password='Closure-2026!' --admin_email=cl@closure.test --skip-email --allow-root
-          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.0.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-reinstall.log 2>&1 || { cat /tmp/wp-plugin-reinstall.log; exit 1; }
+          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.1.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-reinstall.log 2>&1 || { cat /tmp/wp-plugin-reinstall.log; exit 1; }
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" migrate
           cat > /tmp/configure-prepared-empty.php <<'PHPEOF'
           <?php
@@ -1293,7 +1293,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/clinic-practice-management"
           bash bin/build-release.sh
           mkdir -p "$GITHUB_WORKSPACE/closure-evidence" "$STORAGE_OUT" "$BACKUP_OUT"
-          cat dist/clinic-practice-management-1.0.0.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
+          cat dist/clinic-practice-management-1.0.1.zip.sha256 > "$GITHUB_WORKSPACE/closure-evidence/release-sha.txt"
           mysql -h127.0.0.1 -P3306 -uroot -proot -e "CREATE DATABASE \`$DB_MAIN\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
           rm -rf "$WP_DIR" /home/runner/wordpress
           curl -fsSL https://wordpress.org/wordpress-7.1.3.tar.gz -o /tmp/wp.tar.gz
@@ -1303,7 +1303,7 @@ jobs:
           wp config shuffle-salts --allow-root
           wp config set WP_DEBUG false --raw --allow-root
           wp core install --url="http://restore.closure.test" --title="Restore Apply Test" --admin_user=cl_admin --admin_password='Closure-2026!' --admin_email=cl@closure.test --skip-email --allow-root
-          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.0.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { cat /tmp/wp-plugin-install.log; exit 1; }
+          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.1.zip" --activate --path="$WP_DIR" --allow-root > /tmp/wp-plugin-install.log 2>&1 || { cat /tmp/wp-plugin-install.log; exit 1; }
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" migrate || true
           # storage خارج webroot + بکاپ‌ها (persisted در settings)
           cat > /tmp/configure.php <<'PHPEOF'
