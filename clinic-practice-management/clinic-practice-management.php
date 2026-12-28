@@ -17,7 +17,7 @@
 
 defined('ABSPATH') || exit;
 
-define('CPMS_VERSION', '1.0.1');
+define( 'CPMS_VERSION', '1.0.1' );
 define('CPMS_PLUGIN_FILE', __FILE__);
 define('CPMS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('CPMS_PLUGIN_URL', plugin_dir_url(__FILE__));
