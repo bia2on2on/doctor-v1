@@ -19,6 +19,12 @@ Covered:
   C8  the logged-in state and the portal shell remain the delivered Classic
       frontend surface (no wp-admin chrome, no role escalation),
   C0  an existing Clinic form renders its stored province/city preselected.
+  C9  building-practice request, approve and reject journey at 1280px and
+      390px over real HTTP (redirects, listed requests, durable status),
+  C10 the fixed refusal screen text with no raw exception detail,
+  C11 neutral refusal wording for portal staff enrollment and for clinician
+      account linking (no target-class disclosure),
+  C12 patient portal display name (first/last name, then the generic greeting).
 
 On an exception the script prints one bounded MP_DIAG line (stage + URL) and
 still writes results.json, so the failure is visible in the evidence comment
@@ -39,6 +45,7 @@ import re
 import secrets
 import subprocess
 import sys
+from urllib.parse import urlparse
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
@@ -51,6 +58,22 @@ TEHRAN = "تهران"
 TABRIZ = "تبریز"
 ISFAHAN = "اصفهان"
 KASHAN = "کاشان"
+
+# CPMS-20261224-147 — building-practice browser coverage texts. Each string
+# mirrors the delivered PHP source (the installer byte-checked them).
+FIXED_REFUSAL_TEXT = "عملیات انجام نشد. لطفاً دوباره تلاش کنید؛ در صورت ادامهٔ مشکل با پشتیبانی سامانه تماس بگیرید."
+PORTAL_PREREQUISITE_TEXT = "پیش‌نیاز این عملیات هنوز برآورده نشده است؛ ابتدا گام‌های قبلی را تکمیل کنید."
+LINK_REFUSAL_TEXT = "خطا: حساب انتخاب‌شده برای اتصال به پروفایل پزشک این مطب واجد شرایط نیست. گام بعد: از فهرست کاربران واجد شرایط یک حساب انتخاب کنید."
+RAW_ERROR_TOKENS = (
+    "RuntimeException",
+    "Fatal error",
+    "Parse error",
+    "Uncaught",
+    "SQLSTATE",
+    "Stack trace",
+    "clinic slug unavailable",
+    "organization provisioning denied",
+)
 
 results = []
 console_errors = []
@@ -194,6 +217,184 @@ echo "MP_FIXTURE=" . wp_json_encode([
     fixture = json.loads(marker.split("=", 1)[1])
     fixture["password"] = password
     return fixture
+
+
+def write_building_fixture(slug_prefix):
+    """Building-practice fixture: medical-building Organization, its manager
+    (requester), a Clinic Manager membership, a site administrator and two
+    patient accounts (named and unnamed) for the browser journeys below."""
+    tag = secrets.token_hex(3)
+    requester_login = f"b1req_{tag}"
+    manager_login = f"b1mgr_{tag}"
+    admin_login = f"b1adm_{tag}"
+    patient_named_login = f"b1patn_{tag}"
+    patient_unnamed_login = f"b1patu_{tag}"
+    password = "Acceptance-2026!" + secrets.token_hex(2)
+    wp("user", "create", requester_login, f"{requester_login}@acc.local", f"--user_pass={password}", "--role=subscriber")
+    wp("user", "create", manager_login, f"{manager_login}@acc.local", f"--user_pass={password}", "--role=subscriber")
+    wp("user", "create", admin_login, f"{admin_login}@acc.local", f"--user_pass={password}", "--role=administrator")
+    wp("user", "add-role", manager_login, "cpms_manager")
+    wp("user", "create", patient_named_login, f"{patient_named_login}@acc.local", f"--user_pass={password}", "--role=cpms_patient")
+    wp("user", "create", patient_unnamed_login, f"{patient_unnamed_login}@acc.local", f"--user_pass={password}", "--role=cpms_patient")
+    named_id = wp("user", "get", patient_named_login, "--field=ID")
+    wp_eval(f"update_user_meta({int(named_id)}, 'first_name', 'سارا'); update_user_meta({int(named_id)}, 'last_name', 'محمدی');")
+
+    org_slug = f"{slug_prefix}-{secrets.token_hex(4)}"
+    code = r'''
+list($org_slug, $req_login, $mgr_login, $adm_login) = [getenv("B_ORG_SLUG"), getenv("B_REQ_LOGIN"), getenv("B_MGR_LOGIN"), getenv("B_ADM_LOGIN")];
+$db  = \ClinicCore\Bootstrap\App::db();
+$now = $db->nowUtcSql();
+$req = get_user_by("login", $req_login);
+$mgr = get_user_by("login", $mgr_login);
+$adm = get_user_by("login", $adm_login);
+if (!$req instanceof WP_User || !$mgr instanceof WP_User || !$adm instanceof WP_User) { fwrite(STDERR, "building fixture user missing\n"); exit(1); }
+$db->insert("cpms_organizations", [
+    "name" => "Building Fixture " . $org_slug,
+    "slug" => $org_slug,
+    "status" => "active",
+    "created_at" => $now,
+    "updated_at" => $now,
+]);
+$org_id = (int) $db->wpdb_last_insert_id();
+$db->insert("cpms_organization_memberships", [
+    "organization_id" => $org_id,
+    "wp_user_id" => (int) $req->ID,
+    "role_key" => "organization_manager",
+    "status" => "active",
+    "created_by_wp_user_id" => (int) $req->ID,
+    "created_at" => $now,
+    "updated_at" => $now,
+]);
+$clinic_slug = strtolower($org_slug . "-clinic");
+$res = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+    (int) $req->ID,
+    "org_create_clinic",
+    [
+        "organization_id" => (string) $org_id,
+        "name" => "Building Clinic",
+        "slug" => $clinic_slug,
+        "timezone" => "Asia/Tehran",
+        "location_name" => "Main",
+        "address" => "خیابان نمونه",
+        "address_province" => "تهران",
+        "address_city" => "تهران",
+    ]
+);
+if (empty($res["ok"])) { fwrite(STDERR, "building clinic create failed: " . json_encode($res, JSON_UNESCAPED_UNICODE) . "\n"); exit(1); }
+$clinic_id = (int) $db->fetchValue(
+    "SELECT id FROM " . $db->table("cpms_clinics") . " WHERE slug = %s",
+    [$clinic_slug]
+);
+try {
+    \ClinicCore\Bootstrap\App::facility_setup_service()->start((int) $req->ID, $org_id, 'other', 'medical_building', 'ساختمان');
+} catch (\Throwable $e) {
+    fwrite(STDERR, "facility start failed: " . $e->getMessage() . "\n");
+    exit(1);
+}
+\ClinicCore\Bootstrap\App::membership_service()->create_membership($clinic_id, (int) $mgr->ID, 'cpms_manager');
+echo "BUILDING_FIXTURE=" . wp_json_encode([
+    "org_id" => $org_id,
+    "clinic_id" => $clinic_id,
+    "admin_id" => (int) $adm->ID,
+    "portal_url" => \ClinicCore\Frontend\ManagementPortalShell::portal_url(),
+    "patient_portal_url" => \ClinicCore\Frontend\PatientPortalShell::portal_url(),
+]) . PHP_EOL;
+'''
+    env = os.environ.copy()
+    env["B_ORG_SLUG"] = org_slug
+    env["B_REQ_LOGIN"] = requester_login
+    env["B_MGR_LOGIN"] = manager_login
+    env["B_ADM_LOGIN"] = admin_login
+    proc = subprocess.run(
+        ["wp", "eval", code, f"--path={WP_DIR}", "--allow-root"],
+        capture_output=True, text=True, timeout=180, env=env,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError("building fixture failed: " + (proc.stderr or proc.stdout)[:600])
+    marker = next((ln for ln in proc.stdout.splitlines() if ln.startswith("BUILDING_FIXTURE=")), "")
+    if not marker:
+        raise RuntimeError("building fixture marker missing: " + proc.stdout[:400])
+    fixture = json.loads(marker.split("=", 1)[1])
+    fixture.update({
+        "requester_login": requester_login,
+        "manager_login": manager_login,
+        "admin_email": f"{admin_login}@acc.local",
+        "patient_email": f"{patient_named_login}@acc.local",
+        "patient_named_login": patient_named_login,
+        "patient_unnamed_login": patient_unnamed_login,
+        "password": password,
+    })
+    return fixture
+
+
+def body_text(page):
+    try:
+        return page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+    except Exception:
+        return ""
+
+
+def squashed(text):
+    return " ".join(str(text).split())
+
+
+def has_text(text, needle):
+    return squashed(needle) in squashed(text)
+
+
+def raw_hits(text):
+    return [tok for tok in RAW_ERROR_TOKENS if tok in text]
+
+
+def expect_clean(page, name, must_have=()):
+    text = body_text(page)
+    missing = [t for t in must_have if not has_text(text, t)]
+    hits = raw_hits(text)
+    check(name + ".expected_text", missing == [], {"missing": missing})
+    check(name + ".no_raw_error_text", hits == [], {"raw_hits": hits})
+    return text
+
+
+def shot_overflow(page, name):
+    page.screenshot(path=f"{OUT}/screenshots/{name}.png", full_page=True)
+    data = page.evaluate(
+        """() => {
+              const d = document.documentElement;
+              const b = document.body;
+              const docW = Math.max(d ? d.scrollWidth : 0, d ? d.offsetWidth : 0, b ? b.scrollWidth : 0, b ? b.offsetWidth : 0);
+              const vw = window.innerWidth;
+              return { docW: docW, vw: vw };
+            }"""
+    )
+    over = int(data.get("docW", 0)) > int(data.get("vw", 0)) + 2
+    check(name + ".no_overflow", not over, f"docW={data.get('docW')} viewport={data.get('vw')}")
+    return not over
+
+
+def pending_request_id(page, op, contact):
+    """Newest pending request id for one operation whose row text carries the contact."""
+    matches = page.evaluate(
+        """([op, contact]) => {
+            const ids = [];
+            document.querySelectorAll('form[data-b1="' + op + '"]').forEach(f => {
+                let n = f.previousElementSibling;
+                while (n && n.tagName !== 'P') n = n.previousElementSibling;
+                const rid = f.querySelector('input[name="request_id"]');
+                if (n && rid && n.textContent.includes(contact)) ids.push(parseInt(rid.value, 10) || 0);
+            });
+            return ids;
+        }""",
+        [op, contact],
+    )
+    return max(matches) if matches else 0
+
+
+def click_pending(page, op, contact):
+    rid = pending_request_id(page, op, contact)
+    if not rid:
+        return False
+    page.locator(f'form[data-b1="{op}"]:has(input[name="request_id"][value="{rid}"]) button').first.click()
+    return True
 
 
 def login(page, user, password):
@@ -466,6 +667,207 @@ def main():
             "/wp-admin/" not in page.url,
             page.url,
         )
+
+        # CPMS-20261224-147 — building-practice journeys at 1280px and 390px.
+        # A separate page keeps wp-admin console noise out of the
+        # portal-scoped console gate recorded above.
+        stage("B.fixture")
+        bfixture = write_building_fixture("mp-building")
+        check(
+            "B.fixture_created",
+            bfixture["org_id"] > 0 and bfixture["clinic_id"] > 0,
+            {k: bfixture[k] for k in ("org_id", "clinic_id", "requester_login", "manager_login", "portal_url")},
+        )
+        bpage = context.new_page()
+
+        def switch_login(user, password):
+            context.clear_cookies()
+            auth = context.new_page()
+            ok = login(auth, user, password)
+            auth.close()
+            return ok
+
+        def patient_cookie_login(login):
+            # Pure patients are OTP-only by design (PatientCredentialGuard blocks
+            # WP password auth), and OTP verify is possession-only unless the
+            # mobile is clinic-bound; the greeting assertions below target the
+            # authenticated portal shell, so establish a real WP logged_in
+            # session (explicit session token) in this browser context.
+            try:
+                code = (
+                    "$u = get_user_by('login', " + json.dumps(login) + ");"
+                    "if (!$u) { exit(1); }"
+                    "$exp = time() + 172800;"
+                    "$token = \\WP_Session_Tokens::get_instance((int) $u->ID)->create($exp);"
+                    "echo wp_generate_auth_cookie((int) $u->ID, $exp, 'logged_in', $token) . PHP_EOL . LOGGED_IN_COOKIE;"
+                )
+                out = wp_eval(code).strip().splitlines()
+                value, name = out[0].strip(), out[1].strip()
+                host = urlparse(BASE).hostname or "localhost"
+                context.clear_cookies()
+                context.add_cookies([{"name": name, "value": value, "domain": host, "path": "/"}])
+                return bool(value and name)
+            except Exception:
+                return False
+
+        def request_status(contact):
+            code = (
+                "$db = \\ClinicCore\\Bootstrap\\App::db(); "
+                'echo (string) $db->fetchValue("SELECT status FROM " . $db->table("cpms_building_staff_requests") . " '
+                f'WHERE contact = %s ORDER BY id DESC LIMIT 1", [{json.dumps(contact, ensure_ascii=False)}]);'
+            )
+            return wp_eval(code)
+
+        def wait_text(text):
+            try:
+                bpage.wait_for_selector(f"text={text}", timeout=20000)
+                return True
+            except PlaywrightTimeoutError:
+                return False
+
+        def building_pass(width, label):
+            suffix = secrets.token_hex(3)
+            approve_contact = f"b1sec-{label}-{suffix}@acc.local"
+            reject_contact = f"b1rej-{label}-{suffix}@acc.local"
+            bpage.set_viewport_size({"width": width, "height": 900 if width > 390 else 844})
+            org_url = f"{BASE}/wp-admin/admin.php?page=cpms-organizations&section=building"
+            settings_url = f"{BASE}/wp-admin/admin.php?page=cpms-settings&tab=general&clinic_id={bfixture['clinic_id']}"
+
+            def submit_request(contact, role_value):
+                bpage.goto(org_url, wait_until="domcontentloaded")
+                bpage.wait_for_timeout(600)
+                form = bpage.locator('form[data-b1="request"]').first
+                form.locator('input[name="name"]').fill("منشی ساختمان " + label)
+                form.locator('input[name="contact"]').fill(contact)
+                form.locator('select[name="role"]').select_option(value=role_value)
+                form.locator("button").first.click()
+                bpage.wait_for_url(lambda u: "section=building" in u, timeout=20000)
+                bpage.wait_for_timeout(400)
+
+            stage(f"B{label}.request_form")
+            check(f"B{label}.requester_login", switch_login(bfixture["requester_login"], bfixture["password"]), bpage.url)
+            bpage.goto(org_url, wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            STATE["url"] = bpage.url
+            expect_clean(bpage, f"B{label}.building_page", ("مطب‌ها", "پورتال مدیریت", "ارسال درخواست همکاری"))
+            shot_overflow(bpage, f"building-{label}-request-form")
+            submit_request(approve_contact, "secretary")
+            check(f"B{label}.request_listed", has_text(body_text(bpage), approve_contact), approve_contact)
+            shot_overflow(bpage, f"building-{label}-requested")
+            submit_request(reject_contact, "secretary")
+            check(f"B{label}.second_request_listed", has_text(body_text(bpage), reject_contact), reject_contact)
+
+            stage(f"B{label}.manager_login")
+            check(f"B{label}.manager_login_ok", switch_login(bfixture["manager_login"], bfixture["password"]), bpage.url)
+            bpage.goto(settings_url, wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            STATE["url"] = bpage.url
+            expect_clean(bpage, f"B{label}.settings_pending", ("دسترسی مدیر ساختمان", approve_contact, reject_contact))
+            shot_overflow(bpage, f"building-{label}-settings-pending")
+
+            stage(f"B{label}.approve")
+            check(f"B{label}.approve_form_found", click_pending(bpage, "approve", approve_contact), approve_contact)
+            bpage.wait_for_url(lambda u: "cpms-settings" in u and "tab=general" in u, timeout=20000)
+            bpage.wait_for_timeout(400)
+            check(f"B{label}.approved_request_cleared", not has_text(body_text(bpage), approve_contact), approve_contact)
+            approved_status = request_status(approve_contact)
+            check(f"B{label}.approved_in_db", approved_status == "approved", approved_status)
+            shot_overflow(bpage, f"building-{label}-approved")
+
+            stage(f"B{label}.reject")
+            check(f"B{label}.reject_form_found", click_pending(bpage, "reject", reject_contact), reject_contact)
+            bpage.wait_for_url(lambda u: "cpms-settings" in u and "tab=general" in u, timeout=20000)
+            bpage.wait_for_timeout(400)
+            check(f"B{label}.rejected_request_cleared", not has_text(body_text(bpage), reject_contact), reject_contact)
+            rejected_status = request_status(reject_contact)
+            check(f"B{label}.rejected_in_db", rejected_status == "rejected", rejected_status)
+            shot_overflow(bpage, f"building-{label}-rejected")
+
+            stage(f"B{label}.refusal_screen")
+            check(f"B{label}.requester_login_again", switch_login(bfixture["requester_login"], bfixture["password"]), bpage.url)
+            submit_request(bfixture["admin_email"], "secretary")
+            check(f"B{label}.manager_login_again", switch_login(bfixture["manager_login"], bfixture["password"]), bpage.url)
+            bpage.goto(settings_url, wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            check(f"B{label}.refusal_form_found", click_pending(bpage, "approve", bfixture["admin_email"]), bfixture["admin_email"])
+            fixed_seen = wait_text(FIXED_REFUSAL_TEXT)
+            check(f"B{label}.fixed_refusal_text_seen", fixed_seen, bpage.url)
+            expect_clean(bpage, f"B{label}.fixed_refusal_screen", (FIXED_REFUSAL_TEXT,))
+            check(f"B{label}.refusal_screen_no_admin_word", "مدیر سایت" not in body_text(bpage), "target-class wording absent")
+            shot_overflow(bpage, f"building-{label}-refusal-screen")
+            bpage.goto(settings_url, wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            check(f"B{label}.refused_request_still_pending", has_text(body_text(bpage), bfixture["admin_email"]), bfixture["admin_email"])
+            refused_status = request_status(bfixture["admin_email"])
+            check(f"B{label}.refused_request_pending_in_db", refused_status == "pending", refused_status)
+
+            stage(f"B{label}.portal_enroll_refusal")
+            portal_url_b = f"{bfixture['portal_url']}{'&' if '?' in bfixture['portal_url'] else '?'}cpms-org={bfixture['org_id']}&cpms-clinic={bfixture['clinic_id']}"
+            target_email = bfixture["admin_email"] if label == "1280" else bfixture["patient_email"]
+            bpage.goto(portal_url_b, wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            enroll_form = bpage.locator('form.cpms-mgmt-form:has(button:text-is("افزودن به درمانگاه"))').first
+            enroll_form.locator('input[name="identifier"]').fill(target_email)
+            enroll_form.locator('input[name="temp_password"]').fill("Acceptance-2026!x")
+            enroll_form.locator('select[name="role_key"]').select_option(value="cpms_secretary")
+            enroll_form.locator('button[type="submit"]').first.click()
+            try:
+                bpage.wait_for_url(lambda u: "notice=prerequisite" in u, timeout=20000)
+                enroll_redirected = True
+            except PlaywrightTimeoutError:
+                enroll_redirected = False
+            check(f"B{label}.portal_enroll_prerequisite_redirect", enroll_redirected, bpage.url)
+            wait_text(PORTAL_PREREQUISITE_TEXT)
+            expect_clean(bpage, f"B{label}.portal_enroll_refusal", (PORTAL_PREREQUISITE_TEXT,))
+            notice_locator = bpage.locator(".cpms-mgmt-notice").first
+            notice_text = notice_locator.inner_text() if bpage.locator(".cpms-mgmt-notice").count() else ""
+            check(f"B{label}.portal_enroll_no_admin_word", "مدیر سایت" not in notice_text, "target-class wording absent from refusal notice")
+            shot_overflow(bpage, f"portal-enroll-refusal-{label}")
+
+            stage(f"B{label}.clinician_link_refusal")
+            bpage.goto(f"{BASE}/wp-admin/admin.php?page=cpms-clinicians", wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            expect_clean(bpage, f"B{label}.clinician_page", ("افزودن پزشک",))
+            clinician_form = bpage.locator('form:has(select[name="wp_user_id"])').first
+            user_select = clinician_form.locator('select[name="wp_user_id"]').first
+            user_select.evaluate(
+                "(sel, val) => { const o = document.createElement('option'); o.value = val; o.textContent = 'probe-admin'; sel.appendChild(o); }",
+                str(bfixture["admin_id"]),
+            )
+            user_select.select_option(value=str(bfixture["admin_id"]))
+            clinician_form.locator('input[name="full_name"]').first.fill("پزشک آزمون رد")
+            create_box = clinician_form.locator('input[name="create_account"]').first
+            if create_box.is_visible() and create_box.is_checked():
+                create_box.uncheck()
+            clinician_form.locator('button[type="submit"]').first.click()
+            wait_text(LINK_REFUSAL_TEXT)
+            expect_clean(bpage, f"B{label}.clinician_link_refusal", (LINK_REFUSAL_TEXT,))
+            check(f"B{label}.clinician_refusal_no_admin_word", "مدیر سایت" not in body_text(bpage), "target-class wording absent")
+            linked_rows = wp_eval(
+                "$db = \\ClinicCore\\Bootstrap\\App::db(); "
+                'echo (string) $db->fetchValue("SELECT COUNT(*) FROM " . $db->table("cpms_clinicians") . " '
+                f'WHERE clinic_id = %d AND wp_user_id = %d", [{int(bfixture["clinic_id"])}, {int(bfixture["admin_id"])}]);'
+            )
+            check(f"B{label}.clinician_not_linked_in_db", linked_rows == "0", linked_rows)
+            shot_overflow(bpage, f"clinician-link-refusal-{label}")
+
+            stage(f"B{label}.patient_name")
+            check(f"B{label}.named_patient_login", patient_cookie_login(bfixture["patient_named_login"]), bpage.url)
+            bpage.goto(bfixture["patient_portal_url"], wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            who_named = bpage.locator('[data-role="portal-user"]').first.inner_text() if bpage.locator('[data-role="portal-user"]').count() else ""
+            check(f"B{label}.patient_display_name", who_named.strip() == "سارا محمدی", who_named.strip())
+            shot_overflow(bpage, f"patient-name-{label}")
+            check(f"B{label}.unnamed_patient_login", patient_cookie_login(bfixture["patient_unnamed_login"]), bpage.url)
+            bpage.goto(bfixture["patient_portal_url"], wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            who_unnamed = bpage.locator('[data-role="portal-user"]').first.inner_text() if bpage.locator('[data-role="portal-user"]').count() else ""
+            check(f"B{label}.patient_fallback_name", who_unnamed.strip() == "کاربر گرامی", who_unnamed.strip())
+            shot_overflow(bpage, f"patient-fallback-{label}")
+
+        building_pass(1280, "1280")
+        building_pass(390, "390")
+        bpage.close()
 
         context.close()
         browser.close()
