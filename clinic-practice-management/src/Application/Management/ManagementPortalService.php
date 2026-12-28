@@ -41,6 +41,7 @@ namespace ClinicCore\Application\Management;
 
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Authorization\AuthorizationService;
+use ClinicCore\Application\Clinicians\ClinicianLinkPolicy;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Onboarding\FacilitySetupException;
@@ -1515,6 +1516,13 @@ final class ManagementPortalService {
 					&$clinician_id
 				) {
 					if ( $wp_user_id > 0 ) {
+						// CPMS-20261224-141 — shared link-target guard (same rule as
+						// the Classic clinician screen): another person's
+						// administrator account is refused here as well; the
+						// membership + patient checks below keep their meaning.
+						if ( ClinicianLinkPolicy::refusal_for( $trusted, $wp_user_id, $actor_wp_user_id ) !== null ) {
+							return self::failure();
+						}
 						$membership = $this->memberships->find( $trusted, $wp_user_id );
 						if ( $membership === null || (string) ( $membership['status'] ?? '' ) !== 'active' ) {
 							return self::failure();
