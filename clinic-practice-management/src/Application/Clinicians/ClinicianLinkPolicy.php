@@ -20,7 +20,8 @@ use ClinicCore\Bootstrap\App;
  *  - a target with no active membership in this Clinic is refused
  *    (a user of a foreign Clinic, or a plain account);
  *  - an unknown user id is refused.
- * Refusals carry a Persian message with a next step. The patient-account
+ * Refusals share one neutral Persian message with a next step, so the reply
+ * reveals nothing about the target account class. The patient-account
  * boundary stays in PatientAccountPolicy::is_patient_account() at the
  * call sites and is not repeated here.
  */
@@ -39,15 +40,18 @@ final class ClinicianLinkPolicy {
         if ( $current_owner_wp_user_id > 0 && $target_wp_user_id === $current_owner_wp_user_id ) {
             return null;
         }
+        // One shared neutral wording: the reply reveals nothing about the
+        // target account class (administrator, foreign user or unknown id).
+        $refusal = 'خطا: حساب انتخاب‌شده برای اتصال به پروفایل پزشک این مطب واجد شرایط نیست. گام بعد: از فهرست کاربران واجد شرایط یک حساب انتخاب کنید.';
         $user = get_userdata( $target_wp_user_id );
         if ( false === $user ) {
-            return 'خطا: کاربر انتخاب‌شده پیدا نشد. گام بعد: از فهرست کاربران واجد شرایط یک حساب انتخاب کنید.';
+            return $refusal;
         }
         if ( in_array( 'administrator', (array) $user->roles, true ) ) {
-            return 'خطا: پروفایل پزشک را نمی‌توان به حساب مدیر سایتِ شخص دیگری وصل کرد. گام بعد: حساب کاربری خود پزشک را انتخاب کنید؛ اگر پزشک همان مدیر سایت است، از فهرست فقط حساب خود او را برگزینید.';
+            return $refusal;
         }
         if ( null === App::membership_service()->active_membership_for( $clinic_id, $target_wp_user_id ) ) {
-            return 'خطا: کاربر انتخاب‌شده عضو فعال این مطب نیست و نمی‌تواند پزشک این مطب باشد. گام بعد: نخست از بخش کاربران و نقش‌ها برای این کاربر در همین مطب عضویت ثبت کنید، سپس پروفایل را به او وصل کنید.';
+            return $refusal;
         }
 
         return null;

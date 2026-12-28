@@ -75,12 +75,15 @@ final class BuildingPracticeActions {
 						$portal = App::management_portal_service();
 						$result = $portal->enroll_staff( $actor, $clinic, $row['contact'], 'cpms_' . $row['requested_role'], wp_generate_password( 32 ) );
 						if ( empty( $result['ok'] ) ) {
-							throw new RuntimeException();
+							$reason = (string) ( $result['message'] ?? '' );
+							throw new RuntimeException( '' !== $reason ? $reason : 'ثبت کاربر در مطب شکست پیدا کرد.' );
 						}
 						if ( 'doctor' === $row['requested_role'] ) {
-							$user = get_user_by( is_email( $row['contact'] ) ? 'email' : 'login', $row['contact'] );
-							if ( ! $user || empty( $portal->register_clinician( $actor, $clinic, $row['full_name'], '', $user->ID )['ok'] ) ) {
-								throw new RuntimeException();
+							$user             = get_user_by( is_email( $row['contact'] ) ? 'email' : 'login', $row['contact'] );
+							$clinician_result = $user ? $portal->register_clinician( $actor, $clinic, $row['full_name'], '', $user->ID ) : array( 'ok' => false, 'message' => 'کاربری با این موبایل یا ایمیل یافت نشد؛ با موبایل یا ایمیل دیگری دوباره تلاش کنید.' );
+							if ( empty( $clinician_result['ok'] ) ) {
+								$reason = (string) ( $clinician_result['message'] ?? '' );
+								throw new RuntimeException( '' !== $reason ? $reason : 'ثبت پروفایل پزشک در مطب شکست پیدا کرد.' );
 							}
 						}
 					}

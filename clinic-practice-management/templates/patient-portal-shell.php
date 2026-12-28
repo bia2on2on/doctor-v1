@@ -36,9 +36,16 @@ PatientPortalShell::enqueue_for_portal();
 $cpms_user       = wp_get_current_user();
 $cpms_logged_in  = ( $cpms_user instanceof WP_User && (int) $cpms_user->ID > 0 );
 $cpms_is_patient = $cpms_logged_in && PatientPortalPage::isPatientOnly( $cpms_user );
-$cpms_login_name = $cpms_logged_in ? (string) $cpms_user->display_name : '';
-if ( $cpms_login_name === '' && $cpms_logged_in ) {
-	$cpms_login_name = (string) $cpms_user->user_login;
+$cpms_login_name = '';
+if ( $cpms_logged_in ) {
+	$cpms_login_name   = trim( (string) $cpms_user->first_name . ' ' . (string) $cpms_user->last_name );
+	$cpms_display_name = trim( (string) $cpms_user->display_name );
+	if ( '' === $cpms_login_name && '' !== $cpms_display_name && $cpms_display_name !== (string) $cpms_user->user_login && $cpms_display_name !== (string) $cpms_user->user_email ) {
+		$cpms_login_name = $cpms_display_name;
+	}
+}
+if ( '' === $cpms_login_name && $cpms_logged_in ) {
+	$cpms_login_name = 'کاربر گرامی';
 }
 
 $cpms_portal_url = PatientPortalShell::portal_url();

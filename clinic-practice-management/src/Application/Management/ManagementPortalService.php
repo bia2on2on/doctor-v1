@@ -1002,10 +1002,11 @@ final class ManagementPortalService {
 		// (only for an e-mail that resolves to nothing) stays inside the boundary
 		// and is rolled back if the re-check below refuses it.
 		$existing_target = $this->resolve_existing_subscriber( $identifier );
+		// Neutral refusal text: one wording covers each ineligible existing target.
 		if ( $existing_target > 0
 			&& $existing_target !== $actor_wp_user_id
 			&& ! $this->staff_target_is_eligible( $existing_target ) ) {
-			return self::failure();
+			return self::prerequisite( 'این حساب برای ثبت کارکنان مطب از این مسیر مجاز نیست. از موبایل یا ایمیل دیگری استفاده کنید.' );
 		}
 		if ( 0 === $existing_target && is_email( $identifier ) ) {
 			$password_length = mb_strlen( $temp_password );

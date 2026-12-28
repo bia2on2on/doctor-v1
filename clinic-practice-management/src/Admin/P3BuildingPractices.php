@@ -57,6 +57,7 @@ final class P3BuildingPractices {
 			wp_die( 'برای این ساختمان مجوز ندارید.', '', array( 'response' => 403 ) );
 		}
 		echo '<div class="wrap" dir="rtl"><h1>مطب‌ها</h1>';
+		echo '<p>برای راه‌اندازی یا مدیریت مطب، از <a href="' . esc_url( ManagementPortalShell::portal_url() ) . '">پورتال مدیریت</a> استفاده کنید؛ دسترسی به این بخش نیازمند مجوز مدیریت سازه است.</p>';
 		foreach ( $rows as $org ) {
 			echo '<h2>' . esc_html( $org['name'] ) . '</h2><ul>';
 			foreach ( App::organization_clinic_provisioning_service()->clinics_for_organization( get_current_user_id(), (int) $org['id'] ) as $clinic ) {

@@ -26,8 +26,14 @@ final class BuildingPracticeForms {
 			} else {
 				$result = BuildingPracticeActions::execute( $org, $clinic, $op, $nonce, $data );
 			}
-		} catch ( \Throwable ) {
-			wp_die( 'عملیات پذیرفته نشد.', '', array( 'response' => 403 ) );
+		} catch ( \Throwable $e ) {
+			// Fixed safe text reaches the screen; raw exception text stays out
+			// of it. The log line records only the sanitized operation code and
+			// the exception class — no message text, no submitted data.
+			error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- op code and exception class only.
+				'[cpms] building-practice refusal op=' . $op . ' error=' . get_class( $e )
+			);
+			wp_die( 'عملیات انجام نشد. لطفاً دوباره تلاش کنید؛ در صورت ادامهٔ مشکل با پشتیبانی سامانه تماس بگیرید.', '', array( 'response' => 403 ) );
 		}
 		if ( 'totals' === $op ) {
 			nocache_headers();

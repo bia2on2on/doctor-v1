@@ -541,7 +541,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
             '<span class="cpms-doc-muted">' +
             (p.mrn != null ? esc(displayDigits(p.mrn)) : '') +
             (p.age != null ? ' · ' + esc(displayDigits(p.age)) + ' سال' : '') +
-            ' · ' + (p.gender === 'male' ? '♂' : p.gender === 'female' ? '♀' : esc(p.gender)) +
+            ' · ' + (p.gender === 'male' ? '♂' : p.gender === 'female' ? '♀' : (p.gender === 'unknown' ? 'نامشخص' : esc(p.gender))) +
             (p.blood_group ? ' · ' + esc(p.blood_group) : '') + '</span>' + statusBadge + headActions +
         '</div>' + alerts + completeBar +
 
@@ -562,7 +562,7 @@ window.CPMS_DOC = <?php echo wp_json_encode($config); ?>;
                 '<div class="cpms-doc-row">' +
                     '<input id="cpms-doc-rx-generic" placeholder="نام ژنریک" style="flex:2">' +
                     '<input id="cpms-doc-rx-dose" placeholder="دوز (مثلاً ۵۰۰ میلی‌گرم)">' +
-                    '<input id="cpms-doc-rx-freq" placeholder="بهرا‌ه‌برداری (مثلاً هر ۸ ساعت)">' +
+                    '<input id="cpms-doc-rx-freq" placeholder="هر چند بار مصرف شود (مثلاً هر ۸ ساعت)">' +
                     '<input id="cpms-doc-rx-days" type="number" min="1" placeholder="مدت (روز)">' +
                 '</div>' +
                 '<div class="cpms-doc-row"><label><input type="checkbox" id="cpms-doc-rx-visible" checked> قابل نمایش به بیمار</label></div>' +
