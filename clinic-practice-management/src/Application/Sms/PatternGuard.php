@@ -34,7 +34,7 @@ final class PatternGuard {
     ];
 
     /** The admin screen the warning links to. */
-    public const SETTINGS_SLUG = 'cpms-sms-settings';
+    public const SETTINGS_SLUG = 'cpms-sms';
 
     public static function needs_pattern( string $event ): bool {
         return in_array( $event, self::PATTERN_EVENTS, true );
@@ -74,17 +74,30 @@ final class PatternGuard {
             'allowed' => false,
             'code'    => '',
             'warning' => self::warning_text( $label ),
-            'link'    => $settings_url ?? self::settings_url(),
+            'link'    => self::viewer_link( $settings_url ),
         ];
     }
 
     public static function warning_text( string $event_label ): string {
         return 'کد الگو (پترن) برای «' . $event_label . '» تنظیم نشده است؛ به همین دلیل پیامک ارسال نشد.'
-            . ' ابتدا در تنظیمات پیامک، کد الگوی تأییدشدهٔ پنل را وارد کنید.';
+            . ' کد الگوی تأییدشده باید در تنظیمات پیامک همین مطب ثبت شود.';
+    }
+
+    private static function viewer_link( ?string $settings_url ): string {
+        if ( ! function_exists( 'current_user_can' ) || ! current_user_can( \ClinicCore\Auth\RolesAndCapabilities::SMS_CONFIG ) ) {
+            return '';
+        }
+        return $settings_url ?? self::settings_url();
     }
 
     /** The Persian «تنظیمات پیامک» link shown with the warning. */
-    public static function settings_url(): string {
+    public static function settings_url( ?int $clinic_id = null ): string {
+        if ( null !== $clinic_id ) {
+            if ( ! current_user_can( \ClinicCore\Auth\RolesAndCapabilities::SMS_CONFIG ) || null === \ClinicCore\Admin\AdminClinicSelector::establish( (int) get_current_user_id(), $clinic_id, \ClinicCore\Auth\RolesAndCapabilities::SMS_CONFIG ) ) {
+                return '';
+            }
+            return add_query_arg( 'clinic_id', $clinic_id, self::settings_url() );
+        }
         if ( function_exists( 'admin_url' ) ) {
             return (string) admin_url( 'admin.php?page=' . self::SETTINGS_SLUG );
         }
@@ -101,11 +114,14 @@ final class PatternGuard {
      * the runtime.
      */
     public static function warning_html( string $event_label, ?string $settings_url = null ): string {
-        $url  = $settings_url ?? self::settings_url();
+        $url  = self::viewer_link( $settings_url );
         $text = self::warning_text( $event_label );
 
         $safe_text = function_exists( 'esc_html' ) ? esc_html( $text ) : htmlspecialchars( $text, ENT_QUOTES, 'UTF-8' );
-        $safe_url  = function_exists( 'esc_url' ) ? esc_url( $url ) : htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' );
+        if ( '' === $url ) {
+            return '<p class="notice notice-warning"><strong>ارسال نشد.</strong> ' . $safe_text . ' برای ثبت کد الگو، از مدیر همین مطب یا مسئول تنظیم پیامک بخواهید.</p>';
+        }
+        $safe_url = function_exists( 'esc_url' ) ? esc_url( $url ) : htmlspecialchars( $url, ENT_QUOTES, 'UTF-8' );
 
         return '<p class="notice notice-warning"><strong>ارسال نشد.</strong> '
             . $safe_text

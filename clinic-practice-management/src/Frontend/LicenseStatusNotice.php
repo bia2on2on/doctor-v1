@@ -13,7 +13,7 @@ final class LicenseStatusNotice {
     public static function text( array $state ): ?string {
         $status = $state['status'];
         if ( $status === LicenseStatus::GRACE ) {
-            return 'مهلت پس از انقضای مجوز رسیده است؛ از T0 ثبت نوبت و بیمار جدید مسدود است. نوبت‌های قبلی و مراقبت بیماران موجود ادامه دارد؛ ثبت پذیرش فقط تا یک ماه پس از T0 ممکن است. تمدید را پیگیری کنید.';
+            return 'مهلت پس از انقضای مجوز رسیده است؛ از زمان انقضا ثبت نوبت و بیمار جدید مسدود است. مراقبت بیماران موجود ادامه دارد. مدیر سامانه می‌تواند مجوز را تمدید کند.';
         }
         if ( $status === LicenseStatus::RESTRICTED ) {
             $reason = $state['reason'] ?? '';
@@ -35,7 +35,13 @@ final class LicenseStatusNotice {
         $text = self::text( App::licenseService()->currentState() );
         if ( $text !== null ) {
             echo '<div class="cpms-license-notice" role="status" dir="rtl" style="margin:1rem 0;padding:1rem;border:2px solid #a66b15;border-radius:.5rem;background:#fff8e8;color:#382a13;line-height:1.8">'
-                . esc_html( $text ) . '</div>';
+                . esc_html( $text );
+            if ( current_user_can( \ClinicCore\Auth\RolesAndCapabilities::CONFIG ) ) {
+                echo ' <a href="' . esc_url( admin_url( 'admin.php?page=cpms-system&section=license' ) ) . '">بررسی و تمدید مجوز</a>';
+            } else {
+                echo ' برای بررسی و تمدید مجوز با مدیر سامانه تماس بگیرید.';
+            }
+            echo '</div>';
         }
     }
 }

@@ -23,10 +23,51 @@ use WP_UnitTestCase;
  */
 final class ClinicSettingsWriteTest extends WP_UnitTestCase
 {
+    use \ClinicCore\Tests\Support\LicenseRenewalFixture;
+
+    public function test_blocked_booking_guides_guest_patient_and_own_manager(): void {
+        remove_all_filters( 'cpms_license_dev_mode' );
+        $this->renewal_clear_state();
+        $this->renewal_insert_state_row( '{}' );
+        self::assertFalse( App::licenseGate()->assert( \ClinicCore\Domain\Licensing\LicenseGate::OP_APPOINTMENT_BOOK )->allowed );
+        App::settingsFactory()->forClinic( $this->clinicA )->set( 'public.listing_opt_in', true );
+        App::db()->query( 'UPDATE ' . App::db()->table( 'cpms_clinics' ) . ' SET phone = %s WHERE id = %d', [ '02155551234', $this->clinicA ] );
+        wp_set_current_user( 0 );
+        $atts = [ 'clinic_id' => (string) $this->clinicA ];
+        $guest = \ClinicCore\Frontend\PublicBookingShortcode::render( $atts );
+        $patient_id = (int) self::factory()->user->create( [ 'role' => 'cpms_patient' ] );
+        wp_set_current_user( $patient_id );
+        $patient = \ClinicCore\Frontend\PublicBookingShortcode::render_for_patient_portal( $this->clinicA );
+        wp_set_current_user( $this->managerB );
+        $foreign = \ClinicCore\Frontend\PublicBookingShortcode::render( $atts );
+        foreach ( [ $guest, $patient, $foreign ] as $html ) {
+            self::assertStringContainsString( 'با مطب تماس بگیرید', $html );
+            self::assertStringContainsString( '02155551234', $html );
+            self::assertStringNotContainsString( 'مجوز', $html );
+            self::assertStringNotContainsString( 'section=license', $html );
+        }
+        wp_set_current_user( $this->managerA );
+        $manager = \ClinicCore\Frontend\PublicBookingShortcode::render( $atts );
+        self::assertStringContainsString( 'section=license', $manager );
+        self::assertStringContainsString( 'مجوز سامانه اجازهٔ ثبت نوبت جدید را نمی‌دهد', $manager );
+    }
+
     private int $clinicA = 0;
     private int $clinicB = 0;
     private int $managerA = 0;
     private int $managerB = 0;
+
+    public function test_settings_save_refusal_explains_access_and_returns_403(): void {
+        wp_set_current_user( 0 );
+        try {
+            ClinicSettingsPage::handle_save();
+            self::fail( 'Expected a refusal.' );
+        } catch ( \WPDieException $e ) {
+            self::assertSame( 403, $e->getCode() );
+            self::assertStringContainsString( 'مدیر مطب', $e->getMessage() );
+            self::assertStringNotContainsString( '<a ', $e->getMessage() );
+        }
+    }
 
     protected function setUp(): void
     {

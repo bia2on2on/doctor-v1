@@ -313,7 +313,7 @@ final class RecallController extends RestBase {
             $templates = [];
         }
 
-        $check = PatternGuard::check( $templates, SmsEvents::RECALL );
+        $check = PatternGuard::check( $templates, SmsEvents::RECALL, PatternGuard::settings_url( $clinic_id ) );
 
         return [
             'ready'   => $check['allowed'],

@@ -90,8 +90,12 @@ final class AdminClinicSelector {
     public static function render_no_practice_notice(): void {
         ?>
         <div class="notice notice-info inline" data-cpms-no-practice="1"><p>
-            <?php echo esc_html( 'شما به هیچ مطبی دسترسی ندارید و چیزی برای انتخاب نیست. برای ادامه، اولین مطب خود را بسازید:' ); ?>
-            <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-first-practice-setup' ) ); ?>"><?php echo esc_html( 'راه‌اندازی مطب من' ); ?></a>
+            <?php echo esc_html( 'شما به هیچ مطبی دسترسی ندارید و چیزی برای انتخاب نیست. ' ); ?>
+            <?php if ( current_user_can( 'manage_options' ) ) : ?>
+                <a href="<?php echo esc_url( CpmsAdminMenu::setup_url() ); ?>">راهنمای راه‌اندازی</a>
+            <?php else : ?>
+                برای راه‌اندازی مطب یا افزودن عضویت شما، با مدیر سایت تماس بگیرید.
+            <?php endif; ?>
         </p></div>
         <?php
     }

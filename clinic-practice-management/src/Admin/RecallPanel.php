@@ -209,7 +209,8 @@ final class RecallPanel {
         echo '<h2>' . esc_html( $title ) . '</h2>';
 
         if ( ! $access->may_list( $user_id, $clinic_id ) ) {
-            echo '<p class="notice notice-warning">' . esc_html( 'شما به این بخش دسترسی ندارید.' ) . '</p></div>';
+            RefusalNotice::render_notice( 'no_capability', '', true );
+            echo '</div>';
 
             return;
         }
@@ -276,7 +277,8 @@ final class RecallPanel {
         echo '<div class="cpms-recall-patient" dir="rtl"><h2>' . esc_html( 'ویزیت بعدی و یادآور برگشت' ) . '</h2>';
 
         if ( ! $access->may_read_patient( $user_id, $clinic_id, $patient_id ) ) {
-            echo '<p class="notice notice-warning">' . esc_html( 'شما به این بخش دسترسی ندارید.' ) . '</p></div>';
+            RefusalNotice::render_notice( 'no_capability', '', true );
+            echo '</div>';
 
             return;
         }
@@ -288,7 +290,7 @@ final class RecallPanel {
         if ( $may_write ) {
             self::render_form( $clinic_id, $patient_id, $clinician_id );
         } else {
-            echo '<p>' . esc_html( 'ثبت یا تغییر یادآور برگشت برای شما مجاز نیست.' ) . '</p>';
+            RefusalNotice::render_notice( 'recall_read_only', '', true );
         }
 
         self::render_history( $user_id, $clinic_id, $patient_id, $may_write );
@@ -431,7 +433,7 @@ final class RecallPanel {
             return;
         }
 
-        echo wp_kses_post( PatternGuard::warning_html( 'یادآور برگشت بیمار', $check['link'] ) );
+        echo wp_kses_post( PatternGuard::warning_html( 'یادآور برگشت بیمار', PatternGuard::settings_url( $clinic_id ) ) );
     }
 
     /** @param array<string, mixed> $row */

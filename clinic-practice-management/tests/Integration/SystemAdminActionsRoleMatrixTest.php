@@ -420,14 +420,14 @@ final class SystemAdminActionsRoleMatrixTest extends WP_UnitTestCase
         self::assertStringContainsString('page=cpms-system', $missingAck['redirect'], $actor . ' restore returns to the system page');
         $notice = (string) get_transient('cpms_sys_notice');
         self::assertStringContainsString('تیک', $notice, 'the missing acknowledgement is named, actual: ' . $notice);
-        self::assertStringContainsString('Restore انجام نشد', $notice);
+        self::assertStringContainsString('بازیابی انجام نشد', $notice);
 
         $wrongWord = $this->attemptRestore($actor, ['backup_id' => 'matrix-none', 'ack' => '1', 'confirm_text' => 'NOT-RESTORE']);
         self::assertFalse($wrongWord['died'], $actor . ' passes the restore guard again');
         self::assertStringContainsString('page=cpms-system', $wrongWord['redirect']);
         $wordNotice = (string) get_transient('cpms_sys_notice');
         self::assertStringContainsString('عبارت تأیید اشتباه است', $wordNotice, 'the wrong confirmation word is named, actual: ' . $wordNotice);
-        self::assertStringContainsString('Restore انجام نشد', $wordNotice);
+        self::assertStringContainsString('بازیابی انجام نشد', $wordNotice);
 
         self::assertSame($before, $this->backupIds(), $actor . ' the validation responses create no safety backup');
     }

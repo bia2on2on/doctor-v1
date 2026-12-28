@@ -188,7 +188,7 @@ function testDoctorRendering(shared) {
   var html = env.node('cpms-doc-visit-view').innerHTML;
   ['نسخه ۳ (۱۲ نسخه)', 'تاریخ: ۱۴۰۵/۰۲/۰۳ &lt;b&gt;&amp;', 'بازه: ۱۴ روز', '۲۱ روز', 'RX-۳۴', 'MR-۱۲', '۳۴ سال', '۴KB']
     .forEach(function (expected) { assert.ok(html.includes(expected), expected); });
-  assert.ok(html.includes('placeholder="دوز (مثلاً ۵۰۰mg)"'), 'static dose placeholder uses Persian digits');
+  assert.ok(html.includes('placeholder="دوز (مثلاً ۵۰۰ میلی‌گرم)"'), 'static dose placeholder uses Persian digits');
   assert.ok(!html.includes('placeholder="دوز (مثلاً 500mg)"'), 'dose placeholder has no ASCII digits');
   assert.ok(html.includes('report-9.pdf'), 'file names remain unchanged');
   assert.ok(html.includes('data-id="4"'), 'machine ids remain ASCII');

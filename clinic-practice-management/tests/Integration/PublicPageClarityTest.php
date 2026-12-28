@@ -11,7 +11,8 @@ final class PublicPageClarityTest extends \WP_UnitTestCase {
         wp_set_current_user( 0 );
         $html = PublicBookingShortcode::render( [] );
         self::assertStringContainsString( 'role="alert"', $html );
-        self::assertStringContainsString( 'href="' . esc_url( PatientPortalShell::portal_url() ) . '">به درگاه بیمار بروید</a>', $html );
+        self::assertStringContainsString( 'با مطب تماس بگیرید', $html );
+        self::assertStringNotContainsString( esc_url( PatientPortalShell::portal_url() ), $html );
         self::assertStringNotContainsString( 'data-clinic-id', $html );
         self::assertStringNotContainsString( '<script', $html );
     }

@@ -101,10 +101,10 @@ final class RefusalNotice {
 	 * The same explanation as a block for a screen that renders in place instead of
 	 * stopping — an empty state or a "do this first" notice.
 	 */
-	public static function render_notice( string $reason_key, string $who_fixes = '' ): void {
+	public static function render_notice( string $reason_key, string $who_fixes = '', bool $inline = false ): void {
 		$text = self::explain( $reason_key, $who_fixes );
 
-		echo '<div class="notice notice-warning" dir="rtl" style="padding:12px 16px"><p><strong>'
+		echo '<div class="notice notice-warning' . ( $inline ? ' inline' : '' ) . '" dir="rtl" style="padding:12px 16px"><p><strong>'
 			. esc_html( $text['title'] ) . '</strong></p>'
 			. '<p>' . esc_html( $text['why'] ) . '</p>'
 			. '<p>' . esc_html( 'چه کسی می‌تواند درستش کند: ' . $text['who'] ) . '</p>';
@@ -144,6 +144,12 @@ final class RefusalNotice {
 				'title' => 'شما به این بخش دسترسی ندارید',
 				'why'   => 'حساب شما مجوز لازم برای دیدن این صفحه را ندارد.',
 				'who'   => 'مدیر مطب یا مدیر سایت می‌تواند این مجوز را به حساب شما بدهد.',
+				'place' => 'staff',
+			],
+			'recall_read_only'     => [
+				'title' => 'تاریخچهٔ یادآورها برای شما خواندنی است.',
+				'why'   => 'ثبت یا تغییر یادآور برای این پزشک در دسترس شما نیست.',
+				'who'   => 'از مدیر مطب بخواهید نقش و دسترسی شما را در بخش کاربران و دسترسی‌ها بررسی کند.',
 				'place' => 'staff',
 			],
 			'no_capability'        => [

@@ -118,7 +118,7 @@ final class AddressSelectorField {
         echo '<option value="' . esc_attr( IranProvinceCityCatalog::OTHER_CITY_SENTINEL ) . '"'
             . ' data-cpms-city-other="1"'
             . ( $selected_custom !== '' ? ' selected' : '' ) . '>'
-            . 'سایر / Other — وارد کردن نام شهر</option>';
+            . 'سایر — وارد کردن نام شهر</option>';
         echo '</select>';
         echo '</div>';
 

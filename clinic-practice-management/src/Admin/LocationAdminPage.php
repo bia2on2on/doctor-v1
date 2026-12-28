@@ -83,7 +83,7 @@ final class LocationAdminPage
             <h1>شعبه‌ها و محل‌ها</h1>
             <p class="description">این صفحه فقط برای افزودن و ویرایش یک <strong>محل دیگر داخل مطب انتخاب‌شده</strong> است؛ ساخت مطب جدید در سطح سازمان از <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinic-management' ) ); ?>">مدیریت مطب‌ها</a> انجام می‌شود. محل‌های غیراصلی را می‌توان بدون حذف سابقه غیرفعال/فعال کرد؛ شعبهٔ اصلی همواره فعال می‌ماند. منطقهٔ زمانی فقط روی آینده اثر دارد و نوبت‌ها، ویزیت‌ها، پرونده‌ها و مالی تاریخی را بازنویسی نمی‌کند.</p>
             <?php if ( $clinic_id > 0 ) : ?>
-                <p class="description">نقش‌ها را در <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-staff&clinic_id=' . $clinic_id . '#u_role' ) ); ?>">مدیریت کاربران و دسترسی‌های همین مطب</a> تعیین کنید. نقش عضویت و GRANT/DENY مبتنی بر مطب است؛ این صفحه مجوز یا دسترسی پیش‌فرضِ Location/Clinical/Financial/PHI ایجاد نمی‌کند.</p>
+                <p class="description">نقش‌ها را در <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-staff&clinic_id=' . $clinic_id . '#u_role' ) ); ?>">مدیریت کاربران و دسترسی‌های همین مطب</a> تعیین کنید. نقش عضویت و اعطا یا رد مجوز مبتنی بر مطب است؛ این صفحه مجوز یا دسترسی پیش‌فرضِ Location/Clinical/Financial/PHI ایجاد نمی‌کند.</p>
             <?php else : ?>
                 <div class="notice notice-info"><p>برای ادامه، مطب را صریحاً از فهرست انتخاب کنید؛ هیچ مطب پیش‌فرضی حدس زده نمی‌شود.</p></div>
             <?php endif; ?>
@@ -99,7 +99,7 @@ final class LocationAdminPage
                         <?php endforeach; ?>
                     </select>
                     <button type="submit" class="button">اعمال مطب</button>
-                    <p class="description">انتخاب فقط context است؛ سرور در هر write عضویت فعال و مجوز مبتنی بر مطب را دوباره بررسی می‌کند.</p>
+                    <p class="description">انتخاب فقط زمینهٔ نمایش است؛ سرور در هر ثبت یا ویرایش عضویت فعال و مجوز مبتنی بر مطب را دوباره بررسی می‌کند.</p>
                 </form>
             <?php else : ?>
                 <div class="notice notice-error"><p>برای مدیریت شعبه‌ها، عضویت فعال و مجوز مبتنی بر مطب در یک مطب لازم است.</p></div>
@@ -113,7 +113,7 @@ final class LocationAdminPage
                 <h2>فهرست شعبه‌ها</h2>
                 <table class="widefat striped cpms-table-responsive" role="presentation">
                     <thead>
-                        <tr><th>نام</th><th>شناسه (slug)</th><th>آدرس</th><th>تلفن</th><th>منطقهٔ زمانی</th><th>اصلی</th><th>وضعیت</th><th>عملیات</th></tr>
+                        <tr><th>نام</th><th>نامک</th><th>آدرس</th><th>تلفن</th><th>منطقهٔ زمانی</th><th>اصلی</th><th>وضعیت</th><th>عملیات</th></tr>
                     </thead>
                     <tbody>
                     <?php foreach ( $rows as $r ) : ?>
@@ -127,7 +127,7 @@ final class LocationAdminPage
                             <td data-label="وضعیت"><?php echo (int) $r['is_active'] === 1 ? '<span class="cpms-badge cpms-ok">فعال</span>' : '<span class="cpms-badge cpms-danger">غیرفعال</span>'; ?></td>
                             <td class="cpms-actions-cell" data-label="عملیات">
                                 <?php if ( (int) $r['is_primary'] !== 1 ) : ?>
-                                    <a class="button button-small" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&edit=' . (int) $r['id'] . '&clinic_id=' . $clinic_id ) ); ?>">ویرایش Location</a>
+                                    <a class="button button-small" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&edit=' . (int) $r['id'] . '&clinic_id=' . $clinic_id ) ); ?>">ویرایش شعبه</a>
                                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="cpms-inline-form">
                                         <?php wp_nonce_field( self::LIFECYCLE_NONCE_ACTION ); ?>
                                         <input type="hidden" name="action" value="cpms_location_lifecycle">
@@ -159,7 +159,7 @@ final class LocationAdminPage
                         <tr><th><label for="loc_name">نام شعبه</label></th><td><input type="text" id="loc_name" name="name" class="regular-text" maxlength="190" required value=""></td></tr>
                         <tr><th><label for="loc_address">آدرس</label></th><td><?php AddressSelectorField::render( '', 'loc_address', 'address_province', 'address_city', 'loc_address' ); ?><input type="text" id="loc_address" name="address" class="regular-text" maxlength="255" value=""></td></tr>
                         <tr><th><label for="loc_phone">تلفن</label></th><td><input type="text" id="loc_phone" name="phone" class="regular-text ltr" maxlength="32" value=""></td></tr>
-                        <tr><th><label for="loc_slug">شناسه (slug)</label></th>
+                        <tr><th><label for="loc_slug">نامک</label></th>
                             <td>
                                 <input type="text" id="loc_slug" name="slug" class="regular-text" required value="">
                                 <p class="description">حروف انگلیسی کوچک، عدد، خط تیره و زیرخط — یکتا در همین مطب.</p>
@@ -185,7 +185,7 @@ final class LocationAdminPage
                     <input type="hidden" name="clinic_id" value="<?php echo (int) $clinic_id; ?>">
                     <input type="hidden" name="location_id" value="<?php echo (int) $edit['id']; ?>">
                     <table class="form-table" role="presentation">
-                        <tr><th>شناسه (slug)</th><td><span class="ltr"><?php echo esc_html( (string) $edit['slug'] ); ?></span> <code>(ثابت)</code></td></tr>
+                        <tr><th>نامک</th><td><span class="ltr"><?php echo esc_html( (string) $edit['slug'] ); ?></span> <code>(ثابت)</code></td></tr>
                         <tr><th>مالک (مطب)</th><td><code>(ثابت — #<?php echo (int) $edit['clinic_id']; ?>)</code></td></tr>
                         <tr><th><label for="loc_edit_name">نام شعبه</label></th><td><input type="text" id="loc_edit_name" name="name" class="regular-text" maxlength="190" required value="<?php echo esc_attr( (string) $edit['name'] ); ?>"></td></tr>
                         <tr><th><label for="loc_edit_address">آدرس</label></th><td><?php AddressSelectorField::render( (string) ( $edit['address'] ?? '' ), 'loc_edit_address', 'address_province', 'address_city', 'loc_edit_address' ); ?><input type="text" id="loc_edit_address" name="address" class="regular-text" maxlength="255" value="<?php echo esc_attr( (string) ( $edit['address'] ?? '' ) ); ?>"></td></tr>

@@ -43,7 +43,6 @@
 
 | کلید | Default | واحد | Semantics |
 |---|---|---|---|
-| `ui.calendar` | `jalali` | enum: `jalali\|gregorian` | تقویم **نمایشی** (Presentation فقط). ذخیره Backend همیشه Gregorian/UTC. |
 | `otp.ttl_sec` | `120` | ثانیه | مدت اعتبار کد OTP (2 دقیقه). |
 | `otp.max_attempts` | `5` | بار | حداکثر تلاش نادرست قبل از قفل (قفل: `otp.lockout_sec`). |
 | `otp.cooldown_sec` | `60` | ثانیه | حداقل فاصله بین دو ارسال کد برای هر شماره. |
@@ -80,7 +79,6 @@
 | `reports.max_range_days` | `366` | روز | سقف بازه گزارش/Export — بزرگ‌تر → 422 `CLINIC_VALIDATION_FAILED`. |
 | `reports.export_retention_days` | `7` | روز | نگهداری فایل Export قبل از حذف (فایل + ردیف؛ دانلود منقضی → 410 `CLINIC_EXPORT_EXPIRED`). |
 | `reports.export_max_rows` | `10000` | ردیف | سقف ردیف‌های Export (async — performance-baseline §18). |
-| `files.encrypt_at_rest` | `false` | bool | رمزنگاری هر-فایل (تصمیم D6؛ V1.5). |
 | `retention.audit_years` | `10` | سال | نگهداری Audit (تابع قانون محل — D7). |
 | `retention.record_years` | `15` | سال | نگهداری پرونده. |
 | `sms.provider` | `` | string | id Provider فعال: `` = log (Dev/Staging)، `generic_api`، یا id Adapter ثبت‌شده (ADR-0025). |

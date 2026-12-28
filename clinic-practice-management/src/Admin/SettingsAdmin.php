@@ -369,7 +369,7 @@ final class SettingsAdmin
 				?>
 				<tr><th>تعداد جداول cpms_</th><td><?php echo esc_html( $tables_fa ); ?></td></tr>
 				<tr>
-					<th>Retention اعلان‌ها (روز)</th>
+					<th>مدت نگهداری اعلان‌ها (روز)</th>
 					<td><?php echo esc_html( $archive_days_fa ); ?></td>
 				</tr>
             </table>
@@ -390,14 +390,14 @@ final class SettingsAdmin
             <table class="form-table" role="presentation" data-cpms-clinic-settings="<?php echo (int) $selected_clinic_id; ?>">
                 <?php
                 $display_settings = [
-                    'OTP TTL (ثانیه)'        => 'otp.ttl_sec',
+                    'مدت اعتبار رمز یک‌بارمصرف (ثانیه)' => 'otp.ttl_sec',
                     // نمایشِ فقط‌خواندنی؛ save() این صفحه مکانیزمِ ویرایش ندارد.
-                    'سقف OTP هر IP (ساعت)'   => 'otp.ip_hourly_max',
-                    'Hold نوبت (ثانیه)'      => 'booking.hold_ttl_sec',
-                    'Grace No-Show (دقیقه)'  => 'queue.no_show_grace_minutes',
-                    'بازه رزرو (روز)'        => 'booking.max_future_days',
-                    'Retention Audit (سال)'  => 'retention.audit_years',
-                    'Retention پرونده (سال)' => 'retention.record_years',
+                    'سقف تلاش رمز یک‌بارمصرف برای هر نشانی اینترنتی در ساعت' => 'otp.ip_hourly_max',
+                    'مهلت نگهداری نوبت (ثانیه)'         => 'booking.hold_ttl_sec',
+                    'مهلت ارفاقی عدم حضور (دقیقه)'      => 'queue.no_show_grace_minutes',
+                    'بازه رزرو (روز)'                   => 'booking.max_future_days',
+                    'مدت نگهداری رویدادنگاری (سال)'     => 'retention.audit_years',
+                    'مدت نگهداری پرونده (سال)'          => 'retention.record_years',
                 ];
                 foreach ( $display_settings as $label => $key ) :
                     $value_fa = PersianDigits::digits( (string) $settings->get( $key ) );
@@ -407,7 +407,7 @@ final class SettingsAdmin
                         <td><?php echo esc_html( $value_fa ); ?></td>
                     </tr>
                 <?php endforeach; ?>
-                <tr><th>SMS Provider</th><td><?php echo esc_html((string) $settings->get('sms.provider')); ?></td></tr>
+                <tr><th>ارائه‌دهندهٔ پیامک</th><td><?php echo esc_html( self::sms_provider_label( (string) $settings->get( 'sms.provider' ) ) ); ?></td></tr>
                 <?php
                 $quiet_start = (string) $settings->get( 'notif.quiet_hours_start' );
                 $quiet_end   = (string) $settings->get( 'notif.quiet_hours_end' );
@@ -415,7 +415,7 @@ final class SettingsAdmin
                 $report_raw  = (string) $settings->get( 'reports.max_range_days' );
                 $report_fa   = PersianDigits::digits( $report_raw );
                 ?>
-                <tr><th>SMS Quiet Hours</th><td><?php echo esc_html( $quiet_fa ); ?></td></tr>
+                <tr><th>ساعت‌های توقف ارسال پیامک</th><td><?php echo esc_html( $quiet_fa ); ?></td></tr>
                 <tr>
                     <th>سقف بازه گزارش (روز)</th>
                     <td><?php echo esc_html( $report_fa ); ?></td>
@@ -424,10 +424,24 @@ final class SettingsAdmin
             <?php endif; ?>
             <?php UninstallModeAdmin::render_section(); ?>
             <p class="description">
-                یادآوری: این بخش صرفاً فنی است. دسترسی به PHI/Audit نیازمند Capability صریح
+                یادآوری: این بخش صرفاً فنی است. دسترسی به اطلاعات سلامت شناسایی‌پذیر و رویدادنگاری نیازمند مجوز صریح
                 (cpms_medical_read / cpms_audit_read) روی کاربر خاص است — نه صرفاً نقش مدیر وردپرس.
             </p>
         <?php
+    }
+
+    private static function sms_provider_label( string $provider ): string {
+        return match ( $provider ) {
+            '', 'log' => 'ثبت آزمایشی در گزارش',
+            'generic_api' => 'رابط پیامک سفارشی',
+            'ippanel' => 'ایران‌پنل',
+            'kavenegar' => 'کاوه‌نگار',
+            'ghasedak' => 'قاصدک',
+            'farazsms' => 'فراز پیامک',
+            'melipayamak' => 'ملی‌پیامک',
+            'custom_connection' => 'اتصال سفارشی',
+            default => $provider,
+        };
     }
 
     public static function save(): void

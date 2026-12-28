@@ -56,8 +56,8 @@ final class ReportService
         'appointments_today' => ['label' => 'نوبت‌های امروز', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'appointments', 'default_days' => 0],
         'appointments_week' => ['label' => 'نوبت‌های هفته', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'appointments', 'default_days' => 7],
         'cancellations' => ['label' => 'لغو نوبت‌ها', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'cancellations', 'default_days' => 30],
-        'no_shows' => ['label' => 'عدم حضور (No-Show)', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'no_shows', 'default_days' => 30],
-        'walk_ins' => ['label' => 'ویزیت‌های بدون نوبت (Walk-in)', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'walk_ins', 'default_days' => 30],
+        'no_shows'           => ['label' => 'عدم حضور', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'no_shows', 'default_days' => 30],
+        'walk_ins'           => ['label' => 'ویزیت‌های بدون نوبت', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'walk_ins', 'default_days' => 30],
         'visits' => ['label' => 'ویزیت‌ها', 'caps' => [RolesAndCapabilities::PATIENT_READ], 'kind' => 'visits', 'default_days' => 30],
         // عملیاتی — Aggregate بدون PHI
         'avg_waiting' => ['label' => 'میانگین زمان انتظار', 'caps' => [], 'kind' => 'avg_waiting', 'default_days' => 30],
@@ -638,7 +638,7 @@ final class ReportService
         $sql = 'SELECT inv.id, inv.invoice_number, inv.status, inv.total, inv.paid_amount, inv.balance,
                        inv.created_at, c.full_name AS clinician_name
                 FROM ' . $this->db->table('cpms_invoices') . ' inv
-                LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id
+                LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id AND (c.clinic_id = inv.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = inv.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE inv.clinic_id = %d AND inv.status IN (%s, %s) AND inv.created_at <= %s';
         $params = [$this->trustedClinicId(), 'open', 'partial', $range['to'] . ' 23:59:59.999'];
