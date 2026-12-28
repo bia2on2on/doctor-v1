@@ -191,7 +191,7 @@ final class PublicBookingShortcode
     /** برچسب‌های حالت کشف ( همه server-side و escape‌شده ). */
     private const DISCOVERY_TITLE            = 'رزرو نوبت — انتخاب مرکز';
     private const STEP_CLINIC                = '۱. انتخاب مرکز درمانی';
-    private const DISCOVERY_NO_CLINIC_NOTICE = 'در حال حاضر مرکز درمانی برای رزرو عمومی نوبت معرفی نشده است.';
+    private const DISCOVERY_NO_CLINIC_NOTICE = 'در حال حاضر مرکز درمانی برای رزرو عمومی نوبت معرفی نشده است. برای گرفتن نوبت با مطب تماس بگیرید.';
     private const SEARCH_LABEL               = 'جست‌وجوی نام پزشک';
     private const SPECIALTY_LABEL            = 'فیلتر تخصص';
     private const SPECIALTY_ALL              = 'همهٔ تخصص‌ها';
@@ -206,10 +206,10 @@ final class PublicBookingShortcode
     private const NO_WORKING_DAYS            = 'بدون برنامهٔ هفتگی فعال';
 
     /** متنِ وضعیتِ بسته — عمداً بدون هیچ جزئیاتی (enumeration parity، AD-13). */
-    private const CLOSED_NOTICE = 'این بخش برای نمایش نوبت‌ها در دسترس نیست.';
+    private const CLOSED_NOTICE = 'نوبت‌دهی اینترنتی فعلاً در دسترس نیست. برای گرفتن نوبت با مطب تماس بگیرید.';
 
     /** متنِ `empty` — Clinic معتبر است، ولی پزشک فعالی برای نوبت‌دهی ثبت نشده. */
-    private const NO_CLINICIAN_NOTICE = 'در حال حاضر پزشک فعالی برای انتخاب نوبت در این مرکز ثبت نشده است.';
+    private const NO_CLINICIAN_NOTICE = 'در حال حاضر پزشک فعالی برای انتخاب نوبت در این مرکز ثبت نشده است. برای گرفتن نوبت با مطب تماس بگیرید.';
 
     private const TITLE = 'رزرو نوبت';
     private const STEP_LOCATION  = '۱. انتخاب محل مراجعه';
@@ -324,7 +324,7 @@ final class PublicBookingShortcode
             $booking = self::render_booking( $atts, $content, $tag );
             return \ClinicCore\Application\Licensing\DemoNotice::markup() . $booking;
         } catch ( Throwable $exception ) {
-            return self::renderClosed();
+            return self::render_closed();
         }
     }
 
@@ -347,7 +347,7 @@ final class PublicBookingShortcode
 
             $request = self::parse_request( $atts, $tag );
             if ( $request === null ) {
-                return self::renderClosed();
+                return self::render_closed();
             }
 
             if ( $request['mode'] === self::MODE_DISCOVERY ) {
@@ -362,7 +362,7 @@ final class PublicBookingShortcode
             // داده نمی‌شود (نه در markup، نه در پیام)؛ فقط در Log عملیاتی.
             self::logFailure($e);
 
-            return self::renderClosed();
+            return self::render_closed();
         }
     }
 
@@ -382,26 +382,51 @@ final class PublicBookingShortcode
         } catch ( Throwable $e ) {
             self::logFailure( $e );
 
-            return self::renderClosed();
+            return self::render_closed();
         }
     }
 
     /** Authorize before publishing even the empty bound surface. */
     private static function render_bound_clinic( int $clinic_id, bool $patient_portal = false ): string {
-        if ( ! ( new PublicClinicDirectory() )->may_see_clinic( $clinic_id, null, $patient_portal ) ) {
-            return self::renderClosed();
+        $directory = new PublicClinicDirectory();
+        if ( ! $directory->may_see_clinic( $clinic_id, null, $patient_portal ) ) {
+            return self::render_closed( '', self::manager_guidance( $clinic_id, 'listing' ) );
         }
         $clinic = self::find_clinic( $clinic_id );
         if ( null === $clinic ) {
-            return self::renderClosed();
+            return self::render_closed();
         }
 
+        if ( ! self::booking_allowed() ) {
+            $phone = $directory->is_listed( $clinic_id ) ? (string) ( $clinic['phone'] ?? '' ) : '';
+            return self::render_closed( $phone, self::manager_guidance( $clinic_id, 'license' ) );
+        }
         $clinicians = self::active_clinicians( $clinic_id );
         if ( [] === $clinicians ) {
-            return self::render_empty( $clinic_id, self::clinicName( $clinic ) );
+            return self::render_empty( $clinic_id, self::clinicName( $clinic ), $directory->is_listed( $clinic_id ) ? (string) ( $clinic['phone'] ?? '' ) : '' );
         }
 
         return self::render_browse( $clinic_id, self::clinicName( $clinic ), $clinicians, $patient_portal );
+    }
+
+    private static function booking_allowed(): bool {
+        return App::licenseGate()->assert( \ClinicCore\Domain\Licensing\LicenseGate::OP_APPOINTMENT_BOOK )->allowed;
+    }
+
+    private static function manager_guidance( int $clinic_id, string $reason ): string {
+        if ( ! current_user_can( \ClinicCore\Auth\RolesAndCapabilities::CONFIG ) || null === \ClinicCore\Admin\AdminClinicSelector::establish( get_current_user_id(), $clinic_id, 'cpms_config' ) ) {
+            return '';
+        }
+        if ( 'license' === $reason ) {
+            return '<p>مجوز سامانه اجازهٔ ثبت نوبت جدید را نمی‌دهد. <a href="' . esc_url( admin_url( 'admin.php?page=cpms-system&section=license' ) ) . '">بررسی مجوز</a></p>';
+        }
+        if ( 'schedule' === $reason ) {
+            return '<p>پزشک فعالی برای نوبت‌دهی معرفی نشده است. <a href="' . esc_url( admin_url( 'admin.php?page=cpms-clinicians&clinic_id=' . $clinic_id ) ) . '">بررسی پزشکان و برنامهٔ کاری</a></p>';
+        }
+        if ( ! \ClinicCore\Admin\PublicListingAdminAction::may_save( $clinic_id, get_current_user_id() ) ) {
+            return '';
+        }
+        return '<p>این مطب در فهرست عمومی نیست. <a href="' . esc_url( admin_url( 'admin.php?page=cpms-settings&section=codes&clinic_id=' . $clinic_id . '#cpms-listing' ) ) . '">بررسی تنظیمات مطب</a></p>';
     }
 
     // ================= لایهٔ پیکربندی Clinic (fail-closed) =================
@@ -595,7 +620,7 @@ final class PublicBookingShortcode
      * `<script>` قراردادِ runtime. یعنی برای سطحِ بسته هیچ «قراردادِ قابل
      * اجرا» به مرورگر داده نمی‌شود و JS هیچ درخواستی نمی‌فرستد.
      */
-    private static function renderClosed(): string
+    private static function render_closed( string $phone = '', string $guidance = '' ): string
     {
         PublicBookingAssets::enqueue();
 
@@ -613,7 +638,10 @@ final class PublicBookingShortcode
             esc_attr(self::ROOT_CLASS . '__notice'),
             esc_html(self::CLOSED_NOTICE)
         );
-        $lines[] = '<p>برای دیدن نوبت‌های خود یا ورود به حساب بیمار، <a href="' . esc_url( PatientPortalShell::portal_url() ) . '">به درگاه بیمار بروید</a>.</p>';
+        if ( '' !== $phone ) {
+            $lines[] = '<p>تلفن مطب: <bdi>' . esc_html( $phone ) . '</bdi></p>';
+        }
+        $lines[] = $guidance;
         $lines[] = '</div>';
 
         return implode('', $lines);
@@ -663,7 +691,7 @@ final class PublicBookingShortcode
      * و `empty` یعنی «پیکربندی درست است، چیزی برای رزرو نیست». در هر دو حالت
      * هیچ پزشکی منتشر نمی‌شود.
      */
-    private static function render_empty( int $clinic_id, string $clinic_name ): string
+    private static function render_empty( int $clinic_id, string $clinic_name, string $phone ): string
     {
         PublicBookingAssets::enqueue();
 
@@ -683,6 +711,10 @@ final class PublicBookingShortcode
             esc_attr(self::ROOT_CLASS . '__notice'),
             esc_html(self::NO_CLINICIAN_NOTICE)
         );
+        if ( '' !== $phone ) {
+            $lines[] = '<p>تلفن مطب: <bdi>' . esc_html( $phone ) . '</bdi></p>';
+        }
+        $lines[] = self::manager_guidance( $clinic_id, 'schedule' );
         $lines[] = '</div>';
 
         return implode('', $lines);
@@ -716,6 +748,12 @@ final class PublicBookingShortcode
         }
 
         $primary = $listing['clinics'][0];
+        if ( ! self::booking_allowed() ) {
+            if ( 1 === count( $listing['clinics'] ) ) {
+                return self::render_bound_clinic( (int) $primary['id'] );
+            }
+            return self::render_closed();
+        }
 
         return self::render_surface(
             (int) $primary['id'],

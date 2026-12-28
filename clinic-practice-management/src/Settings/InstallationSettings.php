@@ -65,8 +65,7 @@ final class InstallationSettings
     public const OPTION_OPLOG_RETENTION_DAYS = 'cpms_retention_oplog_days';
 
     /**
-     * پیش‌فرض مؤثر فعلی — هم‌تراز `Settings::DEFAULTS['retention.oplog_days']`
-     * و fallback قبلیِ `OpLogCleanupHandler` (۹۰ روز)، بدون تغییر.
+     * پیش‌فرض نگه‌داری لاگ عملیاتی در سطح نصب: ۹۰ روز.
      */
     public const DEFAULT_OPLOG_RETENTION_DAYS = 90;
 

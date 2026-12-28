@@ -103,7 +103,7 @@ final class ClinicSettingsPage {
     public static function handle_save(): void {
         $actor = (int) get_current_user_id();
         if ( ! current_user_can( RolesAndCapabilities::CONFIG ) ) {
-            wp_die( esc_html__( 'دسترسی ندارید', 'cpms' ), '', array( 'response' => 403 ) );
+            RefusalNotice::die_with( 'no_capability' );
         }
         // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- process() verifies the nonce for the selected Clinic and sanitizes each field it reads.
         $post   = is_array( $_POST ) ? wp_unslash( $_POST ) : array();

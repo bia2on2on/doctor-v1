@@ -171,6 +171,28 @@ final class RecallJourneyTest extends WP_UnitTestCase
     // B4 — create, change, cancel, history
     // ================================================================
 
+    public function test_read_only_panel_keeps_history_and_guidance(): void {
+        [ $clinic, $patient, $clin, $doctor ] = $this->fixture();
+        wp_set_current_user( $doctor );
+        App::recall_service()->create( [
+            'clinic_id' => $clinic, 'patient_id' => $patient, 'clinician_id' => $clin,
+            'preset' => RecallPresetKeys::MONTH_1, 'reason' => 'پیگیری فشار خون',
+            'actor_user_id' => $doctor, 'actor_role' => 'cpms_doctor', 'today_jalali' => '1404/07/01',
+        ] );
+        $other = $this->iv1_clinician( $clinic, $this->iv1_user( 'subscriber', 'other' ), 'پزشک دیگر' );
+        self::assertTrue( App::recall_access()->may_read_patient( $doctor, $clinic, $patient ) );
+        self::assertFalse( App::recall_access()->may_write( $doctor, $clinic, $patient, $other ) );
+        ob_start();
+        \ClinicCore\Admin\RecallPanel::render_patient_panel( $doctor, $clinic, $patient, $other );
+        $html = (string) ob_get_clean();
+        self::assertStringContainsString( 'از مدیر مطب بخواهید', $html );
+        self::assertStringContainsString( 'notice notice-warning inline', $html );
+        self::assertStringContainsString( 'تاریخچهٔ برگشت‌ها', $html );
+        self::assertStringContainsString( 'پیگیری فشار خون', $html );
+        self::assertStringNotContainsString( 'cpms_recall_save', $html );
+        self::assertStringNotContainsString( 'cpms_recall_cancel', $html );
+    }
+
     public function test_create_change_and_cancel_keep_one_row_and_a_readable_history(): void
     {
         [ $clinic, $patient, $clin, $doctorUser ] = $this->fixture();

@@ -253,6 +253,7 @@ final class SystemPage
                         <th>انقضا/مهلت (به وقت جهانی)</th>
                         <td>
                             <?php echo esc_html( $expiry_fa ); ?>
+                            <small>به وقت محلی: <?php echo esc_html( CpmsUi::jalali_date_time( $expiry_utc ) ); ?></small>
                         </td>
                     </tr>
                 <?php endif; ?>

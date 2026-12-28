@@ -27,7 +27,6 @@ final class Settings
      */
     public const DEFAULTS = [
         // UI
-        'ui.calendar' => 'jalali', // enum: jalali|gregorian — فقط Presentation
         // واحدِ نمایشِ مبلغ در صفحه‌ها و اسناد چاپی (067): فقط لایهٔ نمایش را
         // عوض می‌کند؛ مبلغِ ذخیره‌شده و payloadهای REST به ریال می‌مانند.
         // خواننده: MoneyDisplay + صفحه‌های مالی (منشی/پورتال/تعرفه).
@@ -85,15 +84,9 @@ final class Settings
         'hw.version_max_age_days' => 30, // ADR-0009 — حذف نسخه‌های قدیمی‌تر (handwriting.gc)
         // فایل (تصمیم F1-D3: 10MB)
         'files.max_upload_bytes' => 10485760,
-        'files.encrypt_at_rest' => false,
         // Retention (تصمیم نهایی: D7)
         'retention.audit_years' => 10,
         'retention.record_years' => 15,
-        // F1-5 — Retention لاگ عملیاتی (جدول hot؛ Audit جدا و ۱۰ساله است).
-        // M-2: منبعِ مؤثرِ runtime دیگر این‌جا نیست — `InstallationSettings::
-        // getOplogRetentionDays()` (سطح نصب، Option `cpms_retention_oplog_days`).
-        // این مقدار فقط پیش‌فرضِ مستند/هم‌تراز است و خواننده ندارد.
-        'retention.oplog_days' => 90,
         // SMS — Provider-Agnostic (ADR-0025). Secret در این جدول ذخیره نمی‌شود (Vault).
         'sms.provider' => '', // '' = log (Dev/Staging)؛ 'generic_api' یا id Adapter
         'sms.auth_method' => '', // api_key | bearer | username_password
