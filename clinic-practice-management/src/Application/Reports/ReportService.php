@@ -531,9 +531,12 @@ final class ReportService
      */
     private function reportRevenue(string $scopeMode, ?int $clinicianId, array $range): array
     {
+        // CPMS-20261224-139 SK2-B — clinic conditions on both joins keep a
+        // stored payment whose invoice (or visit) sits in a foreign clinic
+        // outside this clinic money totals.
         $join = ' FROM ' . $this->db->table('cpms_payments') . ' pay
-                  JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id
-                  LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id';
+                  JOIN ' . $this->db->table( 'cpms_invoices' ) . ' inv ON inv.id = pay.invoice_id AND inv.clinic_id = pay.clinic_id
+                  LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id';
         $where = ' WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                      AND pay.paid_at >= %s AND pay.paid_at < %s';
         $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
@@ -602,8 +605,8 @@ final class ReportService
     {
         $sql = 'SELECT pay.method, pay.status, COUNT(*) AS payments, SUM(pay.amount) AS amount
                 FROM ' . $this->db->table('cpms_payments') . ' pay
-                JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id
-                LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id
+                JOIN ' . $this->db->table( 'cpms_invoices' ) . ' inv ON inv.id = pay.invoice_id AND inv.clinic_id = pay.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                   AND pay.paid_at >= %s AND pay.paid_at < %s';
         $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
