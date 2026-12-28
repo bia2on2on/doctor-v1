@@ -43,7 +43,7 @@ final class ClinicianLinkPolicy {
         // One shared neutral wording: the reply reveals nothing about the
         // target account class (administrator, foreign user or unknown id).
         $refusal = 'خطا: حساب انتخاب‌شده برای اتصال به پروفایل پزشک این مطب واجد شرایط نیست. گام بعد: از فهرست کاربران واجد شرایط یک حساب انتخاب کنید.';
-        $user = get_userdata( $target_wp_user_id );
+        $user    = get_userdata( $target_wp_user_id );
         if ( false === $user ) {
             return $refusal;
         }
