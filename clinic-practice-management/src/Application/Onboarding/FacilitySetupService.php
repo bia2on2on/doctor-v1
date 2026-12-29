@@ -1671,6 +1671,27 @@ final class FacilitySetupService {
     }
 
     /**
+     * CPMS-20261224-160 — resolve a plan Clinic key to its Clinic id with
+     * no actor authority involved. Resolution grants nothing: callers
+     * still pass through the step authority inline (assert_clinic_step)
+     * before a write lands. A missing plan, an unknown key or a Clinic
+     * row owned by a different Organization resolves to null, so a caller
+     * can fail closed on the result.
+     */
+    public function clinic_id_for_key( int $organization_id, string $clinic_key ): ?int {
+        if ( $organization_id <= 0 || '' === $clinic_key ) {
+            return null;
+        }
+        try {
+            $entry = $this->clinic_entry( $organization_id, $clinic_key );
+        } catch ( \Throwable $e ) {
+            return null;
+        }
+
+        return (int) $entry['clinic_id'];
+    }
+
+    /**
      * Plan entry of a Clinic, re-verified against the live Clinic row.
      *
      * @return array<string, mixed>

@@ -2227,56 +2227,20 @@ final class ManagementPortalService {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
 		}
-		// CPMS-20261224-154 — shared link-target guard (ClinicianLinkPolicy),
-		// the same rule the Classic clinician screen and the portal register
-		// path apply, adapted to facility assignment: another person's
-		// administrator account is refused outright, and a user holding no
-		// active membership in the target Clinic is refused too unless the
+		// CPMS-20261224-154 + CPMS-20261224-160 — shared link-target guard
+		// (ClinicianLinkPolicy::assignment_refusal): another person's
+		// administrator account refuses outright, and a user holding no
+		// active membership in the target Clinic refuses too unless the
 		// account is already known inside this Organization (an active
 		// membership in a sister Clinic, or a clinician profile owned in
-		// this Organization), so a professional serving several Clinics of
-		// one Organization keeps assigning. The actor's own account passes
-		// through the policy actor exception. The Clinic is resolved from
-		// the actor's own Organization plan; an unresolved key falls
-		// through to the facility service, which refuses it with its own
-		// message.
-		$clinic_id = 0;
-		$plan      = $this->facility_plan( $actor_wp_user_id, $organization_id );
-		if ( null !== $plan && isset( $plan['clinics'] ) && is_array( $plan['clinics'] ) ) {
-			foreach ( $plan['clinics'] as $entry ) {
-				if ( (string) ( $entry['key'] ?? '' ) === $clinic_key ) {
-					$clinic_id = (int) ( $entry['clinic_id'] ?? 0 );
-					break;
-				}
-			}
-		}
-		if ( $clinic_id > 0 && $target_wp_user_id > 0 && $target_wp_user_id !== $actor_wp_user_id ) {
-			$target_user      = get_userdata( $target_wp_user_id );
-			$is_administrator = $target_user instanceof WP_User && in_array( 'administrator', (array) $target_user->roles, true );
-			if ( $is_administrator ) {
-				$link_refusal = ClinicianLinkPolicy::refusal_for( $clinic_id, $target_wp_user_id, $actor_wp_user_id );
-			} else {
-				$org_known = (int) $this->db()->fetchValue(
-					'SELECT COUNT(*) FROM ' . $this->db()->table( 'cpms_clinic_memberships' ) . ' AS m'
-					. ' INNER JOIN ' . $this->db()->table( 'cpms_clinics' ) . ' AS c ON c.id = m.clinic_id'
-					. ' WHERE m.wp_user_id = %d AND m.status = %s AND c.organization_id = %d',
-					array( $target_wp_user_id, 'active', $organization_id )
-				) > 0;
-				if ( ! $org_known ) {
-					$existing = $this->clinicians->find_by_wp_user( $target_wp_user_id );
-					if ( null !== $existing ) {
-						$home_clinic = (int) ( $existing['clinic_id'] ?? 0 );
-						$home        = $home_clinic > 0 ? $this->clinics->find( $home_clinic ) : null;
-						$org_known   = null !== $home && (int) ( $home['organization_id'] ?? 0 ) === $organization_id;
-					}
-				}
-				$link_refusal = ClinicianLinkPolicy::refusal_for(
-					$clinic_id,
-					$target_wp_user_id,
-					$actor_wp_user_id,
-					$org_known ? $target_wp_user_id : 0
-				);
-			}
+		// this Organization). The actor's own account passes through the
+		// policy actor exception. The target Clinic resolves from the
+		// stored plan with no Organization authority involved, so a
+		// Clinic-only designated manager reaches the guard as well; an
+		// unresolved Clinic fails closed with the neutral wording.
+		if ( $target_wp_user_id > 0 && $target_wp_user_id !== $actor_wp_user_id ) {
+			$clinic_id    = App::facility_setup_service()->clinic_id_for_key( $organization_id, $clinic_key ) ?? 0;
+			$link_refusal = ClinicianLinkPolicy::assignment_refusal( $clinic_id, $organization_id, $target_wp_user_id, $actor_wp_user_id );
 			if ( null !== $link_refusal ) {
 				return self::prerequisite( $link_refusal );
 			}

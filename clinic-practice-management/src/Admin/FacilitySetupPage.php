@@ -7,6 +7,7 @@ namespace ClinicCore\Admin;
 // CPMS-20261224-059 (box D)
 use ClinicCore\Admin\RefusalNotice;
 
+use ClinicCore\Application\Clinicians\ClinicianLinkPolicy;
 use ClinicCore\Application\Onboarding\FacilitySetupException;
 use ClinicCore\Application\Onboarding\FacilitySetupService;
 use ClinicCore\Application\Onboarding\FacilityTypeCatalog;
@@ -308,7 +309,20 @@ final class FacilitySetupPage {
                     $service->add_room( $actor_id, $organization_id, $field( 'clinic_key' ), $field( 'request_key' ), $field( 'room_name' ), $field( 'site_key' ) );
                     return 'اتاق/مکان ویزیت ایجاد شد.';
                 case 'clinician':
-                    $result = $service->assign_clinician( $actor_id, $organization_id, $field( 'clinic_key' ), self::user_id_from( $field( 'user_login' ) ), $field( 'full_name' ), $room_keys );
+                    // CPMS-20261224-160 — the same link-target guard the
+                    // portal path applies, resolved with no Organization
+                    // authority so a Clinic-only designated manager (who
+                    // reaches this page with the 'read' menu capability)
+                    // hits the guard too; an unresolved Clinic fails closed.
+                    $target_id = self::user_id_from( $field( 'user_login' ) );
+                    if ( $target_id > 0 && $target_id !== $actor_id ) {
+                        $target_clinic_id = $service->clinic_id_for_key( $organization_id, $field( 'clinic_key' ) ) ?? 0;
+                        $link_refusal     = ClinicianLinkPolicy::assignment_refusal( $target_clinic_id, $organization_id, $target_id, $actor_id );
+                        if ( null !== $link_refusal ) {
+                            return $link_refusal;
+                        }
+                    }
+                    $result = $service->assign_clinician( $actor_id, $organization_id, $field( 'clinic_key' ), $target_id, $field( 'full_name' ), $room_keys );
                     return $result['profile_created'] ? 'پروفایل پزشک ساخته و به این درمانگاه و اتاق‌ها تخصیص داده شد.' : 'پزشک موجود با عضویت صریح به این درمانگاه و اتاق‌ها تخصیص داده شد.';
                 case 'staff':
                     $result = $service->assign_staff( $actor_id, $organization_id, $field( 'clinic_key' ), self::user_id_from( $field( 'user_login' ) ), $field( 'role_key' ), $field( 'access' ), $room_keys, $deny_caps );
