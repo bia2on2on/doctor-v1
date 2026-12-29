@@ -54,27 +54,27 @@ final class SecretaryFinancePage
         }
 
         $config = [
-            'rest_url' => esc_url_raw(rest_url('clinic/v1/')),
-            'nonce' => wp_create_nonce('wp_rest'),
-            'today' => gmdate('Y-m-d'),
-            'can_invoice' => current_user_can(RolesAndCapabilities::INVOICE_CREATE),
-            'can_payment' => current_user_can(RolesAndCapabilities::PAYMENT_CREATE),
-            'can_void' => current_user_can(RolesAndCapabilities::PAYMENT_VOID),
-            'can_refund' => current_user_can(RolesAndCapabilities::PAYMENT_REFUND),
-            'can_correct' => current_user_can( RolesAndCapabilities::PAYMENT_CORRECT ),
+            'rest_url'      => esc_url_raw( rest_url( 'clinic/v1/' ) ),
+            'nonce'         => wp_create_nonce( 'wp_rest' ),
+            'today'         => gmdate( 'Y-m-d' ),
+            'can_invoice'   => current_user_can( RolesAndCapabilities::INVOICE_CREATE ),
+            'can_payment'   => current_user_can( RolesAndCapabilities::PAYMENT_CREATE ),
+            'can_void'      => current_user_can( RolesAndCapabilities::PAYMENT_VOID ),
+            'can_refund'    => current_user_can( RolesAndCapabilities::PAYMENT_REFUND ),
+            'can_correct'   => current_user_can( RolesAndCapabilities::PAYMENT_CORRECT ),
             // CPMS-20261224-158 — ابطالِ بدون جایگزینِ پرداختِ روزهای گذشته با
             // مجوزِ اصلاح مبلغ (منشی/مدیر مطب)؛ بازنویسیِ Clinic-scoped زیر آن را می‌سازد.
             'can_void_late' => current_user_can( RolesAndCapabilities::PAYMENT_CORRECT ),
-            'can_adjust' => current_user_can(RolesAndCapabilities::INVOICE_ADJUST),
-            'can_config' => current_user_can(RolesAndCapabilities::CONFIG),
+            'can_adjust'    => current_user_can( RolesAndCapabilities::INVOICE_ADJUST ),
+            'can_config'    => current_user_can( RolesAndCapabilities::CONFIG ),
             // تب «در انتظار تسویه» با QUEUE_READ باز می‌شود؛ حسابدار (Ch. G) بدون
             // QUEUE_READ است → تب را برای او پنهان می‌کنیم تا به صف/بالینی دسترسی
             // نکند (UI hiding ≠ authz، ولی همین صفحه برای رست هم cap-گیت است).
             // ردیف‌های پایان‌یافته/در انتظار تسویه از منبع مالیِ مجزا می‌آیند؛ queue[]
             // امروز فقط وضعیت‌های زندهٔ صف را دارد و برای همین تب هرگز پر نمی‌شد.
-            'can_queue' => current_user_can(RolesAndCapabilities::QUEUE_READ),
+            'can_queue'     => current_user_can( RolesAndCapabilities::QUEUE_READ ),
             // ویزیت انتخاب‌شده از صف امروز (?visit=ID) — پیش‌بارگذاری فرم صدور/تسویه
-            'focus_visit' => isset($_GET['visit']) ? (int) $_GET['visit'] : 0,
+            'focus_visit'   => isset( $_GET['visit'] ) ? (int) $_GET['visit'] : 0,
         ];
 
         // 067 — واحدِ نمایشِ مبلغ: همان مطبی که REST این صفحه با آن scope می‌گیرد
@@ -340,7 +340,10 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     //   input before ASCII whitespace trim, exponents, signs, and fullwidth digits.
     // - Normalizes Persian (U+06F0-U+06F9) and Arabic-Indic (U+0660-U+0669) digits to ASCII.
     // - CPMS-20261224-158: thousands separators (',' and U+066C) are accepted and
-    //   removed; the Arabic decimal separator U+066B reads as '.'. Grouping is
+    //   removed; the Arabic decimal separator U+066B reads as '.'.
+    // - CPMS-20261224-162: separators pass only as correct three-digit grouping
+    //   (ungroupThousands below); a misplaced separator refuses the input with
+    //   a Persian message instead of silently changing the amount. Grouping is
     //   not checked, matching the loose entry style of the money fields.
     var MAX_MONEY = 9999999999;
     var MAX_QUANTITY_HUNDREDTHS = 99999999;
@@ -378,6 +381,39 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         });
     }
 
+    // CPMS-20261224-162 — thousands separators (',' or U+066C) pass only as
+    // correct three-digit grouping: a lead group of 1-3 digits, then groups
+    // of 3 digits, with a single separator kind in the integer part. Returns
+    // the separator-free string, or null for a misplaced separator so the
+    // caller refuses the input instead of changing the amount silently.
+    // U+066B reads as the decimal point, matching the prior entry style.
+    function ungroupThousands(digitStr) {
+        var unified = digitStr.replace(/٫/g, '.');
+        var dotAt = unified.indexOf('.');
+        var intPart = dotAt >= 0 ? unified.slice(0, dotAt) : unified;
+        var fracPart = dotAt >= 0 ? unified.slice(dotAt + 1) : '';
+        if (fracPart.indexOf(',') >= 0 || fracPart.indexOf('٬') >= 0) {
+            return null;
+        }
+        var hasComma = intPart.indexOf(',') >= 0;
+        var hasAfsSep = intPart.indexOf('٬') >= 0;
+        if (!hasComma && !hasAfsSep) {
+            return unified;
+        }
+        if (hasComma && hasAfsSep) {
+            return null;
+        }
+        var sep = hasComma ? ',' : '٬';
+        var groups = intPart.split(sep);
+        for (var g = 0; g < groups.length; g++) {
+            var shape = g === 0 ? /^[0-9]{1,3}$/ : /^[0-9]{3}$/;
+            if (!shape.test(groups[g])) {
+                return null;
+            }
+        }
+        return groups.join('') + (dotAt >= 0 ? '.' + fracPart : '');
+    }
+
     function validateMoneyAmount(input, options) {
         var opts = options || {};
         var required = opts.required !== false;
@@ -399,7 +435,10 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (str.length > MAX_INPUT_LEN) {
             return { ok: false, error: 'مبلغ نامعتبر است. طول ورودی بیش از حد مجاز است.' };
         }
-        var normalized = normalizeDigits(str).replace(/[,٬]/g, '').replace(/٫/g, '.');
+        var normalized = ungroupThousands(normalizeDigits(str));
+        if (normalized === null) {
+            return { ok: false, error: 'مبلغ نامعتبر است. جداکنندهٔ هزارگان باید پس از هر سه رقم قرار گیرد.' };
+        }
         if (normalized.charAt(0) === '.') {
             if (!/^\.0+$/.test(normalized)) {
                 return { ok: false, error: 'مبلغ نامعتبر است. فقط عدد صحیح به ریال مجاز است.' };
@@ -434,7 +473,10 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 ? { ok: true, blank: true }
                 : { ok: false, error: opts.blankError || 'این مقدار الزامی است.' };
         }
-        var normalized = normalizeDigits(str).replace(/[,٬]/g, '').replace(/٫/g, '.');
+        var normalized = ungroupThousands(normalizeDigits(str));
+        if (normalized === null) {
+            return { ok: false, error: 'مبلغ نامعتبر است. جداکنندهٔ هزارگان باید پس از هر سه رقم قرار گیرد.' };
+        }
         if (!/^[0-9]+(?:\.[0-9])?$/.test(normalized)) {
             return { ok: false, error: 'مبلغ نامعتبر است. عدد تومان با حداکثر یک رقم اعشار مجاز است.' };
         }

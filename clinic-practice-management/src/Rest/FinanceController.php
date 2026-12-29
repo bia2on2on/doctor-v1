@@ -200,7 +200,7 @@ final class FinanceController extends RestBase
         $void_correction_cap = RolesAndCapabilities::PAYMENT_CORRECT;
         register_rest_route(
             self::NS,
-            '/payments/(?P<id>\\d+)/void-correction',
+            '/payments/(?P<id>\d+)/void-correction',
             [
                 [
                     'methods'             => WP_REST_Server::CREATABLE,

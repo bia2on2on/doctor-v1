@@ -1579,19 +1579,74 @@ final class FinanceService
 
     private function toMinor(mixed $value): ?int
     {
-        if (is_int($value)) {
+        if ( is_int( $value ) ) {
             return $value;
         }
-        if (is_float($value)) {
-            return $value == floor($value) ? (int) $value : null;
+        if ( is_float( $value ) ) {
+            return $value === floor( $value ) ? (int) $value : null;
         }
-        if (is_string($value) && is_numeric($value)) {
-            $f = (float) $value;
+        if ( is_string( $value ) ) {
+            $candidate = $value;
+            if ( preg_match( '/[,\x{066B}\x{066C}]/u', $candidate ) === 1
+                || preg_match( '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u', $candidate ) === 1 ) {
+                $candidate = $this->normalize_money_string( $candidate );
+                if ( $candidate === null ) {
+                    return null;
+                }
+            }
+            if ( is_numeric( $candidate ) ) {
+                $f = (float) $candidate;
 
-            return $f == floor($f) ? (int) $f : null;
+                return $f === floor( $f ) ? (int) $f : null;
+            }
         }
 
         return null;
+    }
+
+    /**
+     * CPMS-20261224-162 — server mirror of the browser grouping rule:
+     * thousands separators (',' or U+066C) pass only as correct three-digit
+     * grouping (lead group 1-3 digits, later groups 3 digits, one separator
+     * kind in the integer part); Persian and Arabic-Indic digits fold to
+     * ASCII and U+066B reads as '.'. Null for a misplaced separator.
+     */
+    private function normalize_money_string( string $value ): ?string {
+        $value     = trim( $value, " \t\r\n" );
+        $value     = preg_replace_callback(
+            '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u',
+            static function ( array $matches ): string {
+                $code_point = (int) mb_ord( $matches[0], 'UTF-8' );
+                $base       = $code_point >= 0x06F0 ? 0x06F0 : 0x0660;
+
+                return (string) ( $code_point - $base );
+            },
+            $value
+        ) ?? $value;
+        $value     = str_replace( "\u{066B}", '.', $value );
+        $dot_at    = strpos( $value, '.' );
+        $int_part  = false === $dot_at ? $value : substr( $value, 0, $dot_at );
+        $frac_part = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
+        if ( str_contains( $frac_part, ',' ) || str_contains( $frac_part, "\u{066C}" ) ) {
+            return null;
+        }
+        $has_comma       = str_contains( $int_part, ',' );
+        $has_persian_sep = str_contains( $int_part, "\u{066C}" );
+        if ( ! $has_comma && ! $has_persian_sep ) {
+            return $value;
+        }
+        if ( $has_comma && $has_persian_sep ) {
+            return null;
+        }
+        $groups = explode( $has_comma ? ',' : "\u{066C}", $int_part );
+        foreach ( $groups as $index => $group ) {
+            $shape = 0 === $index ? '/^[0-9]{1,3}$/' : '/^[0-9]{3}$/';
+            if ( 1 !== preg_match( $shape, $group ) ) {
+                return null;
+            }
+        }
+
+        return implode( '', $groups ) . ( false === $dot_at ? '' : '.' . $frac_part );
     }
 
     private function toMinorOrNull(mixed $value): ?int
