@@ -274,6 +274,126 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     // ================= D13 — پرداخت + Idempotency =================
 
+    public function test_two_installments_and_manager_read_only(): void {
+        $invoice = $this->makeInvoice( 10000000 );
+        foreach ( array( 7000000, 4000000 ) as $balance ) {
+            $paid = $this->finance()->recordPayment( $this->secretaryUserId, (int) $invoice['id'], array( 'amount' => 3000000, 'method' => 'cash' ), $this->uuid() );
+            self::assertSame( (float) $balance, $paid['invoice']['balance'] );
+        }
+        $manager = $this->makeUser( 'debt_manager', 'cpms_manager' );
+        cpms_test_seed_membership( $manager, 1, 'cpms_manager' );
+        $details = $this->finance()->findInvoiceForActor( $manager, (int) $invoice['id'] );
+        self::assertSame( 4000000.0, $details['balance'] );
+        self::assertCount( 2, $details['payments'] );
+        foreach ( array( 'cpms_invoice_create', 'cpms_payment_create', 'cpms_payment_void', 'cpms_payment_refund' ) as $cap ) {
+            self::assertFalse( App::authorization_service()->can( $manager, 1, $cap ) );
+        }
+    }
+
+    public function test_debt_totals_ignore_date_filter(): void
+    {
+        global $wpdb;
+        $complete = function (int $visit_id): void {
+            App::clinicalService()->addNote($this->doctorUserId, $visit_id, [
+                'category' => 'chief_complaint',
+                'visibility' => 'patient_visible',
+                'content_text' => 'درد و تهوع',
+            ]);
+            App::clinicalService()->completeConsultation($this->doctorUserId, $visit_id);
+        };
+        $visit_old = $this->makeConsultation($this->patientId);
+        $complete($visit_old);
+        // The older visit belongs to an earlier operational day, so the
+        // second walk-in for the same patient is not blocked by it.
+        $wpdb->update($wpdb->prefix . 'cpms_visits', ['visit_date' => '2026-01-05', 'created_at' => '2026-01-05 10:00:00'], ['id' => $visit_old]);
+        $visit_new = $this->makeConsultation($this->patientId);
+        $complete($visit_new);
+        $inv_old = $this->finance()->issueInvoice($this->secretaryUserId, [
+            'visit_id' => $visit_old,
+            'items' => [['description' => 'ویزیت', 'unit_price' => 400000]],
+        ]);
+        $inv_new = $this->finance()->issueInvoice($this->secretaryUserId, [
+            'visit_id' => $visit_new,
+            'items' => [['description' => 'ویزیت', 'unit_price' => 600000]],
+        ]);
+        $this->finance()->recordPayment($this->secretaryUserId, (int) $inv_new['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $wpdb->update($wpdb->prefix . 'cpms_invoices', ['created_at' => '2026-01-05 10:00:00', 'updated_at' => '2026-01-05 10:00:00'], ['id' => (int) $inv_old['id']]);
+        $wpdb->update($wpdb->prefix . 'cpms_invoices', ['created_at' => '2026-02-10 10:00:00', 'updated_at' => '2026-02-10 10:00:00'], ['id' => (int) $inv_new['id']]);
+
+        $unfiltered = $this->finance()->summary($this->secretaryUserId, null, null, []);
+        self::assertSame(900000, $unfiltered['open_balances']['total']);
+        self::assertSame(2, $unfiltered['open_balances']['invoice_count']);
+        self::assertSame(900000, (int) $unfiltered['open_balances']['invoices'][0]['patient_total']);
+
+        $filtered = $this->finance()->summary($this->secretaryUserId, null, null, ['start' => '2026-02-01', 'end' => '2026-02-28']);
+        self::assertSame(900000, $filtered['open_balances']['total'], 'date range narrows rows, totals stay');
+        self::assertSame(1, $filtered['open_balances']['invoice_count']);
+        self::assertSame((int) $inv_new['id'], (int) $filtered['open_balances']['invoices'][0]['id']);
+        self::assertSame(500000, (int) $filtered['open_balances']['invoices'][0]['balance']);
+        self::assertSame(900000, (int) $filtered['open_balances']['invoices'][0]['patient_total']);
+
+        $earlier = $this->finance()->summary($this->secretaryUserId, null, null, ['patient' => $this->patientId, 'exclude_visit' => $visit_new]);
+        self::assertSame(400000, $earlier['open_balances']['total'], 'earlier debt excludes the current visit');
+
+        $manager = $this->makeUser('debt_manager_totals', 'cpms_manager');
+        cpms_test_seed_membership($manager, 1, 'cpms_manager');
+        $mgr = $this->finance()->summary($manager, null, null, ['start' => '2026-02-01', 'end' => '2026-02-28']);
+        self::assertSame(900000, $mgr['open_balances']['total'], 'manager reads the same clinic totals');
+    }
+
+    public function test_debt_doctor_sees_own_visits_only(): void
+    {
+        global $wpdb;
+        $doctor2 = $this->makeUser('ff_doctor2', 'cpms_doctor');
+        cpms_test_seed_membership($doctor2, 1, 'cpms_doctor');
+        $now = App::db()->nowUtcSql();
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_clinicians
+                     (clinic_id, full_name, wp_user_id, is_active, created_at, updated_at)
+                 VALUES (1, %s, %d, 1, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                'Dr Second',
+                $doctor2,
+                $now,
+                $now
+            )
+        );
+        $clinician2 = (int) $wpdb->insert_id;
+        $note = [
+            'category' => 'chief_complaint',
+            'visibility' => 'patient_visible',
+            'content_text' => 'درد و تهوع',
+        ];
+
+        $visit1 = $this->makeConsultation($this->patientId);
+        App::clinicalService()->addNote($this->doctorUserId, $visit1, $note);
+        App::clinicalService()->completeConsultation($this->doctorUserId, $visit1);
+        $this->finance()->issueInvoice($this->secretaryUserId, [
+            'visit_id' => $visit1,
+            'items' => [['description' => 'ویزیت', 'unit_price' => 300000]],
+        ]);
+
+        $visit2 = App::visitService()->walkIn($this->secretaryUserId, $this->patientId, $clinician2);
+        $visit2_id = (int) $visit2['id'];
+        App::visitService()->transition($doctor2, $visit2_id, 'call');
+        App::visitService()->transition($doctor2, $visit2_id, 'start');
+        App::clinicalService()->addNote($doctor2, $visit2_id, $note);
+        App::clinicalService()->completeConsultation($doctor2, $visit2_id);
+        $this->finance()->issueInvoice($this->secretaryUserId, [
+            'visit_id' => $visit2_id,
+            'items' => [['description' => 'ویزیت', 'unit_price' => 700000]],
+        ]);
+
+        // With a second doctor in the Clinic, doctor1 is scoped to own visits.
+        $doc1 = $this->finance()->summary($this->doctorUserId, null, null, []);
+        self::assertSame(300000, $doc1['open_balances']['total']);
+        self::assertSame(1, $doc1['open_balances']['invoice_count']);
+        $doc2 = $this->finance()->summary($doctor2, null, null, []);
+        self::assertSame(700000, $doc2['open_balances']['total']);
+        $sec = $this->finance()->summary($this->secretaryUserId, null, null, []);
+        self::assertSame(1000000, $sec['open_balances']['total']);
+    }
+
     public function testPartialThenFullPaymentSettlesVisit(): void
     {
         $visitId = $this->makeCompletedVisit();
@@ -547,6 +667,227 @@ final class FinanceFlowTest extends WP_UnitTestCase
         }
     }
 
+    // ================= اصلاح مبلغ پرداخت (CPMS-20261224-152) =================
+
+    public function testPaymentCorrectionLaterDayKeepsOriginalReceiptDate(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $payment_id = (int) $pay['payment_id'];
+
+        // ثبت دیروز (UTC) — اصلاح در روز بعد انجام می‌شود.
+        $original_paid_at = '2026-02-11 06:00:00';
+        $original_created_at = '2026-02-11 06:00:01';
+        App::db()->query(
+            'UPDATE ' . App::db()->table('cpms_payments') . ' SET paid_at = %s, created_at = %s WHERE id = %d',
+            [$original_paid_at, $original_created_at, $payment_id]
+        );
+
+        $corrected = $this->finance()->correctPayment(
+            $this->secretaryUserId,
+            $payment_id,
+            ['amount' => 250000, 'reason' => 'مبلغ اشتباه ثبت شده بود'],
+            $this->uuid()
+        );
+
+        // پرداخت نخست ابطال شد و در تاریخچه با دلیل/کاربر/زمان ماند.
+        $this->assertSame('voided', $corrected['corrected_payment']['status']);
+        $this->assertSame('مبلغ اشتباه ثبت شده بود', $corrected['corrected_payment']['void_reason']);
+        $this->assertSame($this->secretaryUserId, $corrected['corrected_payment']['voided_by_wp_user_id']);
+        $this->assertNotEmpty($corrected['corrected_payment']['voided_at']);
+        $this->assertNotEmpty($corrected['corrected_payment']['voided_by']);
+
+        // مبلغ درست با همان روش و همان تاریخ رسید ثبت شد.
+        $this->assertSame('captured', $corrected['payment']['status']);
+        $this->assertSame(250000.0, $corrected['payment']['amount']);
+        $this->assertSame('cash', $corrected['payment']['method']);
+        $this->assertStringStartsWith('2026-02-11 06:00:00', (string) $corrected['payment']['paid_at']);
+
+        $replacement_row = App::db()->fetchRow('SELECT paid_at, created_at, received_by_wp_user_id FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $corrected['payment']['id']]);
+        $this->assertSame($original_paid_at . '.000', (string) $replacement_row['paid_at']);
+        $this->assertSame($original_created_at . '.000', (string) $replacement_row['created_at']);
+        $this->assertSame($this->secretaryUserId, (int) $replacement_row['received_by_wp_user_id']);
+
+        // وضعیت فاکتور با مبلغ درست هم‌خوان است.
+        $this->assertSame('partial', $corrected['invoice']['status']);
+        $this->assertSame(250000.0, $corrected['invoice']['paid_amount']);
+        $this->assertSame(250000.0, $corrected['invoice']['balance']);
+
+        // گزارش درآمد روی تاریخ رسیدِ نخست حساب می‌شود، نه روز اصلاح.
+        $original_day = $this->finance()->summary($this->secretaryUserId, '2026-02-11', '2026-02-11');
+        $this->assertSame(250000, $original_day['revenue']['total']);
+        $today = $this->finance()->summary($this->secretaryUserId, gmdate('Y-m-d'), gmdate('Y-m-d'));
+        $this->assertSame(0, $today['revenue']['total']);
+
+        // رسید فقط مبلغ درست را با تاریخ رسیدِ نخست نشان می‌دهد.
+        $receipt = $this->finance()->receipt($this->secretaryUserId, (int) $invoice['id'])['receipt'];
+        $this->assertCount(1, $receipt['payments']);
+        $this->assertSame(250000.0, $receipt['payments'][0]['amount']);
+        $this->assertSame(\ClinicCore\Domain\Time\Jalali::format_display_ymd('2026-02-11'), $receipt['payments'][0]['jalali_paid_at']);
+
+        $audit = App::db()->fetchRow(
+            'SELECT * FROM ' . App::db()->table('cpms_audit_logs') . ' WHERE action = %s AND resource_type = %s ORDER BY id DESC',
+            ['PAYMENT_CORRECT', 'payment']
+        );
+        $this->assertNotNull($audit);
+    }
+
+    public function testPaymentCorrectionByManagerOnLaterDay(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'card_pos'], $this->uuid());
+        $payment_id = (int) $pay['payment_id'];
+
+        App::db()->query(
+            'UPDATE ' . App::db()->table('cpms_payments') . ' SET paid_at = %s, created_at = %s WHERE id = %d',
+            ['2026-02-11 06:00:00', '2026-02-11 06:00:01', $payment_id]
+        );
+
+        // مدیر کلینیک (عضویت cpms_manager این سوئیت) با گرانت preset اصلاح می‌کند.
+        $corrected = $this->finance()->correctPayment(
+            $this->adminUserId,
+            $payment_id,
+            ['amount' => 500000, 'reason' => 'مبلغ کارتخوان اشتباه وارد شده بود'],
+            $this->uuid()
+        );
+
+        $this->assertSame('voided', $corrected['corrected_payment']['status']);
+        $this->assertSame($this->adminUserId, $corrected['corrected_payment']['voided_by_wp_user_id']);
+        $this->assertSame('card_pos', $corrected['payment']['method']);
+        $this->assertSame('paid', $corrected['invoice']['status']);
+        $this->assertSame(0.0, $corrected['invoice']['balance']);
+
+        $replacement_row = App::db()->fetchRow('SELECT received_by_wp_user_id FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $corrected['payment']['id']]);
+        $this->assertSame($this->adminUserId, (int) $replacement_row['received_by_wp_user_id']);
+    }
+
+    public function testPaymentCorrectionLoweringUnsettlesPaidVisit(): void
+    {
+        $visit_id = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visit_id);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+
+        $visit_after_pay = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visit_id]);
+        $this->assertSame('paid', (string) $visit_after_pay['status']);
+
+        // کاهش مبلغ درست زیر مجموع فاکتور: فاکتور partial و ویزیت برگشته به در انتظار پرداخت.
+        $corrected = $this->finance()->correctPayment(
+            $this->secretaryUserId,
+            (int) $pay['payment_id'],
+            ['amount' => 300000, 'reason' => 'مبلغ کارتخوان اشتباه خوانده شده بود'],
+            $this->uuid()
+        );
+        $this->assertSame('partial', $corrected['invoice']['status']);
+        $this->assertSame(200000.0, $corrected['invoice']['balance']);
+
+        $visit_after_correction = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visit_id]);
+        $this->assertSame('awaiting_payment', (string) $visit_after_correction['status']);
+    }
+
+    public function testPaymentCorrectionRefusedForRefundedPayment(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000]);
+
+        try {
+            $this->finance()->correctPayment($this->secretaryUserId, (int) $pay['payment_id'], ['amount' => 400000, 'reason' => 'اصلاح'], $this->uuid());
+            $this->fail('Expected CLINIC_PAYMENT_REFUNDED');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_PAYMENT_REFUNDED', $e->errorCode);
+            $this->assertSame(409, $e->httpStatus);
+        }
+
+        $row = App::db()->fetchRow('SELECT pay.status AS status, inv.paid_amount AS paid_amount, inv.balance AS balance FROM ' . App::db()->table('cpms_payments') . ' pay JOIN ' . App::db()->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id WHERE pay.id = %d', [(int) $pay['payment_id']]);
+        $this->assertSame('captured', (string) $row['status']);
+        $this->assertSame('400000.00', (string) $row['paid_amount']);
+    }
+
+    public function testPaymentCorrectionAmountCeilingAndExactCap(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $first = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 300000, 'method' => 'cash'], $this->uuid());
+
+        // سقف مبلغ درست برای پرداخت نخست: 500000 - 400000 + 100000 = 200000.
+        try {
+            $this->finance()->correctPayment($this->secretaryUserId, (int) $first['payment_id'], ['amount' => 200001, 'reason' => 'اصلاح'], $this->uuid());
+            $this->fail('Expected CLINIC_OVERPAYMENT');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_OVERPAYMENT', $e->errorCode);
+            $this->assertSame(422, $e->httpStatus);
+            $this->assertSame(200000, $e->data['max_amount']);
+        }
+
+        $corrected = $this->finance()->correctPayment(
+            $this->secretaryUserId,
+            (int) $first['payment_id'],
+            ['amount' => 200000, 'reason' => 'اصلاح تا سقف مجاز'],
+            $this->uuid()
+        );
+        $this->assertSame('paid', $corrected['invoice']['status']);
+        $this->assertSame(0.0, $corrected['invoice']['balance']);
+    }
+
+    public function testPaymentCorrectionDoubleSubmitReturnsSameReplacement(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+
+        $first = $this->finance()->correctPayment($this->secretaryUserId, (int) $pay['payment_id'], ['amount' => 200000, 'reason' => 'اصلاح مبلغ'], $key);
+        $second = $this->finance()->correctPayment($this->secretaryUserId, (int) $pay['payment_id'], ['amount' => 200000, 'reason' => 'اصلاح مبلغ'], $key);
+
+        $this->assertTrue($second['idempotent_replay'] ?? false);
+        $this->assertSame($first['payment']['id'], $second['payment']['id']);
+
+        $captured = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_payments') . ' WHERE invoice_id = %d AND status = %s', [(int) $invoice['id'], 'captured']);
+        $voided = (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_payments') . ' WHERE invoice_id = %d AND status = %s', [(int) $invoice['id'], 'voided']);
+        $this->assertSame(1, $captured);
+        $this->assertSame(1, $voided);
+    }
+
+    public function testPaymentCorrectionValidationAndDeniedActors(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $payment_id = (int) $pay['payment_id'];
+
+        foreach ([
+            [['amount' => 0, 'reason' => 'اصلاح'], $this->uuid()],
+            [['amount' => 120000, 'reason' => '  '], $this->uuid()],
+            [['amount' => 120000, 'reason' => 'اصلاح'], ''],
+        ] as [$input, $key]) {
+            try {
+                $this->finance()->correctPayment($this->secretaryUserId, $payment_id, $input, $key);
+                $this->fail('Expected CLINIC_VALIDATION_FAILED');
+            } catch (FinanceException $e) {
+                $this->assertSame('CLINIC_VALIDATION_FAILED', $e->errorCode);
+            }
+        }
+
+        // پزشک preset اصلاح مبلغ را ندارد.
+        try {
+            $this->finance()->correctPayment($this->doctorUserId, $payment_id, ['amount' => 120000, 'reason' => 'اصلاح'], $this->uuid());
+            $this->fail('Expected CLINIC_PERMISSION_DENIED for doctor');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_PERMISSION_DENIED', $e->errorCode);
+        }
+
+        // پرداختِ ناموجود و پرداختِ کلینیک دیگر هر دو «یافت نشد» می‌گیرند.
+        try {
+            $this->finance()->correctPayment($this->secretaryUserId, 999999999, ['amount' => 120000, 'reason' => 'اصلاح'], $this->uuid());
+            $this->fail('Expected CLINIC_NOT_FOUND');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_NOT_FOUND', $e->errorCode);
+            $this->assertSame(404, $e->httpStatus);
+        }
+
+        // پرداخت پس از این ردها دست‌نخورده ماند.
+        $row = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [$payment_id]);
+        $this->assertSame('captured', (string) $row['status']);
+    }
+
     // ================= P3 — بازپرداخت =================
 
     public function testRefundPartialThenFull(): void
@@ -757,6 +1098,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
             ['recordPayment', [$this->patientUserId, (int) $invoice['id'], ['amount' => 1, 'method' => 'cash'], $this->uuid()]],
             ['voidPayment', [$this->patientUserId, (int) $pay['payment_id'], 'دلیل']],
             ['refundPayment', [$this->patientUserId, (int) $pay['payment_id'], 'دلیل']],
+            ['correctPayment', [$this->patientUserId, (int) $pay['payment_id'], ['amount' => 1, 'reason' => 'دلیل'], $this->uuid()]],
             ['addAdjustment', [$this->patientUserId, (int) $invoice['id'], 'credit', ['amount' => 1, 'reason' => 'r']]],
             ['summary', [$this->patientUserId]],
             ['receipt', [$this->patientUserId, (int) $invoice['id']]],
@@ -779,6 +1121,12 @@ final class FinanceFlowTest extends WP_UnitTestCase
         try {
             $this->finance()->addAdjustment($this->doctorUserId, (int) $invoice['id'], 'credit', ['amount' => 1, 'reason' => 'r']);
             $this->fail('Expected 403 for doctor on addAdjustment');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_PERMISSION_DENIED', $e->errorCode);
+        }
+        try {
+            $this->finance()->correctPayment($this->doctorUserId, (int) $pay['payment_id'], ['amount' => 1, 'reason' => 'r'], $this->uuid());
+            $this->fail('Expected 403 for doctor on correctPayment');
         } catch (FinanceException $e) {
             $this->assertSame('CLINIC_PERMISSION_DENIED', $e->errorCode);
         }

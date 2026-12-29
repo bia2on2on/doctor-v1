@@ -78,6 +78,13 @@ final class FinancePortalController extends RestBase {
 	/** Phase 12 Slice 3 — the existing capability that authorizes a capture. */
 	private const PAYMENT_CAP = RolesAndCapabilities::PAYMENT_CREATE;
 
+	/** Itemized billing is a pricing projection: reading it stays with actors who may price. */
+	private const BILLING_CAPS = array(
+		RolesAndCapabilities::FINANCE_READ,
+		RolesAndCapabilities::INVOICE_READ,
+		RolesAndCapabilities::INVOICE_CREATE,
+	);
+
 	/** Phase 12 Slice 4 — the existing capability that authorizes a paid checkout. */
 	private const CHECKOUT_CAP = RolesAndCapabilities::QUEUE_CHECKOUT;
 
@@ -235,7 +242,7 @@ final class FinancePortalController extends RestBase {
 				array(
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => fn( WP_REST_Request $request ) => $this->billing( $request ),
-					'permission_callback' => fn( WP_REST_Request $request ) => $this->permission( $request ),
+					'permission_callback' => fn( WP_REST_Request $request ) => $this->permission( $request, self::BILLING_CAPS ),
 				),
 			)
 		);

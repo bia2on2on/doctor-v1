@@ -93,6 +93,9 @@ final class RolesAndCapabilities
     public const PAYMENT_CREATE = 'cpms_payment_create';
     public const PAYMENT_VOID = 'cpms_payment_void';
     public const PAYMENT_REFUND = 'cpms_payment_refund';
+    // اصلاح مبلغ پرداخت (CPMS-20261224-152): گرانت باریکِ preset برای منشی و مدیر کلینیک؛
+    // جایگزینِ PAYMENT_VOID/PAYMENT_REFUND نیست و آنها را به این دو نقش نمی‌دهد.
+    public const PAYMENT_CORRECT = 'cpms_payment_correct';
 
     // ===== Finance / Reports / Export / Audit / Search / Settings =====
     public const FINANCE_READ = 'cpms_finance_read';
@@ -125,7 +128,7 @@ final class RolesAndCapabilities
         self::RX_READ, self::RX_CREATE, self::RX_VOID,
         self::FILE_UPLOAD, self::FILE_READ,
         self::INVOICE_READ, self::INVOICE_CREATE, self::INVOICE_ADJUST, self::INVOICE_VOID,
-        self::PAYMENT_CREATE, self::PAYMENT_VOID, self::PAYMENT_REFUND,
+        self::PAYMENT_CREATE, self::PAYMENT_VOID, self::PAYMENT_REFUND, self::PAYMENT_CORRECT,
         self::FINANCE_READ, self::REPORT_READ, self::EXPORT, self::AUDIT_READ,
         self::SEARCH, self::CONFIG,
         self::SMS_CONFIG,
@@ -138,6 +141,7 @@ final class RolesAndCapabilities
         self::FILE_UPLOAD, self::FILE_READ,
         self::INVOICE_READ, self::INVOICE_CREATE, self::INVOICE_ADJUST, self::INVOICE_VOID,
         self::PAYMENT_CREATE,
+        self::PAYMENT_CORRECT,
         // 2026-10-15 — سیاست مجوز مالی (تصمیم مالک): ثبت عادی پرداخت برای منشی مجاز است،
         // اما ابطال/بازپرداخت (cpms_payment_void / cpms_payment_refund) برای منشی
         // «پیش‌فرض رد» شد. سند: docs/decisions/2026-10-15-financial-authorization-policy.md
@@ -180,10 +184,16 @@ final class RolesAndCapabilities
      * مدیر کلینیک (V1 — چ. G): مدیریت ستادی/عملیاتی (پیکربندی، کاربران، پزشکان،
      * برنامه، سلامت سیستم، راه‌اندازی پیامک) + گزارش‌های عملیاتی مناسب. عمداً هیچ
      * Capability بالینی/یادداشت خصوصی/نسخه/فایل ندارد (item 4)؛ برای مدیریت مطب
-     * مجبور به WordPress Administrator شدن نیست.
+     * مجبور به WordPress Administrator شدن نیست. خواندن فاکتور
+     * (cpms_invoice_read) با تصمیم مالک (CPMS-20261224-151) در preset است؛
+     * اصلاح مبلغ پرداخت (cpms_payment_correct) با تصمیم مالک
+     * (CPMS-20261224-152) استثنای باریکِ نوشتنیِ preset است. ایجاد فاکتور و
+     * بازپرداخت و ابطال پرداختِ تنها در این preset نیستند.
      */
     public const MANAGER_CAPS = [
+        self::INVOICE_READ,
         self::FINANCE_READ,
+        self::PAYMENT_CORRECT,
         self::CONFIG,
         self::SMS_CONFIG,
         self::PATIENT_READ,

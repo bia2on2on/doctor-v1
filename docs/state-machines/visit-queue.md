@@ -36,6 +36,7 @@
 | V10 | `in_consultation` | `consultation_completed` | `complete` | **پزشک** | Validation (پیش‌فرض: Chief Complaint)؛ **یک‌بار فقط** (Lock Row + Transition Check) | `consultation_completed_at`؛ History + Audit |
 | V11 | `consultation_completed` | `awaiting_payment` | `invoice_ready` | سیستم (اتوم هنگام ساخت/مربوط شدن فاکتور) یا منشی | — | History |
 | V12 | `awaiting_payment` | `paid` | `settled` | سیستم (در Transaction ثبت پرداخت کامل) | `invoice.paid_total ≥ invoice.total` | History + اعلان به بیمار (اختیاری) |
+| — | `paid` | `awaiting_payment` | `unsettled` | سیستم (پس از اصلاح مبلغ پرداخت CPMS-20261224-152 وقتی مانده فاکتور مثبت شد) | `invoice.balance > 0` | History |
 | V13 | `awaiting_payment` | `checked_out` | `waive` | منشی/پزشک (مجوز) | دلیل الزامی (ویزیت بدون فاکتور) | History + Audit |
 | V14 | `paid` | `checked_out` | `check_out` | منشی | — | `checked_out_at`؛ **اتوم: Appointment → completed (T9)**؛ History + Audit |
 | V15 | `in_consultation` | — | — | — | **بازگشت** (FR-8.8): `consultation_completed` → `in_consultation` فقط با مجوز بالا + دلیل + Audit (Transition مستثنی V15) |

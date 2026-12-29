@@ -269,7 +269,9 @@
         "clinic/v1/visits/(?P<id>\\d+)/reopen",
         "clinic/v1/visits/(?P<id>\\d+)/status",
         "clinic/v1/visits/checkin",
-        "clinic/v1/visits/walk-in"
+        "clinic/v1/visits/walk-in",
+        "clinic/v1/payments/(?P<id>\\d+)/correct",
+        "clinic/v1/payments/(?P<id>\\d+)/void-correction"
       ],
       "status": "demonstrable",
       "tables": [],
@@ -757,6 +759,7 @@
       "cpms_patient_merge",
       "cpms_patient_read",
       "cpms_patient_update",
+      "cpms_payment_correct",
       "cpms_payment_create",
       "cpms_payment_refund",
       "cpms_payment_void",
@@ -784,7 +787,7 @@
       "cpms_patient",
       "cpms_secretary"
     ],
-    "production_capability_count": 46,
+    "production_capability_count": 47,
     "production_roles": [
       "cpms_accountant",
       "cpms_doctor",
@@ -844,7 +847,9 @@
       "manager": [
         "cpms_config",
         "cpms_finance_read",
+        "cpms_invoice_read",
         "cpms_patient_read",
+        "cpms_payment_correct",
         "cpms_report_read",
         "cpms_search",
         "cpms_sms_config"
@@ -866,6 +871,7 @@
         "cpms_patient_create",
         "cpms_patient_read",
         "cpms_patient_update",
+        "cpms_payment_correct",
         "cpms_payment_create",
         "cpms_queue_advance",
         "cpms_queue_checkin",

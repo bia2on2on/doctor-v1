@@ -66,6 +66,10 @@ final class VisitMachine
         // V11/V12/V13/V14
         $m->addTransition(self::CONSULTATION_COMPLETED, 'invoice_ready', self::AWAITING_PAYMENT, ['system', 'secretary']);
         $m->addTransition(self::AWAITING_PAYMENT, 'settled', self::PAID, ['system']);
+        // CPMS-20261224-152: a payment-amount correction that lowers the
+        // paid total below the invoice total moves a settled visit back to
+        // awaiting_payment (system actor, fired from FinanceService only).
+        $m->addTransition( self::PAID, 'unsettled', self::AWAITING_PAYMENT, [ 'system' ] );
         $m->addTransition(self::AWAITING_PAYMENT, 'waive', self::CHECKED_OUT, ['secretary', 'doctor']);
         $m->addTransition(self::PAID, 'check_out', self::CHECKED_OUT, ['secretary']);
 

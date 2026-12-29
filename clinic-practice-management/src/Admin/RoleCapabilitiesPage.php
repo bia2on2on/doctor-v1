@@ -95,6 +95,7 @@ final class RoleCapabilitiesPage
         'cpms_invoice_adjust' => 'اصلاح مبلغ فاکتور (حساس)',
         'cpms_invoice_void' => 'ابطال فاکتور (حساس)',
         'cpms_payment_create' => 'ثبت پرداخت',
+        'cpms_payment_correct'     => 'اصلاح مبلغ پرداخت',
         'cpms_payment_void' => 'ابطال پرداخت (حساس)',
         'cpms_payment_refund' => 'بازپرداخت (حساس)',
         'cpms_finance_read' => 'مشاهده خلاصه مالی',

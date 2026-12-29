@@ -898,7 +898,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
 
     public function testPolicyDoesNotIntroduceNewCapabilitiesOrMedicalAccess(): void
     {
-        self::assertCount(46, RolesAndCapabilities::ALL_CAPS, 'the capability catalogue must stay exactly 46');
+        self::assertCount(47, RolesAndCapabilities::ALL_CAPS, 'the capability catalogue must stay exactly 47');
 
         $manager = RolesAndCapabilities::MANAGER_CAPS;
         foreach ([RolesAndCapabilities::PAYMENT_VOID, RolesAndCapabilities::PAYMENT_REFUND, RolesAndCapabilities::INVOICE_ADJUST, RolesAndCapabilities::INVOICE_VOID] as $cap) {

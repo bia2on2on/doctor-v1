@@ -220,6 +220,74 @@ final class InvoiceRepository
         ) ?: [];
     }
 
+    /** Open invoices are paged after calculating the practice-scoped totals. The date range narrows the listed invoices only; totals ignore it. */
+    public function debts( int $clinic, ?int $clinician, array $filter ): array {
+        $sql  = ' FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id=i.patient_id AND p.clinic_id=i.clinic_id';
+        $sql .= " WHERE i.clinic_id=%d AND i.status IN ('open','partial')";
+        $args = array( $clinic );
+        if ( null !== $clinician ) {
+            $sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id=%d)';
+            array_push( $args, $clinic, $clinician );
+        }
+        if ( ! empty( $filter['patient'] ) ) {
+            $sql   .= ' AND p.id=%d';
+            $args[] = $filter['patient'];
+        }
+        if ( ! empty( $filter['exclude_visit'] ) ) {
+            $sql   .= ' AND i.visit_id<>%d';
+            $args[] = $filter['exclude_visit'];
+        }
+        if ( '' !== ( $filter['search'] ?? '' ) ) {
+            $like = '%' . $this->db->esc_like( $filter['search'] ) . '%';
+            $sql .= " AND (CONCAT_WS(' ',p.first_name,p.last_name) LIKE %s OR p.mobile LIKE %s OR p.mrn LIKE %s)";
+            array_push( $args, $like, $like, $like );
+        }
+        $row_sql  = $sql;
+        $row_args = $args;
+        foreach ( array( 'start', 'end' ) as $key ) {
+            if ( empty( $filter[ $key ] ) ) {
+                continue;
+            }
+            $day        = new \DateTimeImmutable( $filter[ $key ], new \DateTimeZone( 'Asia/Tehran' ) );
+            $row_sql   .= 'start' === $key ? ' AND i.created_at >= %s' : ' AND i.created_at < %s';
+            $day        = 'end' === $key ? $day->modify( '+1 day' ) : $day;
+            $row_args[] = $day->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
+        }
+        $stats      = $this->db->fetchRow( 'SELECT COUNT(*) AS invoice_count' . $row_sql, $row_args );
+        $total      = $this->db->fetchValue( 'SELECT COALESCE(SUM(i.balance),0)' . $sql, $args );
+        $page       = min( max( 1, (int) ( $filter['page'] ?? 1 ) ), max( 1, (int) ceil( (int) $stats['invoice_count'] / 50 ) ) );
+        $row_args[] = ( $page - 1 ) * 50;
+        $rows       = $this->db->fetchAll( "SELECT i.id,i.patient_id,i.invoice_number,i.balance,i.status,p.mrn,CONCAT_WS(' ',p.first_name,p.last_name) AS patient_name" . $row_sql . ' ORDER BY p.id,i.id DESC LIMIT 50 OFFSET %d', $row_args );
+        if ( $rows ) {
+            $by_patient = array();
+            $ids        = array_values( array_unique( array_map( static fn ( array $r ): int => (int) $r['patient_id'], $rows ) ) );
+            $marks      = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+            $t_sql      = 'SELECT i.patient_id, SUM(i.balance) AS patient_total FROM ' . $this->db->table( 'cpms_invoices' ) . ' i WHERE i.clinic_id=%d AND i.status IN (\'open\',\'partial\') AND i.patient_id IN (' . $marks . ')';
+            $t_args     = array_merge( array( $clinic ), $ids );
+            if ( null !== $clinician ) {
+                $t_sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id=%d)';
+                array_push( $t_args, $clinic, $clinician );
+            }
+            if ( ! empty( $filter['exclude_visit'] ) ) {
+                $t_sql   .= ' AND i.visit_id<>%d';
+                $t_args[] = $filter['exclude_visit'];
+            }
+            $t_sql .= ' GROUP BY i.patient_id';
+            $t_rows = $this->db->fetchAll( $t_sql, $t_args );
+            if ( null === $t_rows ) {
+                $t_rows = array();
+            }
+            foreach ( $t_rows as $t ) {
+                $by_patient[ (int) $t['patient_id'] ] = (int) $t['patient_total'];
+            }
+            foreach ( $rows as &$row ) {
+                $row['patient_total'] = isset( $by_patient[ (int) $row['patient_id'] ] ) ? $by_patient[ (int) $row['patient_id'] ] : 0;
+            }
+            unset( $row );
+        }
+        return array( 'page' => $page, 'invoice_count' => (int) $stats['invoice_count'], 'total' => (int) $total, 'invoices' => $rows );
+    }
+
     /**
      * @return list<array<string, mixed>>
      */

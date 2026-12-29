@@ -44,6 +44,7 @@ final class CustomRolePolicy {
         'cpms_invoice_void',
         'cpms_payment_void',
         'cpms_payment_refund',
+        'cpms_payment_correct',
         'cpms_export',
         'cpms_audit_read',
         'cpms_config',

@@ -61,6 +61,10 @@ final class SecretaryFinancePage
             'can_payment' => current_user_can(RolesAndCapabilities::PAYMENT_CREATE),
             'can_void' => current_user_can(RolesAndCapabilities::PAYMENT_VOID),
             'can_refund' => current_user_can(RolesAndCapabilities::PAYMENT_REFUND),
+            'can_correct' => current_user_can( RolesAndCapabilities::PAYMENT_CORRECT ),
+            // CPMS-20261224-158 — ابطالِ بدون جایگزینِ پرداختِ روزهای گذشته با
+            // مجوزِ اصلاح مبلغ (منشی/مدیر مطب)؛ بازنویسیِ Clinic-scoped زیر آن را می‌سازد.
+            'can_void_late' => current_user_can( RolesAndCapabilities::PAYMENT_CORRECT ),
             'can_adjust' => current_user_can(RolesAndCapabilities::INVOICE_ADJUST),
             'can_config' => current_user_can(RolesAndCapabilities::CONFIG),
             // تب «در انتظار تسویه» با QUEUE_READ باز می‌شود؛ حسابدار (Ch. G) بدون
@@ -90,6 +94,9 @@ final class SecretaryFinancePage
         } catch ( \Throwable ) {
             $money_unit      = MoneyDisplay::UNIT_RIAL;
             $money_clinic_id = 0;
+        }
+        foreach ( array( 'can_read_invoice' => RolesAndCapabilities::INVOICE_READ, 'can_void' => RolesAndCapabilities::PAYMENT_VOID, 'can_refund' => RolesAndCapabilities::PAYMENT_REFUND, 'can_correct' => RolesAndCapabilities::PAYMENT_CORRECT, 'can_void_late' => RolesAndCapabilities::PAYMENT_CORRECT ) as $flag => $cap ) {
+            $config[ $flag ] = $money_clinic_id > 0 && App::authorization_service()->can( get_current_user_id(), $money_clinic_id, $cap );
         }
         $config['money_unit']  = $money_unit;
         $config['money_label'] = MoneyDisplay::unit_label( $money_unit );
@@ -166,6 +173,10 @@ final class SecretaryFinancePage
 
     <!-- ================= بدهی‌های باز (FR-14.8) ================= -->
     <div id="cpms-fin-tab-balances" class="cpms-fin-tab" style="display:none">
+        <form id="debt-search"><label>نام بیمار، موبایل یا شماره پرونده <input id="debt-q" maxlength="190"></label>
+        <label>تاریخ صدور از <input type="date" id="debt-start"></label> <label>تا <input type="date" id="debt-end"></label>
+        <button class="button">جستجو</button></form>
+        <p><button type="button" class="button" id="debt-prev">صفحه قبل</button> <span id="debt-count" aria-live="polite"></span> <button type="button" class="button" id="debt-next">صفحه بعد</button></p>
         <table class="widefat striped">
             <thead>
                 <tr><th>شماره فاکتور</th><th>بیمار</th><th>کد پرونده</th><th>باقیمانده (<?php echo esc_html( $config['money_label'] ); ?>)</th><th>وضعیت</th><th>اقدام</th></tr>
@@ -252,6 +263,7 @@ final class SecretaryFinancePage
 .cpms-fin-badge.voided, .cpms-fin-badge.refunded { background: #f6f7f7; color: #8c8f94; }
 .cpms-fin-sep { border-top: 1px solid #dcdcde; margin: 12px 0; }
 .cpms-fin-muted { color: #646970; font-size: 12px; }
+.cpms-fin-why { color: #646970; font-size: 12px; }
 </style>
 
 <script>
@@ -315,16 +327,21 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
 
     function errMessage(resp) {
         if (!resp || !resp.body) { return 'خطای نامشخص'; }
-        var d = resp.body.data || resp.body;
-        return d.message || d.code || 'خطا';
+        // CPMS-20261224-158 (B5) — خطاهای REST پیامِ فارسی را در سطحِ بالا می‌آورند
+        // ({code, message, data:{status}})؛ خواندن از data به‌تنهایی توضیحِ سرور را پنهان می‌کرد.
+        var b = resp.body;
+        return b.message || b.code || (b.data && (b.data.message || b.data.code)) || 'خطا';
     }
 
     // Client-side money and quantity validation (strict subset of server rules):
     // - Money storage DECIMAL(12,2), integer Rial only: max 9999999999.
     // - Invoice-item quantity accepts positive values through DECIMAL(8,2)'s 999999.99 maximum; max 2 decimals.
     // - Rejects browser validity.badInput, invisible/control/bidi/BOM characters on raw
-    //   input before ASCII whitespace trim, separators, exponents, signs, and fullwidth digits.
+    //   input before ASCII whitespace trim, exponents, signs, and fullwidth digits.
     // - Normalizes Persian (U+06F0-U+06F9) and Arabic-Indic (U+0660-U+0669) digits to ASCII.
+    // - CPMS-20261224-158: thousands separators (',' and U+066C) are accepted and
+    //   removed; the Arabic decimal separator U+066B reads as '.'. Grouping is
+    //   not checked, matching the loose entry style of the money fields.
     var MAX_MONEY = 9999999999;
     var MAX_QUANTITY_HUNDREDTHS = 99999999;
     var MAX_INPUT_LEN = 40;
@@ -382,7 +399,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (str.length > MAX_INPUT_LEN) {
             return { ok: false, error: 'مبلغ نامعتبر است. طول ورودی بیش از حد مجاز است.' };
         }
-        var normalized = normalizeDigits(str);
+        var normalized = normalizeDigits(str).replace(/[,٬]/g, '').replace(/٫/g, '.');
         if (normalized.charAt(0) === '.') {
             if (!/^\.0+$/.test(normalized)) {
                 return { ok: false, error: 'مبلغ نامعتبر است. فقط عدد صحیح به ریال مجاز است.' };
@@ -391,7 +408,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         }
         var match = /^([0-9]+)(?:\.0*)?$/.exec(normalized);
         if (!match) {
-            return { ok: false, error: 'مبلغ نامعتبر است. فقط عدد صحیح به ریال بدون جداکننده یا اعشار مجاز است.' };
+            return { ok: false, error: 'مبلغ نامعتبر است. فقط عدد صحیح به ریال مجاز است.' };
         }
         var intDigits = match[1].replace(/^0+(?=[0-9])/, '');
         var value = Number(intDigits);
@@ -417,9 +434,9 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 ? { ok: true, blank: true }
                 : { ok: false, error: opts.blankError || 'این مقدار الزامی است.' };
         }
-        var normalized = normalizeDigits(str);
+        var normalized = normalizeDigits(str).replace(/[,٬]/g, '').replace(/٫/g, '.');
         if (!/^[0-9]+(?:\.[0-9])?$/.test(normalized)) {
-            return { ok: false, error: 'مبلغ نامعتبر است. عدد تومان با حداکثر یک رقم اعشار و بدون جداکننده مجاز است.' };
+            return { ok: false, error: 'مبلغ نامعتبر است. عدد تومان با حداکثر یک رقم اعشار مجاز است.' };
         }
         var rial = toRial(Number(normalized));
         var min = (opts.min !== undefined && opts.min !== null) ? opts.min : (opts.allowZero === true ? 0 : 1);
@@ -501,7 +518,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     function fmtTime(dt) {
         if (!dt) { return '—'; }
         var d = new Date(String(dt).replace(' ', 'T') + 'Z');
-        return isNaN(d) ? dt : d.toLocaleString('fa-IR');
+        return isNaN(d) ? dt : d.toLocaleString('fa-IR', {timeZone:'Asia/Tehran'});
     }
 
     // ---------- تب‌ها ----------
@@ -518,13 +535,25 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
 
     // ---------- داشبورد (D18) ----------
 
+    var debtPage = 1, debtRequest = 0, debtPatient = Number(new URLSearchParams(location.search).get('patient'));
+    if (debtPatient > 0) { document.querySelector('[data-tab=balances]').click(); }
     function loadSummary() {
         if (['cpms-fin-from', 'cpms-fin-to'].some(function (id) { return !document.getElementById(id).validity.valid; })) {
             return Promise.reject(new Error('تاریخ بازه را به شمسی و به‌صورت کامل وارد کنید.'));
         }
         var from = document.getElementById('cpms-fin-from').value || CFG.today;
         var to = document.getElementById('cpms-fin-to').value || CFG.today;
-        return api('GET', 'finance/summary?from=' + from + '&to=' + to).then(function (r) {
+        var params = new URLSearchParams({from:from,to:to,page:debtPage,search:document.getElementById('debt-q').value});
+        if (debtPatient > 0) { params.set('patient', debtPatient); }
+        for (var key of ['start','end']) {
+            var field = document.getElementById('debt-' + key);
+            if (!field.validity.valid) { return Promise.reject(new Error('تاریخ را به شمسی و کامل وارد کنید.')); }
+            if (field.value) { params.set(key, field.value); }
+        }
+        if (params.get('end') && params.get('start') > params.get('end')) { return Promise.reject(new Error('تاریخ پایان باید پس از تاریخ شروع باشد.')); }
+        var request = ++debtRequest;
+        return api('GET', 'finance/summary?' + params).then(function (r) {
+            if (request !== debtRequest) { return; }
             if (r.__status !== 200) { throw new Error(errMessage(r)); }
             state.summary = r.body.data;
             renderSummary();
@@ -620,17 +649,28 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
 
     // ---------- بدهی‌های باز (FR-14.8) ----------
 
+    function updateDebts(page) { debtPage = page; loadSummary().catch(function(e){notice(e.message,'error');}); }
+    document.getElementById('debt-search').onsubmit = function(e){ e.preventDefault(); debtPatient = 0; updateDebts(1); };
+    document.getElementById('debt-prev').onclick = function(){updateDebts(debtPage-1);};
+    document.getElementById('debt-next').onclick = function(){updateDebts(debtPage+1);};
     function renderBalances() {
+        var ob = state.summary.open_balances, previous = null;
+        debtPage = Number(ob.page);
+        document.getElementById('debt-count').textContent = fmt(ob.invoice_count) + ' فاکتور؛ صفحه ' + fmt(debtPage);
+        document.getElementById('debt-prev').disabled = debtPage <= 1;
+        document.getElementById('debt-next').disabled = debtPage * 50 >= ob.invoice_count;
         var invs = (state.summary && state.summary.open_balances && state.summary.open_balances.invoices) || [];
         document.getElementById('cpms-fin-balances-tbody').innerHTML = invs.length === 0
             ? '<tr><td colspan="6">بدهی بازی وجود ندارد.</td></tr>'
             : invs.map(function (v) {
-                return '<tr><td dir="ltr">' + esc(v.invoice_number) + '</td>' +
+                var head = previous === v.patient_id ? '' : '<tr><th colspan="6">' + esc(v.patient_name) + ' — جمع بدهی: ' + fmt(dispVal(v.patient_total)) + ' ' + esc(MONEY_LABEL) + '</th></tr>';
+                previous = v.patient_id;
+                return head + '<tr><td dir="ltr">' + esc(v.invoice_number) + '</td>' +
                     '<td>' + esc(v.patient_name) + '</td>' +
                     '<td dir="ltr">' + esc(v.mrn) + '</td>' +
                     '<td><strong>' + fmt(dispVal(v.balance)) + '</strong></td>' +
                     '<td><span class="cpms-fin-badge ' + esc(v.status) + '">' + esc(v.status) + '</span></td>' +
-                    '<td><button class="button button-small" data-inv="' + v.id + '">جزئیات</button></td></tr>';
+                    '<td>' + (CFG.can_read_invoice ? '<button class="button button-small" data-inv="' + Number(v.id) + '">جزئیات</button>' : 'مشاهده جزئیات با مسئول مالی مطب است.') + '</td></tr>';
             }).join('');
     }
 
@@ -925,7 +965,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             return '<tr><td dir="ltr">' + esc(p.payment_number) + '</td><td>' + fmt(dispVal(p.amount)) + '</td>' +
                 '<td>' + (METHOD_LABELS[p.method] || esc(p.method)) + '</td>' +
                 '<td><span class="cpms-fin-badge ' + esc(p.status) + '">' + esc(p.status) + '</span></td>' +
-                '<td>' + fmt(dispVal(p.refunded_amount || 0)) + '</td>' +
+                '<td>' + esc(fmtTime(p.paid_at)) + '</td><td>' + fmt(dispVal(p.refunded_amount || 0)) + '</td>' +
                 '<td>' + paymentActions(p) + '</td></tr>';
         }).join('');
         var adj = inv.adjustments || { credit: 0, debit: 0 };
@@ -943,12 +983,20 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             '</tbody></table>' +
             '<h3>اقلام</h3><table class="widefat striped"><thead><tr><th>شرح</th><th>تعداد</th><th>قیمت واحد</th><th>مبلغ</th></tr></thead><tbody>' + items + '</tbody></table>';
         if (pays) {
-            html += '<h3>پرداخت‌ها</h3><table class="widefat striped"><thead><tr><th>شماره</th><th>مبلغ</th><th>روش</th><th>وضعیت</th><th>بازپرداختی</th><th>اقدام</th></tr></thead><tbody>' + pays + '</tbody></table>';
+            html += '<h3>پرداخت‌ها</h3><table class="widefat striped"><thead><tr><th>شماره</th><th>مبلغ</th><th>روش</th><th>وضعیت</th><th>تاریخ پرداخت</th><th>بازپرداختی</th><th>اقدام</th></tr></thead><tbody>' + pays + '</tbody></table>';
+        }
+        var history = (inv.payments || []).filter(function (p) { return p.status === 'voided'; }).map(function (p) {
+            return '<tr><td dir="ltr">' + esc(p.payment_number) + '</td><td>' + fmt(dispVal(p.amount)) + '</td>' +
+                '<td>' + esc(p.void_reason || '—') + '</td><td>' + esc(p.voided_by || '—') + '</td>' +
+                '<td>' + esc(fmtTime(p.voided_at)) + '</td></tr>';
+        }).join('');
+        if (history) {
+            html += '<h3>تاریخچه پرداخت‌های ابطال‌شده</h3><table class="widefat striped"><thead><tr><th>شماره</th><th>مبلغ</th><th>دلیل</th><th>انجام‌دهنده</th><th>زمان ابطال</th></tr></thead><tbody>' + history + '</tbody></table>';
         }
         html += '<div class="cpms-fin-sep"></div>';
         if (CFG.can_payment && open) {
             html += '<h3>ثبت پرداخت (D13)</h3><div class="cpms-fin-form">' +
-                '<label>مبلغ (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-pay-amount" dir="ltr" min="1" step="any" value="' + dispVal(inv.balance) + '"></label>' +
+                '<label>مبلغ (' + MONEY_LABEL + ') <input type="text" inputmode="numeric" id="cpms-fin-pay-amount" dir="ltr" value="' + dispVal(inv.balance) + '"></label>' +
                 '<label>روش <select id="cpms-fin-pay-method">' +
                 '<option value="cash">نقدی</option><option value="card_to_card">کارت به کارت</option>' +
                 '<option value="card_pos">کارتخوان</option></select></label>' +
@@ -959,7 +1007,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (CFG.can_adjust && open) {
             html += '<h3>اصلاح فاکتور (D15)</h3><div class="cpms-fin-form">' +
                 '<label>نوع <select id="cpms-fin-adj-type"><option value="credit">اعتبار (کسر از بدهی)</option><option value="debit">بدهی (افزایش)</option></select></label>' +
-                '<label>مبلغ (' + MONEY_LABEL + ') <input type="number" id="cpms-fin-adj-amount" dir="ltr" min="1" step="any"></label>' +
+                '<label>مبلغ (' + MONEY_LABEL + ') <input type="text" inputmode="numeric" id="cpms-fin-adj-amount" dir="ltr"></label>' +
                 '<label>دلیل <input type="text" id="cpms-fin-adj-reason"></label>' +
                 '<button type="button" class="button" id="cpms-fin-adj-submit">ثبت اصلاح</button>' +
                 '</div>';
@@ -972,14 +1020,35 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     function paymentActions(p) {
         var btns = [];
         if (p.status === 'captured') {
-            if (CFG.can_void) { btns.push('<button class="button button-small" data-pact="void" data-id="' + p.id + '">ابطال</button>'); }
+            // CPMS-20261224-158 — ابطال پرداختِ روزهای گذشته با مجوزِ اصلاح مبلغ
+            // هم در دسترس است؛ روزِ پرداخت روی دکمه می‌نشیند تا handler مسیرِ درست را بردارد.
+            if (CFG.can_void || CFG.can_void_late) {
+                var paidDay = p.paid_at ? String(p.paid_at).slice(0, 10) : '';
+                btns.push('<button class="button button-small" data-pact="void" data-id="' + p.id + '" data-day="' + paidDay + '">ابطال</button>');
+            }
             if (CFG.can_refund) { btns.push('<button class="button button-small" data-pact="refund" data-id="' + p.id + '">بازپرداخت</button>'); }
+            if (CFG.can_correct && !(p.refunded_amount > 0)) { btns.push('<button class="button button-small" data-pact="correct" data-id="' + p.id + '">اصلاح مبلغ</button>'); }
+            // CPMS-20261224-158 (B5) — پنهان‌شدنِ دکمهٔ اصلاح برای پرداختِ بازپرداخت‌شده
+            // بی‌دلیل نمی‌ماند؛ توضیحِ کوتاه کنارِ ردیفِ پرداخت دیده می‌شود.
+            if (p.refunded_amount > 0) {
+                btns.push('<span class="cpms-fin-why">بازپرداخت‌شده؛ اصلاح مبلغ ممکن نیست</span>');
+            }
+        } else if (p.status === 'voided') {
+            btns.push('<span class="cpms-fin-why">ابطال‌شده</span>');
+        } else if (p.status === 'refunded') {
+            btns.push('<span class="cpms-fin-why">بازپرداخت‌شده</span>');
         }
         return btns.join(' ') || '—';
     }
 
     function bindInvoiceActions(inv) {
         var body = document.getElementById('cpms-fin-inv-body');
+        var earlier = document.createElement('p'); body.prepend(earlier);
+        api('GET', 'finance/summary?patient=' + Number(inv.patient_id) + '&exclude_visit=' + Number(inv.visit_id)).then(function(r){
+            if(r.__status !== 200){ earlier.textContent = 'دریافت بدهی قبلی ممکن نشد.'; return; }
+            earlier.textContent = 'مانده سایر فاکتورهای بیمار: ' + dispMoney(r.body.data.open_balances.total) + ' ';
+            var link = document.createElement('a'); link.href = '?page=cpms-finance&patient=' + Number(inv.patient_id) + '#balances'; link.textContent = 'دیدن فاکتورهای بیمار'; earlier.appendChild(link);
+        }).catch(function(){earlier.textContent = 'ارتباط با بخش مالی برقرار نشد.';});
         var payBtn = document.getElementById('cpms-fin-pay-submit');
         if (payBtn) {
             payBtn.addEventListener('click', function () {
@@ -1044,16 +1113,48 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
             btn.addEventListener('click', function () {
                 var id = parseInt(btn.getAttribute('data-id'), 10);
                 if (btn.getAttribute('data-pact') === 'void') {
-                    askPrompt('دلیل ابطال (الزامی — فقط همان روز ثبت امکان‌پذیر است):', {
+                    // CPMS-20261224-158 — پرداختِ غیرِ امروز (یا کاربری که فقط مجوزِ
+                    // اصلاح مبلغ دارد) از مسیرِ ابطالِ بدون جایگزین می‌رود؛ پرداختِ
+                    // امروز با مجوزِ ابطال از مسیرِ پیشین می‌رود.
+                    var paidDay = btn.getAttribute('data-day') || '';
+                    var useLateVoid = !CFG.can_void || (CFG.can_void_late && paidDay !== '' && paidDay !== CFG.today);
+                    askPrompt('دلیل ابطال (الزامی):', {
                         required: true,
                         requiredMessage: 'دلیل ابطال الزامی است.'
                     }).then(function (vr) {
                         if (vr === null) { return; }
-                        api('POST', 'payments/' + id + '/void', { reason: vr }).then(function (r) {
+                        api('POST', 'payments/' + id + (useLateVoid ? '/void-correction' : '/void'), { reason: vr }).then(function (r) {
                             if (r.__status !== 200) { notice(errMessage(r), 'error'); return; }
                             notice('پرداخت ابطال شد', 'success');
                             refreshAll();
                             openInvoice(inv.id);
+                        });
+                    });
+                } else if (btn.getAttribute('data-pact') === 'correct') {
+                    btn.disabled = true;
+                    askPrompt('دلیل اصلاح مبلغ (الزامی):', {
+                        required: true,
+                        requiredMessage: 'دلیل اصلاح مبلغ الزامی است.'
+                    }).then(function (cr) {
+                        if (cr === null) { btn.disabled = false; return; }
+                        var amtMsg = 'مبلغ درست به ' + MONEY_LABEL + ' (بزرگ‌تر از صفر):';
+                        return askPrompt(amtMsg, { inputMode: 'numeric', raw: true }).then(function (amt) {
+                            if (amt === null) { btn.disabled = false; return; }
+                            var amtRes = validateDispMoney(amt, {
+                                required: true, allowZero: false, min: 1, max: MAX_MONEY
+                            });
+                            if (!amtRes.ok) {
+                                notice('مبلغ درست: ' + amtRes.error, 'error');
+                                btn.disabled = false;
+                                return;
+                            }
+                            var headers = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
+                            api('POST', 'payments/' + id + '/correct', { reason: cr, amount: amtRes.value }, headers).then(function (r) {
+                                if (r.__status !== 200) { notice(errMessage(r), 'error'); btn.disabled = false; return; }
+                                notice('مبلغ پرداخت اصلاح شد', 'success');
+                                refreshAll();
+                                openInvoice(inv.id);
+                            }).catch(function () { notice('خطای شبکه', 'error'); btn.disabled = false; });
                         });
                     });
                 } else {

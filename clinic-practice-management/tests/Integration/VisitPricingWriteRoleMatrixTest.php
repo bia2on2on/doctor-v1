@@ -845,10 +845,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 — the manager membership binds the
-     * scope (RestClinicContext.php:335) and the preset holds no invoice capability (RolesAndCapabilities.php:174-180).
-     * Fails without: the read element at VisitPricingController.php:28; the scope guard stays, and the
-     * service deny that follows answers a different envelope, so removing one guard alone is hidden.
+     * Reached guard: the PRICE_READ_CAPS permission_callback on this route — the manager preset holds
+     * cpms_invoice_read but no cpms_invoice_create (CPMS-20261224-151), so the uniform role deny answers.
+     * Fails without: the INVOICE_CREATE element of PRICE_READ_CAPS; removal alone reopens the
+     * pricing context read for a read-only manager.
      */
     public function test_get_pricing_context_manager_denied(): void
     {
@@ -905,10 +905,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 for a bound manager scope
-     * (VisitPricingController.php:73, preset RolesAndCapabilities.php:174-180).
-     * Fails without: the read element at :73; the scope guard stays, and the service deny that follows answers
-     * a different envelope, so removing one guard alone is hidden.
+     * Reached guard: the PRICE_READ_CAPS permission_callback on this route — the manager preset holds
+     * cpms_invoice_read but no cpms_invoice_create (CPMS-20261224-151), so the uniform role deny answers.
+     * Fails without: the INVOICE_CREATE element of PRICE_READ_CAPS; removal alone reopens the
+     * pricing visits read for a read-only manager.
      */
     public function test_get_pricing_visits_manager_denied(): void
     {
@@ -1000,10 +1000,10 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: the cpms_invoice_read deny at RestBase.php:247-250 (VisitPricingController.php:85,
-     * manager preset RolesAndCapabilities.php:174-180).
-     * Fails without: the read element at :85 or the manager preset gap; the scope guard stays, so removing the
-     * capability alone is hidden.
+     * Reached guard: the PRICE_READ_CAPS permission_callback on this route — the manager preset holds
+     * cpms_invoice_read but no cpms_invoice_create (CPMS-20261224-151), so the uniform role deny answers.
+     * Fails without: the INVOICE_CREATE element of PRICE_READ_CAPS; removal alone reopens the
+     * itemized billing read for a read-only manager, and the service answers a 200 projection.
      */
     public function test_get_pricing_billing_manager_denied(): void
     {
@@ -1240,10 +1240,11 @@ final class VisitPricingWriteRoleMatrixTest extends WP_UnitTestCase
     }
 
     /**
-     * Reached guard: the loop at FinancePortalController.php:1583-1587 denies at cpms_finance_read; the manager
-     * preset holds neither cpms_finance_read nor cpms_invoice_read (RolesAndCapabilities.php:174-180).
-     * Fails without: the read list at FinancePortalController.php:70-73 or the preset gap; one capability alone
-     * is hidden by the other member of the pair.
+     * Reached guard: the BILLING_CAPS loop in FinancePortalController::permission() denies at
+     * cpms_invoice_create; the manager preset holds cpms_finance_read and cpms_invoice_read but no
+     * cpms_invoice_create (CPMS-20261224-151).
+     * Fails without: the INVOICE_CREATE element of BILLING_CAPS; removal alone reopens the
+     * itemized billing read for a read-only manager, and the service answers a 200 projection.
      */
     public function test_get_finance_billing_manager_denied(): void
     {

@@ -25,8 +25,9 @@ final class VisitPricingController extends RestBase {
 
     private const WRITE_PER_MINUTE = 30;
 
-    private const READ_CAPS  = [RolesAndCapabilities::INVOICE_READ];
-    private const WRITE_CAPS = [RolesAndCapabilities::INVOICE_READ, RolesAndCapabilities::INVOICE_CREATE];
+    private const READ_CAPS       = [RolesAndCapabilities::INVOICE_READ];
+    private const WRITE_CAPS      = [RolesAndCapabilities::INVOICE_READ, RolesAndCapabilities::INVOICE_CREATE];
+    private const PRICE_READ_CAPS = [RolesAndCapabilities::INVOICE_READ, RolesAndCapabilities::INVOICE_CREATE];
 
     public function __construct( private readonly VisitPricingService $pricing ) {
     }
@@ -39,7 +40,7 @@ final class VisitPricingController extends RestBase {
 				[
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->context( $r ),
-					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::READ_CAPS ),
+					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::PRICE_READ_CAPS ),
                     'args'                => [
                         'location_id'  => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
                         'clinician_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
@@ -72,7 +73,7 @@ final class VisitPricingController extends RestBase {
 				[
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->visits( $r ),
-					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::READ_CAPS ),
+					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::PRICE_READ_CAPS ),
                     'args'                => [
                         'clinician_id' => ['required' => false, 'type' => 'integer', 'sanitize_callback' => 'absint'],
                     ],
@@ -87,7 +88,7 @@ final class VisitPricingController extends RestBase {
 				[
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->billing( $r ),
-					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::READ_CAPS ),
+					'permission_callback' => fn ( WP_REST_Request $r ): bool|WP_Error => $this->permission( $r, self::PRICE_READ_CAPS ),
 				],
 			]
         );

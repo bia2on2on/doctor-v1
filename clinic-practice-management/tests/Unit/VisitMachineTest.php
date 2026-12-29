@@ -55,6 +55,8 @@ final class VisitMachineTest extends TestCase
             'V12 settled' => [V::AWAITING_PAYMENT, 'settled', 'system', V::PAID],
             'V13 waive' => [V::AWAITING_PAYMENT, 'waive', 'secretary', V::CHECKED_OUT],
             'V14 checkout after paid' => [V::PAID, 'check_out', 'secretary', V::CHECKED_OUT],
+            // CPMS-20261224-152
+            'payment correction unsettles paid visit' => [V::PAID, 'unsettled', 'system', V::AWAITING_PAYMENT],
         ];
     }
 

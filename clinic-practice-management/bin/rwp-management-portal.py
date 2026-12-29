@@ -25,6 +25,11 @@ Covered:
   C11 neutral refusal wording for portal staff enrollment and for clinician
       account linking (no target-class disclosure),
   C12 patient portal display name (first/last name, then the generic greeting).
+  C13 patient debt screens (search, grouped patient total, Jalali typed and
+      calendar date entry, earlier debt in invoice detail and the queue
+      drawer, doctor own-patient scope, manager invoice read, no write form).
+  C14 payment-amount correction (secretary, later day, original receipt
+      date kept, voided history with reason/actor/time, cancel at 390px).
 
 On an exception the script prints one bounded MP_DIAG line (stage + URL) and
 still writes results.json, so the failure is visible in the evidence comment
@@ -273,12 +278,24 @@ def write_building_fixture(slug_prefix):
     wp("user", "add-role", manager_login, "cpms_manager")
     _create_user(patient_named_login, password, "cpms_patient")
     _create_user(patient_unnamed_login, password, "cpms_patient")
+    secretary_login = f"b1sec_{tag}"
+    doctor_login = f"b1doc_{tag}"
+    _create_user(secretary_login, password, "cpms_secretary")
+    _create_user(doctor_login, password, "cpms_doctor")
     named_id = wp("user", "get", patient_named_login, "--field=ID")
     wp_eval(f"update_user_meta({int(named_id)}, 'first_name', 'سارا'); update_user_meta({int(named_id)}, 'last_name', 'محمدی');")
+    # CPMS-20261224-151 — debt fixture identifiers, unique per run via the tag.
+    mobile_seed = int(tag, 16) % 9000000 + 1000000
+    other_seed = mobile_seed + 1111111 if mobile_seed < 8888888 else mobile_seed - 1111111
+    debt_mrn = f"B1-{tag.upper()}"
+    debt_mrn_other = f"B1-{tag.upper()}-X"
+    debt_mobile = f"0912{mobile_seed:07d}"
+    debt_mobile_other = f"0912{other_seed:07d}"
+    debt_inv_other = f"B1-{tag.upper()}-O"
 
     org_slug = f"{slug_prefix}-{secrets.token_hex(4)}"
     code = r'''
-list($org_slug, $req_login, $mgr_login, $adm_login) = [getenv("B_ORG_SLUG"), getenv("B_REQ_LOGIN"), getenv("B_MGR_LOGIN"), getenv("B_ADM_LOGIN")];
+list($org_slug, $req_login, $mgr_login, $adm_login, $sec_login, $doc_login, $pat_login, $pat_mrn, $pat_mobile, $pat2_mrn, $pat2_mobile, $inv2_number) = [getenv("B_ORG_SLUG"), getenv("B_REQ_LOGIN"), getenv("B_MGR_LOGIN"), getenv("B_ADM_LOGIN"), getenv("B_SEC_LOGIN"), getenv("B_DOC_LOGIN"), getenv("B_PAT_LOGIN"), getenv("B_PAT_MRN"), getenv("B_PAT_MOBILE"), getenv("B_PAT2_MRN"), getenv("B_PAT2_MOBILE"), getenv("B_INV2_NUMBER")];
 $db  = \ClinicCore\Bootstrap\App::db();
 $now = $db->nowUtcSql();
 $req = get_user_by("login", $req_login);
@@ -329,10 +346,71 @@ try {
     exit(1);
 }
 \ClinicCore\Bootstrap\App::membership_service()->create_membership($clinic_id, (int) $mgr->ID, 'cpms_manager');
+$sec = get_user_by("login", $sec_login);
+$doc = get_user_by("login", $doc_login);
+$pat_wp = get_user_by("login", $pat_login);
+if (!$sec instanceof WP_User || !$doc instanceof WP_User || !$pat_wp instanceof WP_User) { fwrite(STDERR, "debt fixture user missing\n"); exit(1); }
+\ClinicCore\Bootstrap\App::membership_service()->create_membership($clinic_id, (int) $sec->ID, 'cpms_secretary');
+\ClinicCore\Bootstrap\App::membership_service()->create_membership($clinic_id, (int) $doc->ID, 'cpms_doctor');
+\ClinicCore\Bootstrap\App::replaceExplicitScope(\ClinicCore\Application\Scope\ClinicScope::forClinic($clinic_id));
+try {
+    if (!$db->insert("cpms_clinicians", ["clinic_id" => $clinic_id, "wp_user_id" => (int) $doc->ID, "full_name" => "پزشک بدهی", "is_active" => 1, "created_at" => $now, "updated_at" => $now])) { throw new \RuntimeException("clinician insert failed"); }
+    $clinician_id = (int) $db->wpdb_last_insert_id();
+    if (!$db->insert("cpms_patients", ["clinic_id" => $clinic_id, "mrn" => $pat_mrn, "first_name" => "سارا", "last_name" => "محمدی", "mobile" => $pat_mobile, "status" => "active", "created_at" => $now, "updated_at" => $now])) { throw new \RuntimeException("patient insert failed"); }
+    $patient_id = (int) $db->wpdb_last_insert_id();
+    $visit_service = \ClinicCore\Bootstrap\App::visitService();
+    $clinical_service = \ClinicCore\Bootstrap\App::clinicalService();
+    $finance_service = \ClinicCore\Bootstrap\App::financeService();
+    $complete_visit = function (int $visit_id) use ($clinical_service, $visit_service, $doc): void {
+        $visit_service->transition((int) $doc->ID, $visit_id, 'call');
+        $visit_service->transition((int) $doc->ID, $visit_id, 'start');
+        $clinical_service->addNote((int) $doc->ID, $visit_id, ["category" => "chief_complaint", "visibility" => "patient_visible", "content_text" => "درد و تهوع"]);
+        $clinical_service->completeConsultation((int) $doc->ID, $visit_id);
+    };
+    $uuid = function (): string {
+        $d = static fn (int $len): string => bin2hex(random_bytes((int) ceil($len / 2)));
+        return sprintf('%s-%s-4%s-%s-%s', $d(8), $d(4), substr($d(3), 0, 3), substr($d(4), 0, 4), $d(12));
+    };
+    $visit_old = (int) $visit_service->walkIn((int) $sec->ID, $patient_id, $clinician_id)["id"];
+    $complete_visit($visit_old);
+    $inv_old = $finance_service->issueInvoice((int) $sec->ID, ["visit_id" => $visit_old, "items" => [["description" => "ویزیت", "unit_price" => 400000]]]);
+    $db->update("cpms_visits", ["visit_date" => "2026-01-05", "created_at" => "2026-01-05 10:00:00", "updated_at" => "2026-01-05 10:00:00"], ["id" => $visit_old], true);
+    $db->update("cpms_invoices", ["created_at" => "2026-01-05 10:00:00", "updated_at" => "2026-01-05 10:00:00"], ["id" => (int) $inv_old["id"]], true);
+    $visit_new = (int) $visit_service->walkIn((int) $sec->ID, $patient_id, $clinician_id)["id"];
+    $complete_visit($visit_new);
+    $inv_new = $finance_service->issueInvoice((int) $sec->ID, ["visit_id" => $visit_new, "items" => [["description" => "ویزیت", "unit_price" => 600000]]]);
+    $payment_new = $finance_service->recordPayment((int) $sec->ID, (int) $inv_new["id"], ["amount" => 100000, "method" => "cash"], $uuid());
+    $db->update("cpms_payments", ["paid_at" => "2026-02-11 06:00:00", "created_at" => "2026-02-11 06:00:00"], ["id" => (int) $payment_new["payment_id"]], true);
+    $db->update("cpms_visits", ["visit_date" => "2026-02-10", "created_at" => "2026-02-10 10:00:00", "updated_at" => "2026-02-10 10:00:00"], ["id" => $visit_new], true);
+    $db->update("cpms_invoices", ["created_at" => "2026-02-10 10:00:00", "updated_at" => "2026-02-10 10:00:00"], ["id" => (int) $inv_new["id"]], true);
+    $visit_today = (int) $visit_service->walkIn((int) $sec->ID, $patient_id, $clinician_id)["id"];
+    $location_id = (int) $db->fetchValue("SELECT id FROM " . $db->table("cpms_locations") . " WHERE clinic_id = %d ORDER BY id LIMIT 1", [$clinic_id]);
+    if ($location_id <= 0) { throw new \RuntimeException("location missing"); }
+    if (!$db->insert("cpms_clinicians", ["clinic_id" => $clinic_id, "wp_user_id" => null, "full_name" => "پزشک دوم", "is_active" => 1, "created_at" => $now, "updated_at" => $now])) { throw new \RuntimeException("second clinician insert failed"); }
+    $clinician2_id = (int) $db->wpdb_last_insert_id();
+    if (!$db->insert("cpms_patients", ["clinic_id" => $clinic_id, "mrn" => $pat2_mrn, "first_name" => "رضا", "last_name" => "کریمی", "mobile" => $pat2_mobile, "status" => "active", "created_at" => $now, "updated_at" => $now])) { throw new \RuntimeException("second patient insert failed"); }
+    $patient2_id = (int) $db->wpdb_last_insert_id();
+    if (!$db->insert("cpms_visits", ["clinic_id" => $clinic_id, "location_id" => $location_id, "clinician_id" => $clinician2_id, "patient_id" => $patient2_id, "source" => "walk_in", "status" => "consultation_completed", "visit_date" => "2026-02-12", "check_in_at" => "2026-02-12 09:00:00", "consultation_completed_at" => "2026-02-12 09:30:00", "created_at" => "2026-02-12 09:00:00", "updated_at" => "2026-02-12 09:00:00"])) { throw new \RuntimeException("second visit insert failed"); }
+    $visit2_id = (int) $db->wpdb_last_insert_id();
+    if (!$db->insert("cpms_invoices", ["clinic_id" => $clinic_id, "location_id" => $location_id, "invoice_number" => $inv2_number, "patient_id" => $patient2_id, "visit_id" => $visit2_id, "status" => "open", "subtotal" => 700000, "total" => 700000, "paid_amount" => 0, "balance" => 700000, "issued_by_wp_user_id" => (int) $sec->ID, "created_at" => "2026-02-12 10:00:00", "updated_at" => "2026-02-12 10:00:00"])) { throw new \RuntimeException("second invoice insert failed"); }
+    $inv2_id = (int) $db->wpdb_last_insert_id();
+    if (!$db->insert("cpms_invoice_items", ["invoice_id" => $inv2_id, "description" => "ویزیت", "quantity" => 1, "unit_price" => 700000, "amount" => 700000])) { throw new \RuntimeException("second item insert failed"); }
+} catch (\Throwable $e) {
+    fwrite(STDERR, "debt fixture failed: " . $e->getMessage() . "\n");
+    exit(1);
+}
 echo "BUILDING_FIXTURE=" . wp_json_encode([
     "org_id" => $org_id,
     "clinic_id" => $clinic_id,
     "admin_id" => (int) $adm->ID,
+    "debt_patient_id" => $patient_id,
+    "debt_mrn" => $pat_mrn,
+    "debt_mobile" => $pat_mobile,
+    "debt_inv_old" => (string) $inv_old["invoice_number"],
+    "debt_inv_new" => (string) $inv_new["invoice_number"],
+    "debt_inv_other" => $inv2_number,
+    "debt_payment" => (string) $payment_new["payment_number"],
+    "debt_visit_today" => $visit_today,
     "portal_url" => \ClinicCore\Frontend\ManagementPortalShell::portal_url(),
     "patient_portal_url" => \ClinicCore\Frontend\PatientPortalShell::portal_url(),
 ]) . PHP_EOL;
@@ -342,6 +420,14 @@ echo "BUILDING_FIXTURE=" . wp_json_encode([
     env["B_REQ_LOGIN"] = requester_login
     env["B_MGR_LOGIN"] = manager_login
     env["B_ADM_LOGIN"] = admin_login
+    env["B_SEC_LOGIN"] = secretary_login
+    env["B_DOC_LOGIN"] = doctor_login
+    env["B_PAT_LOGIN"] = patient_named_login
+    env["B_PAT_MRN"] = debt_mrn
+    env["B_PAT_MOBILE"] = debt_mobile
+    env["B_PAT2_MRN"] = debt_mrn_other
+    env["B_PAT2_MOBILE"] = debt_mobile_other
+    env["B_INV2_NUMBER"] = debt_inv_other
     proc = subprocess.run(
         ["wp", "eval", code, f"--path={WP_DIR}", "--allow-root"],
         capture_output=True, text=True, timeout=180, env=env,
@@ -359,6 +445,8 @@ echo "BUILDING_FIXTURE=" . wp_json_encode([
         "patient_email": f"{patient_named_login}@acc.local",
         "patient_named_login": patient_named_login,
         "patient_unnamed_login": patient_unnamed_login,
+        "secretary_login": secretary_login,
+        "doctor_login": doctor_login,
         "password": password,
     })
     return fixture
@@ -435,6 +523,14 @@ def click_pending(page, op, contact):
 
 
 def login(page, user, password):
+    # A stale .maintenance marker (left by an interrupted wp-cli eval on a
+    # local fixture) makes wp-login.php answer 503 without the form; the
+    # harness owns this fixture site, so clear the marker before logging in.
+    if WP_DIR:
+        try:
+            os.remove(os.path.join(WP_DIR, ".maintenance"))
+        except OSError:
+            pass
     page.goto(f"{BASE}/wp-login.php", wait_until="domcontentloaded")
     page.fill("#user_login", user)
     page.fill("#user_pass", password)
@@ -902,8 +998,255 @@ def main():
             check(f"B{label}.patient_fallback_name", who_unnamed.strip() == "کاربر گرامی", who_unnamed.strip())
             shot_overflow(bpage, f"patient-fallback-{label}")
 
+        def debt_pass(width, label):
+            # CPMS-20261224-151 — patient debt screens on the finance page.
+            bpage.set_viewport_size({"width": width, "height": 900 if width > 390 else 844})
+            finance_url = f"{BASE}/wp-admin/admin.php?page=cpms-finance"
+            fa_400 = "۴۰۰٬۰۰۰"
+            fa_500 = "۵۰۰٬۰۰۰"
+            fa_900 = "۹۰۰٬۰۰۰"
+
+            def balances_ready():
+                bpage.wait_for_function(
+                    "() => { const t = document.querySelector('#cpms-fin-balances-tbody'); return t && !t.textContent.includes('در حال بارگذاری'); }",
+                    timeout=20000,
+                )
+
+            def balances_text():
+                return bpage.locator("#cpms-fin-balances-tbody").inner_text()
+
+            def open_balances():
+                bpage.goto(finance_url, wait_until="domcontentloaded")
+                bpage.wait_for_timeout(600)
+                STATE["url"] = bpage.url
+                bpage.locator('[data-tab="balances"]').click()
+                balances_ready()
+
+            def wait_balances(present="", absent=""):
+                bpage.wait_for_function(
+                    "(args) => { const t = document.querySelector('#cpms-fin-balances-tbody'); if (!t) return false; const s = t.textContent; if (args[0] && !s.includes(args[0])) return false; if (args[1] && s.includes(args[1])) return false; return true; }",
+                    arg=[present, absent],
+                    timeout=20000,
+                )
+
+            def search_debts(term, present="", absent=""):
+                bpage.fill("#debt-q", term)
+                bpage.locator("#debt-search button:text-is('جستجو')").first.click()
+                wait_balances(present, absent)
+                bpage.wait_for_timeout(300)
+
+            stage(f"D{label}.secretary_search")
+            check(f"D{label}.secretary_login_ok", switch_login(bfixture["secretary_login"], bfixture["password"]), bpage.url)
+            open_balances()
+            search_debts(bfixture["debt_mobile"], bfixture["debt_inv_new"], "رضا کریمی")
+            listed = balances_text()
+            check(f"D{label}.secretary_grouped_patient_total", has_text(listed, "جمع بدهی: " + fa_900), listed[:300])
+            check(f"D{label}.secretary_row_balances", has_text(listed, fa_400) and has_text(listed, fa_500), listed[:300])
+            check(
+                f"D{label}.secretary_invoice_numbers",
+                bfixture["debt_inv_old"] in listed and bfixture["debt_inv_new"] in listed,
+                {k: bfixture[k] for k in ("debt_inv_old", "debt_inv_new")},
+            )
+            check(f"D{label}.secretary_search_excludes_other", not has_text(listed, "رضا کریمی"), "second patient absent after mobile search")
+            count_text = bpage.locator("#debt-count").inner_text()
+            check(f"D{label}.secretary_count_two", has_text(count_text, "۲ فاکتور"), count_text)
+            shot_overflow(bpage, f"debt-{label}-listed")
+
+            stage(f"D{label}.jalali_typed_start")
+            start_entry = bpage.locator("span.cpms-jalali-field:has(#debt-start) .cpms-jalali-entry")
+            enhanced = bpage.locator("#debt-start").get_attribute("data-cpms-jalali-enhanced")
+            check(f"D{label}.jalali_start_enhanced", enhanced == "1", str(enhanced))
+            start_entry.fill("۱۴۰۴/۱۱/۲۱")
+            start_entry.press("Enter")
+            start_entry.press("Escape")
+            typed_value = bpage.locator("#debt-start").input_value()
+            check(f"D{label}.jalali_typed_start_value", typed_value == "2026-02-10", typed_value)
+
+            stage(f"D{label}.jalali_calendar_end")
+            end_trigger = bpage.locator("span.cpms-jalali-field:has(#debt-end) .cpms-jalali-trigger")
+            end_trigger.click()
+            popup = bpage.locator("span.cpms-jalali-field:has(#debt-end) .cpms-jalali-popup")
+            popup.wait_for(state="visible", timeout=20000)
+            popup.locator('select[aria-label="ماه"]').select_option(value="12")
+            popup.locator('select[aria-label="سال"]').select_option(value="1404")
+            popup.locator(".cpms-jalali-days button.cpms-jalali-day").nth(8).click()
+            picked_value = bpage.locator("#debt-end").input_value()
+            check(f"D{label}.jalali_calendar_end_value", picked_value == "2026-02-28", picked_value)
+            bpage.locator("#debt-search button:text-is('جستجو')").first.click()
+            wait_balances(bfixture["debt_inv_new"], bfixture["debt_inv_old"])
+            bpage.wait_for_timeout(300)
+            filtered = balances_text()
+            check(f"D{label}.date_filter_rows_narrowed", bfixture["debt_inv_new"] in filtered and bfixture["debt_inv_old"] not in filtered, filtered[:300])
+            check(f"D{label}.date_filter_patient_total_kept", has_text(filtered, "جمع بدهی: " + fa_900), filtered[:300])
+            filtered_count = bpage.locator("#debt-count").inner_text()
+            check(f"D{label}.date_filter_count_one", has_text(filtered_count, "۱ فاکتور"), filtered_count)
+            shot_overflow(bpage, f"debt-{label}-filtered")
+
+            stage(f"D{label}.empty_state")
+            search_debts("ناموجود۹۹۹", "بدهی بازی وجود ندارد.")
+            empty_seen = wait_text("بدهی بازی وجود ندارد.")
+            check(f"D{label}.empty_state_seen", empty_seen, bpage.url)
+            shot_overflow(bpage, f"debt-{label}-empty")
+
+            stage(f"D{label}.invoice_detail")
+            open_balances()
+            search_debts(bfixture["debt_mobile"], bfixture["debt_inv_new"], "رضا کریمی")
+            bpage.locator("#cpms-fin-balances-tbody button[data-inv]").first.click()
+            bpage.wait_for_function(
+                "(num) => { const t = document.querySelector('#cpms-fin-inv-body'); return t && t.textContent.includes(num); }",
+                arg=bfixture["debt_payment"],
+                timeout=20000,
+            )
+            bpage.wait_for_function(
+                "() => { const t = document.querySelector('#cpms-fin-inv-body'); return t && t.textContent.includes('مانده سایر فاکتورهای بیمار:'); }",
+                timeout=20000,
+            )
+            detail_text = bpage.locator("#cpms-fin-inv-body").inner_text()
+            check(f"D{label}.detail_payment_number", bfixture["debt_payment"] in detail_text, bfixture["debt_payment"])
+            check(f"D{label}.detail_payment_date", has_text(detail_text, "تاریخ پرداخت") and has_text(detail_text, "۱۴۰۴/۱۱/۲۲"), detail_text[:400])
+            check(f"D{label}.detail_earlier_debt", has_text(detail_text, "مانده سایر فاکتورهای بیمار:") and has_text(detail_text, fa_400), detail_text[:300])
+            check(f"D{label}.detail_secretary_payment_form", bpage.locator("#cpms-fin-pay-submit").count() == 1, "payment form present for secretary")
+            shot_overflow(bpage, f"debt-{label}-detail")
+            bpage.locator("#cpms-fin-inv-close").click()
+
+            stage(f"D{label}.queue_earlier_debt")
+            bpage.goto(f"{BASE}/wp-admin/admin.php?page=cpms-queue", wait_until="domcontentloaded")
+            bpage.wait_for_timeout(600)
+            bpage.wait_for_function(
+                "() => { const t = document.querySelector('#cpms-q-tbody'); return t && t.textContent.includes('سارا محمدی'); }",
+                timeout=20000,
+            )
+            bpage.locator("#cpms-q-tbody tr").filter(has_text="سارا محمدی").locator('button[data-act="open"]').first.click()
+            queue_seen = wait_text("مانده سایر فاکتورهای بیمار:")
+            check(f"D{label}.queue_earlier_seen", queue_seen, bpage.url)
+            drawer_text = bpage.locator("#cpms-q-drawer-body").inner_text()
+            check(f"D{label}.queue_earlier_total", has_text(drawer_text, fa_900), drawer_text[:300])
+            queue_link = bpage.locator("#cpms-q-drawer-body a").filter(has_text="دیدن فاکتورهای بیمار").count()
+            check(f"D{label}.queue_earlier_link", queue_link >= 1, str(queue_link))
+            shot_overflow(bpage, f"debt-{label}-queue")
+            bpage.locator("#cpms-q-drawer-close").click()
+
+            stage(f"D{label}.doctor_scope")
+            check(f"D{label}.doctor_login_ok", switch_login(bfixture["doctor_login"], bfixture["password"]), bpage.url)
+            open_balances()
+            doctor_text = balances_text()
+            check(f"D{label}.doctor_sees_own_total", has_text(doctor_text, "سارا محمدی") and has_text(doctor_text, fa_900), doctor_text[:300])
+            check(f"D{label}.doctor_excludes_other_patient", not has_text(doctor_text, "رضا کریمی"), "second patient absent for doctor")
+            search_debts(bfixture["debt_mobile"], bfixture["debt_inv_new"], "رضا کریمی")
+            check(f"D{label}.doctor_search_own_rows", bfixture["debt_inv_new"] in balances_text(), bfixture["debt_inv_new"])
+            shot_overflow(bpage, f"debt-{label}-doctor")
+
+            stage(f"D{label}.manager_read")
+            check(f"D{label}.manager_login_ok", switch_login(bfixture["manager_login"], bfixture["password"]), bpage.url)
+            open_balances()
+            search_debts(bfixture["debt_mobile"], bfixture["debt_inv_new"], "رضا کریمی")
+            manager_text = balances_text()
+            check(f"D{label}.manager_grouped_total", has_text(manager_text, "جمع بدهی: " + fa_900), manager_text[:300])
+            bpage.locator("#cpms-fin-balances-tbody button[data-inv]").first.click()
+            bpage.wait_for_function(
+                "(num) => { const t = document.querySelector('#cpms-fin-inv-body'); return t && t.textContent.includes(num); }",
+                arg=bfixture["debt_payment"],
+                timeout=20000,
+            )
+            bpage.wait_for_timeout(500)
+            manager_detail = bpage.locator("#cpms-fin-inv-body").inner_text()
+            check(f"D{label}.manager_invoice_read", bfixture["debt_payment"] in manager_detail and has_text(manager_detail, "ویزیت"), manager_detail[:300])
+            check(f"D{label}.manager_no_payment_form", bpage.locator("#cpms-fin-pay-submit").count() == 0, "payment form absent for manager")
+            check(f"D{label}.manager_no_adjust_form", bpage.locator("#cpms-fin-adj-submit").count() == 0, "adjustment form absent for manager")
+            shot_overflow(bpage, f"debt-{label}-manager")
+            bpage.locator("#cpms-fin-inv-close").click()
+
+
+        def correction_pass(width, label):
+            # CPMS-20261224-152 — payment-amount correction journey. The
+            # fixture payment is backdated (paid_at 2026-02-11), so the
+            # correction happens on a later day than the receipt.
+            bpage.set_viewport_size({"width": width, "height": 844 if width == 390 else 900})
+            finance_url = f"{BASE}/wp-admin/admin.php?page=cpms-finance"
+
+            def balances_ready_c():
+                bpage.wait_for_function(
+                    "() => { const t = document.querySelector('#cpms-fin-balances-tbody'); return t && !t.textContent.includes('در حال بارگذاری'); }",
+                    timeout=20000,
+                )
+
+            def open_invoice_detail_c():
+                bpage.goto(finance_url, wait_until="domcontentloaded")
+                bpage.wait_for_timeout(600)
+                STATE["url"] = bpage.url
+                bpage.locator('[data-tab="balances"]').click()
+                balances_ready_c()
+                bpage.fill("#debt-q", bfixture["debt_mobile"])
+                bpage.locator("#debt-search button:text-is('جستجو')").first.click()
+                bpage.wait_for_function(
+                    "(num) => { const t = document.querySelector('#cpms-fin-balances-tbody'); return t && t.textContent.includes(num); }",
+                    arg=bfixture["debt_inv_new"],
+                    timeout=20000,
+                )
+                bpage.wait_for_timeout(300)
+                bpage.locator("#cpms-fin-balances-tbody button[data-inv]").first.click()
+                bpage.wait_for_function(
+                    "() => { const t = document.querySelector('#cpms-fin-inv-body'); return t && t.textContent.includes('پرداخت‌ها'); }",
+                    timeout=20000,
+                )
+                bpage.wait_for_timeout(500)
+
+            stage(f"E{label}.correction")
+            check(f"E{label}.secretary_login_ok", switch_login(bfixture["secretary_login"], bfixture["password"]), bpage.url)
+            open_invoice_detail_c()
+            btn = bpage.locator('button[data-pact="correct"]')
+            check(f"E{label}.correct_button_present", btn.count() == 1, f"count={btn.count()}")
+            if label == "1280":
+                btn.first.click()
+                bpage.locator(".cpms-dialog__input").wait_for(state="visible", timeout=20000)
+                bpage.locator(".cpms-dialog__input").fill("مبلغ اشتباه ثبت شده بود")
+                bpage.locator(".cpms-dialog__btn--primary").click()
+                bpage.locator(".cpms-dialog__input").wait_for(state="visible", timeout=20000)
+                # Persian digits without a thousands separator: the shared
+                # money validator accepts digits, not grouping separators.
+                bpage.locator(".cpms-dialog__input").fill("۲۵۰۰۰۰")
+                bpage.locator(".cpms-dialog__btn--primary").click()
+                bpage.wait_for_function(
+                    "() => { const t = document.querySelector('#cpms-fin-notice'); return t && t.textContent.includes('مبلغ پرداخت اصلاح شد'); }",
+                    timeout=20000,
+                )
+                check(f"E{label}.correction_notice", True, "success notice shown")
+                bpage.wait_for_function(
+                    "() => { const t = document.querySelector('#cpms-fin-inv-body'); return t && t.textContent.includes('تاریخچه پرداخت‌های ابطال‌شده'); }",
+                    timeout=20000,
+                )
+                bpage.wait_for_timeout(500)
+                detail = bpage.locator("#cpms-fin-inv-body").inner_text()
+                check(f"E{label}.voided_history_reason", has_text(detail, "مبلغ اشتباه ثبت شده بود"), detail[:400])
+                check(f"E{label}.voided_history_actor", has_text(detail, bfixture["secretary_login"]), detail[:400])
+                check(f"E{label}.voided_history_number", has_text(detail, bfixture["debt_payment"]), detail[:400])
+                check(f"E{label}.corrected_amount_shown", has_text(detail, "۲۵۰٬۰۰۰"), detail[:400])
+                check(f"E{label}.balance_after_correction", has_text(detail, "۳۵۰٬۰۰۰"), detail[:400])
+            else:
+                # 390px: history from the 1280px correction stays visible; the
+                # dialog opens and cancel leaves amounts untouched.
+                detail = bpage.locator("#cpms-fin-inv-body").inner_text()
+                check(
+                    f"E{label}.voided_history_visible_390",
+                    has_text(detail, "تاریخچه پرداخت‌های ابطال‌شده") and has_text(detail, "مبلغ اشتباه ثبت شده بود"),
+                    detail[:400],
+                )
+                btn.first.click()
+                bpage.locator(".cpms-dialog__input").wait_for(state="visible", timeout=20000)
+                bpage.locator(".cpms-dialog__input").fill("انصراف از اصلاح")
+                bpage.locator("button:text-is('انصراف')").first.click()
+                bpage.wait_for_timeout(800)
+                detail2 = bpage.locator("#cpms-fin-inv-body").inner_text()
+                check(f"E{label}.cancel_keeps_amounts", has_text(detail2, "۲۵۰٬۰۰۰"), detail2[:300])
+            shot_overflow(bpage, f"correction-{label}")
+            bpage.locator("#cpms-fin-inv-close").click()
+
         building_pass(1280, "1280")
         building_pass(390, "390")
+        debt_pass(1280, "1280")
+        debt_pass(390, "390")
+        correction_pass(1280, "1280")
+        correction_pass(390, "390")
         bpage.close()
 
         context.close()
