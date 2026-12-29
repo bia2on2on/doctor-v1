@@ -89,6 +89,7 @@ def stage(name):
 
 
 def check(name, ok, detail=""):
+    detail = _scrub(detail)
     results.append({"check": name, "ok": bool(ok), "detail": str(detail)[:1200]})
     print(("PASS " if ok else "FAIL ") + name + (" — " + str(detail)[:1200] if detail else ""), flush=True)
 
@@ -104,25 +105,59 @@ def dump_results(fixture=None):
         }
         os.makedirs(f"{OUT}/logs", exist_ok=True)
         with open(f"{OUT}/logs/management-portal-results.json", "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.write(_scrub(json.dumps(payload, ensure_ascii=False, indent=2)))
         print("MP_RESULTS=" + json.dumps({"stage": STATE["stage"], "checks": len(results),
                                           "failed": [r["check"] for r in results if not r["ok"]]},
                                          ensure_ascii=False), flush=True)
     except OSError as exc:  # evidence is best-effort; never mask the real failure
-        print(f"MP_RESULTS_WRITE_FAILED: {exc}", flush=True)
+        print(f"MP_RESULTS_WRITE_FAILED: {_scrub(exc)}", flush=True)
 
 
-def wp(*args, tolerate_failure=False, stdin_text=None):
+_SECRET_VALUES = []
+
+
+def _register_secret(value):
+    if value and value not in _SECRET_VALUES:
+        _SECRET_VALUES.append(value)
+
+
+def _scrub(text):
+    """Mask registered secret values and --user_pass=... argument shapes
+    in text that is about to reach stdout, a log file or an annotation."""
+    out = str(text)
+    for secret in _SECRET_VALUES:
+        out = out.replace(secret, "***")
+    return re.sub(r"--user_pass=\S+", "--user_pass=***", out)
+
+
+def _masked_command(args):
+    return " ".join(_scrub(arg) for arg in args)
+
+
+def _create_user(login, password, role):
+    """Provision one account through wp eval. The password travels in the
+    process environment (getenv on the PHP side), so it stays out of argv,
+    out of the command echo on failure, and out of process listings."""
+    _register_secret(password)
+    code = (
+        "$uid = wp_create_user(getenv('MP_NEW_LOGIN'), (string) getenv('MP_NEW_PASS'), getenv('MP_NEW_LOGIN') . '@acc.local');\n"
+        "if (is_wp_error($uid)) { fwrite(STDERR, \"user create failed\n\"); exit(1); }\n"
+        "(new WP_User((int) $uid))->set_role(getenv('MP_NEW_ROLE'));\n"
+    )
+    wp("eval", code, env={**os.environ, "MP_NEW_LOGIN": login, "MP_NEW_PASS": password, "MP_NEW_ROLE": role})
+
+
+def wp(*args, tolerate_failure=False, stdin_text=None, env=None):
     if not WP_DIR:
         raise RuntimeError("WP_DIR is not set")
     proc = subprocess.run(
         ["wp", *args, f"--path={WP_DIR}", "--allow-root"],
-        capture_output=True, text=True, timeout=180, input=stdin_text,
+        capture_output=True, text=True, timeout=180, input=stdin_text, env=env,
     )
     if proc.returncode != 0:
         if tolerate_failure:
             return ""
-        raise RuntimeError("wp " + " ".join(args) + f" failed rc={proc.returncode}: {proc.stderr[:400]}")
+        raise RuntimeError("wp " + _masked_command(args) + f" failed rc={proc.returncode}: {_scrub(proc.stderr[:400])}")
     return (proc.stdout or "").strip()
 
 
@@ -135,9 +170,10 @@ def write_fixture(slug_prefix):
     real Management Portal page; return the fixture as JSON."""
     login = "mp_mgr_" + secrets.token_hex(4)
     password = "Acceptance-2026!" + secrets.token_hex(2)
-    # `wp user create` sends nothing unless --send-email is passed; this WP-CLI has no
-    # --skip-email flag (it aborted the whole fixture before any browser step).
-    wp("user", "create", login, f"{login}@acc.local", f"--user_pass={password}", "--role=subscriber")
+    _register_secret(password)
+    # Provisioned through wp eval with the password in the environment:
+    # argv would carry it into failure messages and process listings.
+    _create_user(login, password, "subscriber")
 
     org_slug = f"{slug_prefix}-{secrets.token_hex(4)}"
     code = r'''
@@ -210,10 +246,10 @@ echo "MP_FIXTURE=" . wp_json_encode([
         capture_output=True, text=True, timeout=180, env=env,
     )
     if proc.returncode != 0:
-        raise RuntimeError("fixture failed: " + (proc.stderr or proc.stdout)[:600])
+        raise RuntimeError("fixture failed: " + _scrub((proc.stderr or proc.stdout)[:600]))
     marker = next((ln for ln in proc.stdout.splitlines() if ln.startswith("MP_FIXTURE=")), "")
     if not marker:
-        raise RuntimeError("fixture marker missing: " + proc.stdout[:400])
+        raise RuntimeError("fixture marker missing: " + _scrub(proc.stdout[:400]))
     fixture = json.loads(marker.split("=", 1)[1])
     fixture["password"] = password
     return fixture
@@ -230,12 +266,13 @@ def write_building_fixture(slug_prefix):
     patient_named_login = f"b1patn_{tag}"
     patient_unnamed_login = f"b1patu_{tag}"
     password = "Acceptance-2026!" + secrets.token_hex(2)
-    wp("user", "create", requester_login, f"{requester_login}@acc.local", f"--user_pass={password}", "--role=subscriber")
-    wp("user", "create", manager_login, f"{manager_login}@acc.local", f"--user_pass={password}", "--role=subscriber")
-    wp("user", "create", admin_login, f"{admin_login}@acc.local", f"--user_pass={password}", "--role=administrator")
+    _register_secret(password)
+    _create_user(requester_login, password, "subscriber")
+    _create_user(manager_login, password, "subscriber")
+    _create_user(admin_login, password, "administrator")
     wp("user", "add-role", manager_login, "cpms_manager")
-    wp("user", "create", patient_named_login, f"{patient_named_login}@acc.local", f"--user_pass={password}", "--role=cpms_patient")
-    wp("user", "create", patient_unnamed_login, f"{patient_unnamed_login}@acc.local", f"--user_pass={password}", "--role=cpms_patient")
+    _create_user(patient_named_login, password, "cpms_patient")
+    _create_user(patient_unnamed_login, password, "cpms_patient")
     named_id = wp("user", "get", patient_named_login, "--field=ID")
     wp_eval(f"update_user_meta({int(named_id)}, 'first_name', 'سارا'); update_user_meta({int(named_id)}, 'last_name', 'محمدی');")
 
@@ -310,10 +347,10 @@ echo "BUILDING_FIXTURE=" . wp_json_encode([
         capture_output=True, text=True, timeout=180, env=env,
     )
     if proc.returncode != 0:
-        raise RuntimeError("building fixture failed: " + (proc.stderr or proc.stdout)[:600])
+        raise RuntimeError("building fixture failed: " + _scrub((proc.stderr or proc.stdout)[:600]))
     marker = next((ln for ln in proc.stdout.splitlines() if ln.startswith("BUILDING_FIXTURE=")), "")
     if not marker:
-        raise RuntimeError("building fixture marker missing: " + proc.stdout[:400])
+        raise RuntimeError("building fixture marker missing: " + _scrub(proc.stdout[:400]))
     fixture = json.loads(marker.split("=", 1)[1])
     fixture.update({
         "requester_login": requester_login,
@@ -888,7 +925,7 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as exc:  # never mask the real failure
-        message = " ".join(str(exc).split())[:600]
+        message = _scrub(" ".join(str(exc).split()))[:600]
         print(f"ERROR: {type(exc).__name__}: {message}", flush=True)
         last = [f"{r['check']}={'PASS' if r['ok'] else 'FAIL'}" for r in results[-6:]]
         print(

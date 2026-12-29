@@ -86,6 +86,14 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + (" — " + str(detail)[:1200] if detail else ""), flush=True)
 
 
+def _mask_secrets(text):
+    return re.sub(r"--user_pass=\S+", "--user_pass=***", str(text))
+
+
+def _masked(args):
+    return " ".join(_mask_secrets(a) for a in args)
+
+
 def wp(*args, tolerate_failure=False):
     """فرخوانیِ wp-cli (همان محیطِ نصب‌شدهٔ Acceptance) — شکست = RuntimeError."""
     if not WP_DIR:
@@ -97,7 +105,7 @@ def wp(*args, tolerate_failure=False):
     if proc.returncode != 0:
         if tolerate_failure:
             return ""
-        raise RuntimeError("wp " + " ".join(args) + f" failed rc={proc.returncode}: {proc.stderr[:400]}")
+        raise RuntimeError("wp " + _masked(args) + f" failed rc={proc.returncode}: {_mask_secrets(proc.stderr[:400])}")
     return (proc.stdout or "").strip()
 
 
