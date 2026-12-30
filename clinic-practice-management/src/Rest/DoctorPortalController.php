@@ -88,6 +88,11 @@ final class DoctorPortalController extends RestBase {
 							'type'              => 'integer',
 							'sanitize_callback' => 'absint',
 						],
+						'clinic_id'    => [
+							'required'          => false,
+							'type'              => 'integer',
+							'sanitize_callback' => 'absint',
+						],
 						'enabled'      => [
 							'required' => true,
 							'type'     => 'boolean',
@@ -706,14 +711,17 @@ final class DoctorPortalController extends RestBase {
 	 */
 	/**
 	 * CPMS-20261224-167 — doctor self-service building-finance consent switch.
-	 * Body: clinician_id (own row only), enabled bool. Audited in the service.
+	 * Body: clinician_id (own row only), enabled bool, optional clinic_id.
+	 * Audited in the service.
 	 */
 	private function building_finance_consent( WP_REST_Request $r ): WP_REST_Response|WP_Error {
 		$user_id      = (int) ( wp_get_current_user()->ID ?? 0 );
 		$clinician_id = (int) $r->get_param( 'clinician_id' );
 		$enabled      = (bool) $r->get_param( 'enabled' );
+		$raw_clinic   = $r->get_param( 'clinic_id' );
+		$clinic_id    = null === $raw_clinic ? null : (int) $raw_clinic;
 		try {
-			$result = ( new BuildingFinanceConsentService() )->set_for_clinician( $user_id, $clinician_id, $enabled );
+			$result = ( new BuildingFinanceConsentService() )->set_for_clinician( $user_id, $clinician_id, $enabled, $clinic_id );
 		} catch ( \RuntimeException $e ) {
 			return $this->error( 'CLINIC_PERMISSION_DENIED', 403, 'تغییر اجازهٔ مشاهدهٔ دادهٔ مالی فقط توسط خود پزشک و در ساختمان پزشکان ممکن است.', [ RestClinicContext::UNIFORM_403_MARKER => true ] );
 		}

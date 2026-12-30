@@ -29,9 +29,7 @@ final class CustomRoleDisplayNameMigrationTest extends WP_UnitTestCase
     private const VERSION = '2026_10_11_0025';
     private const PREVIOUS_VERSION = '2026_10_10_0024';
     /** Slice 3A adds the first-setup marker column after this migration. */
-    // The previous combined head was 0038 (after migrations 0035 and 0037).
-    // CPMS-20261224-086: OLD '2026_12_25_0038' -> NEW '2026_12_26_0039'
-    // after adding card_to_card; no assertion was removed or weakened.
+    // CPMS-20261224-177: head 0040; rollback continues through 0039 and 0038.
     private const HEAD_VERSION = '2026_12_26_0040';
 
     protected function setUp(): void
@@ -120,6 +118,7 @@ final class CustomRoleDisplayNameMigrationTest extends WP_UnitTestCase
             // payment-method migration first, then the existing 0038, 0037 and 0035 chain.
             // No assertion was removed or weakened.
             self::assertSame(self::HEAD_VERSION, $rolledHead, 'later migrations must roll back before the display-name migration');
+            self::assertSame('2026_12_26_0039', App::migrations()->rollbackOne());
             self::assertSame('2026_12_25_0038', App::migrations()->rollbackOne());
             self::assertSame('2026_12_24_0037', App::migrations()->rollbackOne(), 'the recall and pattern SMS migration must roll back before the display-name migration');
             self::assertSame('2026_12_24_0035', App::migrations()->rollbackOne(), 'the building practices migration must roll back before the display-name migration');
@@ -160,8 +159,9 @@ final class CustomRoleDisplayNameMigrationTest extends WP_UnitTestCase
 
         try {
             $this->withRealTables(function () use ($wpdb, $defs): void {
-                // CPMS-20261224-086: OLD head 0038 -> NEW head 0039 adds one rollback step before 0038.
+                // Rollback order is 0040, 0039, 0038, 0037 and 0035.
                 self::assertSame(self::HEAD_VERSION, App::migrations()->rollbackOne());
+                self::assertSame('2026_12_26_0039', App::migrations()->rollbackOne());
                 self::assertSame('2026_12_25_0038', App::migrations()->rollbackOne());
                 self::assertSame('2026_12_24_0037', App::migrations()->rollbackOne());
                 self::assertSame('2026_12_24_0035', App::migrations()->rollbackOne());

@@ -44,12 +44,8 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     private const UPGRADE_FROM_VERSION = '2026_10_31_0031';
     private const PATIENT_LOGINS_VERSION = '2026_11_20_0032';
     private const HOLD_GUARD_VERSION = '2026_11_20_0033';
-    // CPMS-20261224-065 (combined tree) — schema-head expectation updated, no method
-    // deleted and no assertion removed. OLD: '2026_12_24_0035'. NEW: '2026_12_25_0038', because this combine
-    // delivers 0035 (building practices, CPMS-20261224-030e), 0037 (recall and
-    // pattern SMS, CPMS-20261224-052) and 0038 (clinic holidays,
-    // CPMS-20261224-059), and 0038 is the last of the three.
-    // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
+    // CPMS-20261224-177: the sequence ends at 0040; rollback continues
+    // through 0039, 0038, 0037 and 0035.
     private const HEAD_VERSION = '2026_12_26_0040';
 
     private bool $didDdl = false;
@@ -312,6 +308,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
                     '2026_12_24_0035',
                     '2026_12_24_0037',
                     '2026_12_25_0038',
+                    '2026_12_26_0039',
                     self::HEAD_VERSION,
                 ],
                 $applied

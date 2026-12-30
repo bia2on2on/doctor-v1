@@ -275,8 +275,19 @@ final class InvoiceRepository
             $marks      = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
             $t_sql      = 'SELECT i.patient_id, SUM(i.balance) AS patient_total FROM ' . $this->db->table( 'cpms_invoices' ) . ' i WHERE i.clinic_id=%d AND i.status IN (\'open\',\'partial\') AND i.patient_id IN (' . $marks . ')';
             $t_args     = array_merge( array( $clinic ), $ids );
-            if ( null !== $clinician ) {
-                $t_sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id=%d)';
+            if ( null !== $clinician_ids ) {
+                if ( array() === $clinician_ids ) {
+                    $t_sql .= ' AND 1=0';
+                } else {
+                    $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                    $t_sql       .= ' AND i.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id=%d AND ov.clinician_id IN (' . $placeholders . '))';
+                    $t_args[]     = $clinic;
+                    foreach ( $clinician_ids as $clinician_id ) {
+                        $t_args[] = (int) $clinician_id;
+                    }
+                }
+            } elseif ( null !== $clinician ) {
+                $t_sql .= ' AND i.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id=%d AND ov.clinician_id=%d)';
                 array_push( $t_args, $clinic, $clinician );
             }
             if ( ! empty( $filter['exclude_visit'] ) ) {

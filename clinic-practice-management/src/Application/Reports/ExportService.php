@@ -335,12 +335,16 @@ final class ExportService
             throw ReportException::of('CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404);
         }
 
-        $payload = json_decode((string) $row['payload_json'], true);
-        $export = is_array($payload['export'] ?? null) ? $payload['export'] : null;
+        $payload     = json_decode( (string) $row['payload_json'], true );
+        $export      = is_array( $payload ) && is_array( $payload['export'] ?? null ) ? $payload['export'] : null;
+        $export_type = is_array( $export ) ? (string) ( $export['type'] ?? '' ) : '';
+        // CPMS-20261224-177: refuse missing or unknown export types before reading files.
+        if ( '' === $export_type || ! $deps->reports->isKnownType( $export_type ) ) {
+            throw ReportException::of( 'CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404 );
+        }
         // CPMS-20261224-168: a finance-type export file stays closed to a
         // dual-role building manager even when the export predates the gate.
-        $export_type = is_array( $export ) ? (string) ( $export['type'] ?? '' ) : '';
-        if ( '' !== $export_type && ReportService::is_finance_type( $export_type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+        if ( ReportService::is_finance_type( $export_type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
             throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $export_type ] );
         }
         if ($export === null || empty($export['file_path'])) {

@@ -231,6 +231,65 @@ final class BuildingFinanceConsent167Test extends WP_UnitTestCase {
 		}
 	}
 
+	public function testConsentUsesTrustedClinicAndReturnsSavedScope(): void {
+		$f     = $this->fixture();
+		$other = $this->insertClinic( $f['org'] );
+		cpms_test_seed_membership( $f['doctor_a'], $other, RolesAndCapabilities::ROLE_DOCTOR );
+		wp_set_current_user( $f['doctor_a'] );
+
+		$on = $this->dispatch(
+			'POST',
+			'/' . self::REST_NS . '/doctor/building-finance-consent',
+			array( 'clinician_id' => $f['clinician_a'], 'clinic_id' => $f['clinic'], 'enabled' => true )
+		);
+		self::assertSame( 200, $on->get_status(), 'explicit own Clinic consent succeeds — ' . $this->errorCode( $on ) );
+		$data = $on->get_data()['data'] ?? array();
+		self::assertSame( $f['clinician_a'], (int) ( $data['clinician_id'] ?? 0 ) );
+		self::assertSame( $f['clinic'], (int) ( $data['clinic_id'] ?? 0 ) );
+		self::assertSame( $f['org'], (int) ( $data['organization_id'] ?? 0 ) );
+		self::assertTrue( (bool) ( $data['enabled'] ?? false ) );
+
+		$denied = $this->dispatch(
+			'POST',
+			'/' . self::REST_NS . '/doctor/building-finance-consent',
+			array( 'clinician_id' => $f['clinician_a'], 'clinic_id' => $other, 'enabled' => true )
+		);
+		self::assertSame( 403, $denied->get_status(), 'different Clinic is refused — ' . $this->errorCode( $denied ) );
+		$row = App::db()->fetchRow(
+			'SELECT clinic_id,organization_id,revoked_at FROM ' . App::db()->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d',
+			array( $f['clinician_a'] )
+		);
+		self::assertNotNull( $row );
+		self::assertSame( $f['clinic'], (int) $row['clinic_id'] );
+		self::assertSame( $f['org'], (int) $row['organization_id'] );
+		self::assertNull( $row['revoked_at'] );
+	}
+
+	public function testBuildingManagerRequiresOrganizationManagerRole(): void {
+		global $wpdb;
+		$f = $this->fixture();
+		self::assertTrue( $this->consent->is_building_manager( $f['building_manager'], $f['org'] ) );
+
+		$now = App::db()->nowUtcSql();
+		self::assertNotFalse(
+			$wpdb->insert(
+				$wpdb->prefix . 'cpms_organization_memberships',
+				array(
+					'organization_id'       => $f['org'],
+					'wp_user_id'            => $f['manager'],
+					'role_key'              => 'organization_staff',
+					'status'                => 'active',
+					'created_by_wp_user_id' => $f['manager'],
+					'created_at'            => $now,
+					'updated_at'            => $now,
+				)
+			),
+			'organization staff membership insert'
+		);
+		self::assertFalse( $this->consent->is_building_manager( $f['manager'], $f['org'] ) );
+		self::assertTrue( $this->consent->is_building_manager( $f['building_manager'], $f['org'] ) );
+	}
+
 	public function testClinicFinanceRestStaysClosedToBuildingManager(): void {
 		$f = $this->fixture();
 		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );

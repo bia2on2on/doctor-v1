@@ -3,6 +3,7 @@
 namespace ClinicCore\Tests\Integration;
 
 use ClinicCore\Application\Finance\BuildingFinanceConsentService;
+use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\SystemClinicResolver;
 use ClinicCore\Auth\RolesAndCapabilities;
@@ -261,6 +262,46 @@ final class BuildingManagerDualRole168Test extends WP_UnitTestCase {
 		$opened = $this->dispatch( 'GET', self::RECON, array(), $this->scopeHeaders( $f ) );
 		self::assertSame( 200, $opened->get_status(), 'dual-role reconciliation must load after consent — ' . $this->errorCode( $opened ) );
 		self::assertEqualsWithDelta( 100.0, (float) $this->payload( $opened )['totals']['captured_total'], 0.01, 'consenting doctor money counts, the rest stays out' );
+	}
+
+	public function testSummaryUsesConsentForPaymentsAndSharedPatientDebt(): void {
+		$f       = $this->fixture();
+		$from    = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$to      = gmdate( 'Y-m-d', strtotime( '+1 day' ) );
+
+		ScopeContext::set( ClinicScope::forClinic( $f['clinic'] ) );
+		wp_set_current_user( $f['manager'] );
+		$plain = App::financeService()->summary( $f['manager'], $from, $to );
+		self::assertCount( 2, $plain['payments'], 'plain manager sees both payments' );
+		self::assertCount( 2, $plain['open_balances']['invoices'] );
+		self::assertSame( 2, $plain['open_balances']['invoice_count'] );
+		self::assertSame( 850, $plain['open_balances']['total'] );
+		self::assertSame( 850, $plain['open_balances']['invoices'][0]['patient_total'] );
+		self::assertEqualsWithDelta( 150.0, (float) $plain['revenue']['total'], 0.01 );
+
+		wp_set_current_user( $f['dual'] );
+		$closed = App::financeService()->summary( $f['dual'], $from, $to );
+		self::assertSame( array(), $closed['payments'], 'without consent payment list is empty' );
+		self::assertSame( 0, $closed['open_balances']['invoice_count'] );
+		self::assertSame( 0, $closed['open_balances']['total'] );
+		self::assertEqualsWithDelta( 0.0, (float) $closed['revenue']['total'], 0.01 );
+
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+		$opened_response = $this->dispatch(
+			'GET',
+			'/clinic/v1/finance/summary',
+			array( 'from' => $from, 'to' => $to ),
+			$this->scopeHeaders( $f )
+		);
+		self::assertSame( 200, $opened_response->get_status(), 'consented summary route succeeds — ' . $this->errorCode( $opened_response ) );
+		$opened = $this->payload( $opened_response );
+		self::assertSame( array( $f['payment_a'] ), array_column( $opened['payments'], 'id' ), 'Doctor A consent limits payments' );
+		self::assertCount( 1, $opened['open_balances']['invoices'] );
+		self::assertSame( 1, $opened['open_balances']['invoice_count'] );
+		self::assertSame( $f['invoice_a'], (int) $opened['open_balances']['invoices'][0]['id'] );
+		self::assertSame( 600, $opened['open_balances']['invoices'][0]['patient_total'], 'shared patient debt follows the main predicate' );
+		self::assertSame( 600, $opened['open_balances']['total'] );
+		self::assertEqualsWithDelta( 100.0, (float) $opened['revenue']['total'], 0.01 );
 	}
 
 	public function testDoctorManagerKeepsOwnDataAccess(): void {

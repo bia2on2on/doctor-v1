@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace ClinicCore\Application\Finance;
 
+use ClinicCore\Application\Scope\TrustedClinicEstablisher;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Infrastructure\Db\CpmsDb;
+use ClinicCore\Infrastructure\Repository\MembershipRepository;
 use RuntimeException;
 
 /**
@@ -37,12 +39,7 @@ final class BuildingFinanceConsentService {
 		if ( $actor_wp_user_id <= 0 || $organization_id <= 0 ) {
 			return false;
 		}
-		$row = $this->db->fetchRow(
-			'SELECT status FROM ' . $this->db->table( 'cpms_organization_memberships' ) . ' WHERE wp_user_id=%d AND organization_id=%d LIMIT 1',
-			array( $actor_wp_user_id, $organization_id )
-		);
-
-		return 'active' === (string) ( $row['status'] ?? '' );
+		return $this->is_active_building_manager( $actor_wp_user_id, $organization_id );
 	}
 
 	/**
@@ -52,12 +49,12 @@ final class BuildingFinanceConsentService {
 	 *
 	 * @return array{clinician_id:int,clinic_id:int,organization_id:int,enabled:bool}
 	 */
-	public function set_for_clinician( int $actor_wp_user_id, int $clinician_id, bool $enabled ): array {
-		if ( $actor_wp_user_id <= 0 || $clinician_id <= 0 ) {
+	public function set_for_clinician( int $actor_wp_user_id, int $clinician_id, bool $enabled, ?int $clinic_id = null ): array {
+		if ( $actor_wp_user_id <= 0 || $clinician_id <= 0 || ( null !== $clinic_id && $clinic_id <= 0 ) ) {
 			throw new RuntimeException( 'invalid consent actor or clinician' );
 		}
 		return $this->db->transactional(
-			function () use ( $actor_wp_user_id, $clinician_id, $enabled ): array {
+			function () use ( $actor_wp_user_id, $clinician_id, $enabled, $clinic_id ): array {
 				$clinician = $this->db->fetchRowForUpdate(
 					'SELECT id,clinic_id,wp_user_id,is_active FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE id=%d',
 					array( $clinician_id )
@@ -68,9 +65,16 @@ final class BuildingFinanceConsentService {
 				if ( $actor_wp_user_id !== (int) ( $clinician['wp_user_id'] ?? 0 ) ) {
 					throw new RuntimeException( 'only the doctor own account may change consent' );
 				}
-				$clinic_id       = (int) $clinician['clinic_id'];
-				$organization_id = (int) ( App::clinicRepository()->find( $clinic_id )['organization_id'] ?? 0 );
-				if ( $organization_id <= 0 || ! App::facility_setup_service()->is_medical_building( $organization_id ) ) {
+				$clinic_id   = $clinic_id ?? (int) $clinician['clinic_id'];
+				$memberships = new MembershipRepository( $this->db );
+				$scope       = ( new TrustedClinicEstablisher( $this->db, $memberships ) )
+					->establish_for_doctor_portal( $actor_wp_user_id, $clinic_id, null );
+				if ( (int) $clinician['clinic_id'] !== (int) $scope->clinicId || ! $memberships->clinician_participates_in( $clinician_id, (int) $scope->clinicId ) ) {
+					throw new RuntimeException( 'clinician does not belong to the consent clinic' );
+				}
+				$clinic_id       = (int) $scope->clinicId;
+				$organization_id = (int) $scope->organizationId;
+				if ( $clinic_id <= 0 || $organization_id <= 0 || ! App::facility_setup_service()->is_medical_building( $organization_id ) ) {
 					throw new RuntimeException( 'consent applies inside a medical building only' );
 				}
 				$now = $this->db->nowUtcSql();
@@ -78,9 +82,12 @@ final class BuildingFinanceConsentService {
 				// below use the prefixed name.
 				$table    = 'cpms_building_finance_consents';
 				$existing = $this->db->fetchRowForUpdate(
-					'SELECT clinician_id,granted_at,revoked_at FROM ' . $this->db->table( $table ) . ' WHERE clinician_id=%d',
+					'SELECT clinician_id,clinic_id,organization_id,granted_at,revoked_at FROM ' . $this->db->table( $table ) . ' WHERE clinician_id=%d',
 					array( $clinician_id )
 				);
+				if ( null !== $existing && ( (int) $existing['clinic_id'] !== $clinic_id || (int) $existing['organization_id'] !== $organization_id ) ) {
+					throw new RuntimeException( 'consent scope mismatch' );
+				}
 				if ( $enabled ) {
 					$values = array(
 						'clinic_id'       => $clinic_id,

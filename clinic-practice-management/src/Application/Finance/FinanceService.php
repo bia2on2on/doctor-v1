@@ -1339,7 +1339,7 @@ final class FinanceService
             'open_balances' => $debts,
             'payments' => array_map(
                 fn (array $p): array => $this->presentPayment($p),
-                $this->payments->forRange( $clinicId, $from, $to, 100, $own_limit ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                $this->payments->forRange( $clinicId, $from, $to, 100, null === $visible ? $own_limit : null, $visible ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
             ),
         ];
     }
