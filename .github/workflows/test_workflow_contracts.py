@@ -6416,9 +6416,9 @@ class ToolingRunnerPinContractTests(unittest.TestCase):
         # FIX-SCOPE-2 item 5 added the closure-gate restore-refusal lane
         # (18th Tooling job); the inventory stays exact-match.
         self.assertEqual(
-            18,
+            19,
             len(found),
-            "Tooling job inventory changed; expected 18 jobs, found: "
+            "Tooling job inventory changed; expected 19 jobs, found: "
             f"{sorted((name, job_id) for name, job_id, _ in found)}",
         )
         for workflow_name, job_id, runs_on in found:
@@ -6568,7 +6568,7 @@ class ToolingCompositeReachabilityContractTests(unittest.TestCase):
                     block = ci_job_block(workflow(name), job_id)
                     self.assertEqual([], _runner_contract_violations(job, block),
                                      f"{name}:{job_id}: invalid runner or expiry")
-        self.assertEqual(18, len(direct), f"direct Tooling inventory: {direct}")
+        self.assertEqual(19, len(direct), f"direct Tooling inventory: {direct}")
         self.assertEqual(0, len(wrappers), f"wrapper Tooling inventory: {wrappers}")
         # Propagate through local reusable workflows, with a finite fixed point.
         changed = True

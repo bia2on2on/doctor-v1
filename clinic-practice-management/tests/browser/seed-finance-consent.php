@@ -6,16 +6,19 @@
  *
  * Fixture shape:
  * - one medical-building organization with one clinic and one location;
- * - Doctor A with one captured payment of 700 (invoice balance 500);
+ * - Doctor A with an invoice total of 1200 and one captured payment of 700
+ *   (invoice balance 500);
  * - Doctor B with captured payments 300 and 250 (invoice balance 200);
  * - one patient who owes both doctors (partial invoices);
- * - a clinic manager, a building manager, and a dual-role manager
- *   (practice-manager membership plus organization membership);
+ * - a clinic manager, a read-only clinic manager (payment correction denied),
+ *   a building manager, and a dual-role manager (practice-manager membership
+ *   plus organization membership);
  * - totals grant issued by the clinic manager; consent rows start empty;
  * - a secretary (fin179_secretary) for the debt screens;
- * - Doctor B with two earlier-day partial invoices (C: payment 140 of
+ * - Doctor A has a waiting visit so the reception drawer has a live row;
+ * - Doctor B has two earlier-day partial invoices (C: payment 140 of
  *   400, balance 260; D: payment 180 of 320, balance 140) for the
- *   correct/void checks;
+ *   correct/void checks; their invoice creation dates match those days;
  * - one pending doctor cooperation request from Doctor B for the
  *   refusal check.
  *
@@ -105,6 +108,7 @@ $cpms_loc    = cpms179_insert(
 $cpms_doctor_a = cpms179_user( 'fin179_doctor_a', RolesAndCapabilities::ROLE_DOCTOR );
 $cpms_doctor_b = cpms179_user( 'fin179_doctor_b', RolesAndCapabilities::ROLE_DOCTOR );
 $cpms_cmgr     = cpms179_user( 'fin179_clinic_manager', RolesAndCapabilities::ROLE_MANAGER );
+$cpms_readonly = cpms179_user( 'fin179_readonly_manager', RolesAndCapabilities::ROLE_MANAGER );
 $cpms_bmgr     = cpms179_user( 'fin179_building_manager', 'subscriber' );
 $cpms_dual     = cpms179_user( 'fin179_dual_manager', RolesAndCapabilities::ROLE_MANAGER );
 
@@ -112,6 +116,10 @@ $cpms_memberships = App::membership_service();
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_doctor_a, RolesAndCapabilities::ROLE_DOCTOR );
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_doctor_b, RolesAndCapabilities::ROLE_DOCTOR );
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_cmgr, RolesAndCapabilities::ROLE_MANAGER );
+$cpms_readonly_membership = $cpms_memberships->create_membership( $cpms_clinic, $cpms_readonly, RolesAndCapabilities::ROLE_MANAGER );
+foreach ( array( RolesAndCapabilities::INVOICE_CREATE, RolesAndCapabilities::INVOICE_ADJUST, RolesAndCapabilities::INVOICE_VOID, RolesAndCapabilities::PAYMENT_CREATE, RolesAndCapabilities::PAYMENT_VOID, RolesAndCapabilities::PAYMENT_REFUND, RolesAndCapabilities::PAYMENT_CORRECT ) as $cpms_readonly_cap ) {
+	$cpms_memberships->set_capability( $cpms_readonly_membership, $cpms_readonly_cap, 'deny' );
+}
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_dual, RolesAndCapabilities::ROLE_MANAGER );
 
 $cpms_secretary = cpms179_user( 'fin179_secretary', RolesAndCapabilities::ROLE_SECRETARY );
@@ -184,7 +192,8 @@ $cpms_visit_a = cpms179_insert(
 		'patient_id'     => $cpms_patient,
 		'appointment_id' => null,
 		'source'         => 'walk_in',
-		'status'         => 'paid',
+		'status'         => 'waiting',
+		'waiting_since'  => $cpms_tehran_noon,
 		'visit_date'     => substr( $cpms_tehran_noon, 0, 10 ),
 		'check_in_at'    => $cpms_tehran_noon,
 		'active'         => 1,
@@ -254,14 +263,14 @@ $cpms_invoice_a = cpms179_insert(
 		'patient_id'           => $cpms_patient,
 		'visit_id'             => $cpms_visit_a,
 		'status'               => 'partial',
-		'subtotal'             => '700.00',
-		'total'                => '700.00',
+		'subtotal'             => '1200.00',
+		'total'                => '1200.00',
 		'currency'             => 'IRR',
 		'paid_amount'          => '700.00',
 		'balance'              => '500.00',
 		'issued_by_wp_user_id' => $cpms_cmgr,
-		'created_at'           => $cpms_now,
-		'updated_at'           => $cpms_now,
+		'created_at'           => $cpms_tehran_noon,
+		'updated_at'           => $cpms_tehran_noon,
 	)
 );
 $cpms_invoice_b = cpms179_insert(
@@ -279,8 +288,8 @@ $cpms_invoice_b = cpms179_insert(
 		'paid_amount'          => '550.00',
 		'balance'              => '200.00',
 		'issued_by_wp_user_id' => $cpms_cmgr,
-		'created_at'           => $cpms_now,
-		'updated_at'           => $cpms_now,
+		'created_at'           => $cpms_tehran_noon,
+		'updated_at'           => $cpms_tehran_noon,
 	)
 );
 
@@ -299,8 +308,8 @@ $cpms_invoice_c = cpms179_insert(
 		'paid_amount'          => '140.00',
 		'balance'              => '260.00',
 		'issued_by_wp_user_id' => $cpms_cmgr,
-		'created_at'           => $cpms_now,
-		'updated_at'           => $cpms_now,
+		'created_at'           => $cpms_tehran_noon_c,
+		'updated_at'           => $cpms_tehran_noon_c,
 	)
 );
 $cpms_invoice_d = cpms179_insert(
@@ -318,8 +327,8 @@ $cpms_invoice_d = cpms179_insert(
 		'paid_amount'          => '180.00',
 		'balance'              => '140.00',
 		'issued_by_wp_user_id' => $cpms_cmgr,
-		'created_at'           => $cpms_now,
-		'updated_at'           => $cpms_now,
+		'created_at'           => $cpms_tehran_noon_d,
+		'updated_at'           => $cpms_tehran_noon_d,
 	)
 );
 
@@ -371,8 +380,19 @@ echo 'SEED179 ' . wp_json_encode(
 	array(
 		'org'          => $cpms_org,
 		'clinic'       => $cpms_clinic,
+		'today'        => substr( $cpms_tehran_noon, 0, 10 ),
+		'earlier_c'    => substr( $cpms_tehran_noon_c, 0, 10 ),
+		'earlier_d'    => substr( $cpms_tehran_noon_d, 0, 10 ),
 		'clinician_a'  => $cpms_clinician_a,
 		'clinician_b'  => $cpms_clinician_b,
+		'visit_a'      => $cpms_visit_a,
+		'visit_b'      => $cpms_visit_b,
+		'visit_c'      => $cpms_visit_c,
+		'visit_d'      => $cpms_visit_d,
+		'invoice_a'    => $cpms_invoice_a,
+		'invoice_b'    => $cpms_invoice_b,
+		'invoice_c'    => $cpms_invoice_c,
+		'invoice_d'    => $cpms_invoice_d,
 		'amounts'      => array(
 			'a_correct_target' => 700,
 			'a_after_correct'  => 650,

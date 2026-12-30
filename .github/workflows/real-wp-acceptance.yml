@@ -1234,6 +1234,7 @@ jobs:
   browser-finance-consent:
     name: "Browser finance consent (1280/390)"
     if: ${{ !inputs.persian_coexistence }}
+    # EXPIRY 2027-03-31: temporary Ubuntu pin for this browser acceptance lane.
     runs-on: ubuntu-24.04
     timeout-minutes: 35
 
@@ -1338,7 +1339,21 @@ jobs:
           CLINIC_ID=$(python3 -c "import json,re; m=re.search(r'SEED179 (\{.*\})', open('/tmp/acc/browser-consent-seed.log').read()); print(json.loads(m.group(1))['clinic'])")
           echo "FIN179_CLINIC_ID=$CLINIC_ID" >> "$GITHUB_ENV"
           echo "::notice::seeded clinic id=$CLINIC_ID"
-          STAFF_ID=$(wp eval 'echo (int) get_page_by_path("cpms-staff-portal")->ID;' --path="$WP_DIR" --allow-root)
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          match = re.search(r'SEED179 (\{.*\})', open('/tmp/acc/browser-consent-seed.log', encoding='utf-8').read())
+          data = json.loads(match.group(1))
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              for key in ('visit_a', 'visit_b', 'visit_c', 'visit_d', 'invoice_a', 'invoice_b', 'invoice_c', 'invoice_d'):
+                  env.write(f"FIN179_{key.upper()}={data[key]}\n")
+              env.write(f"FIN179_ORG_ID={data['org']}\n")
+              for key in ('today', 'earlier_c', 'earlier_d'):
+                  env.write(f"FIN179_{key.upper()}={data[key]}\n")
+          PY
+          STAFF_ID=$(wp eval 'echo (int) \ClinicCore\Frontend\StaffPortalShell::ensure_portal_page();' --path="$WP_DIR" --allow-root)
+          [ "$STAFF_ID" -gt 0 ] || { echo '::error::staff portal page missing'; exit 1; }
           echo "STAFF_PORTAL_ID=$STAFF_ID" >> "$GITHUB_ENV"
           echo "::notice::staff portal page id=$STAFF_ID"
 

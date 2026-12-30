@@ -1,37 +1,8 @@
 #!/usr/bin/env python3
-"""rwp-finance-consent.py — browser acceptance for finance consent gates.
+"""Real WordPress browser acceptance for the finance consent fixture.
 
-Runs on GitHub runners (Real WordPress Acceptance workflow, browser job).
-Seed fixture: tests/browser/seed-finance-consent.php (medical building,
-Doctor A paid 700, Doctor B paid 300 + 250, one patient owing both).
-
-Checks, at 1280 and 390, in Persian:
-  A. Clinic manager: finance dashboard loads payment rows (60 s budget,
-     summary request recorded), corrects 700 -> 650, voids 300.
-  B. Dual-role manager: with Doctor A consent off, no Doctor A/B amounts
-     on finance screens and a readable Persian refusal on finance reports;
-     after consent on, Doctor A amounts show and Doctor B amounts stay hidden.
-  C. Building manager: period totals with consent off (net excludes both
-     doctors, hidden names listed) and on (only Doctor A counted).
-  D. No horizontal overflow at 390 on these screens.
-  E. (182) Secretary: debt search by MRN, per-patient total debt and the
-     clinic-wide open-debt stat, date-filter invariance of both totals,
-     payment dates in the invoice drawer, earlier debt of the patient
-     shown in the invoice drawer and in the reception visit drawer.
-  F. (182) Secretary: corrects an earlier-day wrong amount (140 -> 110)
-     and voids an earlier-day payment (180); amounts checked before and
-     after. Runs once at 1280; the 390 pass verifies the stored result.
-  G. (182) Clinic manager: reads invoice details with no collect form,
-     no refund button and no invoice-issue button.
-  H. (182) Clinic manager refuses a pending doctor cooperation request
-     in clinic settings; the settings screen stays readable Persian and
-     the request leaves the pending list.
-
-Each result prints one workflow annotation (::notice / ::error). Any
-failure exits nonzero. Screenshots land in OUT for the artifact upload.
-
-Isolation contract (acceptance-isolation-check.py): one BrowserContext
-per persona per viewport; login() receives a literal user per call site.
+The 1280 pass performs the mutations. The 390 pass uses fresh browser contexts
+and verifies the persisted state; it does not repeat a mutation.
 """
 
 import json
@@ -40,13 +11,12 @@ import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("BASE", "http://localhost:8080").rstrip("/")
 OUT = os.environ.get("OUT", "/tmp/acc/browser-consent")
-STAFF_PORTAL_ID = os.environ.get("STAFF_PORTAL_ID", "")
-
 CMGR_USER = os.environ.get("FIN179_CMGR_USER", "fin179_clinic_manager")
 CMGR_PASS = os.environ.get("FIN179_CMGR_PASS", "Acceptance-2026!")
 BMGR_USER = os.environ.get("FIN179_BMGR_USER", "fin179_building_manager")
@@ -57,216 +27,296 @@ DOCA_USER = os.environ.get("FIN179_DOCTOR_A_USER", "fin179_doctor_a")
 DOCA_PASS = os.environ.get("FIN179_DOCTOR_A_PASS", "Acceptance-2026!")
 SEC_USER = os.environ.get("FIN179_SEC_USER", "fin179_secretary")
 SEC_PASS = os.environ.get("FIN179_SEC_PASS", "Acceptance-2026!")
-CLINIC_ID = os.environ.get("FIN179_CLINIC_ID", "")
+READONLY_USER = os.environ.get("FIN179_READONLY_USER", "fin179_readonly_manager")
+READONLY_PASS = os.environ.get("FIN179_READONLY_PASS", "Acceptance-2026!")
+CLINIC_ID = int(os.environ.get("FIN179_CLINIC_ID", "0"))
+ORG_ID = int(os.environ.get("FIN179_ORG_ID", "0"))
+STAFF_PORTAL_ID = int(os.environ.get("STAFF_PORTAL_ID", "0"))
+FIXTURE_TODAY = os.environ.get("FIN179_TODAY", "").strip()
+FIXTURE_EARLIER = os.environ.get("FIN179_EARLIER_C", "").strip()
+INVOICE_IDS = {
+    key: int(os.environ.get(f"FIN179_INVOICE_{key.upper()}", "0"))
+    for key in ("a", "b", "c", "d")
+}
+VISIT_A = int(os.environ.get("FIN179_VISIT_A", "0"))
+INVOICE_NUMBERS = {key: f"INV179-{key.upper()}" for key in INVOICE_IDS}
 
-AMT_A_BEFORE = "700"
-AMT_A_CORRECTED = "650"
-AMT_B_VOID = "300"
-AMT_B_KEEP = "250"
-NAME_A = "دکترالفبراوو"
-NAME_B = "دکتربچارلی"
-MRN = "M179-1"
-PATIENT_NORM = "بیماربراوو"
-AMT_C_BEFORE = "140"
-AMT_C_CORRECTED = "110"
-AMT_D_VOID = "180"
-BAL_A_DONE = "550"
-BAL_C_MUT = "260"
-BAL_C_DONE = "290"
-BAL_D_MUT = "140"
-BAL_D_DONE = "320"
-OTHERS_MUT = "600"
-OTHERS_DONE = "780"
-
+RESULTS = []
 FAILURES = []
 PAGE_ERRORS = []
+CURRENT_WIDTH = 0
+
+
+def norm(value):
+    fa = "۰۱۲۳۴۵۶۷۸۹"
+    ar = "٠١٢٣٤٥٦٧٨٩"
+    output = []
+    for char in str(value or ""):
+        if char in fa:
+            output.append(str(fa.index(char)))
+        elif char in ar:
+            output.append(str(ar.index(char)))
+        elif char in " \t\r\n,٬‌‍\u200c\u200d":
+            continue
+        else:
+            output.append(char)
+    return "".join(output)
 
 
 def note(kind, message):
     print(f"::{kind}::{message}", flush=True)
 
 
-def check(label, ok, detail=""):
-    tag = "PASS" if ok else "FAIL"
-    note("notice" if ok else "error", f"[browser-consent] {tag} {label} {detail}".strip())
+def check(label, condition, detail=""):
+    ok = bool(condition)
+    suffix = f" {detail}" if detail else ""
+    note("notice" if ok else "error", f"[browser-consent] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{suffix}")
+    RESULTS.append({"width": CURRENT_WIDTH, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)})
     if not ok:
-        FAILURES.append(label)
+        FAILURES.append(f"w{CURRENT_WIDTH} {label}")
     return ok
 
 
-def norm(text):
-    fa = "۰۱۲۳۴۵۶۷۸۹"
-    ar = "٠١٢٣٤٥٦٧٨٩"
-    out = []
-    for ch in text or "":
-        if ch in fa:
-            out.append(str(fa.index(ch)))
-        elif ch in ar:
-            out.append(str(ar.index(ch)))
-        elif ch in " ,٬‌‍\u200c":
-            continue
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
 def shot(page, name):
-    path = os.path.join(OUT, name + ".png")
     try:
-        page.screenshot(path=path, animations="disabled", timeout=60000)
-    except Exception as exc:  # noqa: BLE001 - screenshot failure is reported, not fatal here
-        note("error", f"[browser-consent] screenshot failed {name}: {exc}")
-    return path
-
-
-def body_norm(page):
-    try:
-        return norm(page.evaluate("() => document.body ? document.body.innerText : ''"))
-    except Exception:
-        return ""
-
-
-def overflow_ok(page):
-    try:
-        dims = page.evaluate(
-            "() => ({sw: document.documentElement.scrollWidth, iw: window.innerWidth})"
-        )
-        return dims["sw"] <= dims["iw"] + 1, f"scrollWidth={dims['sw']} innerWidth={dims['iw']}"
+        page.screenshot(path=os.path.join(OUT, f"{name}-w{CURRENT_WIDTH}.png"), animations="disabled", timeout=60000)
     except Exception as exc:  # noqa: BLE001
-        return False, f"overflow probe failed: {exc}"
+        note("error", f"[browser-consent] screenshot {name}: {exc}")
 
 
-def login(page, user, password, tag):
-    page.goto(BASE + "/wp-login.php", wait_until="commit", timeout=90000)
-    page.wait_for_selector("#user_login", timeout=90000)
-    page.fill("#user_login", user)
-    page.fill("#user_pass", password)
-    page.click("#wp-submit")
-    page.wait_for_timeout(4000)
-    note("notice", f"[browser-consent] logged in {tag} url={page.url}")
+def overflow(page, label):
+    try:
+        dims = page.evaluate("() => ({scroll: document.documentElement.scrollWidth, viewport: window.innerWidth})")
+        return check(label, dims["scroll"] <= dims["viewport"] + 1, f"scroll={dims['scroll']} viewport={dims['viewport']}")
+    except Exception as exc:  # noqa: BLE001
+        return check(label, False, str(exc))
 
 
-def wait_tbody_loaded(page, timeout_s=60):
-    """True once the payments table shows rows instead of the loading text."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        state = page.evaluate(
+def login(page, username, password, tag):
+    try:
+        page.goto(BASE + "/wp-login.php", wait_until="domcontentloaded", timeout=90000)
+        page.fill("#user_login", username)
+        page.fill("#user_pass", password)
+        with page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+            page.click("#wp-submit")
+        return "wp-login.php" not in page.url and page.locator("#user_login").count() == 0, page.url
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+
+
+def manager_session(browser, width, height):
+    manager_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    manager_page = manager_ctx.new_page()
+    manager_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(manager_page, CMGR_USER, CMGR_PASS, "clinic-manager")
+    check(f"clinic-manager login w{width}", ok, detail)
+    return manager_ctx, manager_page
+
+
+def readonly_session(browser, width, height):
+    readonly_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    readonly_page = readonly_ctx.new_page()
+    readonly_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(readonly_page, READONLY_USER, READONLY_PASS, "readonly-manager")
+    check(f"read-only manager login w{width}", ok, detail)
+    return readonly_ctx, readonly_page
+
+
+def building_session(browser, width, height):
+    building_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    building_page = building_ctx.new_page()
+    building_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(building_page, BMGR_USER, BMGR_PASS, "building-manager")
+    check(f"building-manager login w{width}", ok, detail)
+    return building_ctx, building_page
+
+
+def dual_session(browser, width, height):
+    dual_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    dual_page = dual_ctx.new_page()
+    dual_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(dual_page, DUAL_USER, DUAL_PASS, "dual-manager")
+    check(f"dual-role manager login w{width}", ok, detail)
+    return dual_ctx, dual_page
+
+
+def doctor_session(browser, width, height):
+    doctor_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    doctor_page = doctor_ctx.new_page()
+    doctor_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(doctor_page, DOCA_USER, DOCA_PASS, "doctor-a")
+    check(f"doctor consent login w{width}", ok, detail)
+    return doctor_ctx, doctor_page
+
+
+def secretary_session(browser, width, height):
+    secretary_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    secretary_page = secretary_ctx.new_page()
+    secretary_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    ok, detail = login(secretary_page, SEC_USER, SEC_PASS, "secretary")
+    check(f"secretary login w{width}", ok, detail)
+    return secretary_ctx, secretary_page
+
+
+def make_sessions(browser, width, height):
+    sessions = {
+        "manager": manager_session(browser, width, height),
+        "readonly": readonly_session(browser, width, height),
+        "building": building_session(browser, width, height),
+        "dual": dual_session(browser, width, height),
+        "doctor": doctor_session(browser, width, height),
+        "secretary": secretary_session(browser, width, height),
+    }
+    return sessions
+
+
+def close_sessions(sessions):
+    for ctx, _page in sessions.values():
+        try:
+            ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def finance_url():
+    url = BASE + "/wp-admin/admin.php?page=cpms-finance"
+    if CLINIC_ID:
+        url += f"&clinic_id={CLINIC_ID}"
+    return url
+
+
+def goto_finance(page):
+    try:
+        page.goto(finance_url(), wait_until="domcontentloaded", timeout=90000)
+        page.wait_for_function(
+            """() => window.CPMS_FIN && document.getElementById('cpms-fin-from')
+                && document.getElementById('cpms-fin-to')
+                && document.getElementById('cpms-fin-summary-btn')
+                && document.getElementById('cpms-fin-payments-tbody')""",
+            timeout=90000,
+        )
+        page.wait_for_function(
             """() => {
-                const tb = document.getElementById('cpms-fin-payments-tbody');
-                if (!tb) return {rows: -1, text: ''};
-                return {rows: tb.querySelectorAll('tr').length, text: tb.innerText};
-            }"""
+                const stats = document.querySelectorAll('#cpms-fin-stats .cpms-fin-stat');
+                const body = document.getElementById('cpms-fin-payments-tbody');
+                return stats.length === 5 && body && !body.innerText.includes('در حال بارگذاری');
+            }""",
+            timeout=90000,
         )
-        if state["rows"] > 1 or (state["rows"] == 1 and "بارگذاری" not in state["text"]):
-            return True
-        page.wait_for_timeout(3000)
-    return False
-
-
-def dialog_answer(page, value):
-    page.wait_for_selector(".cpms-dialog__input", timeout=60000)
-    page.fill(".cpms-dialog__input", value)
-    page.click(".cpms-dialog__btn--primary")
-    page.wait_for_timeout(3000)
-
-
-def wait_notice(page, fragment, timeout_s=60):
-    needle = norm(fragment)
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        text = page.evaluate(
-            "() => { const n = document.getElementById('cpms-fin-notice'); return n ? n.innerText : ''; }"
+        today = FIXTURE_TODAY or tehran_day()
+        response, data = revenue_range(page, today, today)
+        if response.status != 200:
+            note("error", f"[browser-consent] finance summary w{CURRENT_WIDTH}: status={response.status}")
+            return False
+        wait_payment_rows(page, data)
+        page.wait_for_function(
+            """() => {
+                const stats = document.querySelectorAll('#cpms-fin-stats .cpms-fin-stat');
+                const body = document.getElementById('cpms-fin-payments-tbody');
+                return stats.length === 5 && body && !body.innerText.includes('در حال بارگذاری');
+            }""",
+            timeout=90000,
         )
-        if needle in norm(text):
-            return True
-        page.wait_for_timeout(2500)
-    return False
+        return True
+    except Exception as exc:  # noqa: BLE001
+        note("error", f"[browser-consent] finance load w{CURRENT_WIDTH}: {exc}")
+        shot(page, "finance-load-failed")
+        return False
 
 
-def open_invoice_modal(page, balance_marker):
-    """Open the invoice detail modal for the row carrying balance_marker."""
-    page.click('a[data-tab="balances"]')
-    page.wait_for_selector("button[data-inv]", timeout=60000)
-    clicked = page.evaluate(
-        """(marker) => {
+def rest_request(page, method, path, body=None, extra_headers=None):
+    return page.evaluate(
+        """async ({method, path, body, extraHeaders, clinicId}) => {
+            const cfg = window.CPMS_FIN;
+            if (!cfg) return {error: 'missing CPMS_FIN', status: 0, payload: null};
+            const url = cfg.rest_url.includes('?') && path.includes('?')
+                ? cfg.rest_url + path.replace('?', '&') : cfg.rest_url + path;
+            const headers = Object.assign({
+                'X-WP-Nonce': cfg.nonce,
+                'Content-Type': 'application/json'
+            }, extraHeaders || {});
+            if (clinicId) headers['X-CPMS-Clinic-Id'] = String(clinicId);
+            const options = {method, credentials: 'same-origin', headers};
+            if (body !== null) options.body = JSON.stringify(body);
+            const response = await fetch(url, options);
+            const payload = await response.json().catch(() => null);
+            return {status: response.status, payload, url};
+        }""",
+        {
+            "method": method,
+            "path": path,
+            "body": body,
+            "extraHeaders": extra_headers or {},
+            "clinicId": CLINIC_ID,
+        },
+    )
+
+
+def response_data(response):
+    try:
+        payload = response.json()
+        return payload.get("data", {}) if isinstance(payload, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def rest_data(result):
+    payload = result.get("payload") or {}
+    return payload.get("data", {}) if isinstance(payload, dict) else {}
+
+
+def money_int(value):
+    try:
+        return int(round(float(value or 0)))
+    except (TypeError, ValueError):
+        return -1
+
+
+def invoice_state(page, key):
+    result = rest_request(page, "GET", f"invoices/{INVOICE_IDS[key]}")
+    return result, rest_data(result)
+
+
+def payment(invoice, number):
+    for row in invoice.get("payments", []):
+        if row.get("payment_number") == number:
+            return row
+    return {}
+
+
+def invoice_matches(invoice, total=None, paid=None, balance=None):
+    if not invoice:
+        return False
+    return (
+        (total is None or money_int(invoice.get("total")) == total)
+        and (paid is None or money_int(invoice.get("paid_amount")) == paid)
+        and (balance is None or money_int(invoice.get("balance")) == balance)
+    )
+
+
+def patient_total(page):
+    raw = page.evaluate(
+        """() => {
             const rows = [...document.querySelectorAll('#cpms-fin-balances-tbody tr')];
             for (const row of rows) {
-                const btn = row.querySelector('button[data-inv]');
-                if (!btn) continue;
-                let tx = row.innerText.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/,/g, '');
-                if (tx.includes(marker)) { btn.click(); return true; }
+                if (row.innerText.includes('جمع بدهی')) return row.innerText;
             }
-            return false;
-        }""",
-        balance_marker,
+            return '';
+        }"""
     )
-    if not clicked:
-        return False
-    page.wait_for_selector('#cpms-fin-inv-body button[data-pact]', timeout=60000)
-    return True
-
-
-def modal_act(page, pact, amount):
-    return page.evaluate(
-        """([pact, amount]) => {
-            const btns = [...document.querySelectorAll('#cpms-fin-inv-body button[data-pact="' + pact + '"]')];
-            for (const btn of btns) {
-                const row = btn.closest('tr');
-                let tx = row ? row.innerText : '';
-                tx = tx.replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/,/g, '');
-                if (tx.includes(amount)) { btn.click(); return true; }
-            }
-            return false;
-        }""",
-        [pact, amount],
-    )
-
-
-def modal_norm(page):
-    return norm(
-        page.evaluate(
-            "() => { const e = document.getElementById('cpms-fin-inv-body'); return e ? e.innerText : ''; }"
-        )
-    )
-
-
-def close_modal(page):
-    page.evaluate(
-        "() => { const b = document.getElementById('cpms-fin-inv-close'); if (b) b.click(); }"
-    )
-    page.wait_for_timeout(2000)
-
-
-def wait_body_text(page, fragment, timeout_s=60):
-    needle = norm(fragment)
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        if needle in body_norm(page):
-            return True
-        page.wait_for_timeout(2500)
-    return False
-
-
-def wait_modal_text(page, fragment, timeout_s=60):
-    needle = norm(fragment)
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        if needle in modal_norm(page):
-            return True
-        page.wait_for_timeout(2500)
-    return False
+    match = re.search(r"جمعبدهی:([0-9]+)", norm(raw))
+    return match.group(1) if match else ""
 
 
 def stat_value(page, label_fragment):
-    """Value text of the dashboard stat whose label contains label_fragment."""
     raw = page.evaluate(
-        """(frag) => {
+        """(fragment) => {
             const cards = [...document.querySelectorAll('#cpms-fin-stats .cpms-fin-stat')];
-            for (const c of cards) {
-                const span = c.querySelector('span');
-                if (span && span.innerText.includes(frag)) {
-                    const b = c.querySelector('b');
-                    return b ? b.innerText : '';
+            for (const card of cards) {
+                const label = card.querySelector('span');
+                if (label && label.innerText.includes(fragment)) {
+                    const value = card.querySelector('b');
+                    return value ? value.innerText : '';
                 }
             }
             return '';
@@ -276,489 +326,731 @@ def stat_value(page, label_fragment):
     return norm(raw)
 
 
-def patient_total(page):
-    """Per-patient total-debt figure from the balances group header."""
-    raw = page.evaluate(
-        """() => {
-            const rows = [...document.querySelectorAll('#cpms-fin-balances-tbody tr')];
-            for (const r of rows) {
-                if (r.innerText.includes('جمع بدهی')) return r.innerText;
-            }
-            return '';
-        }"""
+def drawer_text(page):
+    return page.evaluate("() => { const e = document.getElementById('cpms-fin-inv-body'); return e ? e.innerText : ''; }")
+
+
+def queue_drawer_text(page):
+    return page.evaluate("() => { const e = document.getElementById('cpms-q-drawer-body'); return e ? e.innerText : ''; }")
+
+
+def wait_text(page, getter, fragments, timeout_s=60):
+    needles = [norm(fragment) for fragment in fragments]
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        text = norm(getter(page))
+        if all(needle in text for needle in needles):
+            return True
+        page.wait_for_timeout(250)
+    return False
+
+
+def wait_drawer(page, fragments, timeout_s=60):
+    return wait_text(page, drawer_text, fragments, timeout_s)
+
+
+def wait_queue_drawer(page, fragments, timeout_s=60):
+    return wait_text(page, queue_drawer_text, fragments, timeout_s)
+
+
+def wait_notice(page, fragment, timeout_s=60):
+    def getter(current_page):
+        return current_page.evaluate(
+            "() => { const e = document.getElementById('cpms-fin-notice'); return e ? e.innerText : ''; }"
+        )
+
+    return wait_text(page, getter, [fragment], timeout_s)
+
+
+def close_invoice(page):
+    page.click("#cpms-fin-inv-close")
+    page.wait_for_function(
+        "() => { const e = document.getElementById('cpms-fin-inv'); return !e || getComputedStyle(e).display === 'none'; }",
+        timeout=15000,
     )
-    m = re.search(r"جمعبدهی:([0-9]+)", norm(raw))
-    return m.group(1) if m else ""
 
 
-def section_norm(page, selector):
-    raw = page.evaluate(
-        "(sel) => { const e = document.querySelector(sel); return e ? e.innerText : ''; }",
-        selector,
-    )
-    return norm(raw)
+def clear_debt_filters(page):
+    page.click('a[data-tab="balances"]')
+    page.fill("#debt-q", "")
+    page.fill("#debt-start", "")
+    page.fill("#debt-end", "")
+    summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
 
 
-def tehran_days_ago(days):
-    tz = timezone(timedelta(hours=3, minutes=30))
-    return (datetime.now(tz) - timedelta(days=days)).date().isoformat()
-
-
-def item_a(browser, width, height, mutate=True):
-    tag_w = f"a-w{width}"
-    actx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    apage = actx.new_page()
-    summary_rec = {}
-
-    def on_request(req):
-        if "finance/summary" in req.url:
-            summary_rec["started"] = time.time()
-
-    def on_response(resp):
-        if "finance/summary" in resp.url:
-            started = summary_rec.get("started", time.time())
-            summary_rec["status"] = resp.status
-            summary_rec["duration_s"] = round(time.time() - started, 1)
-
-    apage.on("request", on_request)
-    apage.on("response", on_response)
-    apage.on("pageerror", lambda e: PAGE_ERRORS.append(str(e)[:200]))
-
-    login(apage, CMGR_USER, CMGR_PASS, "clinic-manager")
-    apage.goto(BASE + "/wp-admin/admin.php?apage=cpms-finance", wait_until="commit", timeout=90000)
-    loaded = wait_tbody_loaded(apage, 60)
-    detail = f"summary_status={summary_rec.get('status')} summary_secs={summary_rec.get('duration_s')} pageerrors={len(PAGE_ERRORS)}"
-    if not check(f"{tag_w} finance dashboard payments loaded", loaded, detail):
-        shot(apage, f"itemA_finance_stuck_{width}")
-        actx.close()
-        return
-    note("notice", f"[browser-consent] {tag_w} summary request {detail}")
-
-    before = body_norm(apage)
-    if mutate:
-        check(f"{tag_w} amounts before: 700/300/250 visible",
-              AMT_A_BEFORE in before and AMT_B_VOID in before and AMT_B_KEEP in before)
-    else:
-        check(f"{tag_w} amounts after 1280 pass: 650/250 visible",
-              AMT_A_CORRECTED in before and AMT_B_KEEP in before)
-    shot(apage, f"itemA_finance_before_{width}")
-    if width == 390:
-        ok, dims = overflow_ok(apage)
-        check(f"{tag_w} no horizontal overflow", ok, dims)
-
-    if not mutate:
-        actx.close()
-        return
-    # Correct Doctor A payment 700 -> 650 (invoice balance 500 row).
-    if check(f"{tag_w} open Doctor A invoice", open_invoice_modal(apage, "500")):
-        if check(f"{tag_w} correct button for 700", modal_act(apage, "correct", AMT_A_BEFORE)):
-            dialog_answer(apage, "اصلاح مبلغ در آزمون مرورگر ۱۷۹")
-            dialog_answer(apage, AMT_A_CORRECTED)
-            check(f"{tag_w} correct notice shown", wait_notice(apage, "مبلغ پرداخت اصلاح شد"))
-            check(f"{tag_w} corrected amount 650 in modal", AMT_A_CORRECTED in modal_norm(apage))
-            shot(apage, f"itemA_after_correct_{width}")
-        close_modal(apage)
-
-    # Void Doctor B payment 300 (invoice balance 200 row).
-    if check(f"{tag_w} open Doctor B invoice", open_invoice_modal(apage, "200")):
-        if check(f"{tag_w} void button for 300", modal_act(apage, "void", AMT_B_VOID)):
-            dialog_answer(apage, "ابطال در آزمون مرورگر ۱۷۹")
-            check(f"{tag_w} void notice shown", wait_notice(apage, "پرداخت ابطال شد"))
-            shot(apage, f"itemA_after_void_{width}")
-        close_modal(apage)
-    actx.close()
-
-
-def finance_amounts(page, label):
-    loaded = wait_tbody_loaded(page, 60)
-    return loaded
-
-
-def submit_totals(cpage):
-    """Submit the building totals form; return normalized result text or ''."""
+def open_invoice(page, key):
+    if page.locator("#cpms-fin-inv").is_visible():
+        close_invoice(page)
+    page.click('a[data-tab="balances"]')
+    button = page.locator(f'#cpms-fin-balances-tbody button[data-inv="{INVOICE_IDS[key]}"]')
     try:
-        cpage.wait_for_selector('form[data-b1=totals]', timeout=90000)
+        button.wait_for(state="visible", timeout=10000)
     except Exception:  # noqa: BLE001
-        return None
-    with cpage.expect_navigation(timeout=90000):
-        cpage.evaluate(
-            "() => { const f = document.querySelector('form[data-b1=totals]'); f.querySelector('button').click(); }"
-        )
-    cpage.wait_for_timeout(5000)
-    return body_norm(cpage)
-
-
-def item_c_off(browser, width, height):
-    """Building manager totals with Doctor A consent off (seed default)."""
-    tag_w = f"c-w{width}-off"
-    cctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    cpage = cctx.new_page()
-    login(cpage, BMGR_USER, BMGR_PASS, "building-manager")
-    cpage.goto(
-        BASE + "/wp-admin/admin.php?cpage=cpms-organizations&section=building",
-        wait_until="commit", timeout=90000,
+        clear_debt_filters(page)
+        button.wait_for(state="visible", timeout=90000)
+    button.click()
+    page.wait_for_function(
+        """(number) => {
+            const drawer = document.getElementById('cpms-fin-inv');
+            const title = document.getElementById('cpms-fin-inv-title');
+            const body = document.getElementById('cpms-fin-inv-body');
+            return drawer && title && body && getComputedStyle(drawer).display !== 'none'
+                && title.innerText.includes(number) && body.innerText.includes('باقیمانده');
+        }""",
+        arg=INVOICE_NUMBERS[key],
+        timeout=90000,
     )
-    result = submit_totals(cpage)
-    check(f"{tag_w} totals form submitted", result is not None, f"url={cpage.url}")
-    shot(cpage, f"itemC_totals_off_{width}")
-    if result is None:
-        return cctx, cpage
-    check(f"{tag_w} totals net label shown", "خالصدریافتی" in result)
-    check(f"{tag_w} hidden-data note present", "نمایشدادهنمی‌شود" in result)
-    check(f"{tag_w} both doctor names in note", NAME_A in result and NAME_B in result)
-    check(f"{tag_w} no doctor amounts in result",
-          AMT_A_CORRECTED not in result and AMT_B_KEEP not in result)
+    return True
+
+
+def wait_dialog_message(page, fragment):
+    page.wait_for_function(
+        """(fragment) => {
+            const message = document.getElementById('cpms-dialog-message');
+            return message && message.textContent.includes(fragment);
+        }""",
+        arg=fragment,
+        timeout=60000,
+    )
+    page.wait_for_selector(".cpms-dialog__input", state="visible", timeout=60000)
+
+
+def fill_dialog(page, value):
+    page.fill(".cpms-dialog__input", value)
+    page.click(".cpms-modal-confirm")
+
+
+def correct_payment(page, key, payment_number, new_amount, new_balance):
+    if not open_invoice(page, key):
+        return check(f"open {key} for correction", False)
+    row = page.locator("#cpms-fin-inv-body tr").filter(has_text=payment_number).first
+    button = row.locator('button[data-pact="correct"]')
+    if not check(f"{key} correction control for {payment_number}", button.count() == 1):
+        return False
+    button.click()
+    wait_dialog_message(page, "دلیل اصلاح مبلغ")
+    fill_dialog(page, "browser acceptance correction reason")
+    wait_dialog_message(page, "مبلغ درست")
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and re.search(r"/correct(?:$|\?)", response.url),
+        timeout=90000,
+    ) as pending:
+        fill_dialog(page, str(new_amount))
+    response = pending.value
+    check(f"{key} correction HTTP 200", response.status == 200, f"status={response.status}")
+    check(f"{key} correction success notice", wait_notice(page, "مبلغ پرداخت اصلاح شد"))
+    updated = wait_drawer(page, [str(new_amount), str(new_balance)])
+    check(
+        f"{key} corrected drawer shows {new_amount} and balance {new_balance}",
+        updated,
+        norm(drawer_text(page))[-1200:],
+    )
+    close_invoice(page)
+    return updated
+
+
+def void_payment(page, key, payment_number, new_balance):
+    if not open_invoice(page, key):
+        return check(f"open {key} for void", False)
+    row = page.locator("#cpms-fin-inv-body tr").filter(has_text=payment_number).first
+    button = row.locator('button[data-pact="void"]')
+    if not check(f"{key} void control for {payment_number}", button.count() == 1):
+        return False
+    button.click()
+    wait_dialog_message(page, "دلیل ابطال")
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and re.search(r"/void-correction(?:$|\?)", response.url),
+        timeout=90000,
+    ) as pending:
+        fill_dialog(page, "browser acceptance void reason")
+    response = pending.value
+    check(f"{key} void HTTP 200", response.status == 200, f"status={response.status}")
+    check(f"{key} void success notice", wait_notice(page, "پرداخت ابطال شد"))
+    updated = wait_drawer(page, ["voided", str(new_balance)])
+    check(
+        f"{key} voided drawer shows balance {new_balance}",
+        updated,
+        norm(drawer_text(page))[-1200:],
+    )
+    close_invoice(page)
+    return updated
+
+def summary_request_params(page):
+    return {
+        "from": page.locator("#cpms-fin-from").input_value(),
+        "to": page.locator("#cpms-fin-to").input_value(),
+        "search": page.locator("#debt-q").input_value(),
+        "start": page.locator("#debt-start").input_value(),
+        "end": page.locator("#debt-end").input_value(),
+    }
+
+
+def summary_response(response, expected):
+    if "/finance/summary" not in response.url or response.request.method != "GET":
+        return False
+    params = parse_qs(urlparse(response.url).query, keep_blank_values=True)
+    return all(params.get(key, [""])[0] == value for key, value in expected.items())
+
+
+def summary_action(page, action, expected):
+    with page.expect_response(
+        lambda response: summary_response(response, expected),
+        timeout=90000,
+    ) as pending:
+        action()
+    response = pending.value
+    return response, response_data(response)
+
+
+def wait_invoice_rows(page, data):
+    ids = sorted(str(row.get("id")) for row in data.get("open_balances", {}).get("invoices", []))
+    page.wait_for_function(
+        """(expected) => {
+            const actual = [...document.querySelectorAll('#cpms-fin-balances-tbody button[data-inv]')]
+                .map(button => button.getAttribute('data-inv')).sort();
+            return JSON.stringify(actual) === JSON.stringify(expected);
+        }""",
+        arg=ids,
+        timeout=60000,
+    )
+
+
+def wait_payment_rows(page, data):
+    expected = sorted(str(row.get("payment_number") or "") for row in data.get("payments", []))
+    page.wait_for_function(
+        """(expected) => {
+            const rows = [...document.querySelectorAll('#cpms-fin-payments-tbody tr')];
+            const actual = rows.map(row => row.querySelector('td')?.textContent.trim() || '')
+                .filter(text => text && !text.includes('پرداختی در این بازه نیست'));
+            return JSON.stringify(actual.sort()) === JSON.stringify(expected.sort());
+        }""",
+        arg=expected,
+        timeout=60000,
+    )
+
+
+def debt_search(page, query, start="", end=""):
+    page.click('a[data-tab="balances"]')
+    page.fill("#debt-q", query)
+    page.fill("#debt-start", start)
+    page.fill("#debt-end", end)
+    return summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
+
+
+def revenue_range(page, start, end):
+    page.click('a[data-tab="dashboard"]')
+    page.fill("#cpms-fin-from", start)
+    page.fill("#cpms-fin-to", end)
+    return summary_action(page, lambda: page.click("#cpms-fin-summary-btn"), summary_request_params(page))
+
+
+def tehran_day(days_ago=0):
+    zone = timezone(timedelta(hours=3, minutes=30))
+    return (datetime.now(zone) - timedelta(days=days_ago)).date().isoformat()
+
+
+def item_a(page, width, mutate):
+    tag = f"a-w{width}"
+    if not check(f"{tag} finance loading", goto_finance(page)):
+        return
     if width == 390:
-        ok, dims = overflow_ok(cpage)
-        check(f"{tag_w} no horizontal overflow", ok, dims)
-    return cctx, cpage
-
-
-def item_b(browser, width, height, doctor_ctx_page, phase):
-    """Dual-role finance + reports for one consent phase (doctor bpage toggles consent)."""
-    tag_w = f"b-w{width}-{phase}"
-    if doctor_ctx_page is None:
-        bctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-        bpage = bctx.new_page()
-        login(bpage, DUAL_USER, DUAL_PASS, "dual-manager")
-        pair = (bctx, bpage)
+        overflow(page, f"{tag} finance no horizontal overflow")
+    if mutate:
+        expected_payments = (("PAY179-A1", 700), ("PAY179-B1", 300), ("PAY179-B2", 250))
     else:
-        bctx, bpage = doctor_ctx_page
-    bpage.goto(BASE + "/wp-admin/admin.php?bpage=cpms-finance", wait_until="commit", timeout=90000)
-    loaded = finance_amounts(bpage, tag_w)
-    body = body_norm(bpage)
-    shot(bpage, f"itemB_finance_{phase}_{width}")
-    if check(f"{tag_w} finance dashboard loaded", loaded):
-        check(f"{tag_w} Doctor B kept amount 250 hidden", AMT_B_KEEP not in body)
-        check(f"{tag_w} Doctor B void amount 300 hidden", AMT_B_VOID not in body)
-        if phase == "off":
-            check(f"{tag_w} Doctor A corrected amount hidden while consent off",
-                  AMT_A_CORRECTED not in body)
-        else:
-            check(f"{tag_w} Doctor A corrected amount visible while consent on",
-                  AMT_A_CORRECTED in body)
-    if width == 390:
-        ok, dims = overflow_ok(bpage)
-        check(f"{tag_w} finance no horizontal overflow", ok, dims)
+        _result, invoice_a = invoice_state(page, "a")
+        corrected = next(
+            (
+                row for row in invoice_a.get("payments", [])
+                if row.get("status") == "captured" and money_int(row.get("amount")) == 650
+            ),
+            {},
+        )
+        corrected_number = corrected.get("payment_number")
+        check(f"{tag} corrected replacement available", bool(corrected_number), str(corrected))
+        expected_payments = [("PAY179-B2", 250)]
+        if corrected_number:
+            expected_payments.append((corrected_number, 650))
+    payments_text = page.locator("#cpms-fin-payments-tbody").inner_text()
+    for number, amount in expected_payments:
+        row = page.locator("#cpms-fin-payments-tbody tr").filter(has_text=number)
+        rendered_amount = row.locator("td").nth(2).inner_text() if row.count() == 1 else ""
+        check(
+            f"{tag} rendered {number} amount {amount}",
+            row.count() == 1 and money_int(norm(rendered_amount)) == amount,
+            f"rows={row.count()} amount_text={rendered_amount}",
+        )
+    if not mutate:
+        check(f"{tag} voided Doctor A original absent from rendered range", "PAY179-A1" not in payments_text, payments_text[:500])
+        check(f"{tag} voided Doctor B payment absent from rendered range", "PAY179-B1" not in payments_text, payments_text[:500])
+    if mutate:
+        _result, invoice_a = invoice_state(page, "a")
+        _result, invoice_b = invoice_state(page, "b")
+        check(f"{tag} seed invoice A arithmetic", invoice_matches(invoice_a, 1200, 700, 500), str(invoice_a)[:500])
+        check(f"{tag} seed invoice B arithmetic", invoice_matches(invoice_b, 750, 550, 200), str(invoice_b)[:500])
+        check(f"{tag} seed payment A 700 captured", payment(invoice_a, "PAY179-A1").get("status") == "captured" and money_int(payment(invoice_a, "PAY179-A1").get("amount")) == 700)
+        check(f"{tag} seed payment B 300 captured", payment(invoice_b, "PAY179-B1").get("status") == "captured" and money_int(payment(invoice_b, "PAY179-B1").get("amount")) == 300)
+        check(f"{tag} seed payment B 250 captured", payment(invoice_b, "PAY179-B2").get("status") == "captured" and money_int(payment(invoice_b, "PAY179-B2").get("amount")) == 250)
+        correct_payment(page, "a", "PAY179-A1", 650, 550)
+        void_payment(page, "b", "PAY179-B1", 500)
+    for key, fragments in (("a", ["650", "550"]), ("b", ["250", "500", "voided"])):
+        if check(f"{tag} open invoice {key} for persisted readback", open_invoice(page, key)):
+            check(f"{tag} invoice {key} persisted drawer values", wait_drawer(page, fragments), norm(drawer_text(page))[-1000:])
+            if key == "a":
+                controls = page.evaluate(
+                    """() => ({
+                        pay: document.querySelectorAll('#cpms-fin-pay-submit').length,
+                        refund: document.querySelectorAll('#cpms-fin-inv-body button[data-pact="refund"]').length,
+                        issue: document.querySelectorAll('#cpms-fin-awaiting-tbody button[data-act="issue"]').length
+                    })"""
+                )
+                check(
+                    f"{tag} clinic manager has no collect, refund or issue controls",
+                    controls["pay"] == 0 and controls["refund"] == 0 and controls["issue"] == 0,
+                    str(controls),
+                )
+            close_invoice(page)
+    _result, invoice_a = invoice_state(page, "a")
+    _result, invoice_b = invoice_state(page, "b")
+    check(f"{tag} invoice A final state", invoice_matches(invoice_a, 1200, 650, 550), str(invoice_a)[:500])
+    check(f"{tag} Doctor A original payment is voided", payment(invoice_a, "PAY179-A1").get("status") == "voided")
+    check(f"{tag} invoice B final state", invoice_matches(invoice_b, 750, 250, 500), str(invoice_b)[:500])
+    check(f"{tag} Doctor B payment 300 is voided", payment(invoice_b, "PAY179-B1").get("status") == "voided")
+    shot(page, f"itemA-final-{width}")
 
-    bpage.goto(BASE + "/wp-admin/admin.php?bpage=cpms-reports", wait_until="commit", timeout=90000)
-    bpage.wait_for_timeout(6000)
-    bpage.evaluate(
-        """() => {
-            const sels = [...document.querySelectorAll('select')];
-            for (const s of sels) {
-                const opt = [...s.options].find(o => /revenue/.test(o.value));
-                if (opt) { s.value = opt.value; s.dispatchEvent(new Event('change', {bubbles: true})); return; }
-            }
-        }"""
-    )
-    bpage.evaluate(
-        """() => {
-            const btns = [...document.querySelectorAll('button, input[type=submit]')];
-            const b = btns.find(x => /تهیه|اجرا|نمایش/.test(x.innerText || x.value || ''));
-            if (b) b.click();
-        }"""
-    )
-    bpage.wait_for_timeout(10000)
-    rep = body_norm(bpage)
-    shot(bpage, f"itemB_reports_{phase}_{width}")
-    refusal = "دسترسیلازم" in rep and "ندارید" in rep
-    a_only_run = AMT_A_CORRECTED in rep
+
+def totals_net(text):
+    match = re.search(r"خالصدریافتی[^:]*:([0-9]+)", norm(text))
+    return match.group(1) if match else ""
+
+
+def totals_form(page):
+    if CLINIC_ID and ORG_ID:
+        return page.locator(
+            f'form[data-b1="totals"]:has(input[name="org"][value="{ORG_ID}"])'
+            f':has(input[name="clinic"][value="{CLINIC_ID}"])'
+        )
+    return page.locator('form[data-b1="totals"]')
+
+
+def submit_totals(page):
+    form = totals_form(page)
+    form.wait_for(state="visible", timeout=90000)
+    with page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+        form.locator("button").click()
+    return page.evaluate("() => document.body ? document.body.innerText : ''")
+
+
+def building_url():
+    return BASE + "/wp-admin/admin.php?page=cpms-organizations&section=building"
+
+
+def item_c_off(page, width):
+    tag = f"c-w{width}-off"
+    page.goto(building_url(), wait_until="domcontentloaded", timeout=90000)
+    result = submit_totals(page)
+    check(f"{tag} totals response", bool(result), f"url={page.url}")
+    check(f"{tag} net zero with consent off", totals_net(result) == "0", f"net={totals_net(result)}")
+    check(f"{tag} net label shown", norm("خالصدریافتی") in norm(result), result[:500])
+    check(f"{tag} hidden-data note present", norm("نمایشدادهنمی‌شود") in norm(result))
+    check(f"{tag} hidden doctor names", norm("دکتر الف براوو") in norm(result) and norm("دکتر ب چارلی") in norm(result))
+    check(f"{tag} doctor amounts hidden with consent off", "650" not in norm(result) and "250" not in norm(result), norm(result)[:500])
+    if width == 390:
+        overflow(page, f"{tag} no horizontal overflow")
+    shot(page, f"itemC-off-{width}")
+
+
+def item_c_on(page, width):
+    tag = f"c-w{width}-on"
+    page.goto(building_url(), wait_until="domcontentloaded", timeout=90000)
+    result = submit_totals(page)
+    check(f"{tag} totals response", bool(result), f"url={page.url}")
+    check(f"{tag} net is Doctor A corrected payment", totals_net(result) == "650", f"net={totals_net(result)}")
+    check(f"{tag} Doctor B remains hidden", norm("دکتر ب چارلی") in norm(result) and norm("دکتر الف براوو") not in norm(result))
+    check(f"{tag} Doctor B amount remains hidden", "250" not in norm(result), norm(result)[:500])
+    if width == 390:
+        overflow(page, f"{tag} no horizontal overflow")
+    shot(page, f"itemC-on-{width}")
+
+
+def item_b(page, width, phase):
+    tag = f"b-w{width}-{phase}"
+    if not check(f"{tag} finance loading", goto_finance(page)):
+        return
+    today = FIXTURE_TODAY or tehran_day()
+    summary = rest_request(page, "GET", f"finance/summary?from={today}&to={today}")
+    check(f"{tag} summary REST 200", summary.get("status") == 200, f"status={summary.get('status')}")
+    ui_response, data = revenue_range(page, today, today)
+    check(f"{tag} dated summary HTTP 200", ui_response.status == 200, f"status={ui_response.status}")
+    wait_payment_rows(page, data)
+    rows = data.get("payments", [])
     if phase == "off":
-        check(f"{tag_w} reports refused with readable Persian text", refusal, f"refusal={refusal}")
+        check(f"{tag} no revenue visible", money_int(data.get("revenue", {}).get("total")) == 0, str(data.get("revenue")))
+        check(f"{tag} no payment rows visible", rows == [], str(rows)[:500])
+        check(f"{tag} no open debt visible", money_int(data.get("open_balances", {}).get("total")) == 0)
     else:
-        check(f"{tag_w} reports: refusal text or Doctor-A-only figures",
-              refusal or a_only_run, f"refusal={refusal} a_only={a_only_run}")
-    check(f"{tag_w} reports: Doctor B amount hidden", AMT_B_KEEP not in rep)
-    if width == 390:
-        ok, dims = overflow_ok(bpage)
-        check(f"{tag_w} reports no horizontal overflow", ok, dims)
-    return pair
-
-
-def doctor_consent_set(browser, width, height, want_on):
-    dctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    dpage = dctx.new_page()
-    login(dpage, DOCA_USER, DOCA_PASS, "doctor-a")
-    portal = f"{BASE}/?page_id={STAFF_PORTAL_ID}" if STAFF_PORTAL_ID else f"{BASE}/?page_id=6"
-    dpage.goto(portal, wait_until="commit", timeout=90000)
-    dpage.wait_for_selector("#cpms-bfc-toggle", timeout=90000)
-    if bool(dpage.locator("#cpms-bfc-toggle").is_checked()) != want_on:
-        dpage.locator("#cpms-bfc-toggle").click()
-        dpage.click("#cpms-bfc-save")
-        dpage.wait_for_timeout(4000)
-    state_on = bool(dpage.locator("#cpms-bfc-toggle").is_checked())
-    check(f"doctor-w{width} consent switched {'on' if want_on else 'off'}", state_on == want_on)
-    if width == 390:
-        shot(dpage, f"itemD_doctor_{'on' if want_on else 'off'}_{width}")
-        ok, dims = overflow_ok(dpage)
-        check(f"doctor-w{width} no horizontal overflow", ok, dims)
-    dctx.close()
-
-
-def item_e_secretary(browser, width, height):
-    """Secretary debt screens: search, totals, date invariance, payment
-    dates, earlier debt at payment and at reception (182a)."""
-    tag_w = f"e-w{width}"
-    sctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    spage = sctx.new_page()
-    login(spage, SEC_USER, SEC_PASS, "secretary")
-    spage.goto(BASE + "/wp-admin/admin.php?epage=cpms-finance", wait_until="commit", timeout=90000)
-    check(f"{tag_w} secretary finance dashboard loaded", wait_tbody_loaded(spage, 60))
-    spage.click('a[data-tab="balances"]')
-    spage.fill("#debt-q", MRN)
-    spage.evaluate(
-        "() => { const f = document.getElementById('debt-search'); if (f.requestSubmit) f.requestSubmit(); }"
-    )
-    spage.wait_for_timeout(6000)
-    deadline = time.time() + 60
-    while time.time() < deadline and not patient_total(spage):
-        spage.wait_for_timeout(2500)
-    tot_before = patient_total(spage)
-    stat_before = stat_value(spage, "بدهی باز")
-    check(f"{tag_w} patient total debt shown after MRN search", bool(tot_before), f"total={tot_before}")
-    check(f"{tag_w} searched patient visible", PATIENT_NORM in body_norm(spage))
-    check(f"{tag_w} open-debt stat matches patient total",
-          stat_before == tot_before and bool(stat_before), f"stat={stat_before}")
-    shot(spage, f"itemE_debts_{width}")
-    # Date filter: earlier range must not move either total.
-    cday = tehran_days_ago(3)
-    spage.fill("#cpms-fin-from", cday)
-    spage.fill("#cpms-fin-to", cday)
-    spage.click("#cpms-fin-summary-btn")
-    wait_tbody_loaded(spage, 30)
-    spage.click('a[data-tab="balances"]')
-    spage.wait_for_timeout(4000)
-    tot_after = patient_total(spage)
-    stat_after = stat_value(spage, "بدهی باز")
-    check(f"{tag_w} patient total debt unchanged by date filter",
-          tot_after == tot_before and bool(tot_before), f"before={tot_before} after={tot_after}")
-    check(f"{tag_w} open-debt stat unchanged by date filter",
-          stat_after == stat_before and bool(stat_before), f"before={stat_before} after={stat_after}")
-    check(f"{tag_w} earlier-day amount 140 in dated range", AMT_C_BEFORE in body_norm(spage))
-    shot(spage, f"itemE_dated_{width}")
-    today = tehran_days_ago(0)
-    spage.fill("#cpms-fin-from", today)
-    spage.fill("#cpms-fin-to", today)
-    spage.click("#cpms-fin-summary-btn")
-    spage.wait_for_timeout(4000)
-    # Payment dates on the earlier-day invoice drawer.
-    bal_c = BAL_C_MUT if width == 1280 else BAL_C_DONE
-    amt_c = AMT_C_BEFORE if width == 1280 else AMT_C_CORRECTED
-    if check(f"{tag_w} open earlier-day invoice C", open_invoice_modal(spage, bal_c)):
-        mtext = modal_norm(spage)
-        check(f"{tag_w} payment dates column in drawer", "تاریخپرداخت" in mtext)
-        check(f"{tag_w} Jalali payment date rendered",
-              re.search(r"[0-9]{4}/[0-9]{2}/[0-9]{2}", mtext) is not None)
-        check(f"{tag_w} earlier-day amount in drawer", amt_c in mtext)
-        shot(spage, f"itemE_invoiceC_{width}")
-        close_modal(spage)
-    # Earlier debt at payment: invoice A drawer prepends the other invoices total.
-    others = OTHERS_MUT if width == 1280 else OTHERS_DONE
-    if check(f"{tag_w} open invoice A for earlier debt", open_invoice_modal(spage, BAL_A_DONE)):
-        check(f"{tag_w} earlier-debt line in drawer", wait_modal_text(spage, "مانده سایر فاکتورهای بیمار"))
-        check(f"{tag_w} earlier debt figure {others}", others in modal_norm(spage))
-        shot(spage, f"itemE_earlier_at_payment_{width}")
-        close_modal(spage)
-    # Earlier debt at reception: queue visit drawer for today's visit A.
-    if CLINIC_ID:
-        qurl = BASE + f"/wp-admin/admin.php?epage=cpms-queue&clinic_id={CLINIC_ID}"
-    else:
-        qurl = BASE + "/wp-admin/admin.php?epage=cpms-queue"
-    spage.goto(qurl, wait_until="commit", timeout=90000)
-    spage.wait_for_timeout(8000)
-    opened = spage.evaluate(
-        """() => {
-            const b = document.querySelector('button[data-act="open"]');
-            if (b) { b.click(); return true; }
-            const links = [...document.querySelectorAll('a')];
-            const l = links.find(x => (x.innerText || '').includes('مطب براوو'));
-            if (l) { l.click(); return 'clinic'; }
-            return false;
-        }"""
-    )
-    if opened == "clinic":
-        spage.wait_for_timeout(8000)
-        opened = spage.evaluate(
-            "() => { const b = document.querySelector('button[data-act=open]'); if (b) { b.click(); return true; } return false; }"
+        check(f"{tag} Doctor A revenue visible", money_int(data.get("revenue", {}).get("total")) == 650, str(data.get("revenue")))
+        check(
+            f"{tag} only Doctor A payment rows visible",
+            bool(rows) and all(row.get("invoice_id") == INVOICE_IDS["a"] for row in rows),
+            str(rows)[:800],
         )
-    check(f"{tag_w} reception visit drawer opened", opened is True)
-    if opened:
-        check(f"{tag_w} earlier-debt line at reception",
-              wait_body_text(spage, "مانده سایر فاکتورهای بیمار"))
-        check(f"{tag_w} reception earlier debt figure {others}", others in body_norm(spage))
-        shot(spage, f"itemE_reception_{width}")
-    if width == 390:
-        ok, dims = overflow_ok(spage)
-        check(f"{tag_w} debt screens no horizontal overflow", ok, dims)
-    return sctx, spage
-
-
-def item_f_secretary_actions(browser, width, height, pair):
-    """Secretary corrects an earlier-day amount and voids an earlier-day
-    payment (182b). Mutations run at 1280; 390 verifies stored results."""
-    tag_w = f"f-w{width}"
-    sctx, spage = pair
-    spage.goto(BASE + "/wp-admin/admin.php?fpage=cpms-finance", wait_until="commit", timeout=90000)
-    wait_tbody_loaded(spage, 60)
-    if width == 1280:
-        if check(f"{tag_w} open invoice C for correct", open_invoice_modal(spage, BAL_C_MUT)):
-            if check(f"{tag_w} correct button for earlier-day 140",
-                     modal_act(spage, "correct", AMT_C_BEFORE)):
-                dialog_answer(spage, "اصلاح مبلغ در آزمون مرورگر ۱۸۲")
-                dialog_answer(spage, AMT_C_CORRECTED)
-                check(f"{tag_w} correct notice shown", wait_notice(spage, "مبلغ پرداخت اصلاح شد"))
-            close_modal(spage)
-        if check(f"{tag_w} reopen invoice C after correct", open_invoice_modal(spage, BAL_C_DONE)):
-            check(f"{tag_w} corrected amount 110 stored", AMT_C_CORRECTED in modal_norm(spage))
-            shot(spage, f"itemF_after_correct_{width}")
-            close_modal(spage)
-        if check(f"{tag_w} open invoice D for void", open_invoice_modal(spage, BAL_D_MUT)):
-            if check(f"{tag_w} void button for earlier-day 180",
-                     modal_act(spage, "void", AMT_D_VOID)):
-                dialog_answer(spage, "ابطال در آزمون مرورگر ۱۸۲")
-                check(f"{tag_w} void notice shown", wait_notice(spage, "پرداخت ابطال شد"))
-            close_modal(spage)
-        if check(f"{tag_w} reopen invoice D after void", open_invoice_modal(spage, BAL_D_DONE)):
-            check(f"{tag_w} voided marker in drawer", "ابطالشده" in modal_norm(spage))
-            shot(spage, f"itemF_after_void_{width}")
-            close_modal(spage)
+        check(
+            f"{tag} captured corrected payment visible",
+            any(row.get("status") == "captured" and money_int(row.get("amount")) == 650 for row in rows),
+            str(rows)[:800],
+        )
+        invoice_ids = [row.get("id") for row in data.get("open_balances", {}).get("invoices", [])]
+        check(f"{tag} only Doctor A debt visible", invoice_ids == [INVOICE_IDS["a"]], str(invoice_ids))
+    payments_text = page.locator("#cpms-fin-payments-tbody").inner_text()
+    if phase == "off":
+        check(f"{tag} rendered payment list empty of fixture payments", "PAY179-" not in payments_text, payments_text[:500])
     else:
-        if check(f"{tag_w} open corrected invoice C", open_invoice_modal(spage, BAL_C_DONE)):
-            check(f"{tag_w} corrected amount 110 stored", AMT_C_CORRECTED in modal_norm(spage))
-            close_modal(spage)
-        if check(f"{tag_w} open voided invoice D", open_invoice_modal(spage, BAL_D_DONE)):
-            check(f"{tag_w} voided marker in drawer", "ابطالشده" in modal_norm(spage))
-            close_modal(spage)
+        visible_numbers = [str(row.get("payment_number") or "") for row in rows]
+        hidden_numbers = ("PAY179-B1", "PAY179-B2", "PAY179-C1", "PAY179-D1")
+        check(
+            f"{tag} rendered Doctor A payments visible and Doctor B hidden",
+            all(number in payments_text for number in visible_numbers)
+            and not any(number in payments_text for number in hidden_numbers),
+            payments_text[:800],
+        )
     if width == 390:
-        ok, dims = overflow_ok(spage)
-        check(f"{tag_w} no horizontal overflow", ok, dims)
-    sctx.close()
+        overflow(page, f"{tag} finance no horizontal overflow")
+    shot(page, f"itemB-finance-{phase}-{width}")
 
-
-def item_g_manager_readonly(browser, width, height):
-    """Clinic manager reads invoices with no collect, issue or refund
-    action (182c)."""
-    tag_w = f"g-w{width}"
-    mctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    mpage = mctx.new_page()
-    login(mpage, CMGR_USER, CMGR_PASS, "clinic-manager")
-    mpage.goto(BASE + "/wp-admin/admin.php?gpage=cpms-finance", wait_until="commit", timeout=90000)
-    check(f"{tag_w} manager finance loaded", wait_tbody_loaded(mpage, 60))
-    mpage.evaluate(
-        "() => { const a = document.querySelector('a[data-tab=\"awaiting\"]'); if (a) a.click(); }"
+    report = rest_request(page, "GET", f"reports/revenue?from={today}&to={today}")
+    payload = report.get("payload") or {}
+    check(
+        f"{tag} finance report REST refused",
+        report.get("status") == 403 and payload.get("code") == "CLINIC_PERMISSION_DENIED",
+        f"status={report.get('status')} payload={payload}",
     )
-    mpage.wait_for_timeout(6000)
-    issue_count = mpage.evaluate(
+    report_url = BASE + f"/wp-admin/admin.php?page=cpms-reports&report_type=revenue&from={today}&to={today}"
+    if CLINIC_ID:
+        report_url += f"&clinic_id={CLINIC_ID}"
+    page.goto(report_url, wait_until="domcontentloaded", timeout=90000)
+    page.wait_for_selector(".cpms-reports [role='alert']", timeout=90000)
+    report_text = page.locator(".cpms-reports").inner_text()
+    check(f"{tag} admin report Persian refusal", "گزارش قابل نمایش نیست" in report_text, report_text[:800])
+    check(f"{tag} admin report contains no fixture payment", "PAY179-" not in report_text)
+    if width == 390:
+        overflow(page, f"{tag} reports no horizontal overflow")
+    shot(page, f"itemB-reports-{phase}-{width}")
+
+def set_consent(page, width, want_on, mutate=True):
+    tag = f"doctor-w{width}-{'on' if want_on else 'off'}"
+    portal = BASE + f"/?page_id={STAFF_PORTAL_ID}&cpms-module=doctor"
+    page.goto(portal, wait_until="domcontentloaded", timeout=90000)
+    page.wait_for_selector("#cpms-bfc-toggle", timeout=90000)
+    current = bool(page.locator("#cpms-bfc-toggle").is_checked())
+    if current != want_on:
+        if not mutate:
+            check(f"{tag} persisted consent mismatch", False, f"current={current}")
+            return
+        with page.expect_response(
+            lambda response: "/doctor/building-finance-consent" in response.url and response.request.method == "POST",
+            timeout=90000,
+        ) as pending:
+            page.locator("#cpms-bfc-toggle").click()
+            page.click("#cpms-bfc-save")
+        response = pending.value
+        payload = response.json()
+        saved = (payload.get("data") or {}).get("enabled") if isinstance(payload, dict) else None
+        check(f"{tag} consent POST accepted", response.status == 200 and saved is want_on, f"status={response.status} payload={payload}")
+        page.wait_for_function(
+            "() => document.getElementById('cpms-bfc-status')?.textContent.includes('ثبت شد.')",
+            timeout=15000,
+        )
+    page.reload(wait_until="domcontentloaded", timeout=90000)
+    page.wait_for_selector("#cpms-bfc-toggle", timeout=90000)
+    persisted = bool(page.locator("#cpms-bfc-toggle").is_checked())
+    check(f"{tag} persisted checkbox", persisted is want_on, f"persisted={persisted}")
+    if width == 390:
+        overflow(page, f"{tag} no horizontal overflow")
+    shot(page, f"itemD-consent-{want_on}-{width}")
+
+
+def item_e(page, width):
+    tag = f"e-w{width}"
+    if not check(f"{tag} secretary finance loading", goto_finance(page)):
+        return
+    final_state = width == 390
+    expected_total = 1660 if final_state else 1450
+    expected_others = 1110 if final_state else 900
+    expected_c = 110 if final_state else 140
+    today = FIXTURE_TODAY or tehran_day()
+    earlier = FIXTURE_EARLIER or tehran_day(3)
+
+    response, data = debt_search(page, "M179-1")
+    check(f"{tag} MRN debt search HTTP 200", response.status == 200, f"status={response.status}")
+    wait_invoice_rows(page, data)
+    check(f"{tag} MRN finds four invoices", data.get("open_balances", {}).get("invoice_count") == 4, str(data.get("open_balances", {}).get("invoice_count")))
+    check(f"{tag} patient debt total", money_int(data.get("open_balances", {}).get("total")) == expected_total, f"expected={expected_total} actual={data.get('open_balances', {}).get('total')}")
+    patient_before = patient_total(page)
+    stat_before = stat_value(page, "بدهی باز")
+    check(f"{tag} patient total rendered", patient_before == str(expected_total), f"expected={expected_total} actual={patient_before}")
+    check(f"{tag} clinic debt stat rendered", stat_before == str(expected_total), f"expected={expected_total} actual={stat_before}")
+    check(f"{tag} patient name rendered", "بیمار براوو" in page.locator("#cpms-fin-balances-tbody").inner_text())
+    if width == 390:
+        overflow(page, f"{tag} debt search no horizontal overflow")
+    shot(page, f"itemE-search-{width}")
+
+    response, data = debt_search(page, "M179-1", today, today)
+    check(f"{tag} debt date range HTTP 200", response.status == 200, f"status={response.status}")
+    wait_invoice_rows(page, data)
+    check(f"{tag} debt date range lists today invoices only", data.get("open_balances", {}).get("invoice_count") == 2, str(data.get("open_balances", {}).get("invoice_count")))
+    check(f"{tag} debt date range leaves total invariant", money_int(data.get("open_balances", {}).get("total")) == expected_total, str(data.get("open_balances", {}).get("total")))
+    patient_after = patient_total(page)
+    stat_after = stat_value(page, "بدهی باز")
+    check(f"{tag} patient total unchanged by date filter", patient_after == patient_before and bool(patient_before), f"before={patient_before} after={patient_after}")
+    check(f"{tag} clinic debt stat unchanged by date filter", stat_after == stat_before and bool(stat_before), f"before={stat_before} after={stat_after}")
+
+    response, data = revenue_range(page, earlier, earlier)
+    check(f"{tag} earlier revenue range HTTP 200", response.status == 200, f"status={response.status}")
+    payments = data.get("payments", [])
+    check(
+        f"{tag} earlier payment date selects C payment",
+        any(
+            row.get("status") == "captured"
+            and money_int(row.get("amount")) == expected_c
+            and str(row.get("paid_at", "")).startswith(earlier)
+            for row in payments
+        ),
+        str(payments)[:800],
+    )
+    check(f"{tag} revenue date leaves debt total invariant", money_int(data.get("open_balances", {}).get("total")) == expected_total, str(data.get("open_balances", {}).get("total")))
+    if width == 390:
+        overflow(page, f"{tag} dated finance no horizontal overflow")
+    shot(page, f"itemE-dates-{width}")
+
+    clear_debt_filters(page)
+    if check(f"{tag} open earlier invoice C", open_invoice(page, "c")):
+        text = drawer_text(page)
+        check(f"{tag} payment date column", "تاریخ پرداخت" in text, text[:500])
+        check(f"{tag} Jalali payment date visible", re.search(r"[0-9]{4}[/-][0-9]{1,2}[/-][0-9]{1,2}", norm(text)) is not None, norm(text)[-800:])
+        check(f"{tag} earlier C amount visible", str(expected_c) in norm(text))
+        close_invoice(page)
+
+    if check(f"{tag} open invoice A for earlier debt", open_invoice(page, "a")):
+        check(
+            f"{tag} invoice drawer earlier debt {expected_others}",
+            wait_drawer(page, ["مانده سایر فاکتورهای بیمار", str(expected_others)]),
+            norm(drawer_text(page))[-1200:],
+        )
+        close_invoice(page)
+
+    queue_url = BASE + f"/wp-admin/admin.php?page=cpms-queue&clinic_id={CLINIC_ID}"
+    page.goto(queue_url, wait_until="domcontentloaded", timeout=90000)
+    row = page.locator(f'#cpms-q-tbody tr[data-id="{VISIT_A}"]')
+    row.wait_for(state="visible", timeout=90000)
+    row.locator('button[data-act="open"]').click()
+    page.wait_for_selector("#cpms-q-drawer", state="visible", timeout=60000)
+    check(
+        f"{tag} reception earlier debt {expected_others}",
+        wait_queue_drawer(page, ["مانده سایر فاکتورهای بیمار", str(expected_others)]),
+        norm(queue_drawer_text(page))[-1200:],
+    )
+    if width == 390:
+        overflow(page, f"{tag} reception drawer no horizontal overflow")
+    shot(page, f"itemE-reception-{width}")
+
+
+def item_f(page, width, mutate):
+    tag = f"f-w{width}"
+    if not check(f"{tag} secretary finance loading", goto_finance(page)):
+        return
+    if mutate:
+        correct_payment(page, "c", "PAY179-C1", 110, 290)
+        void_payment(page, "d", "PAY179-D1", 320)
+    for key, fragments in (("c", ["110", "290"]), ("d", ["voided", "320"])):
+        if check(f"{tag} open invoice {key} persisted readback", open_invoice(page, key)):
+            check(f"{tag} invoice {key} persisted values", wait_drawer(page, fragments), norm(drawer_text(page))[-1000:])
+            close_invoice(page)
+    _result, invoice_c = invoice_state(page, "c")
+    _result, invoice_d = invoice_state(page, "d")
+    check(f"{tag} invoice C final state", invoice_matches(invoice_c, 400, 110, 290), str(invoice_c)[:500])
+    check(f"{tag} invoice D final state", invoice_matches(invoice_d, 320, 0, 320), str(invoice_d)[:500])
+    check(f"{tag} Doctor B earlier payment voided", payment(invoice_d, "PAY179-D1").get("status") == "voided")
+    if width == 390:
+        overflow(page, f"{tag} no horizontal overflow")
+    shot(page, f"itemF-final-{width}")
+
+
+def item_g(page, width):
+    tag = f"g-w{width}"
+    if not check(f"{tag} read-only finance loading", goto_finance(page)):
+        return
+    awaiting_tab = page.locator('a[data-tab="awaiting"]')
+    awaiting_body = page.locator("#cpms-fin-awaiting-tbody")
+    can_queue = page.evaluate("() => Boolean(window.CPMS_FIN && CPMS_FIN.can_queue)")
+    if can_queue:
+        if not check(f"{tag} awaiting tab present for queue-capable manager", awaiting_tab.count() == 1, f"count={awaiting_tab.count()}"):
+            return
+        awaiting_tab.click()
+        awaiting_body.wait_for(state="attached", timeout=90000)
+        check(f"{tag} awaiting tbody present", awaiting_body.count() == 1, f"count={awaiting_body.count()}")
+        page.wait_for_function(
+            """() => {
+                const body = document.getElementById('cpms-fin-awaiting-tbody');
+                return body && !body.innerText.includes('در حال بارگذاری');
+            }""",
+            timeout=90000,
+        )
+    else:
+        check(
+            f"{tag} awaiting screen absent without queue capability",
+            awaiting_tab.count() == 0 and awaiting_body.count() == 0,
+            f"tab={awaiting_tab.count()} tbody={awaiting_body.count()}",
+        )
+    issue_count = page.evaluate(
         "() => document.querySelectorAll('#cpms-fin-awaiting-tbody button[data-act=\"issue\"]').length"
     )
-    check(f"{tag_w} no invoice-issue button for manager", issue_count == 0, f"count={issue_count}")
-    shot(mpage, f"itemG_awaiting_{width}")
-    if check(f"{tag_w} manager opens invoice A", open_invoice_modal(mpage, BAL_A_DONE)):
-        mtext = modal_norm(mpage)
-        check(f"{tag_w} manager reads balance line", "باقیمانده" in mtext)
-        counts = mpage.evaluate(
-            """() => ({
-                pay: document.querySelectorAll('#cpms-fin-inv-body #cpms-fin-pay-submit').length,
-                refund: document.querySelectorAll('#cpms-fin-inv-body button[data-pact="refund"]').length,
-            })"""
-        )
-        check(f"{tag_w} no collect form in drawer", counts["pay"] == 0, f"count={counts['pay']}")
-        check(f"{tag_w} no refund button in drawer", counts["refund"] == 0, f"count={counts['refund']}")
-        shot(mpage, f"itemG_manager_invoice_{width}")
-        if width == 390:
-            ok, dims = overflow_ok(mpage)
-            check(f"{tag_w} drawer no horizontal overflow", ok, dims)
-        close_modal(mpage)
-    mctx.close()
-
-
-def item_h_doctor_request_refusal(browser, width, height):
-    """Clinic manager refuses a pending doctor cooperation request in
-    clinic settings (182d). Refusal runs at 1280; 390 checks the result."""
-    tag_w = f"h-w{width}"
-    rctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
-    rpage = rctx.new_page()
-    login(rpage, CMGR_USER, CMGR_PASS, "clinic-manager")
-    if CLINIC_ID:
-        surl = BASE + f"/wp-admin/admin.php?hpage=cpms-settings&tab=general&clinic_id={CLINIC_ID}"
-    else:
-        surl = BASE + "/wp-admin/admin.php?hpage=cpms-settings&tab=general"
-    rpage.goto(surl, wait_until="commit", timeout=90000)
-    found = False
-    try:
-        rpage.wait_for_selector("#b1-settings", timeout=60000)
-        found = True
-    except Exception:  # noqa: BLE001
-        found = False
-    if not check(f"{tag_w} building section in clinic settings", found, f"url={rpage.url}"):
-        shot(rpage, f"itemH_settings_missing_{width}")
-        rctx.close()
+    check(f"{tag} no invoice-issue button for manager", issue_count == 0, f"count={issue_count}")
+    shot(page, f"itemG-awaiting-{width}")
+    if not check(f"{tag} open read-only invoice", open_invoice(page, "a")):
+        return
+    check(f"{tag} manager reads balance line", "باقیمانده" in norm(drawer_text(page)), norm(drawer_text(page))[:500])
+    counts = page.evaluate(
+        """() => ({
+            actions: document.querySelectorAll('#cpms-fin-inv-body button[data-pact]').length,
+            pay: document.querySelectorAll('#cpms-fin-pay-submit').length,
+            refund: document.querySelectorAll('#cpms-fin-inv-body button[data-pact="refund"]').length,
+            issue: document.querySelectorAll('#cpms-fin-awaiting-tbody button[data-act="issue"]').length,
+            cfg: {correct: CPMS_FIN.can_correct, void: CPMS_FIN.can_void, refund: CPMS_FIN.can_refund, payment: CPMS_FIN.can_payment}
+        })"""
+    )
+    check(f"{tag} no finance write controls", counts["actions"] == 0 and counts["pay"] == 0 and counts["refund"] == 0 and counts["issue"] == 0, str(counts))
+    check(f"{tag} read-only capabilities false", not any(counts["cfg"].values()), str(counts["cfg"]))
+    close_invoice(page)
+    _result, invoice = invoice_state(page, "a")
+    target = next(
+        (
+            row for row in invoice.get("payments", [])
+            if row.get("status") == "captured" and money_int(row.get("amount")) == 650
+        ),
+        {},
+    )
+    payment_id = target.get("id")
+    payment_number = target.get("payment_number")
+    target_available = bool(target) and payment_id is not None
+    if not check(f"{tag} read-only captured replacement available", target_available, str(target)):
         return
     if width == 1280:
-        sec = section_norm(rpage, "#b1-settings")
-        check(f"{tag_w} pending doctor request listed", NAME_B in sec and "پزشک" in sec)
-        clicked = rpage.evaluate(
-            """() => {
-                const f = document.querySelector('#b1-settings form[data-b1="reject"]');
-                if (!f) return false;
-                f.querySelector('button').click();
-                return true;
-            }"""
+        headers = {"Idempotency-Key": f"00000000-0000-4000-8000-{width:012d}"}
+        refused = rest_request(page, "POST", f"payments/{payment_id}/correct", {"amount": 651, "reason": "read-only manager probe"}, headers)
+        payload = refused.get("payload") or {}
+        check(
+            f"{tag} server refuses correction",
+            refused.get("status") == 403 and payload.get("code") == "CLINIC_PERMISSION_DENIED",
+            f"status={refused.get('status')} payload={payload}",
         )
-        check(f"{tag_w} reject form clicked", bool(clicked))
-        rpage.wait_for_timeout(8000)
-        try:
-            rpage.wait_for_selector("#b1-settings", timeout=60000)
-        except Exception:  # noqa: BLE001
-            pass
-        sec_after = section_norm(rpage, "#b1-settings")
-        check(f"{tag_w} request left pending list", NAME_B not in sec_after)
-        check(f"{tag_w} readable Persian result heading", "دسترسیمدیرساختمان" in sec_after)
+        _result, after = invoice_state(page, "a")
+        after_target = payment(after, payment_number)
+        check(
+            f"{tag} refused correction leaves replacement unchanged",
+            after_target.get("status") == "captured" and money_int(after_target.get("amount")) == 650,
+            str(after_target),
+        )
     else:
-        sec = section_norm(rpage, "#b1-settings")
-        check(f"{tag_w} request absent after refusal", NAME_B not in sec)
-        check(f"{tag_w} readable Persian result heading", "دسترسیمدیرساختمان" in sec)
-    shot(rpage, f"itemH_settings_{width}")
+        check(
+            f"{tag} persisted replacement remains captured at 650",
+            target.get("status") == "captured" and money_int(target.get("amount")) == 650,
+            str(target),
+        )
     if width == 390:
-        ok, dims = overflow_ok(rpage)
-        check(f"{tag_w} no horizontal overflow", ok, dims)
-    rctx.close()
+        overflow(page, f"{tag} no horizontal overflow")
+    shot(page, f"itemG-readonly-{width}")
+
+def item_h(page, width):
+    tag = f"h-w{width}"
+    url = BASE + f"/wp-admin/admin.php?page=cpms-settings&tab=general&clinic_id={CLINIC_ID}"
+    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+    page.wait_for_selector("#b1-settings", timeout=90000)
+    section = page.locator("#b1-settings").inner_text()
+    check(f"{tag} settings heading", norm("دسترسی مدیر ساختمان") in norm(section), section[:500])
+    if width == 1280:
+        check(f"{tag} pending doctor request listed", norm("دکتر ب چارلی") in norm(section), section[:800])
+        reject = page.locator('#b1-settings form[data-b1="reject"]')
+        check(f"{tag} reject form present", reject.count() == 1, f"count={reject.count()}")
+        if reject.count() == 1:
+            with page.expect_navigation(wait_until="domcontentloaded", timeout=90000):
+                reject.locator("button").click()
+            page.wait_for_selector("#b1-settings", timeout=90000)
+        after = page.locator("#b1-settings").inner_text()
+        check(f"{tag} request removed after rejection", norm("دکتر ب چارلی") not in norm(after), after[:800])
+        check(f"{tag} readable Persian result heading", norm("دسترسی مدیر ساختمان") in norm(after), after[:800])
+    else:
+        check(f"{tag} rejected request remains absent", norm("دکتر ب چارلی") not in norm(section), section[:800])
+        check(f"{tag} readable Persian result heading", norm("دسترسی مدیر ساختمان") in norm(section), section[:800])
+        check(f"{tag} no reject form after rejection", page.locator('#b1-settings form[data-b1="reject"]').count() == 0)
+    if width == 390:
+        overflow(page, f"{tag} settings no horizontal overflow")
+    shot(page, f"itemH-settings-{width}")
+
+
+def run_step(label, function):
+    try:
+        function()
+    except Exception as exc:  # noqa: BLE001
+        check(label, False, f"{type(exc).__name__}: {exc}")
 
 
 def main():
+    global CURRENT_WIDTH
     os.makedirs(OUT, exist_ok=True)
-    viewports = [(1280, 800), (390, 844)]
-    with sync_playwright() as browser:
-        for width, height in viewports:
-            item_a(browser, width, height, mutate=(width == 1280))
-            bmgr_ctx, bmgr_page = item_c_off(browser, width, height)
-            dual_pair = item_b(browser, width, height, None, "off")
-            doctor_consent_set(browser, width, height, True)
-            # Consent is on now: building totals count Doctor A only.
-            bmgr_page.reload(wait_until="commit", timeout=90000)
-            bmgr_page.wait_for_timeout(6000)
-            result_on = submit_totals(bmgr_page)
-            check(f"c-w{width}-on totals form submitted", result_on is not None)
-            shot(bmgr_page, f"itemC_totals_on_{width}")
-            if result_on is not None:
-                check(f"c-w{width}-on Doctor A amount counted (650)", AMT_A_CORRECTED in result_on)
-                check(f"c-w{width}-on Doctor B name only in note", NAME_B in result_on and NAME_A not in result_on)
-                check(f"c-w{width}-on Doctor B amount hidden", AMT_B_KEEP not in result_on)
-            if width == 390:
-                ok, dims = overflow_ok(bmgr_page)
-                check(f"c-w{width}-on no horizontal overflow", ok, dims)
-            bmgr_ctx.close()
-            item_b(browser, width, height, dual_pair, "on")
-            dual_pair[0].close()
-            doctor_consent_set(browser, width, height, False)
-            sec_pair = item_e_secretary(browser, width, height)
-            item_f_secretary_actions(browser, width, height, sec_pair)
-            item_g_manager_readonly(browser, width, height)
-            item_h_doctor_request_refusal(browser, width, height)
-    summary = {"failures": FAILURES, "pageerrors": PAGE_ERRORS}
-    with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as fh:
-        json.dump(summary, fh, ensure_ascii=False, indent=1)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            for width, height in ((1280, 800), (390, 844)):
+                CURRENT_WIDTH = width
+                sessions = {}
+                try:
+                    sessions = make_sessions(browser, width, height)
+                except Exception as exc:  # noqa: BLE001
+                    check(f"w{width} session setup", False, f"{type(exc).__name__}: {exc}")
+                    close_sessions(sessions)
+                    continue
+                manager = sessions["manager"][1]
+                readonly = sessions["readonly"][1]
+                building = sessions["building"][1]
+                dual = sessions["dual"][1]
+                doctor = sessions["doctor"][1]
+                secretary = sessions["secretary"][1]
+                # The 1280 pass owns the persistent fixture transitions:
+                # invoice corrections/voids, the settings rejection, and the
+                # doctor consent on/off transitions.  The 390 pass only reads
+                # the resulting state; it must not toggle consent or submit a
+                # write probe.  Consent-on UI checks therefore run at 1280,
+                # while 390 verifies the final consent-off state and stored
+                # invoice/request results after reload.
+                steps = [
+                    (f"w{width} clinic-manager item", lambda: item_a(manager, width, mutate=width == 1280)),
+                    (f"w{width} read-only manager item", lambda: item_g(readonly, width)),
+                    (f"w{width} settings item", lambda: item_h(manager, width)),
+                    (f"w{width} building totals off item", lambda: item_c_off(building, width)),
+                    (f"w{width} dual-role off item", lambda: item_b(dual, width, "off")),
+                ]
+                if width == 1280:
+                    steps.extend([
+                        (f"w{width} consent on item", lambda: set_consent(doctor, width, True)),
+                        (f"w{width} building totals on item", lambda: item_c_on(building, width)),
+                        (f"w{width} dual-role on item", lambda: item_b(dual, width, "on")),
+                        (f"w{width} consent off item", lambda: set_consent(doctor, width, False)),
+                    ])
+                else:
+                    steps.append((f"w{width} persisted consent-off item", lambda: set_consent(doctor, width, False, mutate=False)))
+                steps.extend([
+                    (f"w{width} secretary debt item", lambda: item_e(secretary, width)),
+                    (f"w{width} secretary mutations item", lambda: item_f(secretary, width, mutate=width == 1280)),
+                ])
+                for label, function in steps:
+                    run_step(label, function)
+                close_sessions(sessions)
+        finally:
+            browser.close()
+    summary = {"results": RESULTS, "failures": FAILURES, "pageerrors": PAGE_ERRORS}
+    with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, ensure_ascii=False, indent=1)
     if FAILURES:
         note("error", f"[browser-consent] FAILED checks: {', '.join(FAILURES)}")
         return 1
