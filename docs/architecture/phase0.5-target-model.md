@@ -181,9 +181,9 @@ cpms_handwriting_pages.background_attachment_id
 **۲۱ جدول بدون FK:**
 `patient_user_links, patient_merges, idempotency_keys, schedule_exceptions, schedule_slots, slot_holds, appointments, visits, clinical_notes, handwriting_documents, ocr_jobs, prescriptions, drug_reference, recommendations, follow_ups, medical_attachments, invoices, payments, notifications, audit_logs, settings`
 
-## الف-۴ — ۴۶ Capability و توزیع فعلی
+## الف-۴ — ۴۷ Capability و توزیع فعلی
 
-`RolesAndCapabilities.php` دارای ۵۲ ثابت `'cpms_*` است = ۵ نقش + ۱ Option + **۴۶ Capability**. آرایهٔ `ALL_CAPS` نیز دقیقاً ۴۶ عضو دارد.
+`RolesAndCapabilities.php` دارای ۵۳ ثابت `'cpms_*` است = ۵ نقش + ۱ Option + **۴۷ Capability**. آرایهٔ `ALL_CAPS` نیز دقیقاً ۴۷ عضو دارد.
 
 | نقش | Slug | تعداد Capability |
 |---|---|---|
@@ -422,7 +422,7 @@ erDiagram
 |---|---|---|
 | `id` | BIGINT UNSIGNED AI | PK |
 | `membership_id` | BIGINT UNSIGNED NOT NULL | FK → `cpms_clinic_memberships(id)` ON DELETE CASCADE |
-| `capability` | VARCHAR(64) NOT NULL | یکی از ۴۶ Capability |
+| `capability` | VARCHAR(64) NOT NULL | یکی از ۴۷ Capability |
 | `effect` | ENUM('grant','deny') NOT NULL | `deny` بر `grant` غالب است |
 | `created_at` | DATETIME(3) NOT NULL | |
 
@@ -762,7 +762,7 @@ KEY idx_sched_lookup (clinician_id, day_of_week, is_active)
 ```
 AuthorizationService::can(
     int          $wpUserId,
-    string       $capability,      // یکی از ۴۶ Capability
+    string       $capability,      // یکی از ۴۷ Capability
     ScopeContext $scope            // { clinicId, ?locationId, ?resource }
 ) : Decision                       // { allowed:bool, reason:string, code:string }
 ```

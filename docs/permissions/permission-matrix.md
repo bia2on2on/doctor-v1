@@ -131,7 +131,7 @@
 | `cpms_config` | تنظیمات سیستم (فنی؛ **جدا از عملیات روزانه**) |
 | `cpms_sms_config` | **تنظیمات/تست/Log پیامک** (فنی؛ ADR-0025 — جدا از `cpms_config` به‌منظور Least Privilege) |
 
-**مجموع: 46 Capability.** (پیاده‌سازی: `src/Auth/RolesAndCapabilities.php`)
+**مجموع: 47 Capability.** (پیاده‌سازی: `src/Auth/RolesAndCapabilities.php`)
 
 ## 3. نقش‌ها → Capabilities (V1)
 
@@ -259,7 +259,7 @@
 
 | موضوع | تعریف |
 |---|---|
-| نقش سفارشی | هر زیرمجموعه از ۴۶ Capability بالا (مثال «حسابدار»: `invoice_read`+`payment_create`+`finance_read`، بدون هیچ Cap بالینی؛ مثال «دستیار»: `patient_read`+`appt_*`+`queue_*`، بدون `medical_read`) |
+| نقش سفارشی | هر زیرمجموعه از ۴۷ Capability بالا (مثال «حسابدار»: `invoice_read`+`payment_create`+`finance_read`، بدون هیچ Cap بالینی؛ مثال «دستیار»: `patient_read`+`appt_*`+`queue_*`، بدون `medical_read`) |
 | Templateها | Doctor/Secretary/Assistant/Accountant/Clinic Manager = بسته‌های پیش‌نهادی UI (نرمال‌کننده نیستند)؛ شروع از Clone و سپس تنظیم مجاز است |
 | عملیات نقش (V2) | Create/Rename/Assign-permissions/Modify/Assign-to-user/Archive (ایمن، بدون یتیم‌کردن کاربر یا اعطای خاموش)؛ نقش‌های سیستم حساس محافظت‌شده |
 | Scope (V2) | `OWN` (پزشک: درآمد/ویزیت‌های خودش) / `ASSIGNED_DOCTORS` / `BRANCH` / `CLINIC` / `ALL_ALLOWED` — Enforcement در Backend روی `clinic_id`/`clinician_id` موجود؛ فیلتر Frontend ملاک نیست |

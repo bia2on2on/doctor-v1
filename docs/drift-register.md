@@ -278,7 +278,7 @@
 | A-06 | `security/auth-authorization.md:84` | «Scope … **V2** … تا آن فاز Scope عملیاتی = مطب (`clinic_id=1`)» | AD-06/AD-13 | بازنویسی §2.5 |
 | A-07 | `security/auth-authorization.md` | مدل ۵ لایه بدون `AuthorizationService` و بدون ScopeContext | طراحی در `phase0.5-target-model.md` §ج | جایگزینی مدل |
 | A-08 | `api/api-contract.md:127` G5 | Scope گزارش‌ها بر پایهٔ `clinician_id` بدون بُعد Clinic/Location | Scope باید `ScopeContext` بگیرد | افزودن هدر `X-CPMS-Clinic-Id` به قرارداد |
-| A-09 | `permissions/permission-matrix.md` | «۴۶ Capability» | **۴۶ ✅ درست** | — (بدون Drift) |
+| A-09 | `permissions/permission-matrix.md` | «۴۷ Capability» | **۴۷ ✅ درست** | — (بدون Drift) |
 
 ---
 

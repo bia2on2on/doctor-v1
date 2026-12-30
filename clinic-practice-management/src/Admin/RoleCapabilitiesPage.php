@@ -7,6 +7,7 @@ namespace ClinicCore\Admin;
 // CPMS-20261224-059 (box D)
 use ClinicCore\Admin\RefusalNotice;
 
+use ClinicCore\Auth\CustomRolePolicy;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Bootstrap\App;
@@ -46,15 +47,10 @@ final class RoleCapabilitiesPage
         RolesAndCapabilities::ROLE_MANAGER => 'مدیر درمانگاه (cpms_manager)',
     ];
 
-    /** نشانگر Cap حساس (P-11) — در UI با ⚠️ مشخص می‌شود. */
-    private const SENSITIVE = [
-        RolesAndCapabilities::PRIVATE_NOTE_READ, RolesAndCapabilities::PRIVATE_NOTE_CREATE, RolesAndCapabilities::PRIVATE_NOTE_UPDATE,
-        RolesAndCapabilities::EXPORT, RolesAndCapabilities::AUDIT_READ,
-        RolesAndCapabilities::PAYMENT_VOID, RolesAndCapabilities::PAYMENT_REFUND,
-        RolesAndCapabilities::INVOICE_VOID, RolesAndCapabilities::INVOICE_ADJUST,
-        RolesAndCapabilities::PATIENT_ARCHIVE, RolesAndCapabilities::PATIENT_MERGE,
-        RolesAndCapabilities::CONSULT_REOPEN,
-    ];
+    // نشانگرهای حساس (P-11) فقط در CustomRolePolicy تعریف می‌شوند؛ این ثابت
+    // به همان فهرست اشاره می‌کند تا هشدارهای ویرایشگر و سیاست نقش سفارشی
+    // یک منبع داشته باشند و هیچ نشانگری گم نشود.
+    private const SENSITIVE = CustomRolePolicy::SENSITIVE_CAPS;
 
     /** برچسب فارسی هر Capability (منبع: permission-matrix §2). */
     private const LABELS = [
@@ -134,8 +130,8 @@ final class RoleCapabilitiesPage
         ],
         'مالی' => [
             RolesAndCapabilities::INVOICE_READ, RolesAndCapabilities::INVOICE_CREATE, RolesAndCapabilities::INVOICE_ADJUST,
-            RolesAndCapabilities::INVOICE_VOID, RolesAndCapabilities::PAYMENT_CREATE, RolesAndCapabilities::PAYMENT_VOID,
-            RolesAndCapabilities::PAYMENT_REFUND, RolesAndCapabilities::FINANCE_READ,
+            RolesAndCapabilities::INVOICE_VOID, RolesAndCapabilities::PAYMENT_CREATE, RolesAndCapabilities::PAYMENT_CORRECT,
+            RolesAndCapabilities::PAYMENT_VOID, RolesAndCapabilities::PAYMENT_REFUND, RolesAndCapabilities::FINANCE_READ,
         ],
         'گزارش / جستجو / سایر' => [
             RolesAndCapabilities::REPORT_READ, RolesAndCapabilities::EXPORT, RolesAndCapabilities::SEARCH,
