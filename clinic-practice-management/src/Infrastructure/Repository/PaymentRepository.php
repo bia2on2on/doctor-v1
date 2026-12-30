@@ -209,7 +209,7 @@ final class PaymentRepository
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
                 $own          = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id = %d AND ov.clinician_id IN (' . $placeholders . '))';
-                $params[]     = $clinicId;
+                $params[]     = $clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
                 foreach ( $clinician_ids as $clinician_id ) {
                     $params[] = (int) $clinician_id;
                 }

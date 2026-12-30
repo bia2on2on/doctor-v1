@@ -69,11 +69,11 @@ final class BuildingFinanceConsentService {
 				$memberships = new MembershipRepository( $this->db );
 				$scope       = ( new TrustedClinicEstablisher( $this->db, $memberships ) )
 					->establish_for_doctor_portal( $actor_wp_user_id, $clinic_id, null );
-				if ( (int) $clinician['clinic_id'] !== (int) $scope->clinicId || ! $memberships->clinician_participates_in( $clinician_id, (int) $scope->clinicId ) ) {
+				if ( (int) $clinician['clinic_id'] !== (int) $scope->clinicId || ! $memberships->clinician_participates_in( $clinician_id, (int) $scope->clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
 					throw new RuntimeException( 'clinician does not belong to the consent clinic' );
 				}
-				$clinic_id       = (int) $scope->clinicId;
-				$organization_id = (int) $scope->organizationId;
+				$clinic_id       = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+				$organization_id = (int) $scope->organizationId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
 				if ( $clinic_id <= 0 || $organization_id <= 0 || ! App::facility_setup_service()->is_medical_building( $organization_id ) ) {
 					throw new RuntimeException( 'consent applies inside a medical building only' );
 				}
