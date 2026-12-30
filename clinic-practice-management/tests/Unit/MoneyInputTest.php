@@ -37,6 +37,20 @@ final class MoneyInputTest extends TestCase
         }
     }
 
+    public function testThreeDigitFractionFormsAreRejected(): void
+    {
+        // CPMS-20261224-164: typed grouping look-alikes refuse here as well;
+        // stored DECIMAL(12,2) parsing lives in FinanceService::toMinor.
+        foreach (['300.000', '1.250.000', '۳۰۰٫۰۰۰'] as $value) {
+            try {
+                MoneyInput::amount($value);
+                self::fail('Expected an invalid-amount rejection');
+            } catch (DomainException $exception) {
+                self::assertSame('CLINIC_AMOUNT_INVALID', $exception->getMessage());
+            }
+        }
+    }
+
     public function testZeroIsRejectedForAChargeButAllowedForAFee(): void
     {
         self::assertSame(0, MoneyInput::amount(0));

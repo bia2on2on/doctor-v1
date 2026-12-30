@@ -51,8 +51,10 @@ assert(!sandbox.validateRefundAmount('\uFEFF300000').ok, 'refund BOM input must 
 for (const s of ['1','300000','9999999999','007','300.0','300.00','۳۰۰۰۰۰','١٢٣',' 300 \t','300,000','300٬000','۱٬۲۵۰٬۰۰۰','12,345,678']) assert(money(s).ok, 'money should accept ' + JSON.stringify(s));
 assert(money('300,000').value === 300000, 'grouped comma amount must normalize to 300000');
 assert(money('۱٬۲۵۰٬۰۰۰').value === 1250000, 'grouped Persian amount must normalize to 1250000');
-for (const s of ['', '300.5','.5','.01','00.5','1e2','-1','+1','10000000000','３００','\uFEFF300','300\uFEFF','\uFEFF','\u00a0300','300\u2009','3\u200b00','3\u200c00','3\u200d00','3\u061c00','3\u00ad00','3\u180e00','3\u202e00','1,5','3,00','30,0000',',300','300,','12,34,567','300,000٬000','300.0,0','۱٬۲۵۰٬۰۰']) assert(!money(s).ok, 'money should reject ' + JSON.stringify(s));
+for (const s of ['', '300.5','.5','.01','00.5','1e2','-1','+1','10000000000','３００','\uFEFF300','300\uFEFF','\uFEFF','\u00a0300','300\u2009','3\u200b00','3\u200c00','3\u200d00','3\u061c00','3\u00ad00','3\u180e00','3\u202e00','1,5','3,00','30,0000',',300','300,','12,34,567','300,000٬000','300.0,0','۱٬۲۵۰٬۰۰','300.000','300.0000','1.250.000','۳۰۰٫۰۰۰','300٫000']) assert(!money(s).ok, 'money should reject ' + JSON.stringify(s));
 assert(/[\u0600-\u06FF]/.test(money('1,5').error || ''), 'misplaced separator must refuse with a Persian message');
+assert(money('300.00').value === 300, 'two zero decimals keep passing as 300');
+assert(money('300.000').error.includes('300,000'), 'three-digit fraction must tell the user to write 300000 or 300,000');
 for (const s of ['0.01','.01','.5','00.5','1.','1','1.2','1.20','100',' ۱٫']) { if (s === ' ۱٫') continue; assert(qty(s).ok, 'quantity should accept ' + JSON.stringify(s)); }
 assert(qty('999999.99').ok, 'quantity should accept the DECIMAL(8,2) maximum');
 for (const s of ['0','1000000','1e2','1.234','1.200','100.000','1.005','\uFEFF1','1\u200b']) assert(!qty(s).ok, 'quantity should reject ' + JSON.stringify(s));
@@ -150,7 +152,7 @@ async function runHandler(code, env) {
 }
 (async function () { for (const [label,marker,inputId] of [['service price',"svcSave.addEventListener('click'",'cpms-fin-svc-price'],['payment amount',"payBtn.addEventListener('click'",'cpms-fin-pay-amount'],['adjustment amount',"adjBtn.addEventListener('click'",'cpms-fin-adj-amount']]) {
  const code=eventFunction(marker);
- for (const [value,bad,shouldRequest] of [['300,000',false,true],['1,5',false,false],['300000',true,false],['۳۰۰۰۰۰',false,true]]) {
+ for (const [value,bad,shouldRequest] of [['300,000',false,true],['1,5',false,false],['300.000',false,false],['300000',true,false],['۳۰۰۰۰۰',false,true]]) {
   const ctx=await runHandler(code,{elements:{[inputId]:{value,validity:{badInput:bad}}}});
   assert(Boolean(ctx.request)===shouldRequest,label+' request mismatch '+JSON.stringify(value));
   if (!shouldRequest) assert(ctx.lastNotice&&/[\u0600-\u06FF]/.test(ctx.lastNotice.message),label+' must show Persian error ('+JSON.stringify(ctx.lastNotice)+')');
@@ -187,7 +189,7 @@ for(const [label,key,valid,bodyCheck] of issueFields){
  if(key==='qty'){invalids.push({value:'300,000',bad:false});invalids.push({value:'0',bad:false});}
  for(const item of invalids){const ctx=await runIssue({values:{[key]:item.value},bad:{[key]:item.bad}});assert(!ctx.request,label+' invalid '+JSON.stringify(item.value)+' sent request');assert(ctx.lastNotice&&/[\u0600-\u06FF]/.test(ctx.lastNotice.message),label+' invalid must show Persian error');}
  const ctx=await runIssue({values:{[key]:valid}});assert(ctx.request&&bodyCheck(ctx),label+' valid Persian digits not normalized in payload');
- if(key!=='qty'){const grouped=await runIssue({values:{[key]:'300,000'}});assert(grouped.request&&bodyCheck(grouped),label+' grouped amount not normalized in payload');const misplaced=await runIssue({values:{[key]:'1,5'}});assert(!misplaced.request,label+' misplaced separator sent request');}
+ if(key!=='qty'){const grouped=await runIssue({values:{[key]:'300,000'}});assert(grouped.request&&bodyCheck(grouped),label+' grouped amount not normalized in payload');const misplaced=await runIssue({values:{[key]:'1,5'}});assert(!misplaced.request,label+' misplaced separator sent request');const dotted=await runIssue({values:{[key]:'300.000'}});assert(!dotted.request,label+' three-digit fraction sent request');}
 }
 for(const value of ['999999.99','100.01','1000']){
  const ctx=await runIssue({values:{qty:value}});const sent=ctx.request&&ctx.request.body.items[0].quantity;
@@ -210,7 +212,7 @@ async function runRefundClick(amount) {
  },{});
  vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd);vm.runInContext(helper+'; var handler='+pactCallback+'; handler();',ctx);await new Promise(r=>setImmediate(r));return ctx;
 }
-for(const [amount,expected] of [['',false],['\uFEFF300000',false],['۳۰۰۰۰۰',true],['300,000',true],['1,5',false]]){
+for(const [amount,expected] of [['',false],['\uFEFF300000',false],['۳۰۰۰۰۰',true],['300,000',true],['1,5',false],['300.000',false]]){
  const ctx=await runRefundClick(amount);assert(Boolean(ctx.request)===expected,'refund click request mismatch '+JSON.stringify(amount));
  if(!expected)assert(ctx.lastNotice&&ctx.lastNotice.type==='error','invalid refund click must show error');
  else assert(ctx.request.body.amount===300000,'refund click must send normalized exact amount');

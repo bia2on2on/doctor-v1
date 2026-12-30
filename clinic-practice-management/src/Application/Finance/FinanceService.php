@@ -1588,7 +1588,8 @@ final class FinanceService
         if ( is_string( $value ) ) {
             $candidate = $value;
             if ( preg_match( '/[,\x{066B}\x{066C}]/u', $candidate ) === 1
-                || preg_match( '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u', $candidate ) === 1 ) {
+                || preg_match( '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u', $candidate ) === 1
+                || preg_match( '/\.[0-9]{3,}/', $candidate ) === 1 ) {
                 $candidate = $this->normalize_money_string( $candidate );
                 if ( $candidate === null ) {
                     return null;
@@ -1610,6 +1611,10 @@ final class FinanceService
      * grouping (lead group 1-3 digits, later groups 3 digits, one separator
      * kind in the integer part); Persian and Arabic-Indic digits fold to
      * ASCII and U+066B reads as '.'. Null for a misplaced separator.
+     * CPMS-20261224-164 — a '.' or U+066B followed by three or more digits
+     * refuses (null): typed '300.000' reads as a grouping to the user yet
+     * lands as 300. Stored DECIMAL(12,2) strings carry two fraction digits
+     * and keep parsing through the plain numeric path.
      */
     private function normalize_money_string( string $value ): ?string {
         $value     = trim( $value, " \t\r\n" );
@@ -1624,6 +1629,9 @@ final class FinanceService
             $value
         ) ?? $value;
         $value     = str_replace( "\u{066B}", '.', $value );
+        if ( preg_match( '/\.[0-9]{3,}/', $value ) === 1 ) {
+            return null;
+        }
         $dot_at    = strpos( $value, '.' );
         $int_part  = false === $dot_at ? $value : substr( $value, 0, $dot_at );
         $frac_part = false === $dot_at ? '' : substr( $value, $dot_at + 1 );

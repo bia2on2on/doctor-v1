@@ -343,7 +343,10 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
     //   removed; the Arabic decimal separator U+066B reads as '.'.
     // - CPMS-20261224-162: separators pass only as correct three-digit grouping
     //   (ungroupThousands below); a misplaced separator refuses the input with
-    //   a Persian message instead of silently changing the amount. Grouping is
+    //   a Persian message instead of silently changing the amount.
+    // - CPMS-20261224-164: '.' or U+066B followed by three or more digits
+    //   refuses with a short Persian message (write 300000 or 300,000);
+    //   one or two zero decimals keep passing. Grouping is
     //   not checked, matching the loose entry style of the money fields.
     var MAX_MONEY = 9999999999;
     var MAX_QUANTITY_HUNDREDTHS = 99999999;
@@ -439,6 +442,9 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         if (normalized === null) {
             return { ok: false, error: 'مبلغ نامعتبر است. جداکنندهٔ هزارگان باید پس از هر سه رقم قرار گیرد.' };
         }
+        if (/\.[0-9]{3,}/.test(normalized)) {
+            return { ok: false, error: 'مبلغ نامعتبر است. آن را به‌صورت 300000 یا 300,000 بنویسید.' };
+        }
         if (normalized.charAt(0) === '.') {
             if (!/^\.0+$/.test(normalized)) {
                 return { ok: false, error: 'مبلغ نامعتبر است. فقط عدد صحیح به ریال مجاز است.' };
@@ -476,6 +482,9 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         var normalized = ungroupThousands(normalizeDigits(str));
         if (normalized === null) {
             return { ok: false, error: 'مبلغ نامعتبر است. جداکنندهٔ هزارگان باید پس از هر سه رقم قرار گیرد.' };
+        }
+        if (/\.[0-9]{3,}/.test(normalized)) {
+            return { ok: false, error: 'مبلغ نامعتبر است. آن را به‌صورت 300000 یا 300,000 بنویسید.' };
         }
         if (!/^[0-9]+(?:\.[0-9])?$/.test(normalized)) {
             return { ok: false, error: 'مبلغ نامعتبر است. عدد تومان با حداکثر یک رقم اعشار مجاز است.' };
