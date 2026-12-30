@@ -236,7 +236,7 @@ final class VisitRepository
                 $own .= ' AND 1=0';
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
-                $own .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
                 foreach ( $clinician_ids as $clinician_id ) {
                     $params[] = (int) $clinician_id;
                 }
@@ -352,7 +352,7 @@ final class VisitRepository
                 $own .= ' AND 1=0';
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
-                $own .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
                 foreach ( $clinician_ids as $clinician_id ) {
                     $params[] = (int) $clinician_id;
                 }
@@ -404,7 +404,7 @@ final class VisitRepository
                 $own .= ' AND 1=0';
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
-                $own .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
                 foreach ( $clinician_ids as $clinician_id ) {
                     $params[] = (int) $clinician_id;
                 }

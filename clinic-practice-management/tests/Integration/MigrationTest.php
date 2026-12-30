@@ -31,7 +31,7 @@ final class MigrationTest extends WP_UnitTestCase
     // because this combine delivers 0035 (building practices), 0037 (recall and
     // pattern SMS) and 0038 (clinic holidays), and 0038 is the last of them.
     // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
-    private const LATEST_VERSION = '2026_12_26_0039';
+    private const LATEST_VERSION = '2026_12_26_0040';
 
     private const EXPECTED_TABLES = [
         'cpms_clinics', 'cpms_clinicians', 'cpms_patients', 'cpms_patient_user_links',
@@ -49,7 +49,7 @@ final class MigrationTest extends WP_UnitTestCase
         'cpms_membership_capabilities', 'cpms_membership_locations',
         'cpms_clinician_locations', 'cpms_patient_identities', 'cpms_patient_identity_links',
         'cpms_custom_role_defs', 'cpms_custom_role_capabilities',
-        'cpms_patient_logins',
+        'cpms_patient_logins', 'cpms_building_finance_consents',
     ];
 
     protected function setUp(): void

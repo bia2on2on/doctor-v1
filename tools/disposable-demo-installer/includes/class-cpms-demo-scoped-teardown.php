@@ -159,6 +159,7 @@ class ScopedTeardown {
 		'cpms_clinic_memberships' => 'clinic_id',
 		'cpms_building_staff_requests' => 'clinic_id',
 		'cpms_building_totals_grants' => 'clinic_id',
+		'cpms_building_finance_consents' => 'clinic_id',
 		'cpms_clinic_holidays' => 'clinic_id',
 		'cpms_clinical_notes' => 'clinic_id',
 		'cpms_locations' => 'clinic_id',
@@ -549,6 +550,7 @@ class ScopedTeardown {
 	 * @var array<string,list<string>>
 	 */
 	private const COMPOSITE_KEY_TABLES = array(
+		'cpms_building_finance_consents' => array( 'clinician_id' ),
 		'cpms_building_totals_grants' => array( 'clinic_id', 'organization_id' ),
 		'cpms_message_participants' => array( 'thread_id', 'wp_user_id' ),
 		'cpms_visit_consultation_fees' => array( 'visit_id' ),

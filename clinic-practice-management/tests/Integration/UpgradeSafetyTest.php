@@ -34,7 +34,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
     private const PENULTIMATE_VERSION = '2026_12_25_0038';
     // The previous combined head was 0038; CPMS-20261224-086:
     // OLD '2026_12_25_0038' -> NEW '2026_12_26_0039' after adding card_to_card.
-    private const LATEST_VERSION = '2026_12_26_0039';
+    private const LATEST_VERSION = '2026_12_26_0040';
 
     private const EXPECTED_ROLES = [
         'administrator',
@@ -171,6 +171,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
                     '2026_12_24_0037',
                     '2026_12_25_0038',
                     '2026_12_26_0039',
+                    '2026_12_26_0040',
                 ],
                 $appliedFromMiddle
             );

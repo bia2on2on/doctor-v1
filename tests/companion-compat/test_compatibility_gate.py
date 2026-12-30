@@ -37,6 +37,7 @@ COMPANION = ROOT / "tools" / "disposable-demo-installer"
 PLUGIN = ROOT / "clinic-practice-management"
 
 COMPOSITE_TABLES = {
+    "cpms_building_finance_consents",
     "cpms_building_totals_grants",
     "cpms_message_participants",
     "cpms_visit_consultation_fees",
@@ -66,9 +67,9 @@ class DerivedProductionFacts(unittest.TestCase):
         cls.surface = pf.load(PLUGIN)
 
     def test_schema_head_matches_the_pinned_contract(self) -> None:
-        self.assertEqual("2026_12_26_0039", self.schema.head)
-        self.assertEqual(38, len(self.schema.versions))
-        self.assertEqual(67, len(self.schema.live_tables()))
+        self.assertEqual("2026_12_26_0040", self.schema.head)
+        self.assertEqual(39, len(self.schema.versions))
+        self.assertEqual(68, len(self.schema.live_tables()))
 
     def test_schema_0030_tables_are_discovered(self) -> None:
         live = self.schema.live_tables()
@@ -108,7 +109,7 @@ class DerivedProductionFacts(unittest.TestCase):
 
     def test_role_and_capability_surface_is_derived(self) -> None:
         self.assertEqual(5, len(self.surface.roles))
-        self.assertEqual(46, len(self.surface.capabilities))
+        self.assertEqual(47, len(self.surface.capabilities))
         self.assertIn("cpms_doctor", self.surface.roles)
 
     def test_rest_surface_includes_the_schema_0030_endpoints(self) -> None:
@@ -127,17 +128,17 @@ class CompanionDeclaredState(unittest.TestCase):
         cls.manifest = load_manifest()
 
     def test_schema_pin_is_current(self) -> None:
-        self.assertEqual("2026_12_26_0039", self.state.schema_version)
-        self.assertEqual("2026_12_26_0039", self.manifest["compatibility"]["companion_schema_pin"])
+        self.assertEqual("2026_12_26_0040", self.state.schema_version)
+        self.assertEqual("2026_12_26_0040", self.manifest["compatibility"]["companion_schema_pin"])
 
     def test_inventory_is_the_manifest_inventory(self) -> None:
         self.assertEqual(sorted(self.manifest["tables"]), sorted(self.state.known_tables))
         # 61 tables since schema 2026_10_31_0031 added cpms_audit_seq. The manifest
         # is the reviewed inventory of record; the companion partition must match.
-        self.assertEqual(67, len(self.manifest["tables"]))
-        self.assertEqual(56, len(self.state.operational_tables))
+        self.assertEqual(68, len(self.manifest["tables"]))
+        self.assertEqual(57, len(self.state.operational_tables))
         self.assertEqual(11, len(self.state.system_tables))
-        self.assertEqual(67, len(self.state.known_tables))
+        self.assertEqual(68, len(self.state.known_tables))
 
     def test_membership_id_sets_are_namespaced(self) -> None:
         self.assertNotIn("membership_id", self.state.scoped_column_map)
@@ -159,6 +160,7 @@ class CompanionDeclaredState(unittest.TestCase):
     def test_composite_key_tables_are_implemented(self) -> None:
         self.assertEqual(
             {
+                "cpms_building_finance_consents": ["clinician_id"],
                 "cpms_building_totals_grants": ["clinic_id", "organization_id"],
                 "cpms_message_participants": ["thread_id", "wp_user_id"],
                 "cpms_visit_consultation_fees": ["visit_id"],

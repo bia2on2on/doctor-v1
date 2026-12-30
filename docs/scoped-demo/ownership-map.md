@@ -434,6 +434,18 @@ Two observations worth recording, because both were real defects found by the ne
 
 `cpms_patient_logins` follows the tenant rule on `clinic_id`, as in `cpms_patient_user_links`. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection. DOC-DEBT: a kind-discriminated teardown rule may be decided later. The updated inventory contains **67** known tables.
 
+## Addendum — building finance consent ownership (schema 2026_12_26_0040)
+
+| Table | Actual ownership anchor(s) | Columns that name another entity | Scoped teardown rule |
+|---|---|---|---|
+| `cpms_building_finance_consents` | `C` (mandatory boundary `clinic_id`) — **no `id` column**, primary key `(clinician_id)` | `clinician_id`, `organization_id`, `granted_by_wp_user_id`, `revoked_by_wp_user_id` | Tenant rule on `clinic_id`; the row is deleted by its **composite key** (`clinician_id`) only. `clinician_id` is a foreign key to `cpms_clinicians` (CASCADE), so its place in `DELETE_ORDER` is before `cpms_clinicians`. |
+
+It is **operational** inventory and **deletable**: it holds per-clinician consent
+rows, carries `clinic_id NOT NULL`, and has no surrogate `id`, which is why it is
+also listed in `COMPOSITE_KEY_TABLES`.
+
+The updated inventory contains **68** known tables.
+
 ## Addendum — recall, holiday and building-setup ownership (schema 2026_12_25_0038)
 
 Five tables entered production after the inventory above was reviewed. Each was

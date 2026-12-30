@@ -128,6 +128,7 @@ final class HolidayCalendarJourneyTest extends TestCase {
 				|| strpos( $f, '_0037_' ) !== false
 				|| strpos( $f, '_0038_' ) !== false
 				|| strpos( $f, '_0039_' ) !== false
+				|| strpos( $f, '_0040_' ) !== false
 		) );
 		sort( $sequence );
 		self::assertSame(
@@ -136,9 +137,10 @@ final class HolidayCalendarJourneyTest extends TestCase {
 				'2026_12_24_0037_recall_and_pattern_sms.php',
 				'2026_12_25_0038_clinic_holidays.php',
 				'2026_12_26_0039_payment_methods.php',
+				'2026_12_26_0040_building_finance_consents.php',
 			],
 			$sequence,
-                '0035, 0037, 0038 and 0039 are present and run in order on the combined tree'
+                '0035, 0037, 0038, 0039 and 0040 are present and run in order on the combined tree'
 		);
 	}
 

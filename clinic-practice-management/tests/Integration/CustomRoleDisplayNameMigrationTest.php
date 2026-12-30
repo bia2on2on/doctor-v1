@@ -32,7 +32,7 @@ final class CustomRoleDisplayNameMigrationTest extends WP_UnitTestCase
     // The previous combined head was 0038 (after migrations 0035 and 0037).
     // CPMS-20261224-086: OLD '2026_12_25_0038' -> NEW '2026_12_26_0039'
     // after adding card_to_card; no assertion was removed or weakened.
-    private const HEAD_VERSION = '2026_12_26_0039';
+    private const HEAD_VERSION = '2026_12_26_0040';
 
     protected function setUp(): void
     {

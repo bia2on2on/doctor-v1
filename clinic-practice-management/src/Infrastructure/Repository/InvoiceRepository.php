@@ -230,8 +230,8 @@ final class InvoiceRepository
                 $sql .= ' AND 1=0';
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
-                $sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id IN (' . $placeholders . '))';
-                $args[] = $clinic;
+                $sql         .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id IN (' . $placeholders . '))';
+                $args[]       = $clinic;
                 foreach ( $clinician_ids as $clinician_id ) {
                     $args[] = (int) $clinician_id;
                 }

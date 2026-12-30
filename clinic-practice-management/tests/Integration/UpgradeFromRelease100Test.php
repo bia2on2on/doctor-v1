@@ -50,7 +50,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     // pattern SMS, CPMS-20261224-052) and 0038 (clinic holidays,
     // CPMS-20261224-059), and 0038 is the last of the three.
     // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
-    private const HEAD_VERSION = '2026_12_26_0039';
+    private const HEAD_VERSION = '2026_12_26_0040';
 
     private bool $didDdl = false;
 

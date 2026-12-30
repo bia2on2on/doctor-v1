@@ -1667,8 +1667,8 @@ final class FinanceService
      * and keep parsing through the plain numeric path.
      */
     private function normalize_money_string( string $value ): ?string {
-        $value     = trim( $value, " \t\r\n" );
-        $value     = preg_replace_callback(
+        $value = trim( $value, " \t\r\n" );
+        $value = preg_replace_callback(
             '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u',
             static function ( array $matches ): string {
                 $code_point = (int) mb_ord( $matches[0], 'UTF-8' );
@@ -1678,13 +1678,13 @@ final class FinanceService
             },
             $value
         ) ?? $value;
-        $value     = str_replace( "\u{066B}", '.', $value );
+        $value = str_replace( "\u{066B}", '.', $value );
         if ( preg_match( '/\.[0-9]{3,}/', $value ) === 1 ) {
             return null;
         }
         $dot_at    = strpos( $value, '.' );
         $int_part  = false === $dot_at ? $value : substr( $value, 0, $dot_at );
-        $frac_part  = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
+        $frac_part = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
         if ( str_contains( $frac_part, ',' ) || str_contains( $frac_part, "\u{066C}" ) ) {
             return null;
         }
