@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace ClinicCore\Admin;
 
 use ClinicCore\Application\Backup\RestoreBarrierGate;
+use ClinicCore\Application\Finance\BuildingFinanceConsentService;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Licensing\LicenseGate;
 use RuntimeException;
@@ -55,6 +56,7 @@ final class BuildingPracticeActions {
 							. ' JOIN ' . $db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id'
 							. ' JOIN ' . $db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=p.clinic_id'
 							. ' JOIN ' . $db->table( 'cpms_building_finance_consents' ) . ' b ON b.clinician_id=v.clinician_id AND b.clinic_id=%d AND b.organization_id=%d AND b.revoked_at IS NULL'
+							. BuildingFinanceConsentService::active_clinician_consent_join( $db )
 							. " WHERE p.clinic_id=%d AND p.paid_at >= %s AND p.paid_at < %s AND p.status IN ('captured','refunded')",
 							array( $clinic, $org, $clinic, $start, $end )
 						);

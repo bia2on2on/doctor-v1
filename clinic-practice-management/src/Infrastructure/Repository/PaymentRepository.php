@@ -209,7 +209,7 @@ final class PaymentRepository
             } else {
                 $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
                 $own          = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id = %d AND ov.clinician_id IN (' . $placeholders . '))';
-                $params[]     = $clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                $params[]     = (int) func_get_arg( 0 );
                 foreach ( $clinician_ids as $clinician_id ) {
                     $params[] = (int) $clinician_id;
                 }
@@ -228,5 +228,13 @@ final class PaymentRepository
             ' ORDER BY pay.id DESC LIMIT %d',
             $params
         ) ?: [];
+    }
+
+    /**
+     * @param list<int>|null $clinician_ids
+     * @return list<array<string, mixed>>
+     */
+    public function for_range( int $clinic_id, string $from_date, string $to_date, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
+        return $this->forRange( $clinic_id, $from_date, $to_date, $limit, $only_clinician_id, $clinician_ids );
     }
 }

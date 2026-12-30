@@ -31,6 +31,7 @@ final class BuildingManagerDualRole168Test extends WP_UnitTestCase {
 	private const PAY_VOID = '/clinic/v1/payments/%d/void';
 	private const PAY_CORRECT = '/clinic/v1/payments/%d/correct';
 	private const INVOICE_READ = '/clinic/v1/invoices/%d';
+	private const INVOICE_RECEIPT = '/clinic/v1/invoices/%d/receipt';
 
 	private BuildingFinanceConsentService $consent;
 
@@ -239,6 +240,56 @@ final class BuildingManagerDualRole168Test extends WP_UnitTestCase {
 		wp_set_current_user( $f['dual'] );
 		$opened = $this->dispatch( 'GET', sprintf( self::INVOICE_READ, $f['invoice_b'] ), array(), $this->scopeHeaders( $f ) );
 		self::assertSame( 200, $opened->get_status(), 'dual-role invoice read opens with consent — ' . $this->errorCode( $opened ) );
+	}
+
+	public function testDeactivationAfterConsentRefusesDualRoleFinanceReads(): void {
+		global $wpdb;
+		$f = $this->fixture();
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+
+		wp_set_current_user( $f['dual'] );
+		$opened = $this->dispatch( 'GET', sprintf( self::INVOICE_READ, $f['invoice_a'] ), array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 200, $opened->get_status(), 'consent opens the invoice before deactivation — ' . $this->errorCode( $opened ) );
+
+		self::assertSame( 1, $wpdb->update(
+			$wpdb->prefix . 'cpms_clinicians',
+			array( 'is_active' => 0 ),
+			array( 'id' => $f['clinician_a'] )
+		) );
+		$consent_row = App::db()->fetchRow(
+			'SELECT revoked_at FROM ' . App::db()->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d',
+			array( $f['clinician_a'] )
+		);
+		self::assertNotNull( $consent_row, 'deactivation retains the consent row' );
+		self::assertNull( $consent_row['revoked_at'], 'deactivation does not revoke consent' );
+		self::assertNotContains( $f['clinician_a'], $this->consent->restricted_clinician_ids( $f['dual'], $f['clinic'] ) );
+		self::assertFalse( $this->consent->actor_may_read_doctor( $f['dual'], $f['clinic'], $f['clinician_a'] ) );
+
+		wp_set_current_user( $f['dual'] );
+		$board = $this->dispatch( 'GET', self::BOARD, array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 200, $board->get_status(), 'board remains available — ' . $this->errorCode( $board ) );
+		self::assertNotContains( 'Doctor A', $this->boardClinicianNames( $board ), 'inactive clinician leaves the board' );
+
+		$invoice = $this->dispatch( 'GET', sprintf( self::INVOICE_READ, $f['invoice_a'] ), array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 404, $invoice->get_status(), 'inactive clinician invoice is refused' );
+		$receipt = $this->dispatch( 'GET', sprintf( self::INVOICE_RECEIPT, $f['invoice_a'] ), array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 404, $receipt->get_status(), 'inactive clinician receipt is refused' );
+
+		$reconciliation = $this->dispatch( 'GET', self::RECON, array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 200, $reconciliation->get_status(), 'reconciliation remains available — ' . $this->errorCode( $reconciliation ) );
+		self::assertEqualsWithDelta( 0.0, (float) $this->payload( $reconciliation )['totals']['captured_total'], 0.01, 'inactive clinician payments leave reconciliation' );
+
+		ScopeContext::set( ClinicScope::forClinic( $f['clinic'] ) );
+		$from = gmdate( 'Y-m-d', strtotime( '-1 day' ) );
+		$to   = gmdate( 'Y-m-d', strtotime( '+1 day' ) );
+		$summary = App::financeService()->summary( $f['dual'], $from, $to );
+		self::assertSame( array(), $summary['payments'], 'inactive clinician payments leave the summary' );
+		self::assertSame( 0, $summary['open_balances']['invoice_count'], 'inactive clinician debts leave the summary' );
+		self::assertEqualsWithDelta( 0.0, (float) $summary['revenue']['total'], 0.01 );
+
+		wp_set_current_user( $f['manager'] );
+		$manager_invoice = $this->dispatch( 'GET', sprintf( self::INVOICE_READ, $f['invoice_a'] ), array(), $this->scopeHeaders( $f ) );
+		self::assertSame( 200, $manager_invoice->get_status(), 'ordinary clinic manager access is preserved — ' . $this->errorCode( $manager_invoice ) );
 	}
 
 	public function testDualRoleReconciliationExcludesNonConsenting(): void {

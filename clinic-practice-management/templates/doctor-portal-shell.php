@@ -199,10 +199,11 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
                         );
                     }
                     if ( null !== $cpms_bfc_clinician ) {
-                        $cpms_bfc_scope  = ( new \ClinicCore\Application\Scope\TrustedClinicEstablisher( $cpms_bfc_db, $cpms_bfc_memberships ) )
+                        $cpms_bfc_scope = ( new \ClinicCore\Application\Scope\TrustedClinicEstablisher( $cpms_bfc_db, $cpms_bfc_memberships ) )
                             ->establish_for_doctor_portal( $cpms_bfc_uid, (int) $cpms_bfc_clinician['clinic_id'], null );
-                        $cpms_bfc_clinic = (int) $cpms_bfc_scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
-                        $cpms_bfc_org    = (int) $cpms_bfc_scope->organizationId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+
+                        $cpms_bfc_clinic = $cpms_bfc_scope->clinic_id();
+                        $cpms_bfc_org    = (int) $cpms_bfc_scope->organization_id();
                         if ( $cpms_bfc_clinic === (int) $cpms_bfc_clinician['clinic_id']
                             && $cpms_bfc_memberships->clinician_participates_in( (int) $cpms_bfc_clinician['id'], $cpms_bfc_clinic )
                             && $cpms_bfc_org > 0

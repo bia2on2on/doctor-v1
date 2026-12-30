@@ -1310,9 +1310,10 @@ final class FinanceService
      */
     public function summary( int $actorUserId, ?string $from = null, ?string $to = null, array $debt_filter = [] ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
     {
-        $this->requireCap($actorUserId, RolesAndCapabilities::FINANCE_READ, 'finance.summary');
-        $clinicId = $this->requireTrustedClinicId();
-        $this->authorizeScoped($actorUserId, $clinicId, RolesAndCapabilities::FINANCE_READ, 'finance.summary');
+        $actor_user_id = (int) func_get_arg( 0 );
+        $this->requireCap( $actor_user_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
         $from = $from ?? gmdate('Y-m-d');
         $to = $to ?? gmdate('Y-m-d');
         foreach (['from' => $from, 'to' => $to] as $label => $date) {
@@ -1322,10 +1323,10 @@ final class FinanceService
             }
         }
 
-        $visible   = ( new BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 dual-role visible set (null = unrestricted). // WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
-        $own_limit = App::doctor_patient_scope()->clinician_limit( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $revenue   = $this->payments->revenueSummary( $clinicId, $from, $to, null === $visible ? $own_limit : null, $visible ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name. CPMS-20261224-168 visible set.
-        $debts     = $this->invoices->debts( $clinicId, null === $visible ? $own_limit : null, $debt_filter, $visible ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name. CPMS-20261224-168 visible set.
+        $visible   = ( new BuildingFinanceConsentService() )->restricted_clinician_ids( $actor_user_id, $clinic_id );
+        $own_limit = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $clinic_id );
+        $revenue   = $this->payments->revenueSummary( $clinic_id, $from, $to, null === $visible ? $own_limit : null, $visible );
+        $debts     = $this->invoices->debts( $clinic_id, null === $visible ? $own_limit : null, $debt_filter, $visible );
 
         return [
             'from' => $from,
@@ -1339,7 +1340,7 @@ final class FinanceService
             'open_balances' => $debts,
             'payments' => array_map(
                 fn (array $p): array => $this->presentPayment($p),
-                $this->payments->forRange( $clinicId, $from, $to, 100, null === $visible ? $own_limit : null, $visible ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                $this->payments->for_range( $clinic_id, $from, $to, 100, null === $visible ? $own_limit : null, $visible )
             ),
         ];
     }

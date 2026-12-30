@@ -171,6 +171,34 @@ final class BuildingFinanceConsent167Test extends WP_UnitTestCase {
 		self::assertSame( 1, $audit, 'grant writes one audit row' );
 	}
 
+	public function testDeactivationAfterConsentRefusesBuildingTotalsAndOverview(): void {
+		global $wpdb;
+		$f = $this->fixture();
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+		self::assertSame( 700.0, (float) $this->totals_net( $f, $f['building_manager'] ) );
+		self::assertContains( $f['clinician_a'], $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+
+		self::assertSame( 1, $wpdb->update(
+			$wpdb->prefix . 'cpms_clinicians',
+			array( 'is_active' => 0 ),
+			array( 'id' => $f['clinician_a'] )
+		) );
+		$consent_row = App::db()->fetchRow(
+			'SELECT revoked_at FROM ' . App::db()->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d',
+			array( $f['clinician_a'] )
+		);
+		self::assertNotNull( $consent_row, 'deactivation retains the consent row' );
+		self::assertNull( $consent_row['revoked_at'], 'deactivation does not revoke consent' );
+		self::assertNotContains( $f['clinician_a'], $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+		self::assertSame( 0.0, (float) $this->totals_net( $f, $f['building_manager'] ), 'inactive clinician payments leave building totals' );
+
+		list( $start, $end ) = BuildingMonth::period( self::MONTH );
+		$overview = $this->consent->overview( $f['building_manager'], $f['org'], $f['clinic'], $start, $end );
+		self::assertSame( array(), $overview['doctors'], 'inactive clinician finance rows leave the overview' );
+		self::assertSame( 0.0, (float) $overview['net'] );
+		self::assertSame( array( 'Doctor B' ), $overview['hidden_doctors'] );
+	}
+
 	public function testRevokeExcludesDoctorAgain(): void {
 		$f = $this->fixture();
 		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );

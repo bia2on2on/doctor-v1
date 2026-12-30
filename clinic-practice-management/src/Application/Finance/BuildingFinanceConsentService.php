@@ -69,11 +69,13 @@ final class BuildingFinanceConsentService {
 				$memberships = new MembershipRepository( $this->db );
 				$scope       = ( new TrustedClinicEstablisher( $this->db, $memberships ) )
 					->establish_for_doctor_portal( $actor_wp_user_id, $clinic_id, null );
-				if ( (int) $clinician['clinic_id'] !== (int) $scope->clinicId || ! $memberships->clinician_participates_in( $clinician_id, (int) $scope->clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+
+				$trusted_clinic_id = $scope->clinic_id();
+				if ( (int) $clinician['clinic_id'] !== $trusted_clinic_id || ! $memberships->clinician_participates_in( $clinician_id, $trusted_clinic_id ) ) {
 					throw new RuntimeException( 'clinician does not belong to the consent clinic' );
 				}
-				$clinic_id       = (int) $scope->clinicId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
-				$organization_id = (int) $scope->organizationId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- established ClinicScope contract.
+				$clinic_id       = $trusted_clinic_id;
+				$organization_id = (int) $scope->organization_id();
 				if ( $clinic_id <= 0 || $organization_id <= 0 || ! App::facility_setup_service()->is_medical_building( $organization_id ) ) {
 					throw new RuntimeException( 'consent applies inside a medical building only' );
 				}
@@ -149,8 +151,9 @@ final class BuildingFinanceConsentService {
 			return array();
 		}
 		$rows = $this->db->fetchAll(
-			'SELECT clinician_id FROM ' . $this->db->table( 'cpms_building_finance_consents' )
-			. ' WHERE clinic_id=%d AND organization_id=%d AND revoked_at IS NULL',
+			'SELECT b.clinician_id FROM ' . $this->db->table( 'cpms_building_finance_consents' ) . ' b'
+			. self::active_clinician_consent_join( $this->db )
+			. ' WHERE b.clinic_id=%d AND b.organization_id=%d AND b.revoked_at IS NULL',
 			array( $clinic_id, $organization_id )
 		);
 		return array_map( static fn ( array $row ): int => (int) $row['clinician_id'], $rows );
@@ -186,7 +189,7 @@ final class BuildingFinanceConsentService {
 			return 0;
 		}
 		$row = $this->db->fetchRow(
-			'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE wp_user_id=%d AND clinic_id=%d LIMIT 1',
+			'SELECT id FROM ' . $this->db->table( 'cpms_clinicians' ) . ' WHERE wp_user_id=%d AND clinic_id=%d AND is_active=1 LIMIT 1',
 			array( $actor_wp_user_id, $clinic_id )
 		);
 		return (int) ( $row['id'] ?? 0 );
@@ -231,6 +234,14 @@ final class BuildingFinanceConsentService {
 	public function actor_may_read_doctor( int $actor_wp_user_id, int $clinic_id, int $clinician_id ): bool {
 		$ids = $this->restricted_clinician_ids( $actor_wp_user_id, $clinic_id );
 		return null === $ids || in_array( $clinician_id, $ids, true );
+	}
+
+	/**
+	 * SQL fragment for a consent query aliased as b.
+	 */
+	public static function active_clinician_consent_join( CpmsDb $db ): string {
+		return ' JOIN ' . $db->table( 'cpms_clinicians' ) . ' c'
+			. ' ON c.id=b.clinician_id AND c.clinic_id=b.clinic_id AND c.is_active=1';
 	}
 
 	private function is_active_building_manager( int $actor_wp_user_id, int $organization_id ): bool {
@@ -279,7 +290,8 @@ final class BuildingFinanceConsentService {
 			throw new RuntimeException( 'clinic outside the building' );
 		}
 		$consent_join = ' JOIN ' . $this->db->table( 'cpms_building_finance_consents' ) . ' b'
-			. ' ON b.clinician_id=v.clinician_id AND b.clinic_id=%d AND b.organization_id=%d AND b.revoked_at IS NULL';
+			. ' ON b.clinician_id=v.clinician_id AND b.clinic_id=%d AND b.organization_id=%d AND b.revoked_at IS NULL'
+			. self::active_clinician_consent_join( $this->db );
 		$payment_rows = $this->db->fetchAll(
 			'SELECT v.clinician_id AS clinician_id, COALESCE(SUM(p.amount-p.refunded_amount),0) AS net, COUNT(DISTINCT p.invoice_id) AS invoices'
 			. ' FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
