@@ -1335,6 +1335,9 @@ jobs:
           set -Eeuo pipefail
           wp eval-file clinic-practice-management/tests/browser/seed-finance-consent.php --path="$WP_DIR" --allow-root 2>&1 | tee /tmp/acc/browser-consent-seed.log
           grep -q 'SEED179' /tmp/acc/browser-consent-seed.log || { echo '::error::seed marker missing'; exit 1; }
+          CLINIC_ID=$(python3 -c "import json,re; m=re.search(r'SEED179 (\{.*\})', open('/tmp/acc/browser-consent-seed.log').read()); print(json.loads(m.group(1))['clinic'])")
+          echo "FIN179_CLINIC_ID=$CLINIC_ID" >> "$GITHUB_ENV"
+          echo "::notice::seeded clinic id=$CLINIC_ID"
           STAFF_ID=$(wp eval 'echo (int) get_page_by_path("cpms-staff-portal")->ID;' --path="$WP_DIR" --allow-root)
           echo "STAFF_PORTAL_ID=$STAFF_ID" >> "$GITHUB_ENV"
           echo "::notice::staff portal page id=$STAFF_ID"

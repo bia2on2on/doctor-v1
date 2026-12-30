@@ -11,7 +11,13 @@
  * - one patient who owes both doctors (partial invoices);
  * - a clinic manager, a building manager, and a dual-role manager
  *   (practice-manager membership plus organization membership);
- * - totals grant issued by the clinic manager; consent rows start empty.
+ * - totals grant issued by the clinic manager; consent rows start empty;
+ * - a secretary (fin179_secretary) for the debt screens;
+ * - Doctor B with two earlier-day partial invoices (C: payment 140 of
+ *   400, balance 260; D: payment 180 of 320, balance 140) for the
+ *   correct/void checks;
+ * - one pending doctor cooperation request from Doctor B for the
+ *   refusal check.
  *
  * Payment timestamps sit at midday Asia/Tehran today so the totals month
  * chooser (current Persian month) picks the seeded payments up.
@@ -25,6 +31,15 @@ global $wpdb;
 
 $cpms_now         = App::db()->nowUtcSql();
 $cpms_tehran_noon = ( new DateTimeImmutable( 'today', new DateTimeZone( 'Asia/Tehran' ) ) )
+	->setTime( 12, 0, 0 )
+	->setTimezone( new DateTimeZone( 'UTC' ) )
+	->format( 'Y-m-d H:i:s' );
+
+$cpms_tehran_noon_c = ( new DateTimeImmutable( 'today', new DateTimeZone( 'Asia/Tehran' ) ) )->modify( '-3 days' )
+	->setTime( 12, 0, 0 )
+	->setTimezone( new DateTimeZone( 'UTC' ) )
+	->format( 'Y-m-d H:i:s' );
+$cpms_tehran_noon_d = ( new DateTimeImmutable( 'today', new DateTimeZone( 'Asia/Tehran' ) ) )->modify( '-2 days' )
 	->setTime( 12, 0, 0 )
 	->setTimezone( new DateTimeZone( 'UTC' ) )
 	->format( 'Y-m-d H:i:s' );
@@ -98,6 +113,9 @@ $cpms_memberships->create_membership( $cpms_clinic, $cpms_doctor_a, RolesAndCapa
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_doctor_b, RolesAndCapabilities::ROLE_DOCTOR );
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_cmgr, RolesAndCapabilities::ROLE_MANAGER );
 $cpms_memberships->create_membership( $cpms_clinic, $cpms_dual, RolesAndCapabilities::ROLE_MANAGER );
+
+$cpms_secretary = cpms179_user( 'fin179_secretary', RolesAndCapabilities::ROLE_SECRETARY );
+$cpms_memberships->create_membership( $cpms_clinic, $cpms_secretary, RolesAndCapabilities::ROLE_SECRETARY );
 
 $cpms_clinician_a = cpms179_insert(
 	'cpms_clinicians',
@@ -192,6 +210,41 @@ $cpms_visit_b = cpms179_insert(
 	)
 );
 
+$cpms_visit_c = cpms179_insert(
+	'cpms_visits',
+	array(
+		'clinic_id'      => $cpms_clinic,
+		'location_id'    => $cpms_loc,
+		'clinician_id'   => $cpms_clinician_b,
+		'patient_id'     => $cpms_patient,
+		'appointment_id' => null,
+		'source'         => 'walk_in',
+		'status'         => 'paid',
+		'visit_date'     => substr( $cpms_tehran_noon_c, 0, 10 ),
+		'check_in_at'    => $cpms_tehran_noon_c,
+		'active'         => 1,
+		'created_at'     => $cpms_now,
+		'updated_at'     => $cpms_now,
+	)
+);
+$cpms_visit_d = cpms179_insert(
+	'cpms_visits',
+	array(
+		'clinic_id'      => $cpms_clinic,
+		'location_id'    => $cpms_loc,
+		'clinician_id'   => $cpms_clinician_b,
+		'patient_id'     => $cpms_patient,
+		'appointment_id' => null,
+		'source'         => 'walk_in',
+		'status'         => 'paid',
+		'visit_date'     => substr( $cpms_tehran_noon_d, 0, 10 ),
+		'check_in_at'    => $cpms_tehran_noon_d,
+		'active'         => 1,
+		'created_at'     => $cpms_now,
+		'updated_at'     => $cpms_now,
+	)
+);
+
 $cpms_invoice_a = cpms179_insert(
 	'cpms_invoices',
 	array(
@@ -231,7 +284,46 @@ $cpms_invoice_b = cpms179_insert(
 	)
 );
 
-$cpms_pay = static function ( int $invoice_id, string $number, string $amount ) use ( $wpdb, $cpms_clinic, $cpms_patient, $cpms_cmgr, $cpms_tehran_noon, $cpms_now ): void {
+$cpms_invoice_c = cpms179_insert(
+	'cpms_invoices',
+	array(
+		'clinic_id'            => $cpms_clinic,
+		'location_id'          => $cpms_loc,
+		'invoice_number'       => 'INV179-C',
+		'patient_id'           => $cpms_patient,
+		'visit_id'             => $cpms_visit_c,
+		'status'               => 'partial',
+		'subtotal'             => '400.00',
+		'total'                => '400.00',
+		'currency'             => 'IRR',
+		'paid_amount'          => '140.00',
+		'balance'              => '260.00',
+		'issued_by_wp_user_id' => $cpms_cmgr,
+		'created_at'           => $cpms_now,
+		'updated_at'           => $cpms_now,
+	)
+);
+$cpms_invoice_d = cpms179_insert(
+	'cpms_invoices',
+	array(
+		'clinic_id'            => $cpms_clinic,
+		'location_id'          => $cpms_loc,
+		'invoice_number'       => 'INV179-D',
+		'patient_id'           => $cpms_patient,
+		'visit_id'             => $cpms_visit_d,
+		'status'               => 'partial',
+		'subtotal'             => '320.00',
+		'total'                => '320.00',
+		'currency'             => 'IRR',
+		'paid_amount'          => '180.00',
+		'balance'              => '140.00',
+		'issued_by_wp_user_id' => $cpms_cmgr,
+		'created_at'           => $cpms_now,
+		'updated_at'           => $cpms_now,
+	)
+);
+
+$cpms_pay = static function ( int $invoice_id, string $number, string $amount, string $paid_at = '' ) use ( $wpdb, $cpms_clinic, $cpms_patient, $cpms_cmgr, $cpms_tehran_noon, $cpms_now ): void {
 	cpms179_insert(
 		'cpms_payments',
 		array(
@@ -244,7 +336,7 @@ $cpms_pay = static function ( int $invoice_id, string $number, string $amount ) 
 			'idempotency_key'        => 'idem179-' . strtolower( $number ),
 			'status'                 => 'captured',
 			'refunded_amount'        => '0.00',
-			'paid_at'                => $cpms_tehran_noon,
+			'paid_at'                => '' !== $paid_at ? $paid_at : $cpms_tehran_noon,
 			'received_by_wp_user_id' => $cpms_cmgr,
 			'created_at'             => $cpms_now,
 		)
@@ -253,6 +345,22 @@ $cpms_pay = static function ( int $invoice_id, string $number, string $amount ) 
 $cpms_pay( $cpms_invoice_a, 'PAY179-A1', '700.00' );
 $cpms_pay( $cpms_invoice_b, 'PAY179-B1', '300.00' );
 $cpms_pay( $cpms_invoice_b, 'PAY179-B2', '250.00' );
+$cpms_pay( $cpms_invoice_c, 'PAY179-C1', '140.00', $cpms_tehran_noon_c );
+$cpms_pay( $cpms_invoice_d, 'PAY179-D1', '180.00', $cpms_tehran_noon_d );
+
+cpms179_insert(
+	'cpms_building_staff_requests',
+	array(
+		'clinic_id'       => $cpms_clinic,
+		'organization_id' => $cpms_org,
+		'requested_by'    => $cpms_doctor_b,
+		'requested_at'    => $cpms_now,
+		'full_name'       => 'دکتر ب چارلی',
+		'contact'         => 'fin179_doctor_b',
+		'requested_role'  => 'doctor',
+		'status'          => 'pending',
+	)
+);
 
 wp_set_current_user( $cpms_cmgr );
 BuildingPracticeActions::execute( $cpms_org, $cpms_clinic, 'grant', wp_create_nonce( "cpms_b1_grant_{$cpms_org}_{$cpms_clinic}" ), array() );
@@ -270,9 +378,14 @@ echo 'SEED179 ' . wp_json_encode(
 			'a_after_correct'  => 650,
 			'b_void_target'    => 300,
 			'b_keep_hidden'    => 250,
+			'c_correct_target' => 140,
+			'c_after_correct'  => 110,
+			'd_void_target'    => 180,
 		),
 		'balance_a'    => 500,
 		'balance_b'    => 200,
+		'balance_c'    => 260,
+		'balance_d'    => 140,
 		'consent_rows' => $cpms_consent_rows,
 		'schema_head'  => App::migrations()->currentVersion(),
 	)
