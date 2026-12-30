@@ -289,7 +289,12 @@ final class CustomRoleStaffPortalFinanceModuleTest extends WP_UnitTestCase
 
         $manager = $this->makeUser('sub_board_manager', RolesAndCapabilities::ROLE_MANAGER);
         cpms_test_seed_membership($manager, $clinic, RolesAndCapabilities::ROLE_MANAGER);
-        self::assertFalse(StaffPortalShell::finance_module_eligible($manager), 'membership alone never enables the module');
+        // CPMS-20261224-165 — owner decision: the manager preset carries finance
+        // read plus invoice read, so the Finance module opens for the manager.
+        // Write routes stay gated per capability (issue needs invoice create,
+        // checkout needs queue checkout, collect needs payment create, refund
+        // needs payment refund) and the preset holds none of those.
+        self::assertTrue(StaffPortalShell::finance_module_eligible($manager), 'manager preset (finance read + invoice read) opens the Finance module');
     }
 
     // ================= fixtures / helpers =================

@@ -74,7 +74,7 @@ final class SecretaryFinancePage
             // امروز فقط وضعیت‌های زندهٔ صف را دارد و برای همین تب هرگز پر نمی‌شد.
             'can_queue'     => current_user_can( RolesAndCapabilities::QUEUE_READ ),
             // ویزیت انتخاب‌شده از صف امروز (?visit=ID) — پیش‌بارگذاری فرم صدور/تسویه
-            'focus_visit'   => isset( $_GET['visit'] ) ? (int) $_GET['visit'] : 0,
+            'focus_visit'   => isset( $_GET['visit'] ) ? absint( wp_unslash( $_GET['visit'] ) ) : 0, // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- CPMS-20261224-165: read-only focus selector; it merely picks the visit preloaded into the issue/settle form, cast to int, and writes no data.
         ];
 
         // 067 — واحدِ نمایشِ مبلغ: همان مطبی که REST این صفحه با آن scope می‌گیرد

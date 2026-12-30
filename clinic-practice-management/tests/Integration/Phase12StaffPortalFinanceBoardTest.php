@@ -165,8 +165,11 @@ final class Phase12StaffPortalFinanceBoardTest extends WP_UnitTestCase
         $this->insertLocation($clinic, 'UTC');
         // Owner delivery 2026-10-20: the accountant preset (finance + invoice
         // read in this Clinic) is the authority of the finance board. Queue read
-        // is no longer part of the read boundary, and membership alone still is
-        // not authority (the manager case below).
+        // is no longer part of the read boundary.
+        // CPMS-20261224-165 — owner decision: the manager preset reads invoices
+        // and debts too, so the manager case below opens the board. Bare
+        // membership (no read caps in the preset) stays denied; that refusal
+        // case is pinned by the no-membership asserts in Phase12Slice4.
         $accountant = $this->makeUser('phase12_finance_accountant', RolesAndCapabilities::ROLE_ACCOUNTANT);
         cpms_test_seed_membership($accountant, $clinic, 'cpms_accountant');
         self::assertTrue(StaffPortalShell::finance_module_eligible($accountant), 'the accountant preset reads the finance board');
@@ -176,7 +179,7 @@ final class Phase12StaffPortalFinanceBoardTest extends WP_UnitTestCase
 
         $member = $this->makeUser('phase12_finance_member_only', RolesAndCapabilities::ROLE_MANAGER);
         cpms_test_seed_membership($member, $clinic, 'cpms_manager');
-        self::assertFalse(StaffPortalShell::finance_module_eligible($member), 'active membership without the existing finance read permissions is not access');
+        self::assertTrue(StaffPortalShell::finance_module_eligible($member), 'manager preset carries finance read + invoice read (owner decision CPMS-20261224-165), so the manager opens the board');
     }
 
     private function renderFinancePortal(int $userId): string

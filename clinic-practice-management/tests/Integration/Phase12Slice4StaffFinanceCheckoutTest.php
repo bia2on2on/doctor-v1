@@ -459,12 +459,14 @@ final class Phase12Slice4StaffFinanceCheckoutTest extends WP_UnitTestCase
         self::assertSame(403, $accountantCheckout->get_status());
         self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($accountantCheckout));
 
-        // 4) Manager: not a module reader (no finance read caps) — unchanged.
-        self::assertFalse(StaffPortalShell::finance_module_eligible($manager), 'membership alone never enables the module');
+        // 4) Manager: reads invoices/debts since owner decision CPMS-20261224-165
+        //    (preset carries finance read + invoice read). Checkout authority is
+        //    unchanged: the preset holds no queue checkout cap, and section 5
+        //    below keeps the no-membership refusals.
+        self::assertTrue(StaffPortalShell::finance_module_eligible($manager), 'manager preset opens the Finance read boundary');
         wp_set_current_user($manager);
         $managerRead = $this->dispatch('GET', self::PAID, [], $this->scopeHeaders($clinic, $location));
-        self::assertSame(403, $managerRead->get_status());
-        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($managerRead));
+        self::assertSame(200, $managerRead->get_status(), 'manager finance read — ' . $this->errorCode($managerRead));
 
         // 5) A secretary WITH the global capability but WITHOUT an active
         //    membership for this Clinic is not authority: the trusted scope

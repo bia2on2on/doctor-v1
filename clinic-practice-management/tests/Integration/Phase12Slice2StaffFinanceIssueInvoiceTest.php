@@ -253,9 +253,10 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         $manager = $this->makeUser('phase12_slice2_manager', RolesAndCapabilities::ROLE_MANAGER);
         cpms_test_seed_membership($manager, $clinic, 'cpms_manager');
         wp_set_current_user($manager);
+        // CPMS-20261224-165 — owner decision: the manager preset reads invoices
+        // and debts. Issuance below stays denied (no invoice create cap).
         $managerRead = $this->dispatch('GET', self::ELIGIBLE, [], $this->scopeHeaders($clinic, $location));
-        self::assertSame(403, $managerRead->get_status());
-        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($managerRead));
+        self::assertSame(200, $managerRead->get_status(), 'manager reads the finance surface — ' . $this->errorCode($managerRead));
         $managerIssue = $this->issue($visit, $clinic, $location);
         self::assertSame(403, $managerIssue->get_status(), 'issuance requires the existing cpms_invoice_create authority');
         self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($managerIssue));
@@ -298,7 +299,7 @@ final class Phase12Slice2StaffFinanceIssueInvoiceTest extends WP_UnitTestCase
         self::assertSame(403, $foreignIssue->get_status(), 'a Location outside the eligible set is not acceptable authority');
         self::assertSame('CLINIC_SCOPE_UNAVAILABLE', $this->errorCode($foreignIssue));
 
-        self::assertFalse(StaffPortalShell::finance_module_eligible($manager), 'membership alone never enables the module');
+        self::assertTrue(StaffPortalShell::finance_module_eligible($manager), 'manager preset opens the Finance read boundary (owner decision CPMS-20261224-165)');
         self::assertTrue(StaffPortalShell::finance_module_eligible($secretary), 'existing Finance module eligibility is unchanged');
     }
 
