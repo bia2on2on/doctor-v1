@@ -138,6 +138,11 @@ final class ExportService
         $deps = $this->depsFor($clinicId);
 
         $this->requireReportAccess($deps->reports, $actorUserId, $type);
+        // CPMS-20261224-168: finance-type exports stay closed to a dual-role
+        // building manager (same gate as ReportService::run).
+        if ( ReportService::is_finance_type( $type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $type ] );
+        }
         $this->requireCap($actorUserId, RolesAndCapabilities::EXPORT, 'خروجی گرفتن از گزارش');
 
         // بازه را همین‌جا اعتبارسنجی می‌کنیم (خطای کاربر نباید به Job برود)
@@ -332,6 +337,12 @@ final class ExportService
 
         $payload = json_decode((string) $row['payload_json'], true);
         $export = is_array($payload['export'] ?? null) ? $payload['export'] : null;
+        // CPMS-20261224-168: a finance-type export file stays closed to a
+        // dual-role building manager even when the export predates the gate.
+        $export_type = is_array( $export ) ? (string) ( $export['type'] ?? '' ) : '';
+        if ( '' !== $export_type && ReportService::is_finance_type( $export_type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $export_type ] );
+        }
         if ($export === null || empty($export['file_path'])) {
             throw ReportException::of('CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404);
         }

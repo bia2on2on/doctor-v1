@@ -221,11 +221,22 @@ final class InvoiceRepository
     }
 
     /** Open invoices are paged after calculating the practice-scoped totals. The date range narrows the listed invoices only; totals ignore it. */
-    public function debts( int $clinic, ?int $clinician, array $filter ): array {
+    public function debts( int $clinic, ?int $clinician, array $filter, ?array $clinician_ids = null ): array {
         $sql  = ' FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_patients' ) . ' p ON p.id=i.patient_id AND p.clinic_id=i.clinic_id';
         $sql .= " WHERE i.clinic_id=%d AND i.status IN ('open','partial')";
         $args = array( $clinic );
-        if ( null !== $clinician ) {
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $sql .= ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id IN (' . $placeholders . '))';
+                $args[] = $clinic;
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $args[] = (int) $clinician_id;
+                }
+            }
+        } elseif ( null !== $clinician ) {
             $sql .= ' AND i.visit_id IN (SELECT id FROM ' . $this->db->table( 'cpms_visits' ) . ' WHERE clinic_id=%d AND clinician_id=%d)';
             array_push( $args, $clinic, $clinician );
         }

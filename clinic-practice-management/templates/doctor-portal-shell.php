@@ -179,6 +179,48 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
                 <p><a class="cpms-doc-btn cpms-doc-btn--primary" href="<?php echo esc_url( admin_url() ); ?>">بازگشت به پیشخوان</a></p>
             </section>
         <?php else : ?>
+            <?php
+            // CPMS-20261224-167 — doctor own switch for building-manager finance
+            // reads. Rendered only inside a medical building; the REST write
+            // re-checks ownership server-side (service layer) either way.
+            $cpms_bfc_uid = get_current_user_id();
+            if ( $cpms_bfc_uid > 0 ) {
+                $cpms_bfc_db        = \ClinicCore\Bootstrap\App::db();
+                $cpms_bfc_clinician = $cpms_bfc_db->fetchRow( 'SELECT id,clinic_id FROM ' . $cpms_bfc_db->table( 'cpms_clinicians' ) . ' WHERE wp_user_id=%d AND is_active=1 LIMIT 1', array( $cpms_bfc_uid ) );
+                if ( null !== $cpms_bfc_clinician ) {
+                    $cpms_bfc_org = (int) ( \ClinicCore\Bootstrap\App::clinicRepository()->find( (int) $cpms_bfc_clinician['clinic_id'] )['organization_id'] ?? 0 );
+                    if ( $cpms_bfc_org > 0 && \ClinicCore\Bootstrap\App::facility_setup_service()->is_medical_building( $cpms_bfc_org ) ) {
+                        $cpms_bfc_row = $cpms_bfc_db->fetchRow( 'SELECT revoked_at FROM ' . $cpms_bfc_db->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d', array( (int) $cpms_bfc_clinician['id'] ) );
+                        $cpms_bfc_on  = null !== $cpms_bfc_row && null === $cpms_bfc_row['revoked_at'];
+                        ?>
+            <section class="cpms-doc-context" data-role="building-finance-consent">
+                <label>
+                    <input type="checkbox" id="cpms-bfc-toggle" data-clinician-id="<?php echo esc_attr( (string) $cpms_bfc_clinician['id'] ); ?>" data-rest-root="<?php echo esc_url( $rest_root ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'wp_rest' ) ); ?>" <?php checked( $cpms_bfc_on ); ?>>
+                    مدیر ساختمان حساب‌های من را ببیند
+                </label>
+                <button type="button" class="cpms-doc-btn" id="cpms-bfc-save">ثبت</button>
+                <span id="cpms-bfc-status" role="status"></span>
+                <p>با روشن‌کردن این گزینه، مدیر ساختمان جمع دوره و بدهی‌های شما را فقط‌خواندنی می‌بیند؛ پرداخت‌ها را اصلاح یا ابطال نمی‌کند. هر وقت بخواهید خاموش کنید.</p>
+            </section>
+            <script>
+            document.getElementById('cpms-bfc-save').addEventListener('click', function () {
+                var box = document.getElementById('cpms-bfc-toggle');
+                var status = document.getElementById('cpms-bfc-status');
+                fetch(box.dataset.restRoot + '/doctor/building-finance-consent', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': box.dataset.nonce },
+                    body: JSON.stringify({ clinician_id: parseInt(box.dataset.clinicianId, 10), enabled: box.checked })
+                }).then(function (r) { return r.json(); }).then(function () {
+                    status.textContent = 'ثبت شد.';
+                }).catch(function () { status.textContent = 'ثبت انجام نشد.'; });
+            });
+            </script>
+                        <?php
+                    }
+                }
+            }
+            ?>
             <div id="cpms-doctor-portal-app" data-cpms-doctor-portal="app">
                 <section class="cpms-doc-context" data-role="doctor-context" aria-live="polite">
                     <div class="cpms-doc-identity">

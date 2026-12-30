@@ -45,7 +45,19 @@ final class BuildingPracticeActions {
 							throw new RuntimeException();
 						}
 						list( $start, $end ) = BuildingMonth::period( (string) ( $data['month'] ?? '' ) );
-						$total               = $db->fetchValue( 'SELECT COALESCE(SUM(amount-refunded_amount),0) FROM ' . $db->table( 'cpms_payments' ) . " WHERE clinic_id=%d AND paid_at >= %s AND paid_at < %s AND status IN ('captured','refunded')", array( $clinic, $start, $end ) );
+						// CPMS-20261224-167: the total sums payments of doctors with an
+						// active building-finance consent only. The inner joins resolve
+						// payment -> invoice -> visit -> clinician and require a consent
+						// row, so doctors without consent and payments with no resolvable
+						// doctor contribute nothing (fail closed).
+						$total = $db->fetchValue(
+							'SELECT COALESCE(SUM(p.amount-p.refunded_amount),0) FROM ' . $db->table( 'cpms_payments' ) . ' p'
+							. ' JOIN ' . $db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id'
+							. ' JOIN ' . $db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=p.clinic_id'
+							. ' JOIN ' . $db->table( 'cpms_building_finance_consents' ) . ' b ON b.clinician_id=v.clinician_id AND b.clinic_id=%d AND b.organization_id=%d AND b.revoked_at IS NULL'
+							. " WHERE p.clinic_id=%d AND p.paid_at >= %s AND p.paid_at < %s AND p.status IN ('captured','refunded')",
+							array( $clinic, $org, $clinic, $start, $end )
+						);
 						if ( ! is_numeric( $total ) ) {
 							throw new RuntimeException();
 						}

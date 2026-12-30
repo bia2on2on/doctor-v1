@@ -312,6 +312,7 @@ final class FinanceService
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
             }
             $this->assert_own_money( $actorUserId, (int) $visit['id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+            $this->assert_building_write_gate( $actorUserId, (int) $visit['clinic_id'], (int) $visit['clinician_id'], 'invoice.issue' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             // Three-stage license (design §7.2 item 8): invoice creation for a visit
             // is a safe-finish write, revalidated on the row locked in this transaction.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_INVOICE_CREATE, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $visit ) );
@@ -494,6 +495,7 @@ final class FinanceService
                 if ( $visit === null || ! $this->rowBelongsToTrustedClinic( $visit ) ) {
                     throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
+                $this->assert_building_write_gate( $actor_user_id, $clinic_id, (int) $visit['clinician_id'], 'invoice.issue' ); // CPMS-20261224-168 dual-role building-manager write gate.
                 if ( $this->invoices->activeForVisit( $visit_id ) !== null ) {
                     throw FinanceException::of( 'CLINIC_POLICY_VIOLATION', 'این ویزیت فاکتور فعال دارد', 409 );
                 }
@@ -559,6 +561,7 @@ final class FinanceService
             function () use ($actorUserId, $invoiceId, $amount, $method, $ref, $idempotencyKey): array {
                 $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
                 $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+                $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
                 // Three-stage license (design §7.2 item 8): payment/settlement of a
                 // visit-linked invoice, revalidated under the visit row lock.
                 $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -654,6 +657,7 @@ final class FinanceService
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
             }
             $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_VOID, $paymentId, 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+            $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             if ((string) $payment['status'] !== 'captured') {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -757,6 +761,7 @@ final class FinanceService
                 throw FinanceException::of( 'CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404 );
             }
             $this->authorize_payment_ownership( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, $payment_id, 'payment.correct' );
+            $this->assert_building_write_gate( $actor_user_id, $clinic_id, $this->clinician_id_for_payment( $payment_id ), 'payment.correct' ); // CPMS-20261224-168 dual-role building-manager write gate (read-only; own clinician row excepted).
             $invoice_id = (int) $payment['invoice_id'];
 
             $replay = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key );
@@ -930,6 +935,7 @@ final class FinanceService
                 throw FinanceException::of( 'CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404 );
             }
             $this->authorize_payment_ownership( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, $payment_id, 'payment.void_correction' );
+            $this->assert_building_write_gate( $actor_user_id, $clinic_id, $this->clinician_id_for_payment( $payment_id ), 'payment.void_correction' ); // CPMS-20261224-168 dual-role building-manager write gate (read-only; own clinician row excepted).
 
             $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
             if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
@@ -1028,6 +1034,7 @@ final class FinanceService
             throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
         }
         $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, $paymentId, 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+        $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
 
         $paidAmount = $this->toMinor((string) $payment['amount']) ?? 0;
         $alreadyRefunded = $this->toMinor((string) $payment['refunded_amount']) ?? 0;
@@ -1149,6 +1156,7 @@ final class FinanceService
         return $this->db->transactional(function () use ($actorUserId, $invoiceId, $type, $reason, $amount): array {
             $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
             $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+            $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'invoice.adjust' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             // Three-stage license (design §7.2 item 8): an invoice adjustment is a
             // payment-lane write of a visit-linked invoice.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -1314,9 +1322,10 @@ final class FinanceService
             }
         }
 
+        $visible   = ( new BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 dual-role visible set (null = unrestricted). // WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
         $own_limit = App::doctor_patient_scope()->clinician_limit( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $revenue   = $this->payments->revenueSummary( $clinicId, $from, $to, $own_limit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $debts     = $this->invoices->debts( $clinicId, $own_limit, $debt_filter ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name.
+        $revenue   = $this->payments->revenueSummary( $clinicId, $from, $to, null === $visible ? $own_limit : null, $visible ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name. CPMS-20261224-168 visible set.
+        $debts     = $this->invoices->debts( $clinicId, null === $visible ? $own_limit : null, $debt_filter, $visible ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing local name. CPMS-20261224-168 visible set.
 
         return [
             'from' => $from,
@@ -1420,6 +1429,47 @@ final class FinanceService
         if ( null !== $visit && ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
             throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
         }
+        // CPMS-20261224-168: a dual-role building manager reads a doctor
+        // money row only with consent (own clinician row excepted); the
+        // refusal keeps the 404 shape so existence stays hidden.
+        if ( null !== $visit && ! ( new BuildingFinanceConsentService() )->actor_may_read_doctor( $actor_user_id, (int) $visit['clinic_id'], (int) $visit['clinician_id'] ) ) {
+            throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+        }
+    }
+
+    /**
+     * CPMS-20261224-168 — write gate for a dual-role building manager:
+     * an actor holding the organization_manager seat of a medical
+     * building may not correct, void, refund, adjust, issue or record
+     * against another doctor money (read-only), consent included. The
+     * own clinician row in the clinic stays writable. Unrestricted
+     * actors (no building-manager seat here) pass untouched; an
+     * unresolvable clinician fails closed for restricted actors.
+     */
+    private function assert_building_write_gate( int $actor_user_id, int $clinic_id, int $clinician_id, string $scope ): void {
+        $consent = new BuildingFinanceConsentService();
+        if ( null === $consent->restricted_clinician_ids( $actor_user_id, $clinic_id ) ) {
+            return;
+        }
+        $own = $consent->own_clinician_id_in_clinic( $actor_user_id, $clinic_id );
+        if ( $clinician_id > 0 && $clinician_id === $own ) {
+            return;
+        }
+        throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'scope' => $scope ] );
+    }
+
+    /** Durable chain payment -> invoice -> visit -> clinician_id (0 when unresolved). */
+    private function clinician_id_for_payment( int $payment_id ): int {
+        $payment = $this->payments->find( $payment_id );
+        if ( null === $payment ) {
+            return 0;
+        }
+        $invoice = $this->invoices->find( (int) $payment['invoice_id'] );
+        if ( null === $invoice ) {
+            return 0;
+        }
+        $visit = $this->visits->find( (int) $invoice['visit_id'] );
+        return null === $visit ? 0 : (int) $visit['clinician_id'];
     }
 
     private function assert_own_invoice( int $actor_user_id, int $invoice_id ): void {
@@ -1634,7 +1684,7 @@ final class FinanceService
         }
         $dot_at    = strpos( $value, '.' );
         $int_part  = false === $dot_at ? $value : substr( $value, 0, $dot_at );
-        $frac_part = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
+        $frac_part  = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
         if ( str_contains( $frac_part, ',' ) || str_contains( $frac_part, "\u{066C}" ) ) {
             return null;
         }

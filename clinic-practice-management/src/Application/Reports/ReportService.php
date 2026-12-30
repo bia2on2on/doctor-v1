@@ -143,6 +143,17 @@ final class ReportService
      *
      * @return list<string>
      */
+    /**
+     * CPMS-20261224-168 — finance-carrying report types (money aggregates).
+     * Dual-role building managers stay out of these types: aggregate rows
+     * carry no per-doctor split here, and the totals/overview surfaces
+     * carry consented reads instead.
+     */
+    public static function is_finance_type( string $type ): bool {
+        $kind = self::TYPES[ $type ]['kind'] ?? '';
+        return in_array( $kind, array( 'revenue', 'payment_methods', 'open_balances' ), true );
+    }
+
     public function type_ids( bool $print_export_only = false ): array {
         $ids = [];
         foreach ( self::TYPES as $id => $meta ) {
@@ -201,6 +212,12 @@ final class ReportService
                 403,
                 ['type' => $type, 'missing' => $missing]
             );
+        }
+
+        // CPMS-20261224-168: finance types stay closed to a dual-role
+        // building manager; other types keep the resolved scope below.
+        if ( self::is_finance_type( $type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $this->trustedClinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $type ] );
         }
 
         $this->trustedClinicId();

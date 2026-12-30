@@ -33,15 +33,51 @@ final class BuildingPracticeForms {
 			error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- op code and exception class only.
 				'[cpms] building-practice refusal op=' . $op . ' error=' . get_class( $e )
 			);
+			// CPMS-20261224-168: a totals refusal with a valid nonce and a
+			// building-manager actor names the missing permission in Persian
+			// (the clinic-manager totals grant). Doctor-consent absences keep
+			// the success-path note below; other actors keep the fixed text.
+			if ( 'totals' === $op && wp_verify_nonce( $nonce, "cpms_b1_totals_{$org}_{$clinic}" ) && ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->is_building_manager( get_current_user_id(), $org ) ) {
+				$missing_text = self::totals_grant_missing_text( $org, $clinic );
+				if ( null !== $missing_text ) {
+					wp_die( $missing_text, 'جمع دوره', array( 'response' => 403, 'back_link' => true ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed Persian text from the grants lookup, no user input.
+				}
+			}
 			wp_die( 'عملیات انجام نشد. لطفاً دوباره تلاش کنید؛ در صورت ادامهٔ مشکل با پشتیبانی سامانه تماس بگیرید.', '', array( 'response' => 403 ) );
 		}
 		if ( 'totals' === $op ) {
 			nocache_headers();
-			wp_die( 'خالص دریافتی ' . esc_html( BuildingMonth::period( $data['month'] )[2] ) . ': ' . esc_html( \ClinicCore\Domain\Time\PersianDigits::digits( $result['net'] ) ), 'جمع دوره', array( 'response' => 200, 'back_link' => true ) );
+			// CPMS-20261224-167: explain missing doctor data in Persian instead of
+			// leaving an unexplained figure. Names only; amounts stay hidden.
+			$consent_service = new \ClinicCore\Application\Finance\BuildingFinanceConsentService();
+			$note            = \ClinicCore\Application\Finance\BuildingFinanceConsentService::missing_data_note( $consent_service->hidden_doctor_names( $clinic, $org ) );
+			$text            = 'خالص دریافتی ' . esc_html( BuildingMonth::period( $data['month'] )[2] ) . ': ' . esc_html( \ClinicCore\Domain\Time\PersianDigits::digits( $result['net'] ) );
+			if ( '' !== $note ) {
+				$text .= '<br>' . esc_html( $note );
+			}
+			// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- text built from esc_html segments and a fixed br tag.
+			wp_die( $text, 'جمع دوره', array( 'response' => 200, 'back_link' => true ) );
 		}
 		$url = in_array( $op, array( 'request', 'cancel' ), true ) ? 'admin.php?page=cpms-organizations&section=building' : 'admin.php?page=cpms-settings&tab=general&clinic_id=' . $clinic;
 		wp_safe_redirect( admin_url( $url ) );
 		exit;
+	}
+
+	/**
+	 * CPMS-20261224-168 — Persian explanation for a totals refusal caused
+	 * by an absent or revoked clinic-manager totals grant; null once an
+	 * active grant row exists (the refusal then has another cause and
+	 * keeps the fixed safe text).
+	 */
+	private static function totals_grant_missing_text( int $org, int $clinic ): ?string {
+		$grant = App::db()->fetchRow(
+			'SELECT revoked_at FROM ' . App::db()->table( 'cpms_building_totals_grants' ) . ' WHERE clinic_id=%d AND organization_id=%d LIMIT 1',
+			array( $clinic, $org )
+		);
+		if ( null !== $grant && null === $grant['revoked_at'] ) {
+			return null;
+		}
+		return 'جمع دوره نمایش داده نمی‌شود؛ زیرا مدیر درمانگاه هنوز اجازهٔ نمایش جمع دوره را نداده است. پس از صدور این اجازه، جمع پرداخت پزشکانی که اجازهٔ مشاهده داده‌اند نمایش داده می‌شود.';
 	}
 
 	public static function practice( int $clinic ): void {
@@ -59,7 +95,7 @@ final class BuildingPracticeForms {
 		if ( ! App::facility_setup_service()->is_medical_building( $org ) ) {
 			return;
 		}
-		echo '<section id="b1-settings"><h2>دسترسی مدیر ساختمان</h2><p>فقط جمع خالص دریافتی دورهٔ این مطب نمایش داده می‌شود.</p>';
+		echo '<section id="b1-settings"><h2>دسترسی مدیر ساختمان</h2><p>فقط جمع خالص دریافتی پزشکانی نمایش داده می‌شود که در پنل پزشک اجازهٔ مشاهدهٔ دادهٔ مالی را داده‌اند؛ دادهٔ پزشکان بدون اجازه در جمع لحاظ نمی‌شود.</p>';
 		$grant = App::db()->fetchRow( 'SELECT revoked_at FROM ' . App::db()->table( 'cpms_building_totals_grants' ) . ' WHERE clinic_id=%d AND organization_id=%d', array( $clinic, $org ) );
 		self::form( $org, $clinic, $grant && null === $grant['revoked_at'] ? 'revoke' : 'grant' );
 		self::pending( $org, $clinic, true );

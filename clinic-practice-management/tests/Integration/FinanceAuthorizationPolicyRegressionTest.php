@@ -702,7 +702,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         // CPMS-20261224-086: OLD '2026_12_25_0038_clinic_holidays.php' -> NEW
         // '2026_12_26_0039_payment_methods.php' after the additive method migration.
         // The grant and cross-Clinic isolation assertions below are unchanged.
-        self::assertSame('2026_12_26_0039_payment_methods.php', end($names), 'the latest schema version adds the payment method value');
+        self::assertSame('2026_12_26_0040_building_finance_consents.php', end($names), 'the latest schema version adds the building finance consent table'); // CPMS-20261224-167/168: tracking the newest migration file.
 
         // Cross-Clinic isolation is unchanged on an upgraded install.
         [$clinicB, $locationB, , $invoiceB, ] = $this->financeFixture();
@@ -1184,6 +1184,18 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
     private function insertClinician(int $clinicId, string $name, int $wpUserId): int
     {
         global $wpdb;
+        // CPMS-20261224-168: committed clinician rows from earlier files in
+        // the same run can survive with wp_user ids the factory reuses;
+        // clear a stale link for this user first (u_clinician_user is 1:1).
+        if ($wpUserId > 0) {
+            $stale = "SELECT id FROM {$wpdb->prefix}cpms_clinicians WHERE wp_user_id=" . (int) $wpUserId;
+            $wpdb->query("DELETE FROM {$wpdb->prefix}cpms_building_finance_consents WHERE clinician_id IN ({$stale})");
+            $wpdb->query('SET FOREIGN_KEY_CHECKS=0');
+            $wpdb->delete($wpdb->prefix . 'cpms_clinicians', ['wp_user_id' => $wpUserId]);
+            $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
+            $wpdb->last_error = '';
+            $wpdb->last_query = '';
+        }
         $now = App::db()->nowUtcSql();
         self::assertNotFalse($wpdb->insert($wpdb->prefix . 'cpms_clinicians', [
             'clinic_id' => $clinicId,

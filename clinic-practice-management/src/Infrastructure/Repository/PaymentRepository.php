@@ -120,11 +120,21 @@ final class PaymentRepository
      *
      * @return array{total: float, by_method: array<string, float>, refunded: float, count: int}
      */
-    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $own    = '';
         $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
-        if ( null !== $only_clinician_id ) {
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own = ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own          = ' AND invoice_id IN (SELECT i.id FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_visits' ) . ' ov ON ov.id = i.visit_id WHERE ov.clinician_id IN (' . $placeholders . '))';
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        } elseif ( null !== $only_clinician_id ) {
             $own      = ' AND invoice_id IN (SELECT i.id FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_visits' ) . ' ov ON ov.id = i.visit_id WHERE ov.clinician_id = %d)';
             $params[] = $only_clinician_id;
         }
