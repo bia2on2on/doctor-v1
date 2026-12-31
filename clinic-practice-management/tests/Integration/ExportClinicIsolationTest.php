@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Tests\Integration;
 
+use ClinicCore\Application\Reports\ReportException;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -265,6 +266,72 @@ final class ExportClinicIsolationTest extends WP_UnitTestCase
         $this->assertSame('keep-a', $storage->read($pathKeep));
     }
 
+    public function testDownloadRefusesMissingAndUnknownExportTypes(): void
+    {
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+        $storage = App::localFileStorage();
+        $path = $storage->store('known-export', $this->clinicA, 'csv');
+
+        $known = $this->insertExportNotification($this->clinicA, $path, false);
+        $this->assertSame(200, $this->dispatch('GET', self::NS . '/reports/exports/' . $known . '/download')->get_status());
+
+        foreach ([null, 'not-a-report-type'] as $type) {
+            $stored = $this->insertExportNotification($this->clinicA, $path, false, $type);
+            $response = $this->dispatch('GET', self::NS . '/reports/exports/' . $stored . '/download');
+            $this->assertSame(404, $response->get_status(), 'Type ' . (string) $type);
+        }
+
+        $this->assertSame(200, $this->dispatch('GET', self::NS . '/reports/exports/' . $known . '/download')->get_status());
+    }
+
+    public function testRequestAndJobRefuseReadOnlyExportType(): void
+    {
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+
+        $request_error = null;
+        try {
+            App::exportService()->request($this->accountantUserId, 'walk_ins_recorded', $this->today, $this->today);
+        } catch (ReportException $e) {
+            $request_error = $e;
+        }
+        self::assertInstanceOf(ReportException::class, $request_error);
+        self::assertSame('CLINIC_NOT_FOUND', $request_error instanceof ReportException ? $request_error->errorCode : '');
+        self::assertSame(404, $request_error instanceof ReportException ? $request_error->httpStatus : 0);
+
+        $job_error = null;
+        try {
+            (new \ClinicCore\Application\Jobs\ReportExportHandler(App::exportService()))([
+                'actor_id' => $this->accountantUserId,
+                'clinic_id' => $this->clinicA,
+                'type' => 'walk_ins_recorded',
+                'from' => $this->today,
+                'to' => $this->today,
+            ]);
+        } catch (ReportException $e) {
+            $job_error = $e;
+        }
+        self::assertInstanceOf(ReportException::class, $job_error);
+        self::assertSame('CLINIC_NOT_FOUND', $job_error instanceof ReportException ? $job_error->errorCode : '');
+        self::assertSame(404, $job_error instanceof ReportException ? $job_error->httpStatus : 0);
+    }
+
+    public function testDownloadRefusesReadOnlyExportTypeBeforeReadingFile(): void
+    {
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+        $storage = App::localFileStorage();
+        $path = $storage->store('read-only-export', $this->clinicA, 'csv');
+        $notification = $this->insertExportNotification($this->clinicA, $path, false, 'walk_ins_recorded');
+
+        $response = $this->dispatch('GET', self::NS . '/reports/exports/' . $notification . '/download');
+        self::assertSame(404, $response->get_status());
+        $data = $response->get_data();
+        self::assertSame('CLINIC_NOT_FOUND', is_array($data) ? (string) ($data['code'] ?? '') : '');
+        self::assertSame('read-only-export', $storage->read($path), 'stored export remains readable after refusal');
+    }
+
     // ================= Fixture =================
 
     private function activateClinic(int $clinicId): void
@@ -274,7 +341,7 @@ final class ExportClinicIsolationTest extends WP_UnitTestCase
         ScopeContext::set(ClinicScope::forClinic($clinicId));
     }
 
-    private function insertExportNotification(int $clinicId, string $path, bool $expiredMeta = true): int
+    private function insertExportNotification(int $clinicId, string $path, bool $expiredMeta = true, ?string $type = 'visits'): int
     {
         $id = App::notificationService()->publishToUser(
             $clinicId,
@@ -290,13 +357,16 @@ final class ExportClinicIsolationTest extends WP_UnitTestCase
         );
         $payload = json_decode((string) ($row['payload_json'] ?? '{}'), true);
         $payload['export'] = [
-            'type' => 'visits',
+            'type' => $type,
             'file_path' => $path,
             'file_name' => 'iso.csv',
             'expires_at' => $expiredMeta
                 ? gmdate('Y-m-d H:i:s', time() - 86400)
                 : gmdate('Y-m-d H:i:s', time() + 86400),
         ];
+        if (null === $type) {
+            unset($payload['export']['type']);
+        }
         App::db()->query(
             'UPDATE ' . App::db()->table('cpms_notifications') . ' SET payload_json = %s WHERE id = %d',
             [(string) json_encode($payload, JSON_UNESCAPED_UNICODE), $id]

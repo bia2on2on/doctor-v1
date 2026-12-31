@@ -42,6 +42,8 @@ final class ReportsAuthzTest extends WP_UnitTestCase
     private int $patientAId = 0;
     private int $patientBId = 0;
     private int $visitAId;
+    private int $invoiceAId = 0;
+    private int $paymentAId = 0;
     private string $today;
     private int $seedClinicId = 0;
 
@@ -301,6 +303,91 @@ final class ReportsAuthzTest extends WP_UnitTestCase
         $this->assertSame(1, $fus['summary']['count']);
     }
 
+    public function testVoidPaymentKeepsHistoryOutsideMoneySummary(): void
+    {
+        global $wpdb;
+        wp_set_current_user($this->doctorAUserId);
+        $now = App::db()->nowUtcSql();
+        $invoiceId = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT invoice_id FROM ' . $wpdb->prefix . 'cpms_payments
+                 WHERE clinic_id = 1 AND patient_id = %d AND status = %s
+                 ORDER BY id ASC LIMIT 1',
+                [$this->patientAId, 'captured']
+            )
+        );
+        $this->assertGreaterThan(0, $invoiceId);
+        $seq = random_int(1000, 999999);
+        $inserted = $wpdb->insert(
+            $wpdb->prefix . 'cpms_payments',
+            [
+                'clinic_id' => 1,
+                'payment_number' => 'PAY-RP-VOID-' . $seq,
+                'invoice_id' => $invoiceId,
+                'patient_id' => $this->patientAId,
+                'amount' => 40000,
+                'method' => 'cash',
+                'idempotency_key' => 'idem-rp-void-' . $seq,
+                'status' => 'voided',
+                'refunded_amount' => 0,
+                'paid_at' => $this->today . ' 13:00:00.000',
+                'received_by_wp_user_id' => $this->secretaryUserId,
+                'voided_at' => $now,
+                'voided_by_wp_user_id' => $this->secretaryUserId,
+                'void_reason' => 'integration regression void',
+                'created_at' => $now,
+            ]
+        );
+        $this->assertSame(1, $inserted);
+
+        $methods = $this->payload($this->dispatch('GET', self::NS . '/reports/payment_methods', ['from' => $this->today, 'to' => $this->today]));
+        $this->assertSame(100000, (int) $methods['summary']['gross']);
+        $voided = array_values(array_filter(
+            $methods['rows'],
+            static fn (array $row): bool => $row['status'] === 'voided' && $row['method'] === 'cash'
+        ));
+        $this->assertCount(1, $voided);
+        $this->assertSame(40000, (int) $voided[0]['amount']);
+
+        $csv = \ClinicCore\Application\Reports\ExportService::buildCsv($methods, $this->doctorAUserId);
+        $this->assertStringContainsString('gross,100000', $csv);
+        $this->assertStringContainsString('voided', $csv);
+    }
+
+    public function testRevenueWithoutRefundCountsAmountOnce(): void
+    {
+        wp_set_current_user($this->doctorAUserId);
+        $this->insertReportPayment('captured', 40000, 0);
+        // کنترل ابطال در همین بازه، شمارش summary را نیز می‌سنجد.
+        $this->insertReportPayment('voided', 25000, 5000, 'online');
+
+        $this->assertRevenueReport(140000, 0, 140000, 2);
+    }
+
+    public function testRevenuePartialRefundIsDeductedOnce(): void
+    {
+        wp_set_current_user($this->doctorAUserId);
+        $this->setReportPaymentA('captured', 40000);
+
+        $this->assertRevenueReport(100000, 40000, 60000, 1);
+    }
+
+    public function testRevenueFullRefundIsDeductedOnce(): void
+    {
+        wp_set_current_user($this->doctorAUserId);
+        $this->setReportPaymentA('refunded', 100000);
+
+        $this->assertRevenueReport(100000, 100000, 0, 1);
+    }
+
+    public function testRevenueVoidedPaymentIsExcluded(): void
+    {
+        wp_set_current_user($this->doctorAUserId);
+        $this->insertReportPayment('voided', 40000, 10000, 'online');
+
+        $this->assertRevenueReport(100000, 0, 100000, 1);
+    }
+
     public function testRangeValidationIsBounded(): void
     {
         wp_set_current_user($this->doctorAUserId);
@@ -543,7 +630,8 @@ final class ReportsAuthzTest extends WP_UnitTestCase
              VALUES (1, %s, %d, %d, "paid", 100000, 100000, 100000, 0, %d, %s, %s)',
             ['INV-RP-' . $seq . '-1', $this->patientAId, $this->visitAId, $this->secretaryUserId, $now, $now]
         )); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-        $invA = (int) $wpdb->insert_id;
+        $this->invoiceAId = (int) $wpdb->insert_id;
+        $invA = $this->invoiceAId;
 
         $wpdb->query($wpdb->prepare(
             'INSERT INTO ' . $wpdb->prefix . 'cpms_payments
@@ -551,6 +639,7 @@ final class ReportsAuthzTest extends WP_UnitTestCase
              VALUES (1, %s, %d, %d, 100000, "cash", %s, "captured", %s, %d, %s)',
             ['PAY-RP-' . $seq . '-1', $invA, $this->patientAId, 'idem-rp-' . $seq . '-1', $today . ' 12:00:00.000', $this->secretaryUserId, $now]
         )); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+        $this->paymentAId = (int) $wpdb->insert_id;
 
         // فاکتور + پرداخت B: 250,000 کارت‌خوان (paid)
         $wpdb->query($wpdb->prepare(
@@ -594,6 +683,81 @@ final class ReportsAuthzTest extends WP_UnitTestCase
     }
 
     // ================= Helpers =================
+
+    private function insertReportPayment(string $status, int $amount, int $refunded, string $method = 'cash'): int
+    {
+        global $wpdb;
+        $suffix = bin2hex(random_bytes(6));
+        $inserted = $wpdb->insert(
+            $wpdb->prefix . 'cpms_payments',
+            [
+                'clinic_id' => 1,
+                'payment_number' => 'PAY-RP-AR-' . $suffix,
+                'invoice_id' => $this->invoiceAId,
+                'patient_id' => $this->patientAId,
+                'amount' => $amount,
+                'method' => $method,
+                'idempotency_key' => 'idem-rp-arith-' . $suffix,
+                'status' => $status,
+                'refunded_amount' => $refunded,
+                'paid_at' => $this->today . ' 13:00:00.000',
+                'received_by_wp_user_id' => $this->secretaryUserId,
+                'voided_at' => 'voided' === $status ? App::db()->nowUtcSql() : null,
+                'voided_by_wp_user_id' => 'voided' === $status ? $this->secretaryUserId : null,
+                'void_reason' => 'voided' === $status ? 'integration arithmetic void' : null,
+                'created_at' => '2026-01-01 00:00:00.000',
+            ]
+        );
+        $this->assertSame(1, $inserted, 'fixture insert expected=1 actual=' . var_export($inserted, true) . ' payment_number=PAY-RP-AR-' . $suffix . ' SQL error=' . $wpdb->last_error);
+
+        return (int) $wpdb->insert_id;
+    }
+
+    private function setReportPaymentA(string $status, int $refunded): void
+    {
+        global $wpdb;
+        $updated = $wpdb->update(
+            $wpdb->prefix . 'cpms_payments',
+            [
+                'status' => $status,
+                'refunded_amount' => $refunded,
+                'paid_at' => $this->today . ' 12:00:00.000',
+                'created_at' => '2026-01-01 00:00:00.000',
+            ],
+            ['id' => $this->paymentAId]
+        );
+        $this->assertSame(1, $updated);
+    }
+
+    private function assertRevenueReport(int $gross, int $refunded, int $net, int $payments): void
+    {
+        $revenue = $this->payload($this->dispatch('GET', self::NS . '/reports/revenue', ['from' => $this->today, 'to' => $this->today]));
+        $this->assertSame($gross, (int) $revenue['summary']['gross']);
+        $this->assertSame($refunded, (int) $revenue['summary']['refunded']);
+        $this->assertSame($net, (int) $revenue['summary']['net']);
+        $this->assertSame($payments, (int) $revenue['summary']['payment_count']);
+        $this->assertCount(1, $revenue['rows']);
+        $this->assertSame($this->today, (string) $revenue['rows'][0]['date']);
+        $this->assertSame((float) $gross, (float) $revenue['rows'][0]['gross']);
+        $this->assertSame((float) $refunded, (float) $revenue['rows'][0]['refunded']);
+        $this->assertSame((float) $net, (float) $revenue['rows'][0]['net']);
+        $this->assertSame($payments, (int) $revenue['rows'][0]['payments']);
+        $this->assertCount(1, $revenue['by_method']);
+        $this->assertSame($payments, (int) $revenue['by_method'][0]['payments']);
+        $this->assertSame((float) $gross, (float) $revenue['by_method'][0]['gross']);
+        $this->assertSame((float) $refunded, (float) $revenue['by_method'][0]['refunded']);
+        $this->assertSame((float) $net, (float) $revenue['by_method'][0]['net']);
+
+        $methods = $this->payload($this->dispatch('GET', self::NS . '/reports/payment_methods', ['from' => $this->today, 'to' => $this->today]));
+        $this->assertSame($payments, (int) $methods['summary']['payments']);
+        $this->assertSame($gross, (int) $methods['summary']['gross']);
+
+        $csv = \ClinicCore\Application\Reports\ExportService::buildCsv($revenue, $this->doctorAUserId);
+        $this->assertStringContainsString('gross,' . $gross, $csv);
+        $this->assertStringContainsString('refunded,' . $refunded, $csv);
+        $this->assertStringContainsString('net,' . $net, $csv);
+        $this->assertStringContainsString('payment_count,' . $payments, $csv);
+    }
 
     /**
      * Phase 3 Slice 4 — مجوزِ Clinic-scoped از عضویتِ پایدار (اصلاح Fixture، §9):

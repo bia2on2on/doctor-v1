@@ -231,6 +231,7 @@ PLUGIN = "clinic-practice-management"
 CORE_ROUTES = {
     "clinic/v1/booking/prepare-clinic", "clinic/v1/secretary/awaiting",
     "clinic/v1/doctor/portal/schedules", "clinic/v1/doctor/portal/schedules/(?P<id>\\d+)",
+    "clinic/v1/payments/(?P<id>\\d+)/correct", "clinic/v1/payments/(?P<id>\\d+)/void-correction",
     *(f"clinic/v1/{portal}/slots/{verb}" for portal in ("doctor/portal", "staff/portal/reception")
       for verb in ("close", "day", "reopen")),
 }
@@ -271,13 +272,24 @@ def verified_sync(base, buckets):
         before, after = pf.load(old / PLUGIN), pf.load(new / PLUGIN)
         if before.unparsed or after.unparsed or manifest["roles_capabilities"]["role_capability_templates"] != before.role_caps:
             return False
-        # تنها تغییر نقشِ مصوب، خواندن مالی برای مدیر مطب است.
+        # Approved role additions: manager finance read, manager invoice
+        # read, payment correction for secretary and manager.
         roles = manifest["roles_capabilities"]["role_capability_templates"]
         changed_role = roles != after.role_caps
         if changed_role:
-            if "cpms_finance_read" in roles["manager"]:
-                return False
-            roles["manager"] = sorted([*roles["manager"], "cpms_finance_read"])
+            approved_by_role = {
+                "manager": {"cpms_finance_read", "cpms_invoice_read", "cpms_payment_correct"},
+                "secretary": {"cpms_payment_correct"},
+            }
+            for role_key, approved in approved_by_role.items():
+                before_set = set(roles[role_key])
+                after_set = set(after.role_caps[role_key])
+                if not before_set.issubset(after_set):
+                    return False
+                additions = after_set - before_set
+                if additions and not additions.issubset(approved):
+                    return False
+                roles[role_key] = sorted(after_set)
             if roles != after.role_caps:
                 return False
         feature = next(f for f in manifest["features"] if f["id"] == "core_six_persona_demo")

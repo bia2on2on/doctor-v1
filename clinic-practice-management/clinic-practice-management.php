@@ -4,7 +4,7 @@
  * Plugin URI:        https://mataban.ir
  * Update URI:        https://mataban.ir
  * Description:       مطب‌بان — سیستم مدیریت مطب و پروندهٔ الکترونیک بیمار (نوبت‌دهی، ویزیت، مالی و گزارش). داده‌های پزشکی در جداول اختصاصی cpms_* نگهداری می‌شود.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Author:            مطب‌بان
@@ -17,7 +17,7 @@
 
 defined('ABSPATH') || exit;
 
-define('CPMS_VERSION', '1.0.0');
+define( 'CPMS_VERSION', '1.0.1' );
 define('CPMS_PLUGIN_FILE', __FILE__);
 define('CPMS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('CPMS_PLUGIN_URL', plugin_dir_url(__FILE__));

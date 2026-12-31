@@ -138,6 +138,11 @@ final class ExportService
         $deps = $this->depsFor($clinicId);
 
         $this->requireReportAccess($deps->reports, $actorUserId, $type);
+        // CPMS-20261224-168: finance-type exports stay closed to a dual-role
+        // building manager (same gate as ReportService::run).
+        if ( ReportService::is_finance_type( $type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $clinicId ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $type ] );
+        }
         $this->requireCap($actorUserId, RolesAndCapabilities::EXPORT, 'خروجی گرفتن از گزارش');
 
         // بازه را همین‌جا اعتبارسنجی می‌کنیم (خطای کاربر نباید به Job برود)
@@ -330,8 +335,19 @@ final class ExportService
             throw ReportException::of('CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404);
         }
 
-        $payload = json_decode((string) $row['payload_json'], true);
-        $export = is_array($payload['export'] ?? null) ? $payload['export'] : null;
+        $payload     = json_decode( (string) $row['payload_json'], true );
+        $export      = is_array( $payload ) && is_array( $payload['export'] ?? null ) ? $payload['export'] : null;
+        $export_type = is_array( $export ) ? (string) ( $export['type'] ?? '' ) : '';
+        // CPMS-20261224-177: refuse missing or unknown export types before reading files.
+        if ( '' === $export_type || ! $deps->reports->isKnownType( $export_type ) ) {
+            throw ReportException::of( 'CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404 );
+        }
+        $this->require_print_export_support( $deps->reports, $export_type );
+        // CPMS-20261224-168: a finance-type export file stays closed to a
+        // dual-role building manager even when the export predates the gate.
+        if ( ReportService::is_finance_type( $export_type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( (int) $row['recipient_wp_user_id'], (int) $row['clinic_id'] ) ) {
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $export_type ] );
+        }
         if ($export === null || empty($export['file_path'])) {
             throw ReportException::of('CLINIC_NOT_FOUND', 'خروجی یافت نشد', 404);
         }
@@ -658,11 +674,18 @@ final class ExportService
         }
     }
 
+    private function require_print_export_support( ReportService $reports, string $type ): void {
+        if ( ! $reports->supports_print_export( $type ) ) {
+            throw ReportException::of( 'CLINIC_NOT_FOUND', 'نوع گزارش ناشناخته است', 404, [ 'type' => $type ] );
+        }
+    }
+
     private function requireReportAccess(ReportService $reports, int $actorUserId, string $type): void
     {
         if (!$reports->isKnownType($type)) {
             throw ReportException::of('CLINIC_NOT_FOUND', 'نوع گزارش ناشناخته است', 404, ['type' => $type]);
         }
+        $this->require_print_export_support( $reports, $type );
 
         $this->requireCap($actorUserId, RolesAndCapabilities::REPORT_READ, 'گزارش‌ها');
 

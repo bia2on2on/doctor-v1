@@ -478,6 +478,14 @@ window.CPMS_Q = <?php echo wp_json_encode($config); ?>;
             }
             html += '</ul><div style="margin-top:10px">' + actionsFor(v) + '</div>';
             body.innerHTML = html;
+            if (CFG.finance_url && Number(v.patient_id) > 0) {
+                var earlier = document.createElement('p'); body.prepend(earlier);
+                api('GET','finance/summary?patient=' + Number(v.patient_id) + '&exclude_visit=' + Number(v.id)).then(function(r){
+                    if(r.__status !== 200){ return; }
+                    earlier.textContent = 'مانده سایر فاکتورهای بیمار: ' + Number(r.body.data.open_balances.total).toLocaleString('fa-IR') + ' ریال ';
+                    var link = document.createElement('a'); link.href = CFG.finance_url + '&patient=' + Number(v.patient_id) + '#balances'; link.textContent = 'دیدن فاکتورهای بیمار'; earlier.appendChild(link);
+                }).catch(function(){earlier.textContent = 'ارتباط با بخش مالی برقرار نشد.';});
+            }
         }
         document.getElementById('cpms-q-drawer').style.display = 'block';
         document.getElementById('cpms-q-drawer-backdrop').style.display = 'block';

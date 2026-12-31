@@ -443,7 +443,7 @@ jobs:
           <?php
           $v = \ClinicCore\Bootstrap\App::migrations()->currentVersion();
           echo "schema: $v\n";
-          exit($v === '2026_12_26_0039' ? 0 : 1);
+          exit($v === '2026_12_26_0040' ? 0 : 1);
           PHPEOF
           wp eval-file /tmp/acc/check-schema.php --path="$WP_DIR" --allow-root
           wp role list --path="$WP_DIR" --allow-root | grep -E 'cpms_(doctor|secretary|patient|accountant|manager)' || { echo 'ROLES MISSING'; exit 1; }
@@ -1226,3 +1226,155 @@ jobs:
             tail -30 /tmp/acc/acceptance.log 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # CPMS-20261224-179 — browser acceptance for finance screens and the
+  # per-doctor building-manager consent gate. Real Chromium on the runner
+  # (the sandbox used for investigation could not render wp-admin).
+  # Assertions print ::notice / ::error annotations through the run log.
+  browser-finance-consent:
+    name: "Browser finance consent (1280/390)"
+    if: ${{ !inputs.persian_coexistence }}
+    # EXPIRY 2027-03-31: temporary Ubuntu pin for this browser acceptance lane.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mysqli, curl, mbstring, xml, zip, gd, sodium
+          coverage: none
+
+      - name: Tooling (apache + wp-cli)
+        uses: ./.github/actions/wp-stack-tooling
+        with:
+          apt-packages: >-
+            mysql-client apache2
+            libapache2-mod-php${{ env.APACHE_PHP_SUFFIX }}
+            php${{ env.APACHE_PHP_SUFFIX }}-mysql
+            php${{ env.APACHE_PHP_SUFFIX }}-mbstring
+            php${{ env.APACHE_PHP_SUFFIX }}-xml
+            php${{ env.APACHE_PHP_SUFFIX }}-curl
+            php${{ env.APACHE_PHP_SUFFIX }}-zip
+            php${{ env.APACHE_PHP_SUFFIX }}-gd
+          apt-log-dir: /tmp/acc
+
+      - name: Playwright chromium (pinned + cached)
+        uses: ./.github/actions/playwright-browsers
+        with:
+          browsers: chromium
+
+      - name: Clean WordPress (Persian)
+        run: |
+          curl -sS "https://wordpress.org/wordpress-${WP_VERSION}.tar.gz" -o /tmp/wp.tar.gz
+          tar -xzf /tmp/wp.tar.gz -C /tmp && mv /tmp/wordpress "$WP_DIR"
+          mysql -h 127.0.0.1 -P 3306 -uroot -proot -e "CREATE DATABASE $DB_NAME CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          cd "$WP_DIR"
+          wp config create --dbname="$DB_NAME" --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306 --dbprefix='wp_' --skip-salts --allow-root
+          wp config shuffle-salts --allow-root
+          wp config set WP_DEBUG true --raw --allow-root
+          wp config set WP_DEBUG_LOG true --raw --allow-root
+          wp config set WP_DEBUG_DISPLAY false --raw --allow-root
+          wp core install --url="$WP_URL" --title="CPMS Browser Consent" --admin_user="$ADMIN_USER" --admin_password="$ADMIN_PASS" --admin_email=admin@acc.local --skip-email --allow-root
+          wp language core install fa_IR --allow-root
+          wp site switch-language fa_IR --allow-root
+
+      - name: Apache + mod_php
+        run: |
+          sudo tee /etc/apache2/sites-available/acc.conf >/dev/null <<CONF
+          <VirtualHost *:8080>
+            DocumentRoot $WP_DIR
+            <Directory $WP_DIR>
+              AllowOverride All
+              Require all granted
+            </Directory>
+            ErrorLog \${APACHE_LOG_DIR}/acc-error.log
+            CustomLog \${APACHE_LOG_DIR}/acc-access.log combined
+          </VirtualHost>
+          CONF
+          sudo sed -i 's/^Listen 80$/Listen 8080/' /etc/apache2/ports.conf
+          sudo a2dissite 000-default >/dev/null && sudo a2ensite acc >/dev/null
+          sudo a2enmod rewrite >/dev/null
+          for INI in /etc/php/*/apache2/php.ini; do
+            sudo sed -i 's/^display_errors = .*/display_errors = Off/' "$INI"
+          done
+          sudo chmod a+rx /home/runner
+          sudo chmod -R a+rX "$WP_DIR"
+          sudo apache2ctl configtest && sudo service apache2 start
+          curl -s -o /dev/null -w 'home HTTP %{http_code}\n' "$WP_URL/"
+
+      - name: Build ZIP and install plugin
+        run: |
+          set -Eeuo pipefail
+          bash clinic-practice-management/bin/build-release.sh
+          ZIP=$(ls clinic-practice-management/dist/clinic-practice-management-*.zip | head -1)
+          [ -f "$ZIP" ] || { echo '::error::ZIP NOT BUILT'; exit 1; }
+          mkdir -p /tmp/acc
+          wp plugin install "$GITHUB_WORKSPACE/$ZIP" --activate --path="$WP_DIR" --allow-root 2>&1 | tee /tmp/acc/browser-consent-plugin-install.log
+          wp plugin is-active clinic-practice-management --path="$WP_DIR" --allow-root || { echo '::error::PLUGIN NOT ACTIVE'; exit 1; }
+
+      - name: Lint browser harness and seed
+        run: |
+          php -l clinic-practice-management/tests/browser/seed-finance-consent.php
+          python3 -m py_compile clinic-practice-management/tests/browser/rwp-finance-consent.py
+          python3 clinic-practice-management/bin/acceptance-isolation-check.py clinic-practice-management/tests/browser/rwp-finance-consent.py
+
+      - name: Seed browser fixture
+        run: |
+          set -Eeuo pipefail
+          wp eval-file clinic-practice-management/tests/browser/seed-finance-consent.php --path="$WP_DIR" --allow-root 2>&1 | tee /tmp/acc/browser-consent-seed.log
+          grep -q 'SEED179' /tmp/acc/browser-consent-seed.log || { echo '::error::seed marker missing'; exit 1; }
+          CLINIC_ID=$(python3 -c "import json,re; m=re.search(r'SEED179 (\{.*\})', open('/tmp/acc/browser-consent-seed.log').read()); print(json.loads(m.group(1))['clinic'])")
+          echo "FIN179_CLINIC_ID=$CLINIC_ID" >> "$GITHUB_ENV"
+          echo "::notice::seeded clinic id=$CLINIC_ID"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          match = re.search(r'SEED179 (\{.*\})', open('/tmp/acc/browser-consent-seed.log', encoding='utf-8').read())
+          data = json.loads(match.group(1))
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              for key in ('visit_a', 'visit_b', 'visit_c', 'visit_d', 'invoice_a', 'invoice_b', 'invoice_c', 'invoice_d'):
+                  env.write(f"FIN179_{key.upper()}={data[key]}\n")
+              env.write(f"FIN179_ORG_ID={data['org']}\n")
+              for key in ('today', 'earlier_c', 'earlier_d'):
+                  env.write(f"FIN179_{key.upper()}={data[key]}\n")
+          PY
+          STAFF_ID=$(wp eval 'echo (int) \ClinicCore\Frontend\StaffPortalShell::ensure_portal_page();' --path="$WP_DIR" --allow-root)
+          [ "$STAFF_ID" -gt 0 ] || { echo '::error::staff portal page missing'; exit 1; }
+          echo "STAFF_PORTAL_ID=$STAFF_ID" >> "$GITHUB_ENV"
+          echo "::notice::staff portal page id=$STAFF_ID"
+
+      - name: Browser finance consent checks (1280 + 390)
+        run: |
+          set +e
+          OUT=/tmp/acc/browser-consent \
+          BASE="$WP_URL" \
+          STAFF_PORTAL_ID="$STAFF_PORTAL_ID" \
+          python3 clinic-practice-management/tests/browser/rwp-finance-consent.py > /tmp/acc/browser-consent.log 2>&1
+          RC=$?
+          set -e
+          cat /tmp/acc/browser-consent.log
+          if [ "$RC" -ne 0 ]; then echo "::error::browser finance consent checks failed (rc=$RC)"; exit "$RC"; fi
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-finance-consent
+          path: |
+            /tmp/acc/
+            !/tmp/acc/**/*.zip
+          retention-days: 14

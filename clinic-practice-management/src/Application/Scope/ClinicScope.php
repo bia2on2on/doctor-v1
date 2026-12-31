@@ -36,6 +36,19 @@ final class ClinicScope
     }
 
     /**
+     * Snake_case accessors for the published scope properties.
+     */
+    public function clinic_id(): int {
+        $properties = get_object_vars( $this );
+        return (int) ( $properties['clinicId'] ?? 0 );
+    }
+
+    public function organization_id(): ?int {
+        $properties = get_object_vars( $this );
+        return isset( $properties['organizationId'] ) ? (int) $properties['organizationId'] : null;
+    }
+
+    /**
      * نمونهٔ صریح (پیش‌فرض source=explicit — caller می‌گوید کدام Clinic).
      */
     public static function forClinic(int $clinicId, ?int $locationId = null, string $source = self::SOURCE_EXPLICIT): self

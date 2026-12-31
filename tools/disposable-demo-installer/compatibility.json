@@ -31,10 +31,10 @@
   },
   "compatibility": {
     "companion_plugin_version": "1.0.0",
-    "companion_schema_pin": "2026_12_26_0039",
+    "companion_schema_pin": "2026_12_26_0040",
     "core_plugin": "clinic-practice-management/clinic-practice-management.php",
-    "migration_count": 38,
-    "production_schema_head": "2026_12_26_0039"
+    "migration_count": 39,
+    "production_schema_head": "2026_12_26_0040"
   },
   "contract_version": 1,
   "critical_options": {
@@ -156,6 +156,7 @@
         "clinic/v1/config/schedules/(?P<id>\\d+)",
         "clinic/v1/config/services",
         "clinic/v1/config/services/(?P<id>\\d+)",
+        "clinic/v1/doctor/building-finance-consent",
         "clinic/v1/doctor/today",
         "clinic/v1/files",
         "clinic/v1/files/(?P<id>\\d+)/stream",
@@ -232,8 +233,10 @@
         "clinic/v1/patient/me",
         "clinic/v1/patient/my-records",
         "clinic/v1/patient/register",
+        "clinic/v1/payments/(?P<id>\\d+)/correct",
         "clinic/v1/payments/(?P<id>\\d+)/refund",
         "clinic/v1/payments/(?P<id>\\d+)/void",
+        "clinic/v1/payments/(?P<id>\\d+)/void-correction",
         "clinic/v1/prescriptions",
         "clinic/v1/prescriptions/(?P<id>\\d+)/finalize",
         "clinic/v1/queue",
@@ -497,6 +500,7 @@
     ],
     "tenant": {
       "cpms_appointments": "clinic_id",
+      "cpms_building_finance_consents": "clinic_id",
       "cpms_building_staff_requests": "clinic_id",
       "cpms_building_totals_grants": "clinic_id",
       "cpms_clinic_holidays": "clinic_id",
@@ -586,7 +590,7 @@
     ]
   },
   "rest_routes": {
-    "count": 137,
+    "count": 140,
     "namespace": "clinic/v1",
     "paths": [
       "clinic/v1/appointments",
@@ -607,6 +611,7 @@
       "clinic/v1/config/schedules/(?P<id>\\d+)",
       "clinic/v1/config/services",
       "clinic/v1/config/services/(?P<id>\\d+)",
+      "clinic/v1/doctor/building-finance-consent",
       "clinic/v1/doctor/portal/clinics",
       "clinic/v1/doctor/portal/context",
       "clinic/v1/doctor/portal/locations",
@@ -656,8 +661,10 @@
       "clinic/v1/patients/(?P<id>\\d+)",
       "clinic/v1/patients/(?P<patient_id>\\d+)/files",
       "clinic/v1/patients/search",
+      "clinic/v1/payments/(?P<id>\\d+)/correct",
       "clinic/v1/payments/(?P<id>\\d+)/refund",
       "clinic/v1/payments/(?P<id>\\d+)/void",
+      "clinic/v1/payments/(?P<id>\\d+)/void-correction",
       "clinic/v1/prescriptions",
       "clinic/v1/prescriptions/(?P<id>\\d+)/finalize",
       "clinic/v1/public/clinics/(?P<clinic_id>\\d+)/clinicians/(?P<id>\\d+)/photo",
@@ -757,6 +764,7 @@
       "cpms_patient_merge",
       "cpms_patient_read",
       "cpms_patient_update",
+      "cpms_payment_correct",
       "cpms_payment_create",
       "cpms_payment_refund",
       "cpms_payment_void",
@@ -784,7 +792,7 @@
       "cpms_patient",
       "cpms_secretary"
     ],
-    "production_capability_count": 46,
+    "production_capability_count": 47,
     "production_roles": [
       "cpms_accountant",
       "cpms_doctor",
@@ -844,7 +852,9 @@
       "manager": [
         "cpms_config",
         "cpms_finance_read",
+        "cpms_invoice_read",
         "cpms_patient_read",
+        "cpms_payment_correct",
         "cpms_report_read",
         "cpms_search",
         "cpms_sms_config"
@@ -866,6 +876,7 @@
         "cpms_patient_create",
         "cpms_patient_read",
         "cpms_patient_update",
+        "cpms_payment_correct",
         "cpms_payment_create",
         "cpms_queue_advance",
         "cpms_queue_checkin",
@@ -1136,6 +1147,46 @@
       "surrogate_id": true,
       "teardown_class": "runner_managed",
       "teardown_mode": "never"
+    },
+    "cpms_building_finance_consents": {
+      "deletion_key": [
+        "clinician_id"
+      ],
+      "feeds_id_set": null,
+      "foreign_keys": [
+        {
+          "column": "clinician_id",
+          "on_delete": "CASCADE",
+          "references_column": "id",
+          "references_table": "cpms_clinicians"
+        }
+      ],
+      "inventory": "operational",
+      "ownership_columns": {
+        "clinic_id": {
+          "set": "clinic_ids",
+          "via": "global"
+        },
+        "clinician_id": {
+          "set": "clinician_ids",
+          "via": "global"
+        },
+        "organization_id": {
+          "set": "org_ids",
+          "via": "global"
+        }
+      },
+      "ownership_rule": {
+        "column": "clinic_id",
+        "kind": "tenant"
+      },
+      "primary_key": [
+        "clinician_id"
+      ],
+      "since": "2026_12_26_0040",
+      "surrogate_id": false,
+      "teardown_class": "deletable",
+      "teardown_mode": "composite_key"
     },
     "cpms_building_staff_requests": {
       "deletion_key": [

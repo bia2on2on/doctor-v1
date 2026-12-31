@@ -122,11 +122,15 @@ final class RecallReminderHandler {
         // holds an active membership here), the same belonging rule as
         // RecallService::assert_bindings_belong_to_clinic(). A clinician
         // outside the clinic still resolves to no name.
+        // CPMS-20261224-139 SK1 — FOR UPDATE below takes the clinician row
+        // lock after the recall row lock held since dispatch_one; a foreign
+        // deactivation then waits for this transaction instead of landing
+        // between the active check and the SMS insert.
         $clinician = $this->db->fetchRow(
             'SELECT c.id, c.full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
             . ' WHERE c.id = %d AND c.is_active = 1 AND (c.clinic_id = %d'
             . ' OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m'
-            . ' WHERE m.clinic_id = %d AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))',
+            . ' WHERE m.clinic_id = %d AND m.wp_user_id = c.wp_user_id AND m.status = \'active\')) FOR UPDATE',
             [ (int) $row['clinician_id'], $clinic_id, $clinic_id ]
         );
         $clinic    = $this->db->fetchRow(

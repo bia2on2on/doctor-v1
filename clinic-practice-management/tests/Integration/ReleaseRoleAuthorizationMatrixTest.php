@@ -79,7 +79,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_patient_create', 'cpms_patient_archive', 'cpms_patient_merge',
         'cpms_queue_checkin', 'cpms_queue_advance', 'cpms_queue_checkout',
         'cpms_invoice_adjust', 'cpms_invoice_void',
-        'cpms_payment_create',
+        'cpms_payment_create', 'cpms_payment_correct',
         'cpms_export', 'cpms_audit_read',
         'cpms_config', 'cpms_sms_config',
     ];
@@ -98,7 +98,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_queue_advance', 'cpms_queue_checkout',
         'cpms_file_upload', 'cpms_file_read',
         'cpms_invoice_read', 'cpms_invoice_create', 'cpms_invoice_adjust', 'cpms_invoice_void',
-        'cpms_payment_create',
+        'cpms_payment_create', 'cpms_payment_correct',
         'cpms_finance_read', 'cpms_search',
     ];
 
@@ -152,6 +152,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_private_note_read', 'cpms_private_note_create', 'cpms_private_note_update',
         'cpms_rx_read', 'cpms_rx_create', 'cpms_rx_void',
         'cpms_file_upload', 'cpms_file_read',
+        'cpms_payment_correct',
         'cpms_audit_read', 'cpms_config', 'cpms_sms_config',
     ];
 
@@ -165,14 +166,19 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_config', 'cpms_sms_config', 'cpms_patient_read', 'cpms_report_read', 'cpms_search',
         // Owner decision 2026-12-24: the manager reads the Clinic's income. Read
         // only — the finance writes stay in MANAGER_DENIED below.
-        'cpms_finance_read',
+        // CPMS-20261224-151: invoice read joins the preset, read-only; invoice
+        // writes stay in MANAGER_DENIED below.
+        // CPMS-20261224-152: payment correction joins the preset (narrow
+        // write); void-only and refund stay in MANAGER_DENIED below.
+        'cpms_finance_read', 'cpms_invoice_read', 'cpms_payment_correct',
     ];
 
     /**
      * Clinic Manager — denied actions. A finance WRITE is the naive trap:
      * permission-matrix.md:282 keeps the manager on explicit delegation only, and
      * the clinical/private set is refused by item 4. cpms_finance_read moved to
-     * MANAGER_ALLOWED by the 2026-12-24 owner decision; the writes below did not.
+     * MANAGER_ALLOWED by the 2026-12-24 owner decision; cpms_invoice_read
+     * followed by CPMS-20261224-151; the writes below did not.
      *
      * @var list<string>
      */
@@ -187,7 +193,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         'cpms_private_note_read', 'cpms_private_note_create', 'cpms_private_note_update',
         'cpms_rx_read', 'cpms_rx_create', 'cpms_rx_void',
         'cpms_file_upload', 'cpms_file_read',
-        'cpms_invoice_read', 'cpms_invoice_create', 'cpms_invoice_adjust', 'cpms_invoice_void',
+        'cpms_invoice_create', 'cpms_invoice_adjust', 'cpms_invoice_void',
         'cpms_payment_create', 'cpms_payment_void', 'cpms_payment_refund',
         'cpms_export', 'cpms_audit_read',
     ];
@@ -226,12 +232,13 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         // phase0.5-target-model.md:192-193 — doctor 33 / secretary 25 / accountant 11 / manager 6
         // (6 = the five capabilities of the release matrix plus cpms_finance_read,
         // owner decision 2026-12-24: the manager reads the Clinic's income).
-        // Secretary is 23 today: the 2026-10-15 policy removed cpms_payment_void and
-        // cpms_payment_refund from the preset (permission-matrix.md:279) — 25 - 2 = 23.
+        // Secretary is 24 today: the 2026-10-15 policy removed cpms_payment_void and
+        // cpms_payment_refund from the preset (permission-matrix.md:279) — 25 - 2 + 1
+        // (cpms_payment_correct, CPMS-20261224-152) = 24.
         self::assertCount(33, RolesAndCapabilities::DOCTOR_CAPS, 'doctor preset size');
-        self::assertCount(23, RolesAndCapabilities::SECRETARY_CAPS, 'secretary preset size (post 2026-10-15)');
+        self::assertCount(24, RolesAndCapabilities::SECRETARY_CAPS, 'secretary preset size (post 2026-10-15; payment correction CPMS-20261224-152)');
         self::assertCount(11, RolesAndCapabilities::ACCOUNTANT_CAPS, 'accountant preset size');
-        self::assertCount(6, RolesAndCapabilities::MANAGER_CAPS, 'manager preset size (finance read added 2026-12-24)');
+        self::assertCount(8, RolesAndCapabilities::MANAGER_CAPS, 'manager preset size (finance read added 2026-12-24; invoice read CPMS-20261224-151; payment correction CPMS-20261224-152)');
 
         // P-5 — the patient preset is empty (permission-matrix.md:28, :168).
         self::assertSame([], RolesAndCapabilities::capsMap(RolesAndCapabilities::ROLE_PATIENT), 'patient holds no capability');
@@ -269,7 +276,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
         self::assertSame(
             $this->sorted(self::MANAGER_ALLOWED),
             $this->sorted(RolesAndCapabilities::MANAGER_CAPS),
-            'manager design set must equal MANAGER_CAPS exactly (phase0.5-target-model.md:193 + owner decision 2026-12-24)'
+            'manager design set must equal MANAGER_CAPS exactly (phase0.5-target-model.md:193 + owner decisions 2026-12-24 / CPMS-20261224-151)'
         );
 
         // Least privilege both ways: no design-denied action may sit in the preset.
@@ -631,7 +638,7 @@ final class ReleaseRoleAuthorizationMatrixTest extends WP_UnitTestCase
             $userId = $this->staff($this->clinicId, $roleKey, 'rm_matrix');
             $authz = $this->authz();
 
-            // The design partition must cover the whole 46-capability catalogue exactly once.
+            // The design partition must cover the whole 47-capability catalogue exactly once.
             self::assertSame(
                 $this->sorted(RolesAndCapabilities::ALL_CAPS),
                 $this->sorted(array_merge($allowed, $denied)),

@@ -121,7 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           bash bin/build-release.sh
-          cat dist/clinic-practice-management-1.0.0.zip.sha256
+          cat dist/clinic-practice-management-1.0.1.zip.sha256
 
       - name: Install WordPress ${{ matrix.wp_major }}.x (latest patch, official source)
         run: |
@@ -153,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$WP_DIR"
-          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.0.zip" \
+          wp plugin install "$GITHUB_WORKSPACE/clinic-practice-management/dist/clinic-practice-management-1.0.1.zip" \
             --activate --path="$WP_DIR" --allow-root
           wp plugin list --allow-root
 

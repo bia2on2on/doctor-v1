@@ -27,13 +27,28 @@ class ReviewedTransition(unittest.TestCase):
                 run(sys.executable, '.github/scripts/companion-compat/generate.py', '--root', '.', '--write')
             auth = root / AUTH
             marker = 'public const MANAGER_CAPS = [\n'
-            initial = auth.read_text().replace(marker + '        self::FINANCE_READ,\n', marker)
+            manager_lines = '        self::INVOICE_READ,\n        self::FINANCE_READ,\n        self::PAYMENT_CORRECT,\n'
+            secretary_with = '        self::PAYMENT_CREATE,\n        self::PAYMENT_CORRECT,\n'
+            secretary_without = '        self::PAYMENT_CREATE,\n'
+            initial = auth.read_text().replace(marker + manager_lines, marker)
+            initial = initial.replace(secretary_with, secretary_without)
             self.assertIn(marker, initial)
+            self.assertIn(secretary_without, initial)
             auth.write_text(initial)
             sync()
+            # Routes are declared in the base manifest first (CPMS-20261224-152
+            # added the payment-correct route), so the role-only step below
+            # changes templates only.
+            base_report = run(sys.executable, '.github/scripts/companion-compat/evaluate.py', '--gate', 'compatibility')
+            base_missing = re.findall(r'^\[GAP\] feature_surface: production route `([^`]+)`', base_report, re.M)
+            base_manifest = root / MANIFEST
+            base_obj = json.loads(base_manifest.read_text())
+            next(f for f in base_obj['features'] if f['id'] == 'core_six_persona_demo')['routes'].extend(sorted(base_missing))
+            base_manifest.write_text(json.dumps(base_obj, indent=2, ensure_ascii=False, sort_keys=True) + '\n')
             commit()
             base = run('git', 'rev-parse', 'HEAD').strip()
-            auth.write_text(initial.replace(marker, marker + '        self::FINANCE_READ,\n'))
+            restored = initial.replace(marker, marker + manager_lines)
+            auth.write_text(restored.replace(secretary_without, secretary_with))
             sync()
             report = run(sys.executable, '.github/scripts/companion-compat/evaluate.py', '--gate', 'compatibility')
             missing = re.findall(r'^\[GAP\] feature_surface: production route `([^`]+)`', report, re.M)
@@ -44,12 +59,22 @@ class ReviewedTransition(unittest.TestCase):
             if case == 'role_only':
                 old = json.loads(run('git', 'show', f'{base}:{MANIFEST}'))
                 self.assertEqual(old['features'], obj['features'])
-                old['roles_capabilities']['role_capability_templates']['manager'].append('cpms_finance_read')
-                old['roles_capabilities']['role_capability_templates']['manager'].sort()
+                templates = old['roles_capabilities']['role_capability_templates']
+                templates['manager'].append('cpms_finance_read')
+                templates['manager'].append('cpms_invoice_read')
+                templates['manager'].append('cpms_payment_correct')
+                templates['manager'].sort()
+                templates['secretary'].append('cpms_payment_correct')
+                templates['secretary'].sort()
                 self.assertEqual(old, obj)
             if case == 'extra':
                 with (root / MANIFEST.parent / 'uninstall.php').open('a') as handle:
                     handle.write('\n')
+            elif case == 'extra_permission':
+                # CPMS-20261224-152: one capability past the approved set
+                # (invoice create) must fail the reviewed transition.
+                auth.write_text(auth.read_text().replace(marker, marker + '        self::INVOICE_CREATE,\n'))
+                sync()
             elif case == 'unrelated':
                 p = root / MANIFEST
                 obj = json.loads(p.read_text()); obj['review_note'] = 'unrelated'
@@ -72,3 +97,5 @@ class ReviewedTransition(unittest.TestCase):
     def test_unrelated_manifest_edit(self): self.check_transition('unrelated')
 
     def test_role_only_after_routes_are_declared(self): self.check_transition('role_only')
+
+    def test_extra_permission_rejected(self): self.check_transition('extra_permission')

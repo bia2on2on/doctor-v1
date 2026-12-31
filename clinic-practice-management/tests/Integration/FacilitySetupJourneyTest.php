@@ -1553,6 +1553,328 @@ final class FacilitySetupJourneyTest extends WP_UnitTestCase
         return $this->otherOrg;
     }
 
+    // ------------------------------------------------------------------
+    // CPMS-20261224-154 — the portal facility assignment path carries the
+    // shared link-target guard (ClinicianLinkPolicy): another person's
+    // administrator account, and a user holding no active membership in
+    // the Clinic, are refused before a clinician profile or a membership
+    // row is written. The actor's own account and an active Clinic member
+    // keep assigning through the same portal entry point.
+    // ------------------------------------------------------------------
+
+    /**
+     * Held Clinic with the actor designated as its manager, plus one room.
+     *
+     * @return array{clinic_key:string, clinic_id:int, room_key:string}
+     */
+    private function portalAssignScenario(): array
+    {
+        $service = FacilitySetupPage::service();
+        $service->start($this->actor, $this->org, 'hospital', '', 'بیمارستان پیوند پزشک');
+        $service->add_site($this->actor, $this->org, 'ساختمان اصلی', 'تهران، خیابان یک');
+        $sites = $service->plan($this->actor, $this->org)['sites'];
+        $service->acknowledge_outpatient($this->actor, $this->org, true);
+        $clinic = $service->add_clinic($this->actor, $this->org, FacilitySetupService::new_request_key(), 'درمانگاه پیوند', $sites[0]['key'], self::TZ);
+        $service->designate_manager($this->actor, $this->org, $clinic['key'], $this->actor);
+        $room = $service->add_room($this->actor, $this->org, $clinic['key'], FacilitySetupService::new_request_key(), 'اتاق ویزیت ۱', $sites[0]['key']);
+
+        return [
+            'clinic_key' => $clinic['key'],
+            'clinic_id' => (int) $clinic['clinic_id'],
+            'room_key' => $room['key'],
+        ];
+    }
+
+    /**
+     * Profile and membership row counts for one user in one Clinic.
+     *
+     * @return array{0:int, 1:int}
+     */
+    private function clinicianLinkRows(int $clinic_id, int $wp_user_id): array
+    {
+        return [
+            (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_clinicians') . ' WHERE clinic_id = %d AND wp_user_id = %d',
+                [$clinic_id, $wp_user_id]
+            ),
+            (int) App::db()->fetchValue(
+                'SELECT COUNT(*) FROM ' . App::db()->table('cpms_clinic_memberships') . ' WHERE clinic_id = %d AND wp_user_id = %d',
+                [$clinic_id, $wp_user_id]
+            ),
+        ];
+    }
+
+    public function testPortalFacilityAssignRefusesOtherAdministratorAccount(): void
+    {
+        $scenario = $this->portalAssignScenario();
+        $admin = $this->makeUser('fs_portal_admin', 'administrator');
+        $result = App::management_portal_service()->assign_facility_clinician(
+            $this->actor,
+            $this->org,
+            $scenario['clinic_key'],
+            $admin,
+            'دکتر مدیر سایت',
+            [$scenario['room_key']]
+        );
+        self::assertFalse((bool) $result['ok']);
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $admin));
+    }
+
+    public function testPortalFacilityAssignRefusesUserWithoutActiveClinicMembership(): void
+    {
+        $scenario = $this->portalAssignScenario();
+        $foreign = $this->makeUser('fs_portal_foreign', 'subscriber');
+        $result = App::management_portal_service()->assign_facility_clinician(
+            $this->actor,
+            $this->org,
+            $scenario['clinic_key'],
+            $foreign,
+            'دکتر بیگانه',
+            [$scenario['room_key']]
+        );
+        self::assertFalse((bool) $result['ok']);
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $foreign));
+    }
+
+    public function testPortalFacilityAssignAllowsOwnAccountAndActiveClinicMember(): void
+    {
+        $scenario = $this->portalAssignScenario();
+        $portal = App::management_portal_service();
+        $own = $portal->assign_facility_clinician(
+            $this->actor,
+            $this->org,
+            $scenario['clinic_key'],
+            $this->actor,
+            'دکتر مدیر سازمان',
+            [$scenario['room_key']]
+        );
+        self::assertTrue((bool) $own['ok'], (string) ($own['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $this->actor)[0]);
+
+        $member = $this->makeUser('fs_portal_member', 'subscriber');
+        App::membership_service()->create_membership(
+            $scenario['clinic_id'],
+            $member,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            'clinic',
+            $this->actor
+        );
+        $member_result = $portal->assign_facility_clinician(
+            $this->actor,
+            $this->org,
+            $scenario['clinic_key'],
+            $member,
+            'دکتر عضو درمانگاه',
+            [$scenario['room_key']]
+        );
+        self::assertTrue((bool) $member_result['ok'], (string) ($member_result['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $member)[0]);
+    }
+
+    public function testPortalFacilityAssignAllowsActiveMemberOfSisterClinic(): void
+    {
+        $scenario = $this->portalAssignScenario();
+        $service = FacilitySetupPage::service();
+        $plan = $service->plan($this->actor, $this->org);
+        $site_key = (string) $plan['sites'][0]['key'];
+        $sister = $service->add_clinic($this->actor, $this->org, FacilitySetupService::new_request_key(), 'درمانگاه خواهر', $site_key, self::TZ);
+        $professional = $this->makeUser('fs_portal_sister', 'subscriber');
+        App::membership_service()->create_membership(
+            (int) $sister['clinic_id'],
+            $professional,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            'clinic',
+            $this->actor
+        );
+        $result = App::management_portal_service()->assign_facility_clinician(
+            $this->actor,
+            $this->org,
+            $scenario['clinic_key'],
+            $professional,
+            'دکتر چندکلینیکی',
+            [$scenario['room_key']]
+        );
+        self::assertTrue((bool) $result['ok'], (string) ($result['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $professional)[0]);
+    }
+
+    /**
+     * Held Clinic where a Clinic-only designated manager (active Clinic
+     * membership, with no Organization membership) also holds the Clinic.
+     * The facility plan read needs Organization authority, so the portal
+     * guard must not depend on it.
+     *
+     * @return array{clinic_key:string, clinic_id:int, room_key:string, manager:int}
+     */
+    private function clinicOnlyManagerScenario(): array
+    {
+        $scenario = $this->portalAssignScenario();
+        $manager  = $this->makeUser('fs_clinic_only_mgr', 'subscriber');
+        // Active Clinic membership with the manager role and no Organization
+        // membership: the designated-Clinic-manager state after approval.
+        App::membership_service()->create_membership(
+            $scenario['clinic_id'],
+            $manager,
+            RolesAndCapabilities::ROLE_MANAGER,
+            'clinic',
+            $this->actor
+        );
+
+        return $scenario + [ 'manager' => $manager ];
+    }
+
+    public function testClinicOnlyManagerCannotLinkOtherAdministratorViaPortal(): void
+    {
+        $scenario = $this->clinicOnlyManagerScenario();
+        $admin    = $this->makeUser('fs_clinic_only_admin', 'administrator');
+        $result   = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+            $scenario['manager'],
+            'org_facility_clinician',
+            [
+                'organization_id' => $this->org,
+                'clinic_key'      => $scenario['clinic_key'],
+                'target_user_id'  => $admin,
+                'full_name'       => 'دکتر مدیر سایت',
+                'room_key'        => $scenario['room_key'],
+            ]
+        );
+        self::assertFalse((bool) $result['ok'], (string) ($result['message'] ?? ''));
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $admin));
+    }
+
+    public function testClinicOnlyManagerCannotLinkUserWithoutOrgTiesViaPortal(): void
+    {
+        $scenario = $this->clinicOnlyManagerScenario();
+        $foreign  = $this->makeUser('fs_clinic_only_foreign', 'subscriber');
+        $result   = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+            $scenario['manager'],
+            'org_facility_clinician',
+            [
+                'organization_id' => $this->org,
+                'clinic_key'      => $scenario['clinic_key'],
+                'target_user_id'  => $foreign,
+                'full_name'       => 'دکتر بیگانه',
+                'room_key'        => $scenario['room_key'],
+            ]
+        );
+        self::assertFalse((bool) $result['ok'], (string) ($result['message'] ?? ''));
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $foreign));
+    }
+
+    public function testClinicOnlyManagerKeepsOwnAndKnownAssignmentsViaPortal(): void
+    {
+        $scenario = $this->clinicOnlyManagerScenario();
+        $manager  = $scenario['manager'];
+        $input    = [
+            'organization_id' => $this->org,
+            'clinic_key'      => $scenario['clinic_key'],
+            'room_key'        => $scenario['room_key'],
+        ];
+
+        $own = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+            $manager,
+            'org_facility_clinician',
+            $input + [ 'target_user_id' => $manager, 'full_name' => 'دکتر مدیر درمانگاه' ]
+        );
+        self::assertTrue((bool) $own['ok'], (string) ($own['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $manager)[0]);
+
+        $member = $this->makeUser('fs_clinic_only_member', 'subscriber');
+        App::membership_service()->create_membership(
+            $scenario['clinic_id'],
+            $member,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            'clinic',
+            $this->actor
+        );
+        $member_result = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+            $manager,
+            'org_facility_clinician',
+            $input + [ 'target_user_id' => $member, 'full_name' => 'دکتر عضو درمانگاه' ]
+        );
+        self::assertTrue((bool) $member_result['ok'], (string) ($member_result['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $member)[0]);
+
+        $service   = FacilitySetupPage::service();
+        $plan      = $service->plan($this->actor, $this->org);
+        $site_key  = (string) $plan['sites'][0]['key'];
+        $sister    = $service->add_clinic($this->actor, $this->org, FacilitySetupService::new_request_key(), 'درمانگاه خواهر دوم', $site_key, self::TZ);
+        $pro       = $this->makeUser('fs_clinic_only_sister', 'subscriber');
+        App::membership_service()->create_membership(
+            (int) $sister['clinic_id'],
+            $pro,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            'clinic',
+            $this->actor
+        );
+        $sister_result = \ClinicCore\Frontend\ManagementPortalController::dispatch(
+            $manager,
+            'org_facility_clinician',
+            $input + [ 'target_user_id' => $pro, 'full_name' => 'دکتر چندکلینیکی' ]
+        );
+        self::assertTrue((bool) $sister_result['ok'], (string) ($sister_result['message'] ?? ''));
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $pro)[0]);
+    }
+
+    public function testClinicOnlyManagerCannotLinkForeignAccountViaAdminPage(): void
+    {
+        $scenario = $this->clinicOnlyManagerScenario();
+        $manager  = $scenario['manager'];
+
+        $admin  = $this->makeUser('fs_adminpage_admin', 'administrator');
+        $notice = FacilitySetupPage::dispatch(
+            $manager,
+            $this->org,
+            'clinician',
+            static fn (string $key): string => [
+                'clinic_key' => $scenario['clinic_key'],
+                'user_login' => (string) get_userdata($admin)->user_login,
+                'full_name'  => 'دکتر مدیر سایت',
+            ][$key] ?? '',
+            [$scenario['room_key']]
+        );
+        self::assertStringStartsWith('خطا', $notice);
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $admin));
+
+        $foreign = $this->makeUser('fs_adminpage_foreign', 'subscriber');
+        $notice  = FacilitySetupPage::dispatch(
+            $manager,
+            $this->org,
+            'clinician',
+            static fn (string $key): string => [
+                'clinic_key' => $scenario['clinic_key'],
+                'user_login' => (string) get_userdata($foreign)->user_login,
+                'full_name'  => 'دکتر بیگانه',
+            ][$key] ?? '',
+            [$scenario['room_key']]
+        );
+        self::assertStringStartsWith('خطا', $notice);
+        self::assertSame([0, 0], $this->clinicianLinkRows($scenario['clinic_id'], $foreign));
+
+        // Positive control: an active Clinic member still links through the page.
+        $member = $this->makeUser('fs_adminpage_member', 'subscriber');
+        App::membership_service()->create_membership(
+            $scenario['clinic_id'],
+            $member,
+            RolesAndCapabilities::ROLE_DOCTOR,
+            'clinic',
+            $this->actor
+        );
+        $notice = FacilitySetupPage::dispatch(
+            $manager,
+            $this->org,
+            'clinician',
+            static fn (string $key): string => [
+                'clinic_key' => $scenario['clinic_key'],
+                'user_login' => (string) get_userdata($member)->user_login,
+                'full_name'  => 'دکتر عضو درمانگاه',
+            ][$key] ?? '',
+            [$scenario['room_key']]
+        );
+        self::assertStringStartsNotWith('خطا', $notice);
+        self::assertSame(1, $this->clinicianLinkRows($scenario['clinic_id'], $member)[0]);
+    }
+
     private function assertRefused(string $reason, callable $operation): void
     {
         try {

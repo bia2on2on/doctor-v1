@@ -103,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip=dist/clinic-practice-management-1.0.0.zip
+          zip=dist/clinic-practice-management-1.0.1.zip
           test -f "$zip"
           bytes=$(wc -c < "$zip" | tr -d ' ')
           case "$bytes" in
@@ -134,19 +134,19 @@ jobs:
 
       - name: Policy — forbidden content scan (اسمبل ZIP)
         run: |
-          unzip -Z1 dist/clinic-practice-management-1.0.0.zip > /tmp/ziplist.txt
+          unzip -Z1 dist/clinic-practice-management-1.0.1.zip > /tmp/ziplist.txt
           if grep -Eqi '\.git|\.env|tests/|phpunit|composer\.(json|lock)|installed\.json|auth\.json|(^|/)credentials$|/(\.cache|cache)/|vendor/(phpstan|php-stubs|yoast|szepeviktor)/|\.log|pilot-(seed|smoke|responsive)' /tmp/ziplist.txt; then
             echo 'FORBIDDEN CONTENT FOUND:' >&2
             grep -Ei '\.git|\.env|tests/|phpunit|composer\.(json|lock)|installed\.json|auth\.json|(^|/)credentials$|/(\.cache|cache)/|vendor/(phpstan|php-stubs|yoast|szepeviktor)/|\.log|pilot-' /tmp/ziplist.txt >&2
             exit 1
           fi
-          mkdir -p /tmp/zscan && unzip -qq dist/clinic-practice-management-1.0.0.zip -d /tmp/zscan
+          mkdir -p /tmp/zscan && unzip -qq dist/clinic-practice-management-1.0.1.zip -d /tmp/zscan
           if grep -rniE "(api[_-]?key|secret|password|token)[^a-z0-9]{0,3}(=>|:|=)[\"'][A-Za-z0-9+/]{16,}[\"']" /tmp/zscan --include='*.php' | grep -viE 'placeholder|example|your-'; then
             echo 'POSSIBLE SECRET IN ARTIFACT' >&2
             exit 1
           fi
           echo 'ZIP policy scan: CLEAN'
-          raw_manifest_lines=$(wc -l < dist/clinic-practice-management-1.0.0-manifest.txt | tr -d ' ')
+          raw_manifest_lines=$(wc -l < dist/clinic-practice-management-1.0.1-manifest.txt | tr -d ' ')
           case "$raw_manifest_lines" in
             ''|*[!0-9]*) manifest_files=unavailable ;;
             *)
@@ -283,7 +283,7 @@ jobs:
         run: |
           echo "run_id=${{ github.run_id }} run_head_sha=${{ github.sha }}"
           gh run download "${{ github.run_id }}" -n release-zip -D /tmp/release --repo "$GITHUB_REPOSITORY"
-          unzip -q /tmp/release/clinic-practice-management-1.0.0.zip -d "$WP_DIR/wp-content/plugins/"
+          unzip -q /tmp/release/clinic-practice-management-1.0.1.zip -d "$WP_DIR/wp-content/plugins/"
           wp plugin activate clinic-practice-management --path="$WP_DIR" --allow-root
           echo 'deployed from release artifact (نه از checkout)'
 
@@ -303,7 +303,7 @@ jobs:
           require getenv('WP_HOME') . '/wp-load.php';
           $v = \ClinicCore\Bootstrap\App::migrations()->currentVersion();
           echo "schema: $v\n";
-          exit($v === '2026_12_26_0039' ? 0 : 1);
+          exit($v === '2026_12_26_0040' ? 0 : 1);
           PHPEOF
           WP_HOME="$WP_DIR" php /tmp/check-schema.php
           # F10 — نصب تازه: پنجرهٔ فعال‌سازی (fresh، بدون دادهٔ legacy) باید
@@ -1399,7 +1399,7 @@ jobs:
         run: |
           gh run download "${{ github.run_id }}" -n release-zip -D /tmp/release --repo "$GITHUB_REPOSITORY"
           rm -rf "$WP_DIR/wp-content/plugins/clinic-practice-management"
-          unzip -q /tmp/release/clinic-practice-management-1.0.0.zip -d "$WP_DIR/wp-content/plugins/"
+          unzip -q /tmp/release/clinic-practice-management-1.0.1.zip -d "$WP_DIR/wp-content/plugins/"
           cd "$WP_DIR/wp-content/plugins/clinic-practice-management"
           WP_HOME="$WP_DIR" php bin/cpms migrate
           WP_HOME="$WP_DIR" php "$GITHUB_WORKSPACE/clinic-practice-management/tests/bin/upgrade-path-fixture.php" verify
@@ -1494,7 +1494,7 @@ jobs:
           HT
           echo "run_id=${{ github.run_id }} run_head_sha=${{ github.sha }}"
           gh run download "${{ github.run_id }}" -n release-zip -D /tmp/release --repo "$GITHUB_REPOSITORY"
-          unzip -q /tmp/release/clinic-practice-management-1.0.0.zip -d "$WP_DIR/wp-content/plugins/"
+          unzip -q /tmp/release/clinic-practice-management-1.0.1.zip -d "$WP_DIR/wp-content/plugins/"
           wp plugin activate clinic-practice-management --path="$WP_DIR" --allow-root
           wp user create pilot_secretary 'sec@r.local' --user_pass='Pilot-Gate-2026!' --role=cpms_secretary --path="$WP_DIR" --allow-root
           wp user create pilot_doctor 'doc@r.local' --user_pass='Pilot-Gate-2026!' --role=cpms_doctor --path="$WP_DIR" --allow-root

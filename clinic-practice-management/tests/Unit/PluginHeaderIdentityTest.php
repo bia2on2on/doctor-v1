@@ -14,7 +14,7 @@ final class PluginHeaderIdentityTest extends TestCase
         self::assertFileExists($pluginFile);
         $source = (string) file_get_contents($pluginFile);
         self::assertSame(1, preg_match('~^<\?php\s*/\*\*(.*?)\*/~s', $source, $header));
-        self::assertSame(1, preg_match("/define\\('CPMS_VERSION',\\s*'([^']+)'\\);/", $source, $version));
+        self::assertSame(1, preg_match("/define\\(\\s*'CPMS_VERSION'\\s*,\\s*'([^']+)'\\s*\\);/", $source, $version));
 
         $fields = [
             'Plugin URI' => 'https://mataban.ir',

@@ -41,6 +41,7 @@ namespace ClinicCore\Application\Management;
 
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Authorization\AuthorizationService;
+use ClinicCore\Application\Clinicians\ClinicianLinkPolicy;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Application\Location\LocationException;
 use ClinicCore\Application\Onboarding\FacilitySetupException;
@@ -1001,10 +1002,11 @@ final class ManagementPortalService {
 		// (only for an e-mail that resolves to nothing) stays inside the boundary
 		// and is rolled back if the re-check below refuses it.
 		$existing_target = $this->resolve_existing_subscriber( $identifier );
+		// Neutral refusal text: one wording covers each ineligible existing target.
 		if ( $existing_target > 0
 			&& $existing_target !== $actor_wp_user_id
 			&& ! $this->staff_target_is_eligible( $existing_target ) ) {
-			return self::failure();
+			return self::prerequisite( 'این حساب برای ثبت کارکنان مطب از این مسیر مجاز نیست. از موبایل یا ایمیل دیگری استفاده کنید.' );
 		}
 		if ( 0 === $existing_target && is_email( $identifier ) ) {
 			$password_length = mb_strlen( $temp_password );
@@ -1515,6 +1517,13 @@ final class ManagementPortalService {
 					&$clinician_id
 				) {
 					if ( $wp_user_id > 0 ) {
+						// CPMS-20261224-141 — shared link-target guard (same rule as
+						// the Classic clinician screen): another person's
+						// administrator account is refused here as well; the
+						// membership + patient checks below keep their meaning.
+						if ( ClinicianLinkPolicy::refusal_for( $trusted, $wp_user_id, $actor_wp_user_id ) !== null ) {
+							return self::failure();
+						}
 						$membership = $this->memberships->find( $trusted, $wp_user_id );
 						if ( $membership === null || (string) ( $membership['status'] ?? '' ) !== 'active' ) {
 							return self::failure();
@@ -2217,6 +2226,24 @@ final class ManagementPortalService {
 	public function assign_facility_clinician( int $actor_wp_user_id, int $organization_id, string $clinic_key, int $target_wp_user_id, string $full_name, array $room_keys ): array {
 		if ( $this->settings_write_blocked() ) {
 			return self::failure();
+		}
+		// CPMS-20261224-154 + CPMS-20261224-160 — shared link-target guard
+		// (ClinicianLinkPolicy::assignment_refusal): another person's
+		// administrator account refuses outright, and a user holding no
+		// active membership in the target Clinic refuses too unless the
+		// account is already known inside this Organization (an active
+		// membership in a sister Clinic, or a clinician profile owned in
+		// this Organization). The actor's own account passes through the
+		// policy actor exception. The target Clinic resolves from the
+		// stored plan with no Organization authority involved, so a
+		// Clinic-only designated manager reaches the guard as well; an
+		// unresolved Clinic fails closed with the neutral wording.
+		if ( $target_wp_user_id > 0 && $target_wp_user_id !== $actor_wp_user_id ) {
+			$clinic_id    = App::facility_setup_service()->clinic_id_for_key( $organization_id, $clinic_key ) ?? 0;
+			$link_refusal = ClinicianLinkPolicy::assignment_refusal( $clinic_id, $organization_id, $target_wp_user_id, $actor_wp_user_id );
+			if ( null !== $link_refusal ) {
+				return self::prerequisite( $link_refusal );
+			}
 		}
 		try {
 			App::facility_setup_service()->assign_clinician(

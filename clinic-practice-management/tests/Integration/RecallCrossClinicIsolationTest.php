@@ -403,6 +403,128 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
         self::assertSame(0, $this->smsCountTo(self::PATIENT_A_MOBILE), 'no SMS with an empty doctor name may be sent');
     }
 
+    // SK1 (AUDIT-V1-FOLLOWUP; CPMS-20261224-139 Part B) — deactivation
+    // committed while the handler transaction is open but before the
+    // handler reads the clinician row: no queued SMS may survive and the
+    // recall must not be marked sent. Simulation: this connection holds
+    // the recall row lock transactionally, a child PHP process runs the
+    // real dispatch on its own connection and waits on that lock, then
+    // this connection deactivates the clinician, commits (releasing the
+    // recall lock), and the child proceeds to its clinician read.
+    // A same-connection trigger does not model this ordering: a write made
+    // inside the handler transaction is visible to that transaction, so
+    // it does not represent a foreign deactivation committed before
+    // the clinician read.
+    public function testSk1DeactivationDuringSendProducesNoSmsAndNoSentStatus(): void
+    {
+        global $wpdb;
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $this->enableRecallSms();
+        $sent = null;
+        $active = -1;
+        $row = [];
+        $sms = -1;
+        $foreign = null;
+        try {
+            $this->commitSk1Fixtures();
+            $foreign = $this->foreignSk1Connection();
+            $foreign->query('START TRANSACTION');
+            $lockSql = $wpdb->prepare(
+                'SELECT id FROM ' . $wpdb->prefix . 'cpms_recalls WHERE clinic_id = %d AND id = %d FOR UPDATE', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local query on test DB.
+                self::CLINIC_A,
+                $recallId
+            );
+            $foreign->query($lockSql);
+            $child = $this->launchSk1DispatchChild($recallId);
+            $this->waitSk1ChildBlocksOnRecall($foreign, $child);
+            $deactSql = $wpdb->prepare(
+                'UPDATE ' . $wpdb->prefix . 'cpms_clinicians SET is_active = 0 WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local query on test DB.
+                $this->clinicianA
+            );
+            $foreign->query($deactSql);
+            $foreign->query('COMMIT');
+            $childOut = $this->finishSk1Child($child, 60);
+            $sent = strpos($childOut['stdout'], 'SK1_SENT') !== false;
+            $active = (int) $wpdb->get_var($wpdb->prepare(
+                'SELECT is_active FROM ' . $wpdb->prefix . 'cpms_clinicians WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicianA
+            ));
+            $row = $this->recallRow($recallId);
+            $sms = $this->smsCountTo(self::PATIENT_A_MOBILE);
+        } finally {
+            if ($foreign instanceof \mysqli) {
+                try {
+                    $foreign->query('ROLLBACK');
+                } catch (\Throwable $ignored) {
+                }
+                $foreign->close();
+            }
+            $this->purgeCommittedSk1Fixtures();
+        }
+
+        self::assertSame(0, $active, 'precondition: clinician was deactivated mid-send, after the handler check');
+        self::assertFalse($sent, 'handler must not send when the clinician is deactivated mid-flight');
+        self::assertSame('failed', (string) $row['status'], 'recall must not be marked sent after a mid-flight deactivation');
+        self::assertNull($row['sms_message_id']);
+        self::assertSame(0, $sms, 'no SMS row may survive a mid-flight deactivation');
+    }
+
+    // SK1 second-connection proof (CPMS-20261224-139 Part B) — while the
+    // handler transaction is open (paused by a test-local SLEEP trigger
+    // at the SMS insert), a probe process on a separate connection tries
+    // to deactivate the clinician. With the clinician row locked FOR
+    // UPDATE the probe UPDATE waits out its lock timeout (error 1205)
+    // and the handler still queues the reminder; without the row lock
+    // the probe UPDATE lands instantly.
+    public function testSk1SecondConnectionDeactivationWaitsForClinicianLock(): void
+    {
+        global $wpdb;
+        $recallId = $this->seedRecallRow(self::CLINIC_A, $this->patientA, $this->clinicianA, 'm1', true);
+        $this->enableRecallSms();
+        $trigger = 'cpms_sk1_sleep_at_send';
+        $wpdb->query("DROP TRIGGER IF EXISTS `{$trigger}`"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local trigger name.
+        $wpdb->query(
+            "CREATE TRIGGER `{$trigger}` BEFORE INSERT ON {$wpdb->prefix}cpms_sms_messages " .
+            'FOR EACH ROW BEGIN SET @cpms_sk1_sleep_sink = SLEEP(5); END' // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local trigger on test DB.
+        );
+        $probe = ['timed_out' => false, 'errno' => -1, 'elapsed' => 0.0];
+        $sent = false;
+        $status = '';
+        $sms = -1;
+        $activeAfter = -1;
+        try {
+            $this->commitSk1Fixtures();
+            [$probeProc, $probePipes, $probeResultFile] = $this->launchSk1Probe($this->clinicianA);
+            $sent = App::recall_reminder_handler()->dispatch_one(self::CLINIC_A, $recallId);
+            $this->finishSk1Child(['proc' => $probeProc, 'pipes' => $probePipes], 60);
+            $decoded = json_decode((string) @file_get_contents($probeResultFile), true); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- test-local result file.
+            if (is_array($decoded)) {
+                $probe = $decoded;
+            }
+            $status = (string) $this->recallRow($recallId)['status'];
+            $sms = $this->smsCountTo(self::PATIENT_A_MOBILE);
+            $this->deactivateClinician($this->clinicianA);
+            $activeAfter = (int) $wpdb->get_var($wpdb->prepare(
+                'SELECT is_active FROM ' . $wpdb->prefix . 'cpms_clinicians WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicianA
+            ));
+        } finally {
+            $wpdb->query("DROP TRIGGER IF EXISTS `{$trigger}`"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local trigger name.
+            $this->purgeCommittedSk1Fixtures();
+        }
+
+        self::assertTrue(
+            $probe['timed_out'],
+            'second-connection deactivation must wait on the clinician row lock (errno ' . $probe['errno'] . ', elapsed ' . round((float) $probe['elapsed'], 2) . 's)'
+        );
+        self::assertSame(1205, (int) $probe['errno'], 'probe UPDATE ends on the lock wait timeout');
+        self::assertGreaterThanOrEqual(1.5, (float) $probe['elapsed'], 'probe UPDATE stays blocked until its timeout');
+        self::assertTrue($sent, 'reminder is queued and marked sent because deactivation could not land before commit');
+        self::assertSame('sent', $status);
+        self::assertSame(1, $sms);
+        self::assertSame(0, $activeAfter, 'clinician lock released after commit');
+    }
+
     // FIX-FINAL-4 item 2 — handler-level refusal: a cross row that somehow
     // reaches dispatch_one (bypassing due_for_dispatch selection) must be
     // refused by the handler itself.
@@ -467,6 +589,288 @@ final class RecallCrossClinicIsolationTest extends WP_UnitTestCase
             'UPDATE ' . $wpdb->prefix . 'cpms_clinicians SET is_active = 0 WHERE id = %d', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
             $clinicianId
         ));
+    }
+
+    /**
+     * Durably commit the harness transaction so rows seeded in setUp and
+     * by the test become visible to other connections (second-connection
+     * probes). Mirrors the COMMIT pattern in
+     * Phase6ScheduleShiftConcurrencyRedTest; fixtures committed here are
+     * removed again by purgeCommittedSk1Fixtures().
+     */
+    private function commitSk1Fixtures(): void
+    {
+        global $wpdb;
+        $committed = $wpdb->query('COMMIT'); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- durable fixture commit for cross-connection probes.
+        self::assertNotFalse($committed, 'fixture COMMIT failed: ' . $wpdb->last_error);
+    }
+
+    /**
+     * Remove clinic A/B fixtures committed by commitSk1Fixtures(): rows in
+     * clinic-scoped cpms tables (two passes for foreign-key order), the
+     * reserve clinics, and the wp users created in setUp; then COMMIT so
+     * the framework rollback in tearDown sees a settled state.
+     */
+    private function purgeCommittedSk1Fixtures(): void
+    {
+        global $wpdb;
+        $wpdb->query("DROP TRIGGER IF EXISTS `cpms_sk1_sleep_at_send`"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- trusted test-local trigger name.
+        $tables = $wpdb->get_col($wpdb->prepare(
+            "SELECT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'clinic_id' AND TABLE_NAME LIKE %s", // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- information_schema lookup on test DB.
+            $wpdb->esc_like($wpdb->prefix . 'cpms_') . '%'
+        ));
+        if (is_array($tables)) {
+            foreach (array_merge($tables, $tables) as $table) {
+                if ((string) $table === $wpdb->prefix . 'cpms_clinics') {
+                    continue;
+                }
+                $wpdb->query('DELETE FROM `' . $table . '` WHERE clinic_id IN (' . self::CLINIC_A . ', ' . self::CLINIC_B . ')'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from information_schema; ids are class constants cast in the literal.
+            }
+        }
+        $wpdb->query('DELETE FROM ' . $wpdb->prefix . 'cpms_clinics WHERE id IN (' . self::CLINIC_A . ', ' . self::CLINIC_B . ')'); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- ids are class constants.
+        $userIds = implode(',', array_map('intval', [$this->secretaryA, $this->managerA, $this->doctorA, $this->doctorB, $this->doctorShared]));
+        $wpdb->query("DELETE FROM {$wpdb->usermeta} WHERE user_id IN ({$userIds})"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- ids cast to int via array_map.
+        $wpdb->query("DELETE FROM {$wpdb->users} WHERE ID IN ({$userIds})"); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- ids cast to int via array_map.
+        $wpdb->query('COMMIT'); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- settle state after purge.
+    }
+
+    private function foreignSk1Connection(): \mysqli
+    {
+        $conn = new \mysqli(DB_HOST, DB_USER, DB_PASSWORD, DB_NAME);
+        $conn->query('SET SESSION innodb_lock_wait_timeout = 30');
+
+        return $conn;
+    }
+
+    /**
+     * Launch the dispatch child: a separate PHP process loading WP core
+     * plus the plugin main file (the test bootstrap loads the plugin by
+     * require, so active_plugins stays empty and wp-settings alone would
+     * not provide the handler). Parameters travel through the
+     * environment. Returns proc handle plus pipes.
+     *
+     * @return array{proc: resource, pipes: array<int, resource>}
+     */
+    private function launchSk1DispatchChild(int $recallId): array
+    {
+        $script = <<<'EOT'
+<?php
+ini_set('display_errors', '0');
+require (string) getenv('CPMS_SK1_WP_CONFIG');
+require ABSPATH . 'wp-settings.php';
+require (string) getenv('CPMS_SK1_PLUGIN_MAIN');
+wp_set_current_user((int) getenv('CPMS_SK1_USER'));
+\ClinicCore\Bootstrap\App::replaceExplicitScope(\ClinicCore\Application\Scope\ClinicScope::forClinic((int) getenv('CPMS_SK1_CLINIC')));
+$sk1Sent = \ClinicCore\Bootstrap\App::recall_reminder_handler()->dispatch_one((int) getenv('CPMS_SK1_CLINIC'), (int) getenv('CPMS_SK1_RECALL'));
+echo $sk1Sent ? "SK1_SENT\n" : "SK1_NOT_SENT\n";
+EOT;
+        $scriptFile = $this->writeSk1TempScript($script, 'sk1-dispatch-child');
+        $configFile = $this->sk1WpConfigPath();
+        $env = array_merge((array) getenv(), [
+            'CPMS_SK1_WP_CONFIG' => $configFile,
+            'CPMS_SK1_PLUGIN_MAIN' => dirname(__DIR__, 2) . '/clinic-practice-management.php',
+            'CPMS_SK1_USER' => (string) $this->secretaryA,
+            'CPMS_SK1_CLINIC' => (string) self::CLINIC_A,
+            'CPMS_SK1_RECALL' => (string) $recallId,
+        ]);
+
+        return $this->openSk1Process($scriptFile, $env);
+    }
+
+    /**
+     * Launch the probe process: a separate PHP process on its own MySQL
+     * connection. It polls PROCESSLIST for the handler connection running
+     * the SLEEP trigger statement, then times a deactivation UPDATE with
+     * a 2-second lock timeout and writes JSON to the result file.
+     *
+     * @return array{0: resource, 1: array<int, resource>, 2: string}
+     */
+    private function launchSk1Probe(int $clinicianId): array
+    {
+        global $wpdb;
+        $script = <<<'EOT'
+<?php
+ini_set('display_errors', '0');
+$resultFile = (string) getenv('CPMS_SK1_PROBE_RESULT');
+$out = ['timed_out' => false, 'errno' => -1, 'elapsed' => 0.0];
+try {
+    $conn = new mysqli((string) getenv('CPMS_SK1_DB_HOST'), (string) getenv('CPMS_SK1_DB_USER'), (string) getenv('CPMS_SK1_DB_PASSWORD'), (string) getenv('CPMS_SK1_DB_NAME'));
+    $conn->query('SET SESSION innodb_lock_wait_timeout = 2');
+    $ownIdRow = $conn->query('SELECT CONNECTION_ID()')->fetch_row();
+    $ownId = (int) ($ownIdRow[0] ?? 0);
+    $seen = false;
+    for ($i = 0; $i < 300; $i++) {
+        $res = $conn->query("SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE '%SLEEP%' AND ID <> {$ownId} LIMIT 1");
+        if ($res !== false && $res->num_rows > 0) {
+            $seen = true;
+            break;
+        }
+        usleep(50000);
+    }
+    if ($seen) {
+        $start = microtime(true);
+        try {
+            $update = 'UPDATE ' . getenv('CPMS_SK1_PREFIX') . 'cpms_clinicians SET is_active = 0 WHERE id = ' . (int) getenv('CPMS_SK1_CLINICIAN');
+            $conn->query($update);
+            $out['errno'] = 0;
+        } catch (Throwable $e) {
+            $out['errno'] = (int) $e->getCode();
+        }
+        $out['elapsed'] = round(microtime(true) - $start, 3);
+        $out['timed_out'] = $out['errno'] === 1205;
+    }
+    $conn->close();
+} catch (Throwable $e) {
+    $out['errno'] = (int) $e->getCode();
+}
+file_put_contents($resultFile, json_encode($out));
+EOT;
+        $scriptFile = $this->writeSk1TempScript($script, 'sk1-probe');
+        $resultFile = sys_get_temp_dir() . '/cpms-sk1-probe-' . bin2hex(random_bytes(6)) . '.json';
+        $env = array_merge((array) getenv(), [
+            'CPMS_SK1_PROBE_RESULT' => $resultFile,
+            'CPMS_SK1_DB_HOST' => DB_HOST,
+            'CPMS_SK1_DB_USER' => DB_USER,
+            'CPMS_SK1_DB_PASSWORD' => DB_PASSWORD,
+            'CPMS_SK1_DB_NAME' => DB_NAME,
+            'CPMS_SK1_PREFIX' => $wpdb->prefix,
+            'CPMS_SK1_CLINICIAN' => (string) $clinicianId,
+        ]);
+        $handle = $this->openSk1Process($scriptFile, $env);
+
+        return [$handle['proc'], $handle['pipes'], $resultFile];
+    }
+
+    /**
+     * @param array<string,string> $env
+     *
+     * @return array{proc: resource, pipes: array<int, resource>}
+     */
+    private function openSk1Process(string $scriptFile, array $env): array
+    {
+        self::assertTrue(function_exists('proc_open'), 'proc_open is required for the SK1 second-connection proof');
+        $command = [PHP_BINARY];
+        $ini = (string) php_ini_loaded_file();
+        if ($ini !== '') {
+            $command[] = '-c';
+            $command[] = $ini;
+        }
+        $command[] = $scriptFile;
+        $pipes = [];
+        $proc = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+        self::assertIsResource($proc, 'failed to launch SK1 child process');
+
+        return ['proc' => $proc, 'pipes' => $pipes];
+    }
+
+    /**
+     * Drain child output until exit or timeout, then close the process.
+     *
+     * @param array{proc: resource, pipes: array<int, resource>} $child
+     *
+     * @return array{stdout: string, stderr: string, code: int}
+     */
+    private function finishSk1Child(array $child, int $timeoutSec): array
+    {
+        $stdout = '';
+        $stderr = '';
+        foreach ([1, 2] as $idx) {
+            if (isset($child['pipes'][$idx]) && is_resource($child['pipes'][$idx])) {
+                stream_set_blocking($child['pipes'][$idx], false);
+            }
+        }
+        $deadline = microtime(true) + $timeoutSec;
+        $code = null;
+        while (microtime(true) < $deadline) {
+            foreach ([1 => 'stdout', 2 => 'stderr'] as $idx => $key) {
+                if (isset($child['pipes'][$idx]) && is_resource($child['pipes'][$idx])) {
+                    $chunk = fread($child['pipes'][$idx], 8192);
+                    if (is_string($chunk) && $chunk !== '') {
+                        if ($key === 'stdout') {
+                            $stdout .= $chunk;
+                        } else {
+                            $stderr .= $chunk;
+                        }
+                    }
+                }
+            }
+            $status = proc_get_status($child['proc']);
+            if (!$status['running']) {
+                $code = (int) $status['exitcode'];
+                break;
+            }
+            usleep(50000);
+        }
+        if ($code === null) {
+            proc_terminate($child['proc']);
+            $code = proc_close($child['proc']);
+            self::fail('SK1 child process did not finish in ' . $timeoutSec . ' seconds; stderr: ' . $stderr);
+        }
+        foreach ([1, 2] as $idx) {
+            if (isset($child['pipes'][$idx]) && is_resource($child['pipes'][$idx])) {
+                $rest = stream_get_contents($child['pipes'][$idx]);
+                if (is_string($rest) && $idx === 1) {
+                    $stdout .= $rest;
+                }
+                fclose($child['pipes'][$idx]);
+            }
+        }
+        if (isset($child['pipes'][0]) && is_resource($child['pipes'][0])) {
+            fclose($child['pipes'][0]);
+        }
+        proc_close($child['proc']);
+
+        return ['stdout' => $stdout, 'stderr' => $stderr, 'code' => $code];
+    }
+
+    /**
+     * Poll INNODB_TRX on the foreign connection until the dispatch child
+     * sits in LOCK WAIT on the recall row query; fail the test with a
+     * clear message when the child fails to reach that state.
+     *
+     * @param array{proc: resource, pipes: array<int, resource>} $child
+     */
+    private function waitSk1ChildBlocksOnRecall(\mysqli $foreign, array $child): void
+    {
+        for ($i = 0; $i < 300; $i++) {
+            $res = $foreign->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE '%cpms_recalls%'");
+            $count = 0;
+            if ($res !== false) {
+                $row = $res->fetch_row();
+                $count = (int) ($row[0] ?? 0);
+            }
+            if ($count > 0) {
+                return;
+            }
+            $status = proc_get_status($child['proc']);
+            if (!$status['running']) {
+                $this->finishSk1Child($child, 5);
+                self::fail('SK1 dispatch child exited before blocking on the recall lock');
+            }
+            usleep(100000);
+        }
+        $this->finishSk1Child($child, 5);
+        self::fail('SK1 dispatch child did not reach LOCK WAIT on the recall row');
+    }
+
+    private function writeSk1TempScript(string $code, string $tag): string
+    {
+        $file = sys_get_temp_dir() . '/cpms-' . $tag . '-' . bin2hex(random_bytes(6)) . '.php';
+        $written = file_put_contents($file, $code); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- test-local child script.
+        self::assertNotFalse($written, 'failed to write SK1 child script to temp dir');
+
+        return $file;
+    }
+
+    private function sk1WpConfigPath(): string
+    {
+        $dir = (string) getenv('WP_TESTS_DIR');
+        if ($dir === '' && defined('WP_TESTS_DIR')) {
+            $dir = (string) WP_TESTS_DIR;
+        }
+        self::assertNotSame('', $dir, 'WP_TESTS_DIR is required to locate wp-tests-config.php for the SK1 dispatch child');
+
+        return rtrim($dir, '/') . '/wp-tests-config.php';
     }
 
     private function smsCountTo(string $mobile): int

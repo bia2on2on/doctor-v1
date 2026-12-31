@@ -229,6 +229,143 @@ final class ReportsClinicIsolationTest extends WP_UnitTestCase
         self::assertStringNotContainsString($mrnB, $encoded, 'clinic B MRN must not leak');
     }
 
+    // SK2-B (AUDIT-V1-FOLLOWUP) — a stored inconsistent row (invoice of
+    // clinic B linked to a clinic-B visit, payment of clinic A against it)
+    // must not leak into clinic A's revenue or payment-methods reports.
+    public function testSk2bStoredCrossClinicInvoicePaymentExcludedFromReports(): void
+    {
+        global $wpdb;
+        $now = App::db()->nowUtcSql();
+        $seq = random_int(1000, 999999);
+        $visitB = $this->insertVisit($this->clinicB, $this->locB, $this->clinicianId, $this->patientBId);
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_invoices
+                     (clinic_id, invoice_number, patient_id, visit_id, status, subtotal, total, paid_amount, balance, issued_by_wp_user_id, created_at, updated_at)
+                 VALUES (%d, %s, %d, %d, "paid", %d, %d, %d, 0, %d, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicB,
+                'INV-SK2B-' . $seq,
+                $this->patientBId,
+                $visitB,
+                777000,
+                777000,
+                777000,
+                $this->accountantUserId,
+                $now,
+                $now
+            )
+        );
+        $invoiceId = (int) $wpdb->insert_id;
+        self::assertGreaterThan(0, $invoiceId, 'precondition: foreign invoice seeded');
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_payments
+                     (clinic_id, payment_number, invoice_id, patient_id, amount, method, idempotency_key, status, paid_at, received_by_wp_user_id, created_at)
+                 VALUES (%d, %s, %d, %d, %d, "cash", %s, "captured", %s, %d, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicA,
+                'PAY-SK2B-' . $seq,
+                $invoiceId,
+                $this->patientAId,
+                777000,
+                'idem-sk2b-' . $seq,
+                $this->today . ' 12:00:00.000',
+                $this->accountantUserId,
+                $now
+            )
+        );
+        self::assertGreaterThan(0, (int) $wpdb->insert_id, 'precondition: cross-clinic payment seeded');
+
+        $this->activateClinic($this->clinicA);
+        wp_set_current_user($this->accountantUserId);
+        $resRevA = $this->dispatch('GET', self::NS . '/reports/revenue', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]);
+        self::assertSame(200, $resRevA->get_status(), 'revenue report for clinic A must succeed: ' . (string) json_encode($resRevA->get_data()));
+        $revA = $this->payload($resRevA);
+        self::assertSame(111000, $revA['summary']['net'], 'cross-clinic payment must not inflate clinic A revenue');
+        self::assertSame(1, $revA['summary']['payment_count'], 'cross-clinic payment must not be counted for clinic A');
+
+        $methodsA = $this->payload($this->dispatch('GET', self::NS . '/reports/payment_methods', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        self::assertSame(111000, $methodsA['summary']['gross'], 'cross-clinic payment must not appear in clinic A payment methods');
+        self::assertSame(1, $methodsA['summary']['payments'], 'cross-clinic payment method row must not be counted for clinic A');
+
+        // Row 3: payment A + invoice A + visit B. Money stays in clinic A
+        // totals; visit/clinician data of clinic B must not be used.
+        $seq3 = random_int(1000, 999999);
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_invoices
+                     (clinic_id, invoice_number, patient_id, visit_id, status, subtotal, total, paid_amount, balance, issued_by_wp_user_id, created_at, updated_at)
+                 VALUES (%d, %s, %d, %d, "paid", %d, %d, %d, 0, %d, %s, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicA,
+                'INV-SK2B3-' . $seq3,
+                $this->patientAId,
+                $visitB,
+                555000,
+                555000,
+                555000,
+                $this->accountantUserId,
+                $now,
+                $now
+            )
+        );
+        $invoiceId3 = (int) $wpdb->insert_id;
+        self::assertGreaterThan(0, $invoiceId3, 'precondition: clinic A invoice on clinic B visit seeded');
+        $wpdb->query(
+            $wpdb->prepare(
+                'INSERT INTO ' . $wpdb->prefix . 'cpms_payments
+                     (clinic_id, payment_number, invoice_id, patient_id, amount, method, idempotency_key, status, paid_at, received_by_wp_user_id, created_at)
+                 VALUES (%d, %s, %d, %d, %d, "cash", %s, "captured", %s, %d, %s)', // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $this->clinicA,
+                'PAY-SK2B3-' . $seq3,
+                $invoiceId3,
+                $this->patientAId,
+                555000,
+                'idem-sk2b3-' . $seq3,
+                $this->today . ' 12:00:00.000',
+                $this->accountantUserId,
+                $now
+            )
+        );
+        self::assertGreaterThan(0, (int) $wpdb->insert_id, 'precondition: row-3 payment seeded');
+
+        $revA3 = $this->payload($this->dispatch('GET', self::NS . '/reports/revenue', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        self::assertSame(666000, $revA3['summary']['net'], 'row 3 money stays in clinic A totals');
+        self::assertSame(2, $revA3['summary']['payment_count'], 'row 3 counted once in clinic A, row 2 excluded');
+
+        $methodsA3 = $this->payload($this->dispatch('GET', self::NS . '/reports/payment_methods', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        self::assertSame(666000, $methodsA3['summary']['gross'], 'row 3 money stays in clinic A payment methods');
+
+        // Clinician-scoped (own) revenue in clinic A: row 3 must not be
+        // attributed through the clinic B visit link.
+        wp_set_current_user($this->doctorUserId);
+        $revOwnA = $this->payload($this->dispatch('GET', self::NS . '/reports/revenue', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        self::assertSame('own', $revOwnA['scope'] ?? '', 'doctor revenue uses own scope');
+        self::assertSame(111000, $revOwnA['summary']['net'], 'clinician scope must not use the clinic B visit link');
+        self::assertSame(1, $revOwnA['summary']['payment_count'], 'only the consistent row counts in clinician scope');
+        wp_set_current_user($this->accountantUserId);
+
+        $this->activateClinic($this->clinicB);
+        $revB = $this->payload($this->dispatch('GET', self::NS . '/reports/revenue', [
+            'from' => $this->today,
+            'to' => $this->today,
+        ]));
+        self::assertSame(222000, $revB['summary']['net'], 'clinic B own revenue is unchanged');
+    }
+
     public function testInvoiceJoinsRequireTheSameClinic(): void
     {
         global $wpdb;

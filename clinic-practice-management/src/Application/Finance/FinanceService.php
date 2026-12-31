@@ -312,6 +312,7 @@ final class FinanceService
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404);
             }
             $this->assert_own_money( $actorUserId, (int) $visit['id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+            $this->assert_building_write_gate( $actorUserId, (int) $visit['clinic_id'], (int) $visit['clinician_id'], 'invoice.issue' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             // Three-stage license (design §7.2 item 8): invoice creation for a visit
             // is a safe-finish write, revalidated on the row locked in this transaction.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_INVOICE_CREATE, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $visit ) );
@@ -494,6 +495,7 @@ final class FinanceService
                 if ( $visit === null || ! $this->rowBelongsToTrustedClinic( $visit ) ) {
                     throw FinanceException::of( 'CLINIC_NOT_FOUND', 'ویزیت یافت نشد', 404 );
                 }
+                $this->assert_building_write_gate( $actor_user_id, $clinic_id, (int) $visit['clinician_id'], 'invoice.issue' ); // CPMS-20261224-168 dual-role building-manager write gate.
                 if ( $this->invoices->activeForVisit( $visit_id ) !== null ) {
                     throw FinanceException::of( 'CLINIC_POLICY_VIOLATION', 'این ویزیت فاکتور فعال دارد', 409 );
                 }
@@ -559,6 +561,7 @@ final class FinanceService
             function () use ($actorUserId, $invoiceId, $amount, $method, $ref, $idempotencyKey): array {
                 $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
                 $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+                $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
                 // Three-stage license (design §7.2 item 8): payment/settlement of a
                 // visit-linked invoice, revalidated under the visit row lock.
                 $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -654,6 +657,7 @@ final class FinanceService
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
             }
             $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_VOID, $paymentId, 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+            $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             if ((string) $payment['status'] !== 'captured') {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -721,6 +725,294 @@ final class FinanceService
         });
     }
 
+    // ================= اصلاح مبلغ پرداخت (CPMS-20261224-152) =================
+
+    /**
+     * Correction of a wrong captured amount: the original payment is voided
+     * with the reason on record and a replacement payment is recorded with
+     * the same method and the original receipt date. Narrow permission:
+     * cpms_payment_correct only (see RolesAndCapabilities presets).
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    public function correctPayment( int $actorUserId, int $paymentId, array $input, string $idempotencyKey ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+        $actor_user_id   = $actorUserId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $payment_id      = $paymentId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $idempotency_key = $idempotencyKey; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $this->requireCap( $actor_user_id, RolesAndCapabilities::PAYMENT_CORRECT, 'payment.correct' );
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, 'payment.correct' );
+        if ( $idempotency_key === '' ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'هدر Idempotency-Key (UUID) برای اصلاح مبلغ پرداخت الزامی است', 400 );
+        }
+        $reason = trim( (string) ( $input['reason'] ?? '' ) );
+        if ( $reason === '' ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'دلیل اصلاح مبلغ الزامی است', 422 );
+        }
+        $amount = $this->toMinor( $input['amount'] ?? null );
+        if ( $amount === null || $amount <= 0 ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'مبلغ درست باید عدد صحیح بزرگ‌تر از صفر باشد', 422 );
+        }
+
+        return $this->db->transactional( function () use ( $actor_user_id, $clinic_id, $payment_id, $reason, $amount, $idempotency_key ): array { // phpcs:ignore PEAR.Functions.FunctionCallSignature.ContentAfterOpenBracket -- legacy closure style carried over from the pre-existing payment methods.
+            $payment = $this->payments->findForUpdate( $payment_id );
+            if ( $payment === null || ! $this->rowBelongsToTrustedClinic( $payment ) ) {
+                throw FinanceException::of( 'CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404 );
+            }
+            $this->authorize_payment_ownership( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, $payment_id, 'payment.correct' );
+            $this->assert_building_write_gate( $actor_user_id, $clinic_id, $this->clinician_id_for_payment( $payment_id ), 'payment.correct' ); // CPMS-20261224-168 dual-role building-manager write gate (read-only; own clinician row excepted).
+            $invoice_id = (int) $payment['invoice_id'];
+
+            $replay = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key );
+            if ( $replay !== null ) {
+                if ( ! $this->rowBelongsToTrustedClinic( $replay ) ) {
+                    throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+                }
+
+                return [
+                    'payment'           => $this->presentPayment( $replay ),
+                    'corrected_payment' => $this->presentPayment( $payment ),
+                    'invoice'           => $this->invoiceView( $invoice_id ),
+                    'idempotent_replay' => true,
+                ];
+            }
+
+            $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
+            if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
+                throw FinanceException::of(
+                    'CLINIC_PAYMENT_REFUNDED',
+                    'پرداخت بازپرداخت‌شده قابل اصلاح مبلغ نیست. مبلغ درست را با بازپرداخت جداگانه و ثبت پرداخت درست وارد کنید',
+                    409,
+                    [
+                        'status'          => (string) $payment['status'],
+                        'refunded_amount' => $already_refunded,
+                    ]
+                );
+            }
+            if ( (string) $payment['status'] !== 'captured' ) {
+                throw FinanceException::of(
+                    'CLINIC_INVALID_TRANSITION',
+                    'فقط پرداخت ثبت‌شده قابل اصلاح مبلغ است. پرداخت ابطال‌شده اصلاح نمی‌شود؛ مبلغ درست را با ثبت پرداخت جدید وارد کنید',
+                    409,
+                    [ 'status' => (string) $payment['status'] ]
+                );
+            }
+
+            $invoice = $this->invoices->findForUpdate( $invoice_id );
+            if ( $invoice === null || ! $this->rowBelongsToTrustedClinic( $invoice ) ) {
+                throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+            }
+            if ( (string) $invoice['status'] === 'voided' ) {
+                throw FinanceException::of( 'CLINIC_INVOICE_NOT_MODIFIABLE', 'فاکتور ابطال‌شده قابل تغییر نیست', 409 );
+            }
+            $invoice_visit_id = (int) $invoice['visit_id'];
+            $invoice_visit    = $this->visits->findForUpdate( $invoice_visit_id );
+            $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
+
+            $original_amount = $this->toMinor( (string) $payment['amount'] ) ?? 0;
+            $paid_amount     = $this->toMinor( (string) $invoice['paid_amount'] ) ?? 0;
+            $effective_total = $this->effectiveTotalCents( $invoice );
+            $max_amount      = $effective_total - $paid_amount + $original_amount;
+            if ( $amount > $max_amount ) {
+                throw FinanceException::of(
+                    'CLINIC_OVERPAYMENT',
+                    'مبلغ درست از مانده مجاز فاکتور بیشتر است. مبلغ را تا سقف مجاز وارد کنید',
+                    422,
+                    [
+                        'amount'     => $amount,
+                        'max_amount' => $max_amount,
+                    ]
+                );
+            }
+
+            $this->lockClinic( $clinic_id );
+            $number         = $this->payments->nextPaymentNumber( $clinic_id );
+            $new_payment_id = $this->payments->insert(
+                $clinic_id,
+                [
+                    'payment_number'         => $number,
+                    'invoice_id'             => $invoice_id,
+                    'patient_id'             => (int) $payment['patient_id'],
+                    'amount'                 => $this->minorToDb( $amount ),
+                    'method'                 => (string) $payment['method'],
+                    'transaction_ref'        => $payment['transaction_ref'] ?? null,
+                    'idempotency_key'        => $idempotency_key,
+                    'paid_at'                => (string) $payment['paid_at'],
+                    'created_at'             => (string) $payment['created_at'],
+                    'received_by_wp_user_id' => $actor_user_id,
+                ]
+            );
+            if ( $new_payment_id <= 0 ) {
+                $raced = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key );
+                if ( $raced !== null ) {
+                    return [
+                        'payment'           => $this->presentPayment( $raced ),
+                        'corrected_payment' => $this->presentPayment( $payment ),
+                        'invoice'           => $this->invoiceView( $invoice_id ),
+                        'idempotent_replay' => true,
+                    ];
+                }
+                throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'ثبت مبلغ درست انجام نشد', 500 );
+            }
+
+            $this->payments->update(
+                $payment_id,
+                [
+                    'status'               => 'voided',
+                    'void_reason'          => mb_substr( $reason, 0, 255 ),
+                    'voided_at'            => $this->db->nowUtcSql(),
+                    'voided_by_wp_user_id' => $actor_user_id,
+                ]
+            );
+            $restored               = $this->reverseInvoicePayment( $invoice, $original_amount );
+            $invoice['paid_amount'] = $this->minorToDb( $restored['paid_amount'] );
+            $invoice['balance']     = $this->minorToDb( $restored['balance'] );
+            $invoice['status']      = $restored['status'];
+            $this->applyInvoicePaymentEffect( $invoice, $amount, $actor_user_id );
+            $invoice_after = $this->invoices->find( $invoice_id );
+            $balance_after = $invoice_after === null ? 0 : ( $this->toMinor( (string) $invoice_after['balance'] ) ?? 0 );
+            if ( $balance_after > 0 ) {
+                $this->unsettleVisitIfPaid( $invoice_visit_id, $actor_user_id );
+            }
+
+            $this->audit->log(
+                'PAYMENT_CORRECT',
+                $this->actor( $actor_user_id ),
+                'payment',
+                $payment_id,
+                (int) $payment['patient_id'],
+                [
+                    'payment.status' => 'captured',
+                    'payment.amount' => $original_amount,
+                    'payment_number' => (string) $payment['payment_number'],
+                ],
+                [
+                    'payment.status'           => 'voided',
+                    'corrected_payment_id'     => $new_payment_id,
+                    'corrected_payment_number' => $number,
+                    'corrected_amount'         => $amount,
+                ],
+                [ 'reason' => mb_substr( $reason, 0, 255 ), 'paid_at' => (string) $payment['paid_at'] ]
+            );
+
+            return [
+                'payment'           => $this->presentPayment( $this->payments->find( $new_payment_id ) ?? [] ),
+                'corrected_payment' => $this->presentPayment( $this->payments->find( $payment_id ) ?? [] ),
+                'invoice'           => $this->invoiceView( $invoice_id ),
+            ];
+        } ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine -- legacy closure closing style carried over from the pre-existing payment methods.
+    }
+
+    // ================= ابطال بدون جایگزین با مجوز اصلاح مبلغ (CPMS-20261224-158) =================
+
+    /**
+     * Void a captured payment with no replacement amount, on a later day
+     * than the payment day. Narrow permission: cpms_payment_correct only
+     * (secretary and practice manager presets). The voided row keeps the
+     * reason, the actor and the void time for the payment history.
+     * Refunded payments stay refused here, as with correction. When the
+     * void reopens an invoice balance, a settled visit returns to
+     * awaiting payment through the system unsettled transition, so the
+     * secretary can collect the balance on a later day.
+     *
+     * @return array<string, mixed>
+     */
+    public function voidPaymentByCorrection( int $actorUserId, int $paymentId, string $reason ): array { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+        $actor_user_id = $actorUserId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $payment_id    = $paymentId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $this->requireCap( $actor_user_id, RolesAndCapabilities::PAYMENT_CORRECT, 'payment.void_correction' );
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, 'payment.void_correction' );
+        $reason = trim( $reason );
+        if ( $reason === '' ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'دلیل ابطال الزامی است', 422 );
+        }
+
+        return $this->db->transactional( function () use ( $actor_user_id, $clinic_id, $payment_id, $reason ): array { // phpcs:ignore PEAR.Functions.FunctionCallSignature.ContentAfterOpenBracket -- legacy closure style carried over from the pre-existing payment methods.
+            $payment = $this->payments->findForUpdate( $payment_id );
+            if ( $payment === null || ! $this->rowBelongsToTrustedClinic( $payment ) ) {
+                throw FinanceException::of( 'CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404 );
+            }
+            $this->authorize_payment_ownership( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, $payment_id, 'payment.void_correction' );
+            $this->assert_building_write_gate( $actor_user_id, $clinic_id, $this->clinician_id_for_payment( $payment_id ), 'payment.void_correction' ); // CPMS-20261224-168 dual-role building-manager write gate (read-only; own clinician row excepted).
+
+            $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
+            if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
+                throw FinanceException::of(
+                    'CLINIC_PAYMENT_REFUNDED',
+                    'پرداخت بازپرداخت‌شده قابل ابطال نیست. برای مبلغ درست، بازپرداخت جداگانه و ثبت پرداخت درست را به کار ببرید',
+                    409,
+                    [
+                        'status'          => (string) $payment['status'],
+                        'refunded_amount' => $already_refunded,
+                    ]
+                );
+            }
+            if ( (string) $payment['status'] !== 'captured' ) {
+                throw FinanceException::of(
+                    'CLINIC_INVALID_TRANSITION',
+                    'فقط پرداخت ثبت‌شده قابل ابطال است. پرداخت ابطال‌شده دوباره ابطال نمی‌شود',
+                    409,
+                    [ 'status' => (string) $payment['status'] ]
+                );
+            }
+
+            $invoice = $this->invoices->findForUpdate( (int) $payment['invoice_id'] );
+            if ( $invoice === null || ! $this->rowBelongsToTrustedClinic( $invoice ) ) {
+                throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+            }
+            if ( (string) $invoice['status'] === 'voided' ) {
+                throw FinanceException::of( 'CLINIC_INVOICE_NOT_MODIFIABLE', 'فاکتور ابطال‌شده قابل تغییر نیست', 409 );
+            }
+            $invoice_visit_id = (int) $invoice['visit_id'];
+            $invoice_visit    = $this->visits->findForUpdate( $invoice_visit_id );
+            $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
+            $this->lockClinic( $clinic_id );
+
+            $amount = $this->toMinor( (string) $payment['amount'] ) ?? 0;
+            $this->payments->update(
+                $payment_id,
+                [
+                    'status'               => 'voided',
+                    'void_reason'          => mb_substr( $reason, 0, 255 ),
+                    'voided_at'            => $this->db->nowUtcSql(),
+                    'voided_by_wp_user_id' => $actor_user_id,
+                ]
+            );
+            $restored = $this->reverseInvoicePayment( $invoice, $amount );
+            if ( ( $this->toMinor( (string) $restored['balance'] ) ?? 0 ) > 0 ) {
+                $this->unsettleVisitIfPaid( $invoice_visit_id, $actor_user_id );
+            }
+
+            $this->audit->log(
+                'PAYMENT_VOID',
+                $this->actor( $actor_user_id ),
+                'payment',
+                $payment_id,
+                (int) $payment['patient_id'],
+                [
+                    'payment.status'      => 'captured',
+                    'invoice.paid_amount' => (float) $invoice['paid_amount'],
+                    'invoice.balance'     => (float) $invoice['balance'],
+                    'invoice.status'      => (string) $invoice['status'],
+                ],
+                [
+                    'payment.status'      => 'voided',
+                    'invoice.paid_amount' => $restored['paid_amount'],
+                    'invoice.balance'     => $restored['balance'],
+                    'invoice.status'      => $restored['status'],
+                ],
+                [ 'reason' => mb_substr( $reason, 0, 255 ), 'payment_number' => (string) $payment['payment_number'], 'void_by_correction_cap' => true ]
+            );
+
+            return [
+                'payment' => $this->presentPayment( $this->payments->find( $payment_id ) ?? [] ),
+                'invoice' => $this->invoiceView( (int) $payment['invoice_id'] ),
+            ];
+        } ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine -- legacy closure closing style carried over from the pre-existing payment methods.
+    }
+
     // ================= P3 — بازپرداخت =================
 
     /**
@@ -742,6 +1034,7 @@ final class FinanceService
             throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
         }
         $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, $paymentId, 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
+        $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
 
         $paidAmount = $this->toMinor((string) $payment['amount']) ?? 0;
         $alreadyRefunded = $this->toMinor((string) $payment['refunded_amount']) ?? 0;
@@ -863,6 +1156,7 @@ final class FinanceService
         return $this->db->transactional(function () use ($actorUserId, $invoiceId, $type, $reason, $amount): array {
             $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
             $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+            $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'invoice.adjust' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
             // Three-stage license (design §7.2 item 8): an invoice adjustment is a
             // payment-lane write of a visit-linked invoice.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -1014,11 +1308,12 @@ final class FinanceService
     /**
      * @return array<string, mixed>
      */
-    public function summary(int $actorUserId, ?string $from = null, ?string $to = null): array
+    public function summary( int $actorUserId, ?string $from = null, ?string $to = null, array $debt_filter = [] ): array // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
     {
-        $this->requireCap($actorUserId, RolesAndCapabilities::FINANCE_READ, 'finance.summary');
-        $clinicId = $this->requireTrustedClinicId();
-        $this->authorizeScoped($actorUserId, $clinicId, RolesAndCapabilities::FINANCE_READ, 'finance.summary');
+        $actor_user_id = (int) func_get_arg( 0 );
+        $this->requireCap( $actor_user_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
         $from = $from ?? gmdate('Y-m-d');
         $to = $to ?? gmdate('Y-m-d');
         foreach (['from' => $from, 'to' => $to] as $label => $date) {
@@ -1028,13 +1323,10 @@ final class FinanceService
             }
         }
 
-        $own_limit    = App::doctor_patient_scope()->clinician_limit( $actorUserId, $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $revenue      = $this->payments->revenueSummary( $clinicId, $from, $to, $own_limit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $openInvoices = $this->invoices->openInvoices( $clinicId, 500, $own_limit ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $openBalance = 0;
-        foreach ($openInvoices as $inv) {
-            $openBalance += (int) round((float) $inv['balance']);
-        }
+        $visible   = ( new BuildingFinanceConsentService() )->restricted_clinician_ids( $actor_user_id, $clinic_id );
+        $own_limit = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $clinic_id );
+        $revenue   = $this->payments->revenueSummary( $clinic_id, $from, $to, null === $visible ? $own_limit : null, $visible );
+        $debts     = $this->invoices->debts( $clinic_id, null === $visible ? $own_limit : null, $debt_filter, $visible );
 
         return [
             'from' => $from,
@@ -1045,21 +1337,10 @@ final class FinanceService
                 'refunded' => (int) round($revenue['refunded']),
                 'payment_count' => $revenue['count'],
             ],
-            'open_balances' => [
-                'total' => $openBalance,
-                'invoice_count' => count($openInvoices),
-                'invoices' => array_map(static fn (array $inv): array => [
-                    'id' => (int) $inv['id'],
-                    'invoice_number' => (string) $inv['invoice_number'],
-                    'patient_name' => trim((string) $inv['patient_first_name'] . ' ' . (string) $inv['patient_last_name']),
-                    'mrn' => (string) $inv['patient_mrn'],
-                    'balance' => (int) round((float) $inv['balance']),
-                    'status' => (string) $inv['status'],
-                ], array_slice($openInvoices, 0, 50)),
-            ],
+            'open_balances' => $debts,
             'payments' => array_map(
                 fn (array $p): array => $this->presentPayment($p),
-                $this->payments->forRange( $clinicId, $from, $to, 100, $own_limit ) // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+                $this->payments->for_range( $clinic_id, $from, $to, 100, null === $visible ? $own_limit : null, $visible )
             ),
         ];
     }
@@ -1149,6 +1430,47 @@ final class FinanceService
         if ( null !== $visit && ! App::doctor_patient_scope()->allows_visit( $actor_user_id, $visit ) ) {
             throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
         }
+        // CPMS-20261224-168: a dual-role building manager reads a doctor
+        // money row only with consent (own clinician row excepted); the
+        // refusal keeps the 404 shape so existence stays hidden.
+        if ( null !== $visit && ! ( new BuildingFinanceConsentService() )->actor_may_read_doctor( $actor_user_id, (int) $visit['clinic_id'], (int) $visit['clinician_id'] ) ) {
+            throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+        }
+    }
+
+    /**
+     * CPMS-20261224-168 — write gate for a dual-role building manager:
+     * an actor holding the organization_manager seat of a medical
+     * building may not correct, void, refund, adjust, issue or record
+     * against another doctor money (read-only), consent included. The
+     * own clinician row in the clinic stays writable. Unrestricted
+     * actors (no building-manager seat here) pass untouched; an
+     * unresolvable clinician fails closed for restricted actors.
+     */
+    private function assert_building_write_gate( int $actor_user_id, int $clinic_id, int $clinician_id, string $scope ): void {
+        $consent = new BuildingFinanceConsentService();
+        if ( null === $consent->restricted_clinician_ids( $actor_user_id, $clinic_id ) ) {
+            return;
+        }
+        $own = $consent->own_clinician_id_in_clinic( $actor_user_id, $clinic_id );
+        if ( $clinician_id > 0 && $clinician_id === $own ) {
+            return;
+        }
+        throw FinanceException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'scope' => $scope ] );
+    }
+
+    /** Durable chain payment -> invoice -> visit -> clinician_id (0 when unresolved). */
+    private function clinician_id_for_payment( int $payment_id ): int {
+        $payment = $this->payments->find( $payment_id );
+        if ( null === $payment ) {
+            return 0;
+        }
+        $invoice = $this->invoices->find( (int) $payment['invoice_id'] );
+        if ( null === $invoice ) {
+            return 0;
+        }
+        $visit = $this->visits->find( (int) $invoice['visit_id'] );
+        return null === $visit ? 0 : (int) $visit['clinician_id'];
     }
 
     private function assert_own_invoice( int $actor_user_id, int $invoice_id ): void {
@@ -1251,6 +1573,22 @@ final class FinanceService
         }
     }
 
+    private function unsettleVisitIfPaid( int $visitId, int $actorUserId ): void { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase helper name (mirrors settleVisitIfAwaitingPayment).
+        $visit_id      = $visitId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $actor_user_id = $actorUserId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
+        $visit         = $this->visits->findForUpdate( $visit_id );
+        if ( $visit === null || (string) $visit['status'] !== 'paid' ) {
+            return;
+        }
+        try {
+            $this->visitService->applyTransition( $actor_user_id, $visit, 'unsettled', [], 'system' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name (mirrors settleVisitIfAwaitingPayment).
+        } catch ( VisitException $e ) {
+            error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational boundary log (mirrors settleVisitIfAwaitingPayment).
+                '[CPMS][Finance] unsettle skipped: ' . NationalIdValidator::redact_digits( $e->getMessage() )
+            );
+        }
+    }
+
     private function lockClinic(int $clinicId): void
     {
         $this->db->fetchRowForUpdate(
@@ -1292,19 +1630,82 @@ final class FinanceService
 
     private function toMinor(mixed $value): ?int
     {
-        if (is_int($value)) {
+        if ( is_int( $value ) ) {
             return $value;
         }
-        if (is_float($value)) {
-            return $value == floor($value) ? (int) $value : null;
+        if ( is_float( $value ) ) {
+            return $value === floor( $value ) ? (int) $value : null;
         }
-        if (is_string($value) && is_numeric($value)) {
-            $f = (float) $value;
+        if ( is_string( $value ) ) {
+            $candidate = $value;
+            if ( preg_match( '/[,\x{066B}\x{066C}]/u', $candidate ) === 1
+                || preg_match( '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u', $candidate ) === 1
+                || preg_match( '/\.[0-9]{3,}/', $candidate ) === 1 ) {
+                $candidate = $this->normalize_money_string( $candidate );
+                if ( $candidate === null ) {
+                    return null;
+                }
+            }
+            if ( is_numeric( $candidate ) ) {
+                $f = (float) $candidate;
 
-            return $f == floor($f) ? (int) $f : null;
+                return $f === floor( $f ) ? (int) $f : null;
+            }
         }
 
         return null;
+    }
+
+    /**
+     * CPMS-20261224-162 — server mirror of the browser grouping rule:
+     * thousands separators (',' or U+066C) pass only as correct three-digit
+     * grouping (lead group 1-3 digits, later groups 3 digits, one separator
+     * kind in the integer part); Persian and Arabic-Indic digits fold to
+     * ASCII and U+066B reads as '.'. Null for a misplaced separator.
+     * CPMS-20261224-164 — a '.' or U+066B followed by three or more digits
+     * refuses (null): typed '300.000' reads as a grouping to the user yet
+     * lands as 300. Stored DECIMAL(12,2) strings carry two fraction digits
+     * and keep parsing through the plain numeric path.
+     */
+    private function normalize_money_string( string $value ): ?string {
+        $value = trim( $value, " \t\r\n" );
+        $value = preg_replace_callback(
+            '/[\x{0660}-\x{0669}\x{06F0}-\x{06F9}]/u',
+            static function ( array $matches ): string {
+                $code_point = (int) mb_ord( $matches[0], 'UTF-8' );
+                $base       = $code_point >= 0x06F0 ? 0x06F0 : 0x0660;
+
+                return (string) ( $code_point - $base );
+            },
+            $value
+        ) ?? $value;
+        $value = str_replace( "\u{066B}", '.', $value );
+        if ( preg_match( '/\.[0-9]{3,}/', $value ) === 1 ) {
+            return null;
+        }
+        $dot_at    = strpos( $value, '.' );
+        $int_part  = false === $dot_at ? $value : substr( $value, 0, $dot_at );
+        $frac_part = false === $dot_at ? '' : substr( $value, $dot_at + 1 );
+        if ( str_contains( $frac_part, ',' ) || str_contains( $frac_part, "\u{066C}" ) ) {
+            return null;
+        }
+        $has_comma       = str_contains( $int_part, ',' );
+        $has_persian_sep = str_contains( $int_part, "\u{066C}" );
+        if ( ! $has_comma && ! $has_persian_sep ) {
+            return $value;
+        }
+        if ( $has_comma && $has_persian_sep ) {
+            return null;
+        }
+        $groups = explode( $has_comma ? ',' : "\u{066C}", $int_part );
+        foreach ( $groups as $index => $group ) {
+            $shape = 0 === $index ? '/^[0-9]{1,3}$/' : '/^[0-9]{3}$/';
+            if ( 1 !== preg_match( $shape, $group ) ) {
+                return null;
+            }
+        }
+
+        return implode( '', $groups ) . ( false === $dot_at ? '' : '.' . $frac_part );
     }
 
     private function toMinorOrNull(mixed $value): ?int
@@ -1474,6 +1875,15 @@ final class FinanceService
      */
     private function presentPayment(array $p): array
     {
+        $voided_by_id   = isset( $p['voided_by_wp_user_id'] ) ? (int) $p['voided_by_wp_user_id'] : 0;
+        $voided_by_name = null;
+        if ( $voided_by_id > 0 && function_exists( 'get_userdata' ) ) {
+            $voided_by_user = get_userdata( $voided_by_id );
+            if ( $voided_by_user !== false ) {
+                $voided_by_name = (string) ( $voided_by_user->display_name !== '' ? $voided_by_user->display_name : $voided_by_user->user_login );
+            }
+        }
+
         return [
             'id' => (int) ($p['id'] ?? 0),
             'payment_number' => (string) ($p['payment_number'] ?? ''),
@@ -1485,6 +1895,9 @@ final class FinanceService
             'refunded_amount' => (float) ($p['refunded_amount'] ?? 0),
             'paid_at' => (string) ($p['paid_at'] ?? ''),
             'void_reason' => $p['void_reason'] ?? null,
+            'voided_at'            => $p['voided_at'] ?? null,
+            'voided_by_wp_user_id' => $voided_by_id,
+            'voided_by'            => $voided_by_name,
         ];
     }
 }

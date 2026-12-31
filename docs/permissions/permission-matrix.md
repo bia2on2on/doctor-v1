@@ -114,6 +114,7 @@
 | `cpms_payment_create` | ثبت پرداخت عادی (Cash/POS/...) |
 | `cpms_payment_void` | ابطال پرداخت (حساس؛ جدا از ثبت عادی) |
 | `cpms_payment_refund` | بازپرداخت (حساس؛ جدا از ثبت عادی) |
+| `cpms_payment_correct` | اصلاح مبلغ پرداخت (حساس؛ ابطال پرداخت نخست + ثبت مبلغ درست با همان روش و تاریخ رسید) |
 
 ### Finance / Reports / Export / Audit
 | Slug | عمل |
@@ -130,7 +131,7 @@
 | `cpms_config` | تنظیمات سیستم (فنی؛ **جدا از عملیات روزانه**) |
 | `cpms_sms_config` | **تنظیمات/تست/Log پیامک** (فنی؛ ADR-0025 — جدا از `cpms_config` به‌منظور Least Privilege) |
 
-**مجموع: 46 Capability.** (پیاده‌سازی: `src/Auth/RolesAndCapabilities.php`)
+**مجموع: 47 Capability.** (پیاده‌سازی: `src/Auth/RolesAndCapabilities.php`)
 
 ## 3. نقش‌ها → Capabilities (V1)
 
@@ -157,6 +158,7 @@
 | cpms_payment_create | — | ✅ | ❌ | ❌ |
 | cpms_payment_void | — | ❌ | ✅ | ❌ |
 | cpms_payment_refund | — | ❌ | ✅ | ❌ |
+| cpms_payment_correct | — | ✅ | ❌ | ❌ |
 | cpms_finance_read | — | ✅ | ✅ | ❌ |
 | cpms_report_read | — | ❌ | ✅ | ❌ |
 | cpms_export | — | ❌ | ❌ | ❌ (اعطای موردی) |
@@ -257,7 +259,7 @@
 
 | موضوع | تعریف |
 |---|---|
-| نقش سفارشی | هر زیرمجموعه از ۴۶ Capability بالا (مثال «حسابدار»: `invoice_read`+`payment_create`+`finance_read`، بدون هیچ Cap بالینی؛ مثال «دستیار»: `patient_read`+`appt_*`+`queue_*`، بدون `medical_read`) |
+| نقش سفارشی | هر زیرمجموعه از ۴۷ Capability بالا (مثال «حسابدار»: `invoice_read`+`payment_create`+`finance_read`، بدون هیچ Cap بالینی؛ مثال «دستیار»: `patient_read`+`appt_*`+`queue_*`، بدون `medical_read`) |
 | Templateها | Doctor/Secretary/Assistant/Accountant/Clinic Manager = بسته‌های پیش‌نهادی UI (نرمال‌کننده نیستند)؛ شروع از Clone و سپس تنظیم مجاز است |
 | عملیات نقش (V2) | Create/Rename/Assign-permissions/Modify/Assign-to-user/Archive (ایمن، بدون یتیم‌کردن کاربر یا اعطای خاموش)؛ نقش‌های سیستم حساس محافظت‌شده |
 | Scope (V2) | `OWN` (پزشک: درآمد/ویزیت‌های خودش) / `ASSIGNED_DOCTORS` / `BRANCH` / `CLINIC` / `ALL_ALLOWED` — Enforcement در Backend روی `clinic_id`/`clinician_id` موجود؛ فیلتر Frontend ملاک نیست |
@@ -286,7 +288,8 @@
 - **واگذاری (Delegation):** فقط مدیر کلینیک با `cpms_config` مؤثر در همان Clinic؛ فقط چهار Capability مالیِ حساس؛ روی عضویت فعال همان Clinic؛ قابل بازگردانی؛ ممیزی‌شده (`FINANCE_DELEGATION_GRANTED` / `FINANCE_DELEGATION_REVOKED`)؛ Deny صریح هدف پذیرش واگذاری را رد می‌کند.
 - **بدون دسترسی پیش‌فرض پزشکی:** واگذاری هیچ Capability بالینی/پرونده/یادداشت خصوصی/Export/Audit نمی‌سازد.
 - **بدون مهاجرت:** واگذاری روی همان جدول موجود `cpms_membership_capabilities` انجام می‌شود.
-- **بدون Cap جدید:** مجموعهٔ ۴۶ Capability و فهرست §2 تغییر نمی‌کند.
+- **اصلاح مبلغ پرداخت (2026-12-29 — حاکم جاری، CPMS-20261224-152):** Capability باریک `cpms_payment_correct` در preset منشی و مدیر کلینیک قرار گرفت. در اصلاح، پرداخت نخست با دلیلِ الزامی ابطال می‌شود و مبلغ درست با همان روش و همان تاریخ رسید (`paid_at`) ثبت می‌گردد؛ دلیل، کاربر و زمان اصلاح در تاریخچهٔ پرداخت روی صفحه دیده می‌شود. پرداخت بازپرداخت‌شده قابل اصلاح نیست و سقف مبلغ درست، ماندهٔ مجاز فاکتور پس از ابطال پرداخت نخست است. preset پزشک و حسابدار این Capability را ندارد و ابطالِ تنها/بازپرداخت برای منشی و مدیر همچنان پیش‌فرض رد می‌مانند.
+- **بدون Cap جدید:** مجموعهٔ Capability و فهرست §2 در مسیر واگذاریِ این بخش تغییر نمی‌کند.
 
 ## Organization-scoped authority extension (approved 2026-10-18)
 

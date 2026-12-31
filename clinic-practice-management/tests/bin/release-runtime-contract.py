@@ -21,7 +21,7 @@ def require(condition, message):
 
 
 def main():
-    archive = Path(sys.argv[1]) if len(sys.argv) > 1 else PLUGIN / "dist" / f"{NAME}-1.0.0.zip"
+    archive = Path(sys.argv[1]) if len(sys.argv) > 1 else PLUGIN / "dist" / f"{NAME}-1.0.1.zip"
     with tempfile.TemporaryDirectory(prefix="cpms-release-contract-") as scratch:
         scratch = Path(scratch)
         with zipfile.ZipFile(archive) as zipped:

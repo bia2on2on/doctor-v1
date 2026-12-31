@@ -240,6 +240,12 @@ final class ReportsAdminPageTest extends WP_UnitTestCase {
         $without_columns = [];
         foreach ( $types as $type ) {
             $html = $this->page_html( [ 'report_type' => $type, 'from' => '2026-03-01', 'to' => '2026-03-31', 'clinic_id' => (string) $clinic_a ] );
+            if ( 'revenue' === $type ) {
+                $this->assertStringContainsString( '<th scope="row">مبلغ ناخالص</th><td>3234</td>', $html );
+                $this->assertStringContainsString( '<th scope="row">بازپرداخت</th><td>1234</td>', $html );
+                $this->assertStringContainsString( '<th scope="row">مبلغ خالص</th><td>2000</td>', $html );
+                $this->assertStringContainsString( '<th scope="row">تعداد پرداخت</th><td>2</td>', $html );
+            }
             $this->assertGreaterThan( 0, preg_match_all( '/<th\b[^>]*>(.*?)<\/th>/s', $html, $matches ), $type . ': هیچ برچسب <th> رندر نشد' );
             foreach ( $matches[1] as $label ) {
                 $text = html_entity_decode( $label, ENT_QUOTES, 'UTF-8' );

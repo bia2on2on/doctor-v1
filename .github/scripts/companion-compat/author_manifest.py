@@ -181,6 +181,7 @@ TABLE_OWNERSHIP_COLUMNS = {
 #: never owned, whatever ids it references.
 TENANT_OWNERSHIP = {
     "cpms_building_staff_requests": "clinic_id",
+    "cpms_building_finance_consents": "clinic_id",
     "cpms_building_totals_grants": "clinic_id",
     "cpms_clinic_holidays": "clinic_id",
     "cpms_manager_requests": "clinic_id",
@@ -360,6 +361,7 @@ RUNNER_MANAGED = {
 # Verified deletion-key rules for tables that have NO surrogate `id` column.
 # A row is deleted by its full primary key, never by a numeric coincidence.
 COMPOSITE_KEY_TABLES = {
+    "cpms_building_finance_consents": ["clinician_id"],
     "cpms_building_totals_grants": ["clinic_id", "organization_id"],
     "cpms_message_participants": ["thread_id", "wp_user_id"],
     "cpms_visit_consultation_fees": ["visit_id"],

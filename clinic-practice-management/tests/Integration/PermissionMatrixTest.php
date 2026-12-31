@@ -109,7 +109,7 @@ final class PermissionMatrixTest extends WP_UnitTestCase
 
         $this->assertSame(count(array_unique($doc)), count($doc), 'Duplicate slug in matrix §2');
         $this->assertSame($doc, $code, 'ALL_CAPS must exactly equal permission-matrix §2 (no extra, no missing)');
-        $this->assertCount(46, $code, 'Matrix total is 46 capabilities');
+        $this->assertCount(47, $code, 'Matrix total is 47 capabilities');
     }
 
     // ================= 2) نقش‌ها: سند ↔ کد =================

@@ -43,6 +43,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **F1-2 (P0) — Migration Fail-loud:** هر خطای SQL در `up()`/`down()` یک Migration اکنون `RuntimeException` است (Strict mode `CpmsDb` دورِ transaction هر Migration در `MigrationRunner`) — Migration شکست‌خورده دیگر «موفق + version ثبت‌شده» به نظر نمی‌رسد و Migrationهای بعدی اجرا نمی‌شوند (پیش از این، خطای SQL به‌صورت soft-fail رد می‌شد و version همان‌طور ثبت می‌شد؛ عیناً همان اتفاقی که در Migration 0009 رخ داد). مسیرهای عملیاتی (non-strict) بدون تغییر می‌مانند. تست رگرسیون: `MigrationTest::testFailingMigrationAbortsAndIsNotRecorded`.
 - **F1-1 (P0) — باگ واحد پنجره در `RateLimiter::cleanup()`:** cutoff در واحد «ساعت» حساب می‌شد در حالی که `window_id` در واحد `windowSec` هر limiter است → (۱) پنجرهٔ زندهٔ روزانهٔ OTP (86400s) در هر پاک‌سازی حذف می‌شد و سقف 3 تلاش در روز عملاً بی‌اثر بود؛ (۲) ردیف‌های پنجرهٔ کوتاه (60s) هرگز حذف نمی‌شدند و جدول `cpms_rate_limits` بی‌پایان رشد می‌کرد. **رفع:** Migration `2026_09_07_0009` (additive: `window_sec INT UNSIGNED NOT NULL DEFAULT 3600`) + ذخیرهٔ `window_sec` در `hit()` (با self-heal در UPDATE) + cutoff مستقل از واحد: `window_id * window_sec < (now - olderThanSec)`. ردیف‌های Legacy پیش‌فرض 3600 می‌گیرند (همان فرض کد قبلی → خنثی). **تست‌های رگرسیون جدید:** `testDailyOtpLimitSurvivesCleanup` (پنجرهٔ زندهٔ روزانه پس از cleanup همان Job روزانه می‌ماند و تلاش 4ام همان روز block می‌شود)، `testCleanupKeepsLiveWindowsOfEveryUnit`، `testCleanupRemovesExpiredWindowsOfEveryUnit`.
 
+## [1.0.1] - 2026-12-24
+
+### Changed
+- Plugin version bumped from 1.0.0 to 1.0.1 (plugin header, CPMS_VERSION constant, workflow ZIP names, closure-gate version check, release-runtime-contract default ZIP name).
+
 ## [1.0.0] - 2026-09-05
 
 ### Added

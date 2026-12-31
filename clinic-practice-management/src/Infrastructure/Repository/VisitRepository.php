@@ -226,13 +226,24 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function awaiting_payment_finance_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
+    public function awaiting_payment_finance_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
         $limit = max( 1, min( 101, $limit ) );
 
         $own    = '';
         $params = array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date );
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own .= ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        }
         if ( null !== $only_clinician_id ) {
-            $own      = ' AND v.clinician_id = %d';
+            $own     .= ' AND v.clinician_id = %d';
             $params[] = $only_clinician_id;
         }
         $params[] = $limit;
@@ -331,13 +342,24 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function invoice_eligible_consultation_completed( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
+    public function invoice_eligible_consultation_completed( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
         $limit = max( 1, min( 101, $limit ) );
 
         $own    = '';
         $params = array( $clinic_id, $location_id, $visit_date );
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own .= ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        }
         if ( null !== $only_clinician_id ) {
-            $own      = ' AND v.clinician_id = %d';
+            $own     .= ' AND v.clinician_id = %d';
             $params[] = $only_clinician_id;
         }
         $params[] = $limit;
@@ -372,13 +394,24 @@ final class VisitRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function paid_checkout_ready_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null ): array {
+    public function paid_checkout_ready_board( int $clinic_id, int $location_id, string $visit_date, int $limit = 101, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
         $limit = max( 1, min( 101, $limit ) );
 
         $own    = '';
         $params = array( $clinic_id, $location_id, $clinic_id, $location_id, $visit_date );
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own .= ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own         .= ' AND v.clinician_id IN (' . $placeholders . ')';
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        }
         if ( null !== $only_clinician_id ) {
-            $own      = ' AND v.clinician_id = %d';
+            $own     .= ' AND v.clinician_id = %d';
             $params[] = $only_clinician_id;
         }
         $params[] = $limit;

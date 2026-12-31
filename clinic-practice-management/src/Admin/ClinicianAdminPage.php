@@ -9,6 +9,7 @@ use ClinicCore\Admin\RefusalNotice;
 
 use ClinicCore\Application\Authorization\AuthorizationException;
 use ClinicCore\Application\Clinic\ClinicianPhotoService;
+use ClinicCore\Application\Clinicians\ClinicianLinkPolicy;
 use ClinicCore\Application\Patients\PatientAccountPolicy;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -299,7 +300,7 @@ final class ClinicianAdminPage
     private static function renderList(ClinicianRepository $repo, int $clinicId): void
     {
         $rows = $repo->listAll($clinicId);
-        $users = self::wpUsers();
+        $users = self::wp_users( $clinicId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- parameter name predates this change.
         ?>
     <h2 class="title">پزشکان</h2>
     <table class="widefat striped cpms-table-responsive" style="max-width:1000px">
@@ -428,7 +429,8 @@ final class ClinicianAdminPage
         foreach ($schedules as $s) {
             $byDayLocation[(int) $s['day_of_week']][(int) $s['location_id']][] = $s;
         }
-        $users = self::wpUsers();
+
+        $users      = self::wp_users( $clinic_id, (int) ( $clinician['wp_user_id'] ?? 0 ) );
         $exceptions = $scheduleService->listExceptions($cid, gmdate('Y-m-d'), gmdate('Y-m-d', strtotime('+120 days')));
         ?>
     <a href="<?php echo esc_url( admin_url( 'admin.php?page=cpms-clinicians&clinic_id=' . self::$active_clinic_id ) ); ?>">← بازگشت به فهرست</a>
@@ -793,6 +795,14 @@ final class ClinicianAdminPage
                 // manager does not inherit another doctor's notes and files, and an
                 // unlink-then-relink is refused on the same condition.
                 $link_target = (int) ( $fields['wp_user_id'] ?? 0 );
+                // CPMS-20261224-141 — shared link-target guard: own account
+                // and an unchanged link pass; another person's administrator
+                // account or a user outside this Clinic is refused here
+                // (the F2 profile-state rule below keeps its own meaning).
+                $link_refusal = ClinicianLinkPolicy::refusal_for( $clinic_id, $link_target, get_current_user_id(), (int) ( $current['wp_user_id'] ?? 0 ) );
+                if ( null !== $link_refusal ) {
+                    self::backWithError( $id, $link_refusal );
+                }
                 if ( $link_target > 0 && self::links_manager_account( $clinic_id, $link_target ) ) {
                     $link_owner = (int) ( $current['wp_user_id'] ?? 0 );
                     if ( $link_owner !== $link_target
@@ -876,6 +886,18 @@ final class ClinicianAdminPage
             if ( (int) ( $fields['wp_user_id'] ?? 0 ) > 0
                 && PatientAccountPolicy::is_patient_account( (int) $fields['wp_user_id'] ) ) {
                 self::backWithError( 0, 'خطا: تغییر وضعیت پزشک مجاز نیست.' );
+            }
+
+            // CPMS-20261224-141 — shared link-target guard for a posted
+            // account id. A provisioned account is created fresh by
+            // upsertUser() inside the boundary and reaches the profile
+            // only through that path, so the posted-id guard runs when
+            // no account is being provisioned.
+            if ( empty( $_POST['create_account'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified in authorizeAdminWrite().
+                $link_refusal = ClinicianLinkPolicy::refusal_for( $clinic_id, (int) ( $fields['wp_user_id'] ?? 0 ), get_current_user_id() );
+                if ( null !== $link_refusal ) {
+                    self::backWithError( 0, $link_refusal );
+                }
             }
 
             $photo = self::prepare_photo( $clinic_id );
@@ -1546,10 +1568,14 @@ final class ClinicianAdminPage
     /**
      * @return list<array{id: int, label: string}>
      */
-    private static function wpUsers(): array
+    private static function wp_users( int $clinic_id, int $current_owner_wp_user_id = 0 ): array
     {
         $out = [];
-        $users = get_users(['number' => 500, 'orderby' => 'display_name']);
+        $eligible_ids = ClinicianLinkPolicy::eligible_user_ids( $clinic_id, get_current_user_id(), $current_owner_wp_user_id );
+        if ( $eligible_ids === [] ) {
+            return $out;
+        }
+        $users = get_users( [ 'include' => $eligible_ids, 'number' => 500, 'orderby' => 'display_name' ] );
         foreach ($users as $u) {
             $label = ( $u->display_name !== '' ? $u->display_name : $u->user_login ) . ' (' . $u->user_login . ')';
             $out[] = ['id' => (int) $u->ID, 'label' => $label];

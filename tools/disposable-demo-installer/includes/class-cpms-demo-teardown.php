@@ -48,6 +48,7 @@ class Teardown {
 		'cpms_clinic_holidays',
 		'cpms_building_staff_requests',
 		'cpms_building_totals_grants',
+		'cpms_building_finance_consents',
 		'cpms_manager_requests',
 		'cpms_message_participants',
 		'cpms_messages',

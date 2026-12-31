@@ -259,6 +259,10 @@ final class FinanceClinicIsolationTest extends WP_UnitTestCase
             fn (): array => $this->finance()->summary($fxB['secretary'], $today, $today)
         );
 
+        foreach ( array( $fxA['mrn'] => 0, $fxB['mrn'] => 220000 ) as $query => $expected ) {
+            $filtered = $this->withScope( self::CLINIC_B, fn (): array => $this->finance()->summary( $fxB['secretary'], $today, $today, array( 'search' => $query ) ) );
+            self::assertSame( $expected, $filtered['open_balances']['total'] );
+        }
         $names = array_column($sumB['open_balances']['invoices'], 'patient_name');
         $mrns = array_column($sumB['open_balances']['invoices'], 'mrn');
         $this->assertContains($fxB['patient_name'], $names);
@@ -380,6 +384,39 @@ final class FinanceClinicIsolationTest extends WP_UnitTestCase
             $this->assertSame('CLINIC_SCOPE_REQUIRED', $e->errorCode);
             $this->assertSame(400, $e->httpStatus);
         }
+    }
+
+    // ================= اصلاح مبلغ پرداخت روی Clinic دیگر رد می‌شود =================
+
+    public function testPaymentCorrectionAcrossClinicsIsNotFound(): void
+    {
+        $this->ensureClinicB();
+        $a = $this->makeClinicFixtures(1, 'A');
+        $b = $this->makeClinicFixtures(self::CLINIC_B, 'B');
+        $payA = $this->issueAndPayInFull($a, 150000);
+
+        // منشی Clinic B (با همه گرانت‌های preset خودش) روی پرداخت Clinic A.
+        $b_error = null;
+        try {
+            $this->withScope(self::CLINIC_B, function () use ($b, $payA): void {
+                $this->finance()->correctPayment(
+                    $b['secretary'],
+                    (int) $payA['id'],
+                    ['amount' => 160000, 'reason' => 'اصلاح'],
+                    $this->uuid()
+                );
+            });
+        } catch (FinanceException $e) {
+            $b_error = $e;
+        }
+        $this->assertNotNull($b_error);
+        $this->assertSame('CLINIC_NOT_FOUND', $b_error->errorCode);
+        $this->assertSame(404, $b_error->httpStatus);
+
+        // پرداخت در Clinic A دست‌نخورده ماند.
+        $receipt = $this->withScope(1, fn (): array => $this->finance()->receipt($a['secretary'], (int) $payA['invoice_id']));
+        $this->assertCount(1, $receipt['receipt']['payments']);
+        $this->assertSame(150000.0, $receipt['receipt']['payments'][0]['amount']);
     }
 
     // ================= ایمنی شکست insert (شرط واقعی DB) =================

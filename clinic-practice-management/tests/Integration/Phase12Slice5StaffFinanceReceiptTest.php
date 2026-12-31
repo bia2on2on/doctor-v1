@@ -406,12 +406,13 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         $accountantRead = $this->dispatch('GET', sprintf(self::RECEIPT, $visit), [], $this->scopeHeaders($clinic, $location));
         self::assertSame(200, $accountantRead->get_status(), 'the receipt route is the existing invoice-read class — ' . $this->errorCode($accountantRead));
 
-        // 5) A manager has no finance/invoice read capability — denied.
-        self::assertFalse(user_can($manager, RolesAndCapabilities::INVOICE_READ), 'manager holds no invoice-read capability');
+        // 5) CPMS-20261224-151: the manager preset gained invoice read by owner
+        //    decision (read-only) — the receipt route is the existing
+        //    invoice-read class, so the manager reads it; no write was added.
+        self::assertTrue(user_can($manager, RolesAndCapabilities::INVOICE_READ), 'manager holds invoice-read capability');
         wp_set_current_user($manager);
         $managerRead = $this->dispatch('GET', sprintf(self::RECEIPT, $visit), [], $this->scopeHeaders($clinic, $location));
-        self::assertSame(403, $managerRead->get_status(), 'the receipt never widens access beyond the existing invoice-read authority');
-        self::assertSame('CLINIC_PERMISSION_DENIED', $this->errorCode($managerRead));
+        self::assertSame(200, $managerRead->get_status(), 'the receipt route is the existing invoice-read class — ' . $this->errorCode($managerRead));
 
         // 6) A capability holder WITHOUT an active membership cannot establish
         //    the trusted scope: fail closed, membership alone is never authority.

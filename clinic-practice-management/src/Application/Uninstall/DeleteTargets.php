@@ -167,7 +167,7 @@ final class DeleteTargets {
      * @var list<string>
      */
     public const KNOWN_TABLE_SUFFIXES = [
-        'cpms_appointments', 'cpms_audit_logs', 'cpms_audit_seq', 'cpms_building_staff_requests', 'cpms_building_totals_grants', 'cpms_clinic_holidays', 'cpms_clinic_memberships', 'cpms_clinical_note_versions', 'cpms_clinical_notes',
+        'cpms_appointments', 'cpms_audit_logs', 'cpms_audit_seq', 'cpms_building_finance_consents', 'cpms_building_staff_requests', 'cpms_building_totals_grants', 'cpms_clinic_holidays', 'cpms_clinic_memberships', 'cpms_clinical_note_versions', 'cpms_clinical_notes',
         'cpms_clinician_locations', 'cpms_clinicians', 'cpms_clinics', 'cpms_custom_role_capabilities', 'cpms_custom_role_defs', 'cpms_doctor_consultation_fees',
         'cpms_drug_reference', 'cpms_follow_ups', 'cpms_handwriting_documents', 'cpms_handwriting_page_versions', 'cpms_handwriting_pages', 'cpms_idempotency_keys',
         'cpms_invoice_items', 'cpms_invoices', 'cpms_jobs', 'cpms_license_install', 'cpms_license_state', 'cpms_locations', 'cpms_manager_requests',

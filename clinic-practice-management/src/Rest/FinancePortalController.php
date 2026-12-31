@@ -39,6 +39,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Rest;
 
+use ClinicCore\Application\Finance\BuildingFinanceConsentService;
 use ClinicCore\Application\Finance\FinanceException;
 use ClinicCore\Application\Scope\ClinicScope;
 use ClinicCore\Application\Scope\ScopeRequiredException;
@@ -77,6 +78,13 @@ final class FinancePortalController extends RestBase {
 
 	/** Phase 12 Slice 3 — the existing capability that authorizes a capture. */
 	private const PAYMENT_CAP = RolesAndCapabilities::PAYMENT_CREATE;
+
+	/** Itemized billing is a pricing projection: reading it stays with actors who may price. */
+	private const BILLING_CAPS = array(
+		RolesAndCapabilities::FINANCE_READ,
+		RolesAndCapabilities::INVOICE_READ,
+		RolesAndCapabilities::INVOICE_CREATE,
+	);
 
 	/** Phase 12 Slice 4 — the existing capability that authorizes a paid checkout. */
 	private const CHECKOUT_CAP = RolesAndCapabilities::QUEUE_CHECKOUT;
@@ -235,7 +243,7 @@ final class FinancePortalController extends RestBase {
 				array(
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => fn( WP_REST_Request $request ) => $this->billing( $request ),
-					'permission_callback' => fn( WP_REST_Request $request ) => $this->permission( $request ),
+					'permission_callback' => fn( WP_REST_Request $request ) => $this->permission( $request, self::BILLING_CAPS ),
 				),
 			)
 		);
@@ -360,7 +368,8 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows = $this->visits->awaiting_payment_finance_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
+		$visible = $this->building_visible_ids( $clinic_id );
+		$rows    = $this->visits->awaiting_payment_finance_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, null === $visible ? App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) : null, $visible );
 
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
@@ -497,10 +506,18 @@ final class FinancePortalController extends RestBase {
 		$db = App::db();
 
 		// The clinician id is an integer from the server, so it is safe to inline.
-		$own_limit = App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id );
-		$own       = null === $own_limit ? '' : ' AND v.clinician_id = ' . (int) $own_limit;
+		// CPMS-20261224-168: a dual-role building manager reconciles consenting
+		// doctors (plus the own clinician row) only; the visible set replaces
+		// the single-clinician limit when the building-manager seat applies.
+		$visible   = $this->building_visible_ids( $clinic_id );
+		$own_limit = null === $visible ? App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) : null;
+		if ( null !== $visible ) {
+			$own = array() === $visible ? ' AND 1=0' : ' AND v.clinician_id IN (' . implode( ',', array_map( 'intval', $visible ) ) . ')';
+		} else {
+			$own = null === $own_limit ? '' : ' AND v.clinician_id = ' . (int) $own_limit;
+		}
 
-		// Aggregate captured payments in the Location-local window.
+		// Aggregate live payments in the Location-local window.
 		$payment_agg_rows = $db->fetchAll(
 			'SELECT p.method, COUNT(*) AS cnt,'
 			. ' COALESCE(SUM(p.amount - COALESCE(p.refunded_amount, 0)), 0) AS net_amount'
@@ -510,9 +527,9 @@ final class FinancePortalController extends RestBase {
 			. ' WHERE p.clinic_id = %d AND v.location_id = %d'
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
-			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. " AND p.status IN ('captured', 'refunded') AND p.voided_at IS NULL AND i.voided_at IS NULL"
 			. $own
-			. ' AND p.created_at >= %s AND p.created_at < %s'
+			. ' AND p.paid_at >= %s AND p.paid_at < %s'
 			. ' GROUP BY p.method',
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
@@ -556,19 +573,19 @@ final class FinancePortalController extends RestBase {
 			array( $clinic_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
 
-		// Bounded PHI-free captured payment ledger rows.
+		// Bounded PHI-free live payment ledger rows.
 		$ledger_rows = $db->fetchAll(
-			'SELECT p.payment_number, p.method, p.amount, p.refunded_amount, p.created_at, i.invoice_number, i.currency'
+			'SELECT p.payment_number, p.method, p.amount, p.refunded_amount, p.paid_at, i.invoice_number, i.currency'
 			. ' FROM ' . $db->table( 'cpms_payments' ) . ' p'
 			. ' INNER JOIN ' . $db->table( 'cpms_invoices' ) . ' i ON i.id = p.invoice_id AND i.clinic_id = p.clinic_id'
 			. ' INNER JOIN ' . $db->table( 'cpms_visits' ) . ' v ON v.id = i.visit_id AND v.clinic_id = i.clinic_id'
 			. ' WHERE p.clinic_id = %d AND v.location_id = %d'
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
-			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. " AND p.status IN ('captured', 'refunded') AND p.voided_at IS NULL AND i.voided_at IS NULL"
 			. $own
-			. ' AND p.created_at >= %s AND p.created_at < %s'
-			. ' ORDER BY p.created_at DESC, p.id DESC'
+			. ' AND p.paid_at >= %s AND p.paid_at < %s'
+			. ' ORDER BY p.paid_at DESC, p.id DESC'
 			. ' LIMIT %d',
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end, self::RESULT_LIMIT + 1 )
 		);
@@ -583,7 +600,7 @@ final class FinancePortalController extends RestBase {
 		$payments = array();
 		foreach ( $ledger_rows as $lrow ) {
 			$net_row_cents = max( 0, $this->cents( $lrow['amount'] ?? 0 ) - $this->cents( $lrow['refunded_amount'] ?? 0 ) );
-			$local_dt      = ( new DateTimeImmutable( (string) $lrow['created_at'], $utc_zone ) )->setTimezone( $timezone );
+			$local_dt      = ( new DateTimeImmutable( (string) $lrow['paid_at'], $utc_zone ) )->setTimezone( $timezone );
 			$local_ymd     = $local_dt->format( 'Y-m-d' );
 			$method_val    = (string) ( $lrow['method'] ?? 'other' );
 			if ( ! in_array( $method_val, self::READABLE_PAYMENT_METHODS, true ) ) {
@@ -668,7 +685,8 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows     = $this->visits->invoice_eligible_consultation_completed( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
+		$visible  = $this->building_visible_ids( $clinic_id );
+		$rows     = $this->visits->invoice_eligible_consultation_completed( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, null === $visible ? App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) : null, $visible );
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
 			$rows = array_slice( $rows, 0, self::RESULT_LIMIT );
@@ -741,7 +759,8 @@ final class FinancePortalController extends RestBase {
 		$location_id = (int) $current['location_id'];
 		$date        = (string) $current['date'];
 
-		$rows     = $this->visits->paid_checkout_ready_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) );
+		$visible  = $this->building_visible_ids( $clinic_id );
+		$rows     = $this->visits->paid_checkout_ready_board( $clinic_id, $location_id, $date, self::RESULT_LIMIT + 1, null === $visible ? App::doctor_patient_scope()->clinician_limit( get_current_user_id(), $clinic_id ) : null, $visible );
 		$has_more = count( $rows ) > self::RESULT_LIMIT;
 		if ( $has_more ) {
 			$rows = array_slice( $rows, 0, self::RESULT_LIMIT );
@@ -818,6 +837,7 @@ final class FinancePortalController extends RestBase {
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
 			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
+			|| ! $this->building_may_read_visit( $visit, $clinic_id ) // CPMS-20261224-168 dual-role consent read gate (404 parity).
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).
@@ -1044,6 +1064,7 @@ final class FinancePortalController extends RestBase {
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| (int) $current['location_id'] !== (int) ( $visit['location_id'] ?? 0 )
 			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
+			|| ! $this->building_may_read_visit( $visit, $clinic_id ) // CPMS-20261224-168 dual-role consent read gate (404 parity).
 		) {
 			return $this->error( 'CLINIC_NOT_FOUND', 404, 'ویزیت یافت نشد' );
 		}
@@ -1092,6 +1113,7 @@ final class FinancePortalController extends RestBase {
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
 			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
+			|| ! $this->building_may_read_visit( $visit, $clinic_id ) // CPMS-20261224-168 dual-role consent read gate (404 parity).
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).
@@ -1185,6 +1207,7 @@ final class FinancePortalController extends RestBase {
 			|| $clinic_id !== (int) $visit['clinic_id']
 			|| $location_id !== (int) ( $visit['location_id'] ?? 0 )
 			|| ! App::doctor_patient_scope()->allows_visit( get_current_user_id(), $visit )
+			|| ! $this->building_may_read_visit( $visit, $clinic_id ) // CPMS-20261224-168 dual-role consent read gate (404 parity).
 		) {
 			// Cross-Clinic and cross-Location selectors are indistinguishable
 			// from a missing Visit (404 parity — no existence disclosure).
@@ -1569,6 +1592,17 @@ final class FinancePortalController extends RestBase {
 	 *
 	 * @param list<string> $caps Existing capabilities required for this route.
 	 */
+	/** CPMS-20261224-168: dual-role visible clinician set for this clinic (null = unrestricted). */
+	private function building_visible_ids( int $clinic_id ): ?array {
+		return ( new BuildingFinanceConsentService() )->restricted_clinician_ids( (int) get_current_user_id(), $clinic_id );
+	}
+
+	/** CPMS-20261224-168: single-visit read verdict under the dual-role gate. */
+	private function building_may_read_visit( array $visit, int $clinic_id ): bool {
+		$visible = $this->building_visible_ids( $clinic_id );
+		return null === $visible || in_array( (int) ( $visit['clinician_id'] ?? 0 ), $visible, true );
+	}
+
 	private function permission( WP_REST_Request $request, array $caps = self::READ_CAPS ): bool|WP_Error {
 		$nonce = $request->get_header( 'X-WP-Nonce' );
 		if ( ! is_string( $nonce ) || ! wp_verify_nonce( $nonce, 'wp_rest' ) ) {

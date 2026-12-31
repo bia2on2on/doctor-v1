@@ -29,12 +29,9 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const MIDDLE_VERSION = '2026_09_26_0023';
-    // CPMS-20261224-086: OLD '2026_12_24_0035' -> NEW '2026_12_25_0038'
-    // for the immediate predecessor of the newly added 0039 head.
-    private const PENULTIMATE_VERSION = '2026_12_25_0038';
-    // The previous combined head was 0038; CPMS-20261224-086:
-    // OLD '2026_12_25_0038' -> NEW '2026_12_26_0039' after adding card_to_card.
-    private const LATEST_VERSION = '2026_12_26_0039';
+    // CPMS-20261224-177: the immediate predecessor of head 0040 is 0039.
+    private const PENULTIMATE_VERSION = '2026_12_26_0039';
+    private const LATEST_VERSION = '2026_12_26_0040';
 
     private const EXPECTED_ROLES = [
         'administrator',
@@ -166,11 +163,11 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
                     '2026_11_20_0033',
                     '2026_11_20_0034',
                     '2026_12_24_0035',
-                    // After 0035, the combined sequence continues with 0037 and 0038;
-                    // CPMS-20261224-086 adds 0039 after 0038 without changing earlier order.
+                    // After 0035, the combined sequence continues with 0037, 0038, 0039 and 0040.
                     '2026_12_24_0037',
                     '2026_12_25_0038',
                     '2026_12_26_0039',
+                    '2026_12_26_0040',
                 ],
                 $appliedFromMiddle
             );
@@ -192,10 +189,9 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
             self::assertSame($beforeAppt, $this->fetchAppointmentRow($db, $appt));
             self::assertSame($beforeVisit, $this->fetchVisitRow($db, $visit));
 
-            // Phase from N-1 -> head. CPMS-20261224-065 (combined tree): the head is
-            // 0039 rolls back to 0038, the immediate predecessor. The existing upgrade checks continue from that version.
+            // Phase from N-1 -> head. Roll back 0040 to its immediate predecessor 0039.
             self::assertSame(self::LATEST_VERSION, App::migrations()->rollbackOne());
-            self::assertSame('2026_12_25_0038', App::migrations()->currentVersion());
+            self::assertSame(self::PENULTIMATE_VERSION, App::migrations()->currentVersion());
             self::assertSame($beforeCounts, $this->countSeededGraphRows($db, $clinic));
 
             $appliedFromPenultimate = App::migrations()->migrate();
@@ -343,10 +339,9 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
         $this->didDdl = true;
 
         $this->withRealTables(function () use ($db): void {
-            // Case 1: stored level older than code. CPMS-20261224-065 (combined tree):
-            // The current head is 0039; one rollback leaves schema 0038 for this older-code case.
+            // Case 1: stored level older than code. One rollback leaves schema 0039.
             self::assertSame(self::LATEST_VERSION, App::migrations()->rollbackOne());
-            self::assertSame('2026_12_25_0038', App::migrations()->currentVersion());
+            self::assertSame(self::PENULTIMATE_VERSION, App::migrations()->currentVersion());
             self::assertTrue(App::migrations()->has_pending_migrations());
             $opWatermark = (int) $db->fetchValue(
                 'SELECT COALESCE(MAX(id), 0) FROM ' . $db->table('cpms_operational_logs')

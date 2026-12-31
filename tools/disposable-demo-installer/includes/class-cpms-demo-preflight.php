@@ -24,6 +24,7 @@ class Preflight {
 	public const OPERATIONAL_TABLES = array(
 		'cpms_appointments',
 		'cpms_audit_logs',
+		'cpms_building_finance_consents',
 		'cpms_building_staff_requests',
 		'cpms_building_totals_grants',
 		'cpms_clinic_holidays',
@@ -108,6 +109,7 @@ class Preflight {
 		'cpms_appointments',
 		'cpms_audit_logs',
 		'cpms_audit_seq',
+		'cpms_building_finance_consents',
 		'cpms_building_staff_requests',
 		'cpms_building_totals_grants',
 		'cpms_clinic_holidays',

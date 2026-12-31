@@ -74,7 +74,7 @@ final class ManagementPortalShell {
 		if ( '' === $base ) {
 			return;
 		}
-		$ver = defined( 'CPMS_VERSION' ) ? (string) CPMS_VERSION : '1.0.0';
+		$ver = defined( 'CPMS_VERSION' ) ? (string) CPMS_VERSION : '1.0.1';
 		wp_register_script(
 			self::CATALOG_JS_HANDLE,
 			$base . '/assets/js/cpms-catalog-fields.js',

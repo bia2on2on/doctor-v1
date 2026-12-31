@@ -179,6 +179,89 @@ body.cpms-doctor-portal-shell-body { margin: 0; font-family: Tahoma, Vazirmatn, 
                 <p><a class="cpms-doc-btn cpms-doc-btn--primary" href="<?php echo esc_url( admin_url() ); ?>">بازگشت به پیشخوان</a></p>
             </section>
         <?php else : ?>
+            <?php
+            // CPMS-20261224-167 — doctor own switch for building-manager finance
+            // reads. The trusted Clinic and organization are resolved before
+            // the consent row is read; the service repeats the write checks.
+            $cpms_bfc_uid       = get_current_user_id();
+            $cpms_bfc_clinician = null;
+            $cpms_bfc_org       = 0;
+            $cpms_bfc_row       = null;
+            if ( $cpms_bfc_uid > 0 ) {
+                $cpms_bfc_db          = \ClinicCore\Bootstrap\App::db();
+                $cpms_bfc_memberships = new \ClinicCore\Infrastructure\Repository\MembershipRepository( $cpms_bfc_db );
+                try {
+                    $cpms_bfc_clinician_id = $cpms_bfc_memberships->active_clinician_id_for_wp_user( $cpms_bfc_uid );
+                    if ( null !== $cpms_bfc_clinician_id ) {
+                        $cpms_bfc_clinician = $cpms_bfc_db->fetchRow(
+                            'SELECT id,clinic_id FROM ' . $cpms_bfc_db->table( 'cpms_clinicians' ) . ' WHERE id=%d AND wp_user_id=%d AND is_active=1',
+                            array( $cpms_bfc_clinician_id, $cpms_bfc_uid )
+                        );
+                    }
+                    if ( null !== $cpms_bfc_clinician ) {
+                        $cpms_bfc_scope = ( new \ClinicCore\Application\Scope\TrustedClinicEstablisher( $cpms_bfc_db, $cpms_bfc_memberships ) )
+                            ->establish_for_doctor_portal( $cpms_bfc_uid, (int) $cpms_bfc_clinician['clinic_id'], null );
+
+                        $cpms_bfc_clinic = $cpms_bfc_scope->clinic_id();
+                        $cpms_bfc_org    = (int) $cpms_bfc_scope->organization_id();
+                        if ( $cpms_bfc_clinic === (int) $cpms_bfc_clinician['clinic_id']
+                            && $cpms_bfc_memberships->clinician_participates_in( (int) $cpms_bfc_clinician['id'], $cpms_bfc_clinic )
+                            && $cpms_bfc_org > 0
+                            && \ClinicCore\Bootstrap\App::facility_setup_service()->is_medical_building( $cpms_bfc_org ) ) {
+                            $cpms_bfc_row = $cpms_bfc_db->fetchRow(
+                                'SELECT revoked_at FROM ' . $cpms_bfc_db->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d AND clinic_id=%d AND organization_id=%d',
+                                array( (int) $cpms_bfc_clinician['id'], $cpms_bfc_clinic, $cpms_bfc_org )
+                            );
+                        } else {
+                            $cpms_bfc_clinician = null;
+                        }
+                    }
+                } catch ( \Throwable ) {
+                    $cpms_bfc_clinician = null;
+                }
+            }
+            if ( null !== $cpms_bfc_clinician && $cpms_bfc_org > 0 ) {
+                $cpms_bfc_on = null !== $cpms_bfc_row && null === $cpms_bfc_row['revoked_at'];
+                ?>
+            <section class="cpms-doc-context" data-role="building-finance-consent">
+                <label>
+                    <input type="checkbox" id="cpms-bfc-toggle" data-clinician-id="<?php echo esc_attr( (string) $cpms_bfc_clinician['id'] ); ?>" data-clinic-id="<?php echo esc_attr( (string) $cpms_bfc_clinic ); ?>" data-organization-id="<?php echo esc_attr( (string) $cpms_bfc_org ); ?>" data-rest-root="<?php echo esc_url( $rest_root ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'wp_rest' ) ); ?>" <?php checked( $cpms_bfc_on ); ?>>
+                    مدیر ساختمان حساب‌های من را ببیند
+                </label>
+                <button type="button" class="cpms-doc-btn" id="cpms-bfc-save">ثبت</button>
+                <span id="cpms-bfc-status" role="status"></span>
+                <p>با روشن‌کردن این گزینه، مدیر ساختمان جمع دوره و بدهی‌های شما را فقط‌خواندنی می‌بیند؛ پرداخت‌ها را اصلاح یا ابطال نمی‌کند. هر وقت بخواهید خاموش کنید.</p>
+            </section>
+            <script>
+            document.getElementById('cpms-bfc-save').addEventListener('click', function () {
+                var box = document.getElementById('cpms-bfc-toggle');
+                var status = document.getElementById('cpms-bfc-status');
+                fetch(box.dataset.restRoot + '/doctor/building-finance-consent', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': box.dataset.nonce },
+                    body: JSON.stringify({
+                        clinician_id: parseInt(box.dataset.clinicianId, 10),
+                        clinic_id: parseInt(box.dataset.clinicId, 10),
+                        enabled: box.checked
+                    })
+                }).then(function (r) {
+                    return r.json().catch(function () { return null; }).then(function (payload) {
+                        var saved = payload && payload.data ? payload.data : null;
+                        if (!r.ok || !payload || payload.code || !saved
+                            || saved.enabled !== box.checked
+                            || parseInt(saved.clinician_id, 10) !== parseInt(box.dataset.clinicianId, 10)
+                            || parseInt(saved.clinic_id, 10) !== parseInt(box.dataset.clinicId, 10)
+                            || parseInt(saved.organization_id, 10) !== parseInt(box.dataset.organizationId, 10)) {
+                            throw new Error('consent save refused');
+                        }
+                        box.checked = saved.enabled;
+                        status.textContent = 'ثبت شد.';
+                    });
+                }).catch(function () { status.textContent = 'ثبت انجام نشد.'; });
+            });
+            </script>
+            <?php } ?>
             <div id="cpms-doctor-portal-app" data-cpms-doctor-portal="app">
                 <section class="cpms-doc-context" data-role="doctor-context" aria-live="polite">
                     <div class="cpms-doc-identity">

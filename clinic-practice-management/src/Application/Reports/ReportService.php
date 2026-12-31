@@ -143,6 +143,17 @@ final class ReportService
      *
      * @return list<string>
      */
+    /**
+     * CPMS-20261224-168 — finance-carrying report types (money aggregates).
+     * Dual-role building managers stay out of these types: aggregate rows
+     * carry no per-doctor split here, and the totals/overview surfaces
+     * carry consented reads instead.
+     */
+    public static function is_finance_type( string $type ): bool {
+        $kind = self::TYPES[ $type ]['kind'] ?? '';
+        return in_array( $kind, array( 'revenue', 'payment_methods', 'open_balances' ), true );
+    }
+
     public function type_ids( bool $print_export_only = false ): array {
         $ids = [];
         foreach ( self::TYPES as $id => $meta ) {
@@ -201,6 +212,12 @@ final class ReportService
                 403,
                 ['type' => $type, 'missing' => $missing]
             );
+        }
+
+        // CPMS-20261224-168: finance types stay closed to a dual-role
+        // building manager; other types keep the resolved scope below.
+        if ( self::is_finance_type( $type ) && null !== ( new \ClinicCore\Application\Finance\BuildingFinanceConsentService() )->restricted_clinician_ids( $actorUserId, $this->trustedClinicId() ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged).
+            throw ReportException::of( 'CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403, [ 'type' => $type ] );
         }
 
         $this->trustedClinicId();
@@ -531,9 +548,12 @@ final class ReportService
      */
     private function reportRevenue(string $scopeMode, ?int $clinicianId, array $range): array
     {
+        // CPMS-20261224-139 SK2-B — clinic conditions on both joins keep a
+        // stored payment whose invoice (or visit) sits in a foreign clinic
+        // outside this clinic money totals.
         $join = ' FROM ' . $this->db->table('cpms_payments') . ' pay
-                  JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id
-                  LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id';
+                  JOIN ' . $this->db->table( 'cpms_invoices' ) . ' inv ON inv.id = pay.invoice_id AND inv.clinic_id = pay.clinic_id
+                  LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id';
         $where = ' WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                      AND pay.paid_at >= %s AND pay.paid_at < %s';
         $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
@@ -544,22 +564,25 @@ final class ReportService
             $w .= ' AND v.clinician_id = %d';
             $p[] = (int) $clinicianId;
         }
+        $w  .= ' AND pay.status IN (%s, %s)';
+        $p[] = 'captured';
+        $p[] = 'refunded';
 
         $daily = $this->db->fetchAll(
             'SELECT DATE(pay.paid_at) AS day,
-                    SUM(CASE WHEN pay.status = %s THEN pay.amount ELSE 0 END) AS gross,
-                    SUM(CASE WHEN pay.status = %s THEN pay.refunded_amount ELSE 0 END) AS refunded,
-                    SUM(CASE WHEN pay.status = %s THEN 1 ELSE 0 END) AS payments' . $j . $w .
+                    SUM(pay.amount) AS gross,
+                    SUM(pay.refunded_amount) AS refunded,
+                    COUNT(*) AS payments' . $j . $w .
             ' GROUP BY DATE(pay.paid_at) ORDER BY day ASC LIMIT 400',
-            array_merge(['captured', 'refunded', 'captured'], $p)
+            $p
         );
 
         $byMethod = $this->db->fetchAll(
             'SELECT pay.method, COUNT(*) AS payments,
-                    SUM(CASE WHEN pay.status = %s THEN pay.amount ELSE 0 END) AS gross,
-                    SUM(CASE WHEN pay.status = %s THEN pay.refunded_amount ELSE 0 END) AS refunded' . $j . $w .
+                    SUM(pay.amount) AS gross,
+                    SUM(pay.refunded_amount) AS refunded' . $j . $w .
             ' GROUP BY pay.method ORDER BY gross DESC',
-            array_merge(['captured', 'refunded'], $p)
+            $p
         );
 
         $net = 0;
@@ -602,8 +625,8 @@ final class ReportService
     {
         $sql = 'SELECT pay.method, pay.status, COUNT(*) AS payments, SUM(pay.amount) AS amount
                 FROM ' . $this->db->table('cpms_payments') . ' pay
-                JOIN ' . $this->db->table('cpms_invoices') . ' inv ON inv.id = pay.invoice_id
-                LEFT JOIN ' . $this->db->table('cpms_visits') . ' v ON v.id = inv.visit_id
+                JOIN ' . $this->db->table( 'cpms_invoices' ) . ' inv ON inv.id = pay.invoice_id AND inv.clinic_id = pay.clinic_id
+                LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                   AND pay.paid_at >= %s AND pay.paid_at < %s';
         $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
@@ -611,11 +634,19 @@ final class ReportService
         $sql .= ' GROUP BY pay.method, pay.status ORDER BY pay.method ASC, pay.status ASC LIMIT 100';
 
         $rows = $this->db->fetchAll($sql, $params);
+        $gross    = 0.0;
+        $payments = 0;
+        foreach ( $rows as $row ) {
+            if ( in_array( (string) $row['status'], [ 'captured', 'refunded' ], true ) ) {
+                $gross    += (float) $row['amount'];
+                $payments += (int) $row['payments'];
+            }
+        }
 
         return [
             'summary' => [
-                'payments' => (int) $this->sumColumn($rows, 'payments'),
-                'gross' => $this->money($this->sumColumn($rows, 'amount')),
+                'payments' => $payments,
+                'gross'    => $this->money( $gross ),
             ],
             'rows' => array_map(static fn (array $r): array => [
                 'method' => (string) $r['method'],

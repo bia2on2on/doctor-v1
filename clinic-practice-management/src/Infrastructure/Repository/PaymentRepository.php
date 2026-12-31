@@ -120,11 +120,21 @@ final class PaymentRepository
      *
      * @return array{total: float, by_method: array<string, float>, refunded: float, count: int}
      */
-    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $own    = '';
         $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
-        if ( null !== $only_clinician_id ) {
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own = ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own          = ' AND invoice_id IN (SELECT i.id FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_visits' ) . ' ov ON ov.id = i.visit_id WHERE ov.clinician_id IN (' . $placeholders . '))';
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        } elseif ( null !== $only_clinician_id ) {
             $own      = ' AND invoice_id IN (SELECT i.id FROM ' . $this->db->table( 'cpms_invoices' ) . ' i JOIN ' . $this->db->table( 'cpms_visits' ) . ' ov ON ov.id = i.visit_id WHERE ov.clinician_id = %d)';
             $params[] = $only_clinician_id;
         }
@@ -189,11 +199,22 @@ final class PaymentRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function forRange( int $clinicId, string $fromDate, string $toDate, int $limit = 200, ?int $only_clinician_id = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+    public function forRange( int $clinicId, string $fromDate, string $toDate, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $own    = '';
         $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
-        if ( null !== $only_clinician_id ) {
+        if ( null !== $clinician_ids ) {
+            if ( array() === $clinician_ids ) {
+                $own = ' AND 1=0';
+            } else {
+                $placeholders = implode( ',', array_fill( 0, count( $clinician_ids ), '%d' ) );
+                $own          = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id = %d AND ov.clinician_id IN (' . $placeholders . '))';
+                $params[]     = (int) func_get_arg( 0 );
+                foreach ( $clinician_ids as $clinician_id ) {
+                    $params[] = (int) $clinician_id;
+                }
+            }
+        } elseif ( null !== $only_clinician_id ) {
             $own      = ' AND inv.visit_id IN (SELECT ov.id FROM ' . $this->db->table( 'cpms_visits' ) . ' ov WHERE ov.clinic_id = inv.clinic_id AND ov.clinician_id = %d)';
             $params[] = $only_clinician_id;
         }
@@ -207,5 +228,13 @@ final class PaymentRepository
             ' ORDER BY pay.id DESC LIMIT %d',
             $params
         ) ?: [];
+    }
+
+    /**
+     * @param list<int>|null $clinician_ids
+     * @return list<array<string, mixed>>
+     */
+    public function for_range( int $clinic_id, string $from_date, string $to_date, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
+        return $this->forRange( $clinic_id, $from_date, $to_date, $limit, $only_clinician_id, $clinician_ids );
     }
 }

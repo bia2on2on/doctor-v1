@@ -164,6 +164,59 @@ final class FinanceController extends RestBase
             ],
         ]);
 
+        // ================= اصلاح مبلغ پرداخت (CPMS-20261224-152) =================
+        // مرزِ Clinic-scoped مثل void/refund؛ کلیدِ Idempotency در هدر، جلوی ثبت دوباره را می‌گیرد.
+        $correct_cap = RolesAndCapabilities::PAYMENT_CORRECT;
+        register_rest_route(
+            self::NS,
+            '/payments/(?P<id>\d+)/correct',
+            [
+                [
+                    'methods'             => WP_REST_Server::CREATABLE,
+                    'callback'            => function ( WP_REST_Request $r ): WP_REST_Response|WP_Error {
+                        $key = $this->idempotencyKey( $r );
+                        if ( $key === null ) {
+                            return $this->error( 'CLINIC_VALIDATION_FAILED', 400, 'هدر Idempotency-Key (UUID) برای اصلاح مبلغ پرداخت الزامی است' );
+                        }
+
+                        return $this->staff(
+                            $r,
+                            null,
+                            fn () => $this->finance->correctPayment( $this->userId( $r ), (int) $r['id'], $this->body( $r ), $key )
+                        );
+                    },
+                    'permission_callback' => fn ( WP_REST_Request $r ) => $this->perm_clinic_cap( $r, $correct_cap ),
+                    'args'                => [
+                        'amount' => [ 'required' => true, 'type' => 'number' ],
+                        'reason' => [ 'required' => true, 'type' => 'string' ],
+                    ],
+                ],
+            ]
+        );
+
+        // ================= ابطال بدون جایگزین (CPMS-20261224-158) =================
+        // مرزِ Clinic-scoped با مجوزِ اصلاح مبلغ؛ دلیلِ ابطال الزام است و تاریخِ
+        // پرداخت مانع نیست (ابطالِ اشتباهِ روزهای گذشته بدون مبلغِ جایگزین).
+        $void_correction_cap = RolesAndCapabilities::PAYMENT_CORRECT;
+        register_rest_route(
+            self::NS,
+            '/payments/(?P<id>\d+)/void-correction',
+            [
+                [
+                    'methods'             => WP_REST_Server::CREATABLE,
+                    'callback'            => fn ( WP_REST_Request $r ): WP_REST_Response|WP_Error => $this->staff(
+                        $r,
+                        null,
+                        fn () => $this->finance->voidPaymentByCorrection( $this->userId( $r ), (int) $r['id'], (string) $r->get_param( 'reason' ) )
+                    ),
+                    'permission_callback' => fn ( WP_REST_Request $r ) => $this->perm_clinic_cap( $r, $void_correction_cap ),
+                    'args'                => [
+                        'reason' => [ 'required' => true, 'type' => 'string' ],
+                    ],
+                ],
+            ]
+        );
+
         // ================= D15 — اصلاح (Credit/Debit) =================
         // اصلاح فاکتور نیز مثل void/refund یک عملیات مالی حساسِ قابل واگذاری است:
         // مجوز در همین مرز Clinic-scoped است، نه Capability سراسریِ وردپرس.
@@ -209,11 +262,17 @@ final class FinanceController extends RestBase
                 'callback' => fn (WP_REST_Request $r) => $this->staff(
                     $r,
                     RolesAndCapabilities::FINANCE_READ,
-                    fn () => $this->finance->summary($this->userId($r), $r->get_param('from'), $r->get_param('to'))
+                    fn () => $this->finance->summary( $this->userId( $r ), $r->get_param( 'from' ), $r->get_param( 'to' ), array_intersect_key( $r->get_params(), array_flip( array( 'page', 'search', 'start', 'end', 'patient', 'exclude_visit' ) ) ) )
                 ),
                 'permission_callback' => fn (WP_REST_Request $r)
                     => $this->permCap($r, RolesAndCapabilities::FINANCE_READ),
                 'args' => [
+                    'page'          => array( 'type' => 'integer', 'minimum' => 1 ),
+                    'search'        => array( 'type' => 'string', 'maxLength' => 190 ),
+                    'patient'       => array( 'type' => 'integer', 'minimum' => 1 ),
+                    'exclude_visit' => array( 'type' => 'integer', 'minimum' => 1 ),
+                    'start'         => array( 'type' => 'string', 'format' => 'date' ),
+                    'end'           => array( 'type' => 'string', 'format' => 'date' ),
                     'from' => ['required' => false, 'type' => 'string', 'format' => 'date'],
                     'to' => ['required' => false, 'type' => 'string', 'format' => 'date'],
                 ],
