@@ -631,15 +631,17 @@ final class ReportService
         $sql .= ' GROUP BY pay.method, pay.status ORDER BY pay.method ASC, pay.status ASC LIMIT 100';
 
         $rows = $this->db->fetchAll($sql, $params);
-        $counted_rows = array_values(array_filter(
-            $rows,
-            static fn (array $row): bool => in_array((string) $row['status'], ['captured', 'refunded'], true)
-        ));
+        $gross = 0.0;
+        foreach ( $rows as $row ) {
+            if ( in_array( (string) $row['status'], [ 'captured', 'refunded' ], true ) ) {
+                $gross += (float) $row['amount'];
+            }
+        }
 
         return [
             'summary' => [
                 'payments' => (int) $this->sumColumn($rows, 'payments'),
-                'gross' => $this->money($this->sumColumn($counted_rows, 'amount')),
+                'gross'    => $this->money( $gross ),
             ],
             'rows' => array_map(static fn (array $r): array => [
                 'method' => (string) $r['method'],

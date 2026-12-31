@@ -63,8 +63,14 @@ def norm(value):
     return "".join(output)
 
 
+def annotation_text(value):
+    """Keep workflow-command details bounded and on one annotation line."""
+    text = str(value or "")
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")[:1000]
+
+
 def note(kind, message):
-    print(f"::{kind}::{message}", flush=True)
+    print(f"::{kind}::{annotation_text(message)}", flush=True)
 
 
 def check(label, condition, detail=""):
@@ -74,7 +80,7 @@ def check(label, condition, detail=""):
     RESULTS.append({"width": CURRENT_WIDTH, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)})
     if not ok:
         FAILURES.append(f"w{CURRENT_WIDTH} {label}")
-        note("error", f"[browser-consent] FAIL w{CURRENT_WIDTH} {label}")
+        note("error", f"[browser-consent] FAIL w{CURRENT_WIDTH} {label}{suffix}")
     return ok
 
 
