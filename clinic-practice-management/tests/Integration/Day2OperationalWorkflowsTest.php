@@ -502,6 +502,69 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         self::assertSame(403, $denied->get_status());
     }
 
+    public function testFinanceReconciliationIncludesRefundedPaymentsAtPaidAt(): void
+    {
+        $org     = $this->insertOrg('D2 Refund Org');
+        $clinicA = $this->insertClinic('D2 Refund Clinic', $org);
+        $locA    = $this->insertLocation($clinicA, 'D2 Refund Loc', 1);
+        $accountant = $this->makeUser('d2r_acc', 'subscriber');
+        cpms_test_seed_membership($accountant, $clinicA, 'cpms_accountant');
+
+        $docUser = $this->makeUser('d2r_doc', 'subscriber');
+        $clinician = $this->insertClinician('دکتر بازپرداخت', $clinicA, 1, $docUser);
+        $patient = $this->insertPatient($clinicA, 'REFUND');
+        $today = $this->localDate(self::TZ);
+        $nowUtc = App::db()->nowUtcSql();
+        $visit = $this->insertVisitWithStatus($clinicA, $locA, $patient, $clinician, $today, 'consultation_completed', 0);
+        $invoice = $this->insertInvoice($clinicA, $locA, $patient, $visit, $docUser, 'INV-D2R-1', '1000000.00', '0.00', '1000000.00', 'open');
+
+        $payRepo = new PaymentRepository(App::db());
+        $rows = [
+            ['PAY-D2R-FULL', '200000.00', '200000.00', 'refunded', $today . ' 12:00:00.000', $today . ' 12:00:00.000'],
+            ['PAY-D2R-PART', '100000.00', '40000.00', 'captured', $today . ' 12:00:00.000', $today . ' 12:00:00.000'],
+            ['PAY-D2R-DATED', '300000.00', '300000.00', 'refunded', $today . ' 12:00:00.000', '2000-01-01 00:00:00.000'],
+            ['PAY-D2R-VOID', '50000.00', '0.00', 'voided', $today . ' 12:00:00.000', $today . ' 12:00:00.000'],
+        ];
+        foreach ($rows as $row) {
+            [$number, $amount, $refunded, $status, $paidAt, $createdAt] = $row;
+            $payRepo->insert($clinicA, [
+                'location_id' => $locA,
+                'payment_number' => $number,
+                'invoice_id' => $invoice,
+                'patient_id' => $patient,
+                'amount' => $amount,
+                'refunded_amount' => $refunded,
+                'method' => 'cash',
+                'status' => $status,
+                'voided_at' => 'voided' === $status ? $nowUtc : null,
+                'void_reason' => 'voided' === $status ? 'reconciliation fixture' : null,
+                'idempotency_key' => 'idem-d2r-' . $number,
+                'received_by_wp_user_id' => $docUser,
+                'paid_at' => $paidAt,
+                'created_at' => $createdAt,
+            ]);
+        }
+
+        wp_set_current_user($accountant);
+        $headers = ['X-CPMS-Clinic-Id' => (string) $clinicA, 'X-CPMS-Location-Id' => (string) $locA];
+        $response = $this->dispatch('GET', '/clinic/v1/staff/portal/finance/reconciliation', ['from' => $today, 'to' => $today], $headers);
+        self::assertSame(200, $response->get_status(), 'refund reconciliation must load: ' . $this->errCode($response));
+        $data = $this->payload($response);
+        $totals = (array) ($data['totals'] ?? []);
+        self::assertSame(3, $totals['captured_count']);
+        self::assertSame('60000.00', $totals['captured_total']);
+        self::assertSame('60000.00', $totals['cash_total']);
+
+        $payments = (array) ($data['payments'] ?? []);
+        $numbers = array_column($payments, 'payment_number');
+        sort($numbers);
+        self::assertSame(['PAY-D2R-DATED', 'PAY-D2R-FULL', 'PAY-D2R-PART'], $numbers);
+        foreach ($payments as $payment) {
+            self::assertSame($today, $payment['payment_date'] ?? '');
+        }
+        self::assertStringNotContainsString('PAY-D2R-VOID', (string) wp_json_encode($data));
+    }
+
     public function testSubscriberDoctorMedicalHistoryEnforcesScopedGrantsDenyOverridesSecondClinicianAndCrossClinic(): void
     {
         $org     = $this->insertOrg('P1 SubDoc Org');

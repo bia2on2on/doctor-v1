@@ -564,7 +564,7 @@ final class ReportService
             $w .= ' AND v.clinician_id = %d';
             $p[] = (int) $clinicianId;
         }
-        $w .= ' AND pay.status IN (%s, %s)';
+        $w  .= ' AND pay.status IN (%s, %s)';
         $p[] = 'captured';
         $p[] = 'refunded';
 
@@ -634,11 +634,11 @@ final class ReportService
         $sql .= ' GROUP BY pay.method, pay.status ORDER BY pay.method ASC, pay.status ASC LIMIT 100';
 
         $rows = $this->db->fetchAll($sql, $params);
-        $gross = 0.0;
+        $gross    = 0.0;
         $payments = 0;
         foreach ( $rows as $row ) {
             if ( in_array( (string) $row['status'], [ 'captured', 'refunded' ], true ) ) {
-                $gross += (float) $row['amount'];
+                $gross    += (float) $row['amount'];
                 $payments += (int) $row['payments'];
             }
         }

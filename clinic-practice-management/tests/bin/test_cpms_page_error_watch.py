@@ -151,6 +151,25 @@ class AttachTest(unittest.TestCase):
         self.assertEqual("console", records[0]["kind"])
         self.assertTrue(records[0]["plugin"])
 
+    def test_console_source_digest_uses_the_exact_location(self):
+        page = FakePage("http://host/wp-admin/admin.php?page=cpms-finance")
+        records = watch.attach(page, [])
+        page.console("Failed to load resource", PLUGIN_JS)
+
+        self.assertEqual(watch.url_digest(PLUGIN_JS), records[0]["source_sha256"])
+        self.assertNotIn("?ver=1.2.3", records[0]["source"])
+
+    def test_context_is_captured_when_the_error_arrives(self):
+        page = FakePage("http://host/wp-admin/admin.php?page=cpms-finance")
+        context = {"width": 390, "step": "dual-role off", "user": "dual-role manager"}
+        records = watch.attach(page, [], context=lambda: dict(context))
+        page.console("Failed to load resource", CORE_JS)
+        context["width"] = 1280
+
+        self.assertEqual(390, records[0]["width"])
+        self.assertEqual("dual-role off", records[0]["step"])
+        self.assertEqual("dual-role manager", records[0]["user"])
+
     def test_non_error_console_entries_are_ignored(self):
         page = FakePage("http://host/wp-admin/profile.php")
         records = watch.attach(page, [])

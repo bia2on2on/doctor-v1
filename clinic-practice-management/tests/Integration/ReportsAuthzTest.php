@@ -692,7 +692,7 @@ final class ReportsAuthzTest extends WP_UnitTestCase
             $wpdb->prefix . 'cpms_payments',
             [
                 'clinic_id' => 1,
-                'payment_number' => 'PAY-RP-ARITH-' . $suffix,
+                'payment_number' => 'PAY-RP-AR-' . $suffix,
                 'invoice_id' => $this->invoiceAId,
                 'patient_id' => $this->patientAId,
                 'amount' => $amount,
@@ -708,7 +708,7 @@ final class ReportsAuthzTest extends WP_UnitTestCase
                 'created_at' => '2026-01-01 00:00:00.000',
             ]
         );
-        $this->assertSame(1, $inserted);
+        $this->assertSame(1, $inserted, 'fixture insert expected=1 actual=' . var_export($inserted, true) . ' payment_number=PAY-RP-AR-' . $suffix . ' SQL error=' . $wpdb->last_error);
 
         return (int) $wpdb->insert_id;
     }

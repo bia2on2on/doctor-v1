@@ -517,7 +517,7 @@ final class FinancePortalController extends RestBase {
 			$own = null === $own_limit ? '' : ' AND v.clinician_id = ' . (int) $own_limit;
 		}
 
-		// Aggregate captured payments in the Location-local window.
+		// Aggregate live payments in the Location-local window.
 		$payment_agg_rows = $db->fetchAll(
 			'SELECT p.method, COUNT(*) AS cnt,'
 			. ' COALESCE(SUM(p.amount - COALESCE(p.refunded_amount, 0)), 0) AS net_amount'
@@ -527,9 +527,9 @@ final class FinancePortalController extends RestBase {
 			. ' WHERE p.clinic_id = %d AND v.location_id = %d'
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
-			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. " AND p.status IN ('captured', 'refunded') AND p.voided_at IS NULL AND i.voided_at IS NULL"
 			. $own
-			. ' AND p.created_at >= %s AND p.created_at < %s'
+			. ' AND p.paid_at >= %s AND p.paid_at < %s'
 			. ' GROUP BY p.method',
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
@@ -573,19 +573,19 @@ final class FinancePortalController extends RestBase {
 			array( $clinic_id, $location_id, $location_id, $utc_start, $utc_end )
 		);
 
-		// Bounded PHI-free captured payment ledger rows.
+		// Bounded PHI-free live payment ledger rows.
 		$ledger_rows = $db->fetchAll(
-			'SELECT p.payment_number, p.method, p.amount, p.refunded_amount, p.created_at, i.invoice_number, i.currency'
+			'SELECT p.payment_number, p.method, p.amount, p.refunded_amount, p.paid_at, i.invoice_number, i.currency'
 			. ' FROM ' . $db->table( 'cpms_payments' ) . ' p'
 			. ' INNER JOIN ' . $db->table( 'cpms_invoices' ) . ' i ON i.id = p.invoice_id AND i.clinic_id = p.clinic_id'
 			. ' INNER JOIN ' . $db->table( 'cpms_visits' ) . ' v ON v.id = i.visit_id AND v.clinic_id = i.clinic_id'
 			. ' WHERE p.clinic_id = %d AND v.location_id = %d'
 			. ' AND ( p.location_id IS NULL OR p.location_id = %d )'
 			. ' AND ( i.location_id IS NULL OR i.location_id = %d )'
-			. " AND p.status = 'captured' AND p.voided_at IS NULL AND i.voided_at IS NULL"
+			. " AND p.status IN ('captured', 'refunded') AND p.voided_at IS NULL AND i.voided_at IS NULL"
 			. $own
-			. ' AND p.created_at >= %s AND p.created_at < %s'
-			. ' ORDER BY p.created_at DESC, p.id DESC'
+			. ' AND p.paid_at >= %s AND p.paid_at < %s'
+			. ' ORDER BY p.paid_at DESC, p.id DESC'
 			. ' LIMIT %d',
 			array( $clinic_id, $location_id, $location_id, $location_id, $utc_start, $utc_end, self::RESULT_LIMIT + 1 )
 		);
@@ -600,7 +600,7 @@ final class FinancePortalController extends RestBase {
 		$payments = array();
 		foreach ( $ledger_rows as $lrow ) {
 			$net_row_cents = max( 0, $this->cents( $lrow['amount'] ?? 0 ) - $this->cents( $lrow['refunded_amount'] ?? 0 ) );
-			$local_dt      = ( new DateTimeImmutable( (string) $lrow['created_at'], $utc_zone ) )->setTimezone( $timezone );
+			$local_dt      = ( new DateTimeImmutable( (string) $lrow['paid_at'], $utc_zone ) )->setTimezone( $timezone );
 			$local_ymd     = $local_dt->format( 'Y-m-d' );
 			$method_val    = (string) ( $lrow['method'] ?? 'other' );
 			if ( ! in_array( $method_val, self::READABLE_PAYMENT_METHODS, true ) ) {

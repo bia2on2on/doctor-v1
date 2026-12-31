@@ -21,6 +21,8 @@ if BIN_DIR not in sys.path:
 
 from cpms_page_error_watch import attach as attach_error_watch
 from cpms_page_error_watch import format_line as format_error_watch
+from cpms_page_error_watch import page_path as error_page_path
+from cpms_page_error_watch import url_digest
 
 BASE = os.environ.get("BASE", "http://localhost:8080").rstrip("/")
 OUT = os.environ.get("OUT", "/tmp/acc/browser-consent")
@@ -52,6 +54,9 @@ RESULTS = []
 FAILURES = []
 PAGE_ERRORS = []
 CURRENT_WIDTH = 0
+CURRENT_STEP = "setup"
+EXPECTED_REFUSALS = []
+ACCEPTED_REFUSALS = []
 
 
 def norm(value):
@@ -80,14 +85,15 @@ def note(kind, message):
     print(f"::{kind}::{annotation_text(message)}", flush=True)
 
 
-def check(label, condition, detail=""):
+def check(label, condition, detail="", width=None):
+    width = CURRENT_WIDTH if width is None else width
     ok = bool(condition)
     suffix = f" {detail}" if detail else ""
-    print(f"[browser-consent] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{suffix}", flush=True)
-    RESULTS.append({"width": CURRENT_WIDTH, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)})
+    print(f"[browser-consent] {'PASS' if ok else 'FAIL'} w{width} {label}{suffix}", flush=True)
+    RESULTS.append({"width": width, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)})
     if not ok:
-        FAILURES.append(f"w{CURRENT_WIDTH} {label}")
-        note("error", f"[browser-consent] FAIL w{CURRENT_WIDTH} {label}{suffix}")
+        FAILURES.append(f"w{width} {label}")
+        note("error", f"[browser-consent] FAIL w{width} {label}{suffix}")
     return ok
 
 
@@ -118,55 +124,59 @@ def login(page, username, password, tag):
         return False, str(exc)
 
 
+def watch_context(user):
+    return lambda: {"width": CURRENT_WIDTH, "step": CURRENT_STEP, "user": user}
+
+
 def manager_session(browser, width, height):
-    manager_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    manager_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     manager_page = manager_ctx.new_page()
-    attach_error_watch(manager_page, PAGE_ERRORS)
+    attach_error_watch(manager_page, PAGE_ERRORS, context=watch_context("clinic manager"))
     ok, detail = login(manager_page, CMGR_USER, CMGR_PASS, "clinic-manager")
     check(f"clinic-manager login w{width}", ok, detail)
     return manager_ctx, manager_page
 
 
 def readonly_session(browser, width, height):
-    readonly_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    readonly_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     readonly_page = readonly_ctx.new_page()
-    attach_error_watch(readonly_page, PAGE_ERRORS)
+    attach_error_watch(readonly_page, PAGE_ERRORS, context=watch_context("read-only manager"))
     ok, detail = login(readonly_page, READONLY_USER, READONLY_PASS, "readonly-manager")
     check(f"read-only manager login w{width}", ok, detail)
     return readonly_ctx, readonly_page
 
 
 def building_session(browser, width, height):
-    building_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    building_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     building_page = building_ctx.new_page()
-    attach_error_watch(building_page, PAGE_ERRORS)
+    attach_error_watch(building_page, PAGE_ERRORS, context=watch_context("building manager"))
     ok, detail = login(building_page, BMGR_USER, BMGR_PASS, "building-manager")
     check(f"building-manager login w{width}", ok, detail)
     return building_ctx, building_page
 
 
 def dual_session(browser, width, height):
-    dual_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    dual_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     dual_page = dual_ctx.new_page()
-    attach_error_watch(dual_page, PAGE_ERRORS)
+    attach_error_watch(dual_page, PAGE_ERRORS, context=watch_context("dual-role manager"))
     ok, detail = login(dual_page, DUAL_USER, DUAL_PASS, "dual-manager")
     check(f"dual-role manager login w{width}", ok, detail)
     return dual_ctx, dual_page
 
 
 def doctor_session(browser, width, height):
-    doctor_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    doctor_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     doctor_page = doctor_ctx.new_page()
-    attach_error_watch(doctor_page, PAGE_ERRORS)
+    attach_error_watch(doctor_page, PAGE_ERRORS, context=watch_context("doctor"))
     ok, detail = login(doctor_page, DOCA_USER, DOCA_PASS, "doctor-a")
     check(f"doctor consent login w{width}", ok, detail)
     return doctor_ctx, doctor_page
 
 
 def secretary_session(browser, width, height):
-    secretary_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
+    secretary_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR", reduced_motion="reduce")
     secretary_page = secretary_ctx.new_page()
-    attach_error_watch(secretary_page, PAGE_ERRORS)
+    attach_error_watch(secretary_page, PAGE_ERRORS, context=watch_context("secretary"))
     ok, detail = login(secretary_page, SEC_USER, SEC_PASS, "secretary")
     check(f"secretary login w{width}", ok, detail)
     return secretary_ctx, secretary_page
@@ -254,7 +264,7 @@ def rest_request(page, method, path, body=None, extra_headers=None):
             if (body !== null) options.body = JSON.stringify(body);
             const response = await fetch(url, options);
             const payload = await response.json().catch(() => null);
-            return {status: response.status, payload, url};
+            return {status: response.status, payload, url, response_url: response.url};
         }""",
         {
             "method": method,
@@ -264,6 +274,28 @@ def rest_request(page, method, path, body=None, extra_headers=None):
             "clinicId": CLINIC_ID,
         },
     )
+
+
+def expect_refusal(result, label, page, method, user, width):
+    payload = result.get("payload") or {}
+    ok = result.get("status") == 403 and payload.get("code") == "CLINIC_PERMISSION_DENIED"
+    request_url = str(result.get("url") or "")
+    response_url = str(result.get("response_url") or "")
+    if ok:
+        EXPECTED_REFUSALS.append({
+            "step": CURRENT_STEP,
+            "user": user,
+            "width": width,
+            "page": error_page_path(page.url),
+            "method": method,
+            "url": request_url,
+            "response_url": response_url,
+            "digests": list(dict.fromkeys(
+                url_digest(value) for value in (request_url, response_url) if value
+            )),
+        })
+    detail = f"status={result.get('status')} code={payload.get('code')} url={request_url}"
+    return check(label, ok, detail, width=width)
 
 
 def response_data(response):
@@ -794,12 +826,7 @@ def item_b(page, width, phase):
     shot(page, f"itemB-finance-{phase}-{width}")
 
     report = rest_request(page, "GET", f"reports/revenue?from={today}&to={today}")
-    payload = report.get("payload") or {}
-    check(
-        f"{tag} finance report REST refused",
-        report.get("status") == 403 and payload.get("code") == "CLINIC_PERMISSION_DENIED",
-        f"status={report.get('status')} payload={payload}",
-    )
+    expect_refusal(report, f"{tag} finance report REST refused", page, "GET", "dual-role manager", width)
     report_url = BASE + f"/wp-admin/admin.php?page=cpms-reports&report_type=revenue&from={today}&to={today}"
     if CLINIC_ID:
         report_url += f"&clinic_id={CLINIC_ID}"
@@ -1035,12 +1062,7 @@ def item_g(page, width):
     if width == 1280:
         headers = {"Idempotency-Key": f"00000000-0000-4000-8000-{width:012d}"}
         refused = rest_request(page, "POST", f"payments/{payment_id}/correct", {"amount": 651, "reason": "read-only manager probe"}, headers)
-        payload = refused.get("payload") or {}
-        check(
-            f"{tag} server refuses correction",
-            refused.get("status") == 403 and payload.get("code") == "CLINIC_PERMISSION_DENIED",
-            f"status={refused.get('status')} payload={payload}",
-        )
+        expect_refusal(refused, f"{tag} server refuses correction", page, "POST", "read-only manager", width)
         _result, after = invoice_state(page, "a")
         after_target = payment(after, payment_number)
         check(
@@ -1100,6 +1122,42 @@ def emit_width_summary(width):
         note("notice", f"[browser-consent] w{width} FAILED: none")
 
 
+def consume_expected_refusals():
+    remaining = []
+    used = set()
+    for error in PAGE_ERRORS:
+        match = None
+        message = str(error.get("message") or "")
+        if error.get("kind") == "console" and "status of 403 (Forbidden)" in message:
+            for index, probe in enumerate(EXPECTED_REFUSALS):
+                if index in used:
+                    continue
+                if (
+                    error.get("source_sha256") in probe["digests"]
+                    and error.get("page") == probe["page"]
+                    and error.get("step") == probe["step"]
+                    and error.get("user") == probe["user"]
+                    and error.get("width") == probe["width"]
+                ):
+                    match = index
+                    break
+        if match is None:
+            remaining.append(error)
+            continue
+        used.add(match)
+        probe = EXPECTED_REFUSALS[match]
+        accepted = {key: value for key, value in probe.items() if key != "digests"}
+        accepted["error"] = format_error_watch(error)
+        ACCEPTED_REFUSALS.append(accepted)
+        note(
+            "notice",
+            "[browser-consent] accepted intentional refusal "
+            f"w{probe['width']} step={probe['step']} user={probe['user']} "
+            f"method={probe['method']} url={probe['url']} status=403",
+        )
+    PAGE_ERRORS[:] = remaining
+
+
 def run_step(label, function):
     try:
         function()
@@ -1108,20 +1166,20 @@ def run_step(label, function):
 
 
 def main():
-    global CURRENT_WIDTH
+    global CURRENT_WIDTH, CURRENT_STEP
     os.makedirs(OUT, exist_ok=True)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
             for width, height in ((1280, 800), (390, 844)):
                 CURRENT_WIDTH = width
+                CURRENT_STEP = f"w{width} session setup"
                 sessions = {}
                 try:
                     sessions = make_sessions(browser, width, height)
                 except Exception as exc:  # noqa: BLE001
                     check(f"w{width} session setup", False, f"{type(exc).__name__}: {exc}")
                     close_sessions(sessions)
-                    emit_width_summary(width)
                     continue
                 manager = sessions["manager"][1]
                 readonly = sessions["readonly"][1]
@@ -1149,14 +1207,31 @@ def main():
                     (f"w{width} secretary mutations item", lambda: item_f(secretary, width, mutate=width == 1280)),
                 ])
                 for label, function in steps:
+                    CURRENT_STEP = label
                     run_step(label, function)
+                CURRENT_STEP = f"w{width} cleanup"
                 close_sessions(sessions)
-                emit_width_summary(width)
         finally:
             browser.close()
+    consume_expected_refusals()
     for error in PAGE_ERRORS:
-        check("browser page errors", False, format_error_watch(error))
-    summary = {"results": RESULTS, "failures": FAILURES, "pageerrors": PAGE_ERRORS}
+        width = error.get("width") or CURRENT_WIDTH
+        step = error.get("step") or "unknown"
+        user = error.get("user") or "unknown"
+        check(
+            f"browser page errors {step}",
+            False,
+            f"user={user} {format_error_watch(error)}",
+            width=width,
+        )
+    for width in (1280, 390):
+        emit_width_summary(width)
+    summary = {
+        "results": RESULTS,
+        "failures": FAILURES,
+        "pageerrors": PAGE_ERRORS,
+        "accepted_refusals": ACCEPTED_REFUSALS,
+    }
     with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
     if FAILURES:

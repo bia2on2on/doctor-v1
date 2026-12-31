@@ -22,6 +22,7 @@ token-like values removed) and the page path. Nothing here replaces or weakens
 an existing check: the caller keeps its own gates and only gains these lines.
 """
 
+import hashlib
 import re
 from urllib.parse import urlparse
 
@@ -94,6 +95,10 @@ def is_plugin_source(sources):
     return any(PLUGIN_ASSETS_PREFIX in str(item or "") for item in sources)
 
 
+def url_digest(value):
+    return hashlib.sha256(str(value or "").encode("utf-8")).hexdigest()
+
+
 def record(kind, message, sources, page_url):
     """Normalize one captured error into the record shape used by `report`."""
     clean_sources = []
@@ -101,7 +106,7 @@ def record(kind, message, sources, page_url):
         clean = sanitize_url(item)
         if clean and clean not in clean_sources:
             clean_sources.append(clean)
-    return {
+    item = {
         "kind": kind,
         "message": sanitize_message(message),
         "sources": clean_sources,
@@ -109,10 +114,18 @@ def record(kind, message, sources, page_url):
         "page": page_path(page_url),
         "plugin": is_plugin_source(sources),
     }
+    if sources and sources[0]:
+        item["source_sha256"] = url_digest(sources[0])
+    return item
 
 
-def attach(page, records):
+def attach(page, records, context=None):
     """Attach the unfiltered listener pair to `page` and append to `records`."""
+    def emit(item):
+        if context is not None:
+            item.update(context() or {})
+        records.append(item)
+
     def on_pageerror(error):
         text = " ".join(
             str(part or "")
@@ -126,7 +139,7 @@ def attach(page, records):
         message = " ".join(
             part for part in (getattr(error, "name", ""), getattr(error, "message", "")) if part
         )
-        records.append(record("pageerror", message or text, sources, page.url))
+        emit(record("pageerror", message or text, sources, page.url))
 
     def on_console(message):
         if getattr(message, "type", "") != "error":
@@ -137,7 +150,7 @@ def attach(page, records):
         except Exception:  # a location getter must never break the journey
             location = {}
         source = location.get("url", "") if isinstance(location, dict) else ""
-        records.append(record("console", message.text, [source], page.url))
+        emit(record("console", message.text, [source], page.url))
 
     page.on("pageerror", on_pageerror)
     page.on("console", on_console)
