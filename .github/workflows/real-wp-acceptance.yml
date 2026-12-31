@@ -1369,6 +1369,11 @@ jobs:
           cat /tmp/acc/browser-consent.log
           if [ "$RC" -ne 0 ]; then echo "::error::browser finance consent checks failed (rc=$RC)"; exit "$RC"; fi
 
+      - name: Browser payment-reference warning and database checks (1280 + 390)
+        env:
+          BASE: ${{ env.WP_URL }}
+        run: python3 clinic-practice-management/tests/browser/rwp-payment-warning.py
+
       - name: Upload screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

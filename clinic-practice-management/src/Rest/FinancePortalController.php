@@ -968,7 +968,7 @@ final class FinancePortalController extends RestBase {
 			'method' => $method,
 		);
 		if ( isset( $params['transaction_ref'] ) && ( is_string( $params['transaction_ref'] ) || is_numeric( $params['transaction_ref'] ) ) ) {
-			$payload['transaction_ref'] = $params['transaction_ref'];
+			$payload['transaction_ref']   = $params['transaction_ref'];
 			$payload['confirm_reference'] = true === ( $params['confirm_reference'] ?? false );
 		}
 

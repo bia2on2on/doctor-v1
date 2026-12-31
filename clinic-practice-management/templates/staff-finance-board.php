@@ -1009,14 +1009,19 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         return enqueue(function () {
             var endpoint = '/staff/portal/finance/invoices/' + Number(state.selectedInvoice) + '/payments';
             return request(endpoint, 'POST', body, { 'Idempotency-Key': key }).then(function (result) {
-                if (!result.ok && result.body && result.body.code === 'CLINIC_REFERENCE_CONFIRMATION' && window.confirm(result.body.message)) {
-                    body.confirm_reference = true;
-                    return request(endpoint, 'POST', body, { 'Idempotency-Key': key });
+                if (!result.ok && result.body && result.body.code === 'CLINIC_REFERENCE_CONFIRMATION') {
+                    if (!window.CpmsDialog) { return result; }
+                    return window.CpmsDialog.confirm(result.body.message, { title: 'تأیید ثبت پرداخت' }).then(function (approved) {
+                        if (!approved) { return null; }
+                        body.confirm_reference = true;
+                        return request(endpoint, 'POST', body, { 'Idempotency-Key': key });
+                    });
                 }
                 return result;
             }).then(function (result) {
                 state.mutating = false;
                 paySubmitNode.disabled = false;
+                if (result === null) { setStatus('پرداخت ثبت نشد.', ''); return; }
                 if (!result.ok) {
                     setStatus(showError(result, 'ثبت پرداخت ناموفق بود.'), 'error');
                     refreshAll();

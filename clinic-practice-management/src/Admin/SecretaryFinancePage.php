@@ -1122,14 +1122,18 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 };
                 var transactionRef = document.getElementById('cpms-fin-pay-ref').value;
                 if (transactionRef !== '') { paymentBody.transaction_ref = transactionRef; }
+                if (payBtn.disabled) { return; }
+                payBtn.disabled = true;
                 api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(function (r) {
                     if (r.__status === 409 && r.body.code === 'CLINIC_REFERENCE_CONFIRMATION') {
-                        if (!window.confirm(errMessage(r))) { return; }
-                        paymentBody.confirm_reference = true;
-                        return api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(handleCapture);
+                        return askConfirm(errMessage(r)).then(function (approved) {
+                            if (!approved) { return; }
+                            paymentBody.confirm_reference = true;
+                            return api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(handleCapture);
+                        });
                     }
                     return handleCapture(r);
-                }).catch(function () { notice('خطای شبکه', 'error'); });
+                }).catch(function () { notice('خطای شبکه', 'error'); }).finally(function () { payBtn.disabled = false; });
                 function handleCapture(r) {
                     if (r.__status !== 200 && r.__status !== 201) { notice(errMessage(r), 'error'); return; }
                     var replay = r.__status === 200;
