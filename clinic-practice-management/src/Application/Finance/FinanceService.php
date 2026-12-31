@@ -521,6 +521,36 @@ final class FinanceService
         );
     }
 
+    private function check_payment_reference( int $actor, int $clinic, string $reference ): void {
+        $expr = 'TRIM(p.transaction_ref)';
+        $map  = array();
+        foreach ( array( '۰۱۲۳۴۵۶۷۸۹', '٠١٢٣٤٥٦٧٨٩' ) as $alphabet ) {
+            foreach ( mb_str_split( $alphabet ) as $digit => $letter ) {
+                $map[ $letter ] = (string) $digit;
+                $expr = "REPLACE({$expr},'{$letter}','{$digit}')";
+            }
+        }
+        $rows = $this->db->fetch_all_strict(
+            'SELECT p.amount,p.paid_at,i.invoice_number,v.clinician_id FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id AND i.patient_id=p.patient_id'
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=i.clinic_id AND v.patient_id=i.patient_id'
+            . " WHERE p.clinic_id=%d AND p.status<>'voided' AND BINARY {$expr}=BINARY %s ORDER BY p.id DESC LIMIT 1 FOR UPDATE",
+            array( $clinic, strtr( trim( $reference ), $map ) )
+        );
+        if ( ! $rows ) {
+            return;
+        }
+        $prior   = $rows[0];
+        $doctor  = (int) $prior['clinician_id'];
+        $own     = App::doctor_patient_scope()->clinician_limit( $actor, $clinic );
+        $message = 'این شماره پیگیری قبلاً ثبت شده است.';
+        if ( $doctor > 0 && ( null === $own || $doctor === $own ) && ( new BuildingFinanceConsentService() )->actor_may_read_doctor( $actor, $clinic, $doctor ) && App::authorization_service()->can( $actor, $clinic, RolesAndCapabilities::INVOICE_READ ) ) {
+            $date = ( new \DateTimeImmutable( $prior['paid_at'], new \DateTimeZone( 'UTC' ) ) )->setTimezone( new \DateTimeZone( 'Asia/Tehran' ) );
+            $message .= sprintf( ' تاریخ: %s، مبلغ: %s ریال، فاکتور: %s.', Jalali::format_display_ymd( $date->format( 'Y-m-d' ) ), \ClinicCore\Domain\Time\PersianDigits::digits( (int) $prior['amount'] ), $prior['invoice_number'] );
+        }
+        throw FinanceException::of( 'CLINIC_REFERENCE_CONFIRMATION', $message . ' اگر این انتقال برای دو پرداخت است، ثبت را تأیید کنید.', 409 );
+    }
+
     // ================= D13 — ثبت پرداخت =================
 
     /**
@@ -557,8 +587,9 @@ final class FinanceService
             return $this->paymentResult($existing, $this->invoiceView($invoiceId), true);
         }
 
+        $confirmed = true === ( $input['confirm_reference'] ?? false );
         $result = $this->db->transactional(
-            function () use ($actorUserId, $invoiceId, $amount, $method, $ref, $idempotencyKey): array {
+            function () use ($actorUserId, $invoiceId, $amount, $method, $ref, $idempotencyKey, $confirmed): array {
                 $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
                 $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
                 $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
@@ -579,6 +610,9 @@ final class FinanceService
 
                 $invoiceClinicId = (int) $invoice['clinic_id'];
                 $this->lockClinic($invoiceClinicId);
+                if ( ! $confirmed && null !== $ref && '' !== trim( $ref ) ) {
+                    $this->check_payment_reference( $actorUserId, $invoiceClinicId, $ref );
+                }
                 $number = $this->payments->nextPaymentNumber($invoiceClinicId);
                 $ok = $this->payments->insert($invoiceClinicId, [
                     'payment_number' => $number,

@@ -241,7 +241,9 @@ final class BuildingFinanceConsentService {
 	 */
 	public static function active_clinician_consent_join( CpmsDb $db ): string {
 		return ' JOIN ' . $db->table( 'cpms_clinicians' ) . ' c'
-			. ' ON c.id=b.clinician_id AND c.clinic_id=b.clinic_id AND c.is_active=1';
+			. ' ON c.id=b.clinician_id AND c.clinic_id=b.clinic_id AND c.is_active=1'
+			. ' AND NOT EXISTS (SELECT 1 FROM ' . $db->table( 'cpms_clinic_memberships' ) . " m WHERE m.clinic_id=c.clinic_id AND m.wp_user_id=c.wp_user_id AND m.status<>'active')"
+			. ' AND NOT EXISTS (SELECT 1 FROM ' . $db->wpdb()->usermeta . " um WHERE um.user_id=c.wp_user_id AND um.meta_key='cpms_previous_role' AND um.meta_value<>'')";
 	}
 
 	private function is_active_building_manager( int $actor_wp_user_id, int $organization_id ): bool {

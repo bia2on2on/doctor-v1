@@ -171,6 +171,14 @@ final class BuildingFinanceConsent167Test extends WP_UnitTestCase {
 		self::assertSame( 1, $audit, 'grant writes one audit row' );
 	}
 
+	public function test_suspended_membership_is_not_an_eligible_consent(): void {
+		$f = $this->fixture();
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+		$member = App::membership_service()->active_membership_for( $f['clinic'], $f['doctor_a'] );
+		App::membership_service()->suspend_membership( (int) $member['id'] );
+		self::assertNotContains( $f['clinician_a'], $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+	}
+
 	public function testDeactivationAfterConsentRefusesBuildingTotalsAndOverview(): void {
 		global $wpdb;
 		$f = $this->fixture();

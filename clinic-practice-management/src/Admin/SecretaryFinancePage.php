@@ -1123,12 +1123,20 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                 var transactionRef = document.getElementById('cpms-fin-pay-ref').value;
                 if (transactionRef !== '') { paymentBody.transaction_ref = transactionRef; }
                 api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(function (r) {
+                    if (r.__status === 409 && r.body.code === 'CLINIC_REFERENCE_CONFIRMATION') {
+                        if (!window.confirm(errMessage(r))) { return; }
+                        paymentBody.confirm_reference = true;
+                        return api('POST', 'invoices/' + inv.id + '/payments', paymentBody, headers).then(handleCapture);
+                    }
+                    return handleCapture(r);
+                }).catch(function () { notice('خطای شبکه', 'error'); });
+                function handleCapture(r) {
                     if (r.__status !== 200 && r.__status !== 201) { notice(errMessage(r), 'error'); return; }
                     var replay = r.__status === 200;
                     notice(replay ? 'این پرداخت پیش‌تر ثبت شده است؛ همان نتیجه بازگردانده شد.' : 'پرداخت ' + r.body.data.payment_number + ' ثبت شد', replay ? 'warning' : 'success');
                     refreshAll();
                     openInvoice(inv.id);
-                }).catch(function () { notice('خطای شبکه', 'error'); });
+                }
             });
         }
         var adjBtn = document.getElementById('cpms-fin-adj-submit');

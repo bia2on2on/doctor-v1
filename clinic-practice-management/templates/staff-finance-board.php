@@ -1007,7 +1007,14 @@ if ( function_exists( 'wp_print_scripts' ) && wp_script_is( $cpms_money_handle, 
         state.mutating = true;
         paySubmitNode.disabled = true;
         return enqueue(function () {
-            return request('/staff/portal/finance/invoices/' + Number(state.selectedInvoice) + '/payments', 'POST', body, { 'Idempotency-Key': key }).then(function (result) {
+            var endpoint = '/staff/portal/finance/invoices/' + Number(state.selectedInvoice) + '/payments';
+            return request(endpoint, 'POST', body, { 'Idempotency-Key': key }).then(function (result) {
+                if (!result.ok && result.body && result.body.code === 'CLINIC_REFERENCE_CONFIRMATION' && window.confirm(result.body.message)) {
+                    body.confirm_reference = true;
+                    return request(endpoint, 'POST', body, { 'Idempotency-Key': key });
+                }
+                return result;
+            }).then(function (result) {
                 state.mutating = false;
                 paySubmitNode.disabled = false;
                 if (!result.ok) {

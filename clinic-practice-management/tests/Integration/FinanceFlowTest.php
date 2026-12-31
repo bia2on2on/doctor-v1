@@ -394,6 +394,26 @@ final class FinanceFlowTest extends WP_UnitTestCase
         self::assertSame(1000000, $sec['open_balances']['total']);
     }
 
+    public function test_reference_reuse_needs_confirmation_and_preserves_the_balance(): void {
+        $first  = $this->makeInvoice( 500000 );
+        $second = $this->makeInvoice( 500000 );
+        $input  = array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => ' ۲۰٠۱ ' );
+        $this->finance()->recordPayment( $this->secretaryUserId, (int) $first['id'], $input, $this->uuid() );
+        $input['transaction_ref'] = '2001';
+        $key = $this->uuid();
+        try {
+            $this->finance()->recordPayment( $this->secretaryUserId, (int) $second['id'], $input, $key );
+            self::fail( 'Expected a reference confirmation' );
+        } catch ( FinanceException $error ) {
+            self::assertSame( 'CLINIC_REFERENCE_CONFIRMATION', $error->errorCode );
+            self::assertStringContainsString( $first['invoice_number'], $error->getMessage() );
+        }
+        self::assertSame( 500000.0, $this->finance()->invoiceView( (int) $second['id'] )['balance'] );
+        $input['confirm_reference'] = true;
+        $result = $this->finance()->recordPayment( $this->secretaryUserId, (int) $second['id'], $input, $key );
+        self::assertSame( 400000.0, $result['invoice']['balance'] );
+    }
+
     public function testPartialThenFullPaymentSettlesVisit(): void
     {
         $visitId = $this->makeCompletedVisit();
