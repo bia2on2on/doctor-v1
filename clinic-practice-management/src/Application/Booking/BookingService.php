@@ -1021,6 +1021,9 @@ final class BookingService
         }
         $idemClinicId = (int) $hold['clinic_id'];
         $idem_context_id = (int) $hold['id'];
+        $idem_key        = (string) func_get_arg( 3 );
+        $idem_user_id    = (int) func_get_arg( 1 );
+        $idem_clinic_id  = (int) $hold['clinic_id'];
 
         // ==================================================================
         // Phase 8 Slice 2 — تصمیم مالک ۲: هویتِ حداقلیِ بیمارِ جدید.
@@ -1140,7 +1143,7 @@ final class BookingService
             }
         }
 
-        $check = $this->idem->check($idemKey, self::EP_CONFIRM, $wpUserId, $idem_context_id, $idemClinicId);
+        $check = $this->idem->check( $idem_key, self::EP_CONFIRM, $idem_user_id, $idem_context_id, $idem_clinic_id );
         if ($check['is_replay']) {
             return $this->replayOrInFlight($check, $wpUserId);
         }
@@ -1390,7 +1393,7 @@ final class BookingService
         $appt_id    = (int) $confirmation['appointment_id'];
         $patient_id = (int) $confirmation['patient_id'];
         $view       = $this->appointmentView( $appt );
-        $this->idem->complete($idemKey, self::EP_CONFIRM, $wpUserId, $idem_context_id, 200, $view, $idemClinicId);
+        $this->idem->complete( $idem_key, self::EP_CONFIRM, $idem_user_id, $idem_context_id, 200, $view, $idem_clinic_id );
 
         // Mandatory PATIENT_CREATED/APPOINTMENT_CREATED audits now commit inside
         // the confirmation transaction above (D6 atomicity).
@@ -2365,14 +2368,17 @@ final class BookingService
             $this->assertNoActiveVisit($appointmentId);
 
             $nowSql = $this->db->nowUtcSql();
-            $no_show_changed = $this->appointments->updateStatus($appointmentId, [
+            $no_show_changed = $this->appointments->updateStatus(
+                (int) $appt['id'],
+                [
                 'status' => $toState,
                 'no_show_at' => $nowSql,
                 'active_visit_id' => null,
                 'updated_at' => $nowSql,
-            ]);
-            if ($no_show_changed < 1) {
-                throw new \RuntimeException('no-show appointment status update affected zero rows');
+                ]
+            );
+            if ( $no_show_changed < 1 ) {
+                throw new \RuntimeException( 'no-show appointment status update affected zero rows' );
             }
 
             // D6 audit atomicity: the no-show status mutation and its mandatory
