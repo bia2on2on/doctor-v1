@@ -567,7 +567,7 @@ final class FinanceService
         foreach ( self::transaction_reference_digit_map() as $letter => $digit ) {
             $expr = "REPLACE({$expr},'{$letter}','{$digit}')";
         }
-        $rows = $this->db->fetch_all_strict(
+        $rows  = $this->db->fetch_all_strict(
             'SELECT p.transaction_ref,p.amount,p.paid_at,i.invoice_number,v.clinician_id FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
             . ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id AND i.patient_id=p.patient_id'
             . ' LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=i.clinic_id AND v.patient_id=i.patient_id'
@@ -638,13 +638,13 @@ final class FinanceService
         $confirmed = true === ( $input['confirm_reference'] ?? false );
         $result    = $this->db->transactional(
             function () use ( $actor_user_id, $invoice_id, $amount, $method, $ref, $idempotency_key, $confirmed ): array {
-                $invoice       = $this->invoiceForUpdate( $invoice_id );
-                $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+                $invoice           = $this->invoice_for_update( $invoice_id );
+                $invoice_visit     = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
                 $invoice_clinic_id = (int) $invoice['clinic_id'];
                 $this->lockClinic( $invoice_clinic_id );
                 // Replay follows the established invoice/visit/clinic lock prefix
                 // and precedes status, authorization, license, and balance refusals.
-                $existing = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key, true );
+                $existing = $this->payments->find_by_idempotency_key_for_update( $invoice_id, $idempotency_key );
                 if ( null !== $existing ) {
                     if ( ! $this->rowBelongsToTrustedClinic( $existing ) ) {
                         throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
@@ -652,7 +652,7 @@ final class FinanceService
 
                     return ['replay' => $existing];
                 }
-                $this->assertInvoiceOpen( $invoice );
+                $this->assert_invoice_open( $invoice );
                 $this->assert_building_write_gate( $actor_user_id, $invoice_clinic_id, (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' );
                 // Three-stage license (design §7.2 item 8): payment/settlement of a
                 // visit-linked invoice, revalidated under the visit row lock.
@@ -1579,11 +1579,10 @@ final class FinanceService
     /**
      * @return array<string, mixed>
      */
-    private function invoiceForUpdate(int $invoiceId): array
-    {
-        $invoice = $this->invoices->findForUpdate($invoiceId);
-        if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
-            throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
+    private function invoice_for_update( int $invoice_id ): array {
+        $invoice = $this->invoices->findForUpdate( $invoice_id );
+        if ( null === $invoice || ! $this->rowBelongsToTrustedClinic( $invoice ) ) {
+            throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
         }
 
         return $invoice;
@@ -1592,14 +1591,13 @@ final class FinanceService
     /**
      * @param array<string, mixed> $invoice
      */
-    private function assertInvoiceOpen(array $invoice): void
-    {
-        if (!in_array((string) $invoice['status'], ['open', 'partial'], true)) {
+    private function assert_invoice_open( array $invoice ): void {
+        if ( ! in_array( (string) $invoice['status'], [ 'open', 'partial' ], true ) ) {
             throw FinanceException::of(
                 'CLINIC_INVOICE_NOT_MODIFIABLE',
                 'این فاکتور (' . (string) $invoice['status'] . ') نهایی شده و قابل تغییر نیست',
                 409,
-                ['status' => (string) $invoice['status']]
+                [ 'status' => (string) $invoice['status'] ]
             );
         }
     }
@@ -1609,8 +1607,18 @@ final class FinanceService
      */
     private function requireOpenInvoiceForUpdate(int $invoiceId): array
     {
-        $invoice = $this->invoiceForUpdate($invoiceId);
-        $this->assertInvoiceOpen($invoice);
+        $invoice = $this->invoices->findForUpdate($invoiceId);
+        if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
+            throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
+        }
+        if (!in_array((string) $invoice['status'], ['open', 'partial'], true)) {
+            throw FinanceException::of(
+                'CLINIC_INVOICE_NOT_MODIFIABLE',
+                'این فاکتور (' . (string) $invoice['status'] . ') نهایی شده و قابل تغییر نیست',
+                409,
+                ['status' => (string) $invoice['status']]
+            );
+        }
 
         return $invoice;
     }
