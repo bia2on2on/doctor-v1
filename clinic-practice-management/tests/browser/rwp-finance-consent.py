@@ -538,9 +538,14 @@ def debt_search(page, query, start="", end=""):
 
 
 def revenue_range(page, start, end):
-    page.click('a[data-tab="dashboard"]')
-    page.fill("#cpms-fin-from", start)
-    page.fill("#cpms-fin-to", end)
+    dashboard = page.locator("#cpms-fin-tab-dashboard")
+    if not dashboard.is_visible():
+        page.click('a[data-tab="dashboard"]')
+    dashboard.wait_for(state="visible", timeout=90000)
+    page.locator("#cpms-fin-from").wait_for(state="visible", timeout=90000)
+    page.locator("#cpms-fin-to").wait_for(state="visible", timeout=90000)
+    page.locator("#cpms-fin-from").fill(start, timeout=90000)
+    page.locator("#cpms-fin-to").fill(end, timeout=90000)
     return summary_action(page, lambda: page.click("#cpms-fin-summary-btn"), summary_request_params(page))
 
 
