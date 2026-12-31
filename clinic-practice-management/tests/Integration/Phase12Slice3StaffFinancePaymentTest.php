@@ -665,9 +665,12 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
         $partial = $this->pay($invoice, $clinic, $location, ['amount' => 200000, 'method' => 'cash'], $this->uuid());
         self::assertSame(201, $partial->get_status(), $this->errorCode($partial));
 
-        $settlement = $this->pay($invoice, $clinic, $location, ['amount' => 300000, 'method' => 'card_pos'], $this->uuid());
+        $settlementKey = $this->uuid();
+        $settlement = $this->pay($invoice, $clinic, $location, ['amount' => 300000, 'method' => 'card_pos'], $settlementKey);
         self::assertSame(201, $settlement->get_status(), 'the exact remaining amount must settle the invoice — ' . $this->errorCode($settlement));
         $data = $this->payload($settlement);
+        $settlementPaymentId = (int) ($data['payment_id'] ?? 0);
+        self::assertGreaterThan(0, $settlementPaymentId);
         self::assertSame('paid', (string) ($data['invoice']['status'] ?? ''));
         self::assertSame(0.0, (float) ($data['invoice']['balance'] ?? -1));
         self::assertSame(500000.0, (float) ($data['invoice']['paid_amount'] ?? -1));
@@ -699,6 +702,15 @@ final class Phase12Slice3StaffFinancePaymentTest extends WP_UnitTestCase
             ),
             'no automatic checkout/waive is triggered by payment capture'
         );
+        self::assertSame(2, $this->auditCount('PAYMENT_CAPTURE'));
+
+        // The same key still replays after settlement; a different key keeps
+        // the existing settled-invoice refusal below.
+        $replay = $this->pay($invoice, $clinic, $location, ['amount' => 1000, 'method' => 'cash'], $settlementKey);
+        self::assertSame(200, $replay->get_status(), 'a settled invoice must still replay its committed same-key payment');
+        self::assertSame($settlementPaymentId, (int) ($this->payload($replay)['payment_id'] ?? 0));
+        self::assertTrue((bool) ($this->payload($replay)['idempotent_replay'] ?? false));
+        self::assertSame(2, $this->paymentCount($invoice));
         self::assertSame(2, $this->auditCount('PAYMENT_CAPTURE'));
 
         // The existing invoice state machine still wins: a further attempt on

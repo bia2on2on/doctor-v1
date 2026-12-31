@@ -140,15 +140,21 @@ function eventFunction(marker) {
  const start=source.indexOf('function () {',at); assert(start>=0,'callback missing '+marker);
  return balanced(source,start);
 }
-async function runHandler(code, env) {
+async function runHandler(code, env, doubleClick = false) {
  const ctx=Object.assign({Number,parseInt,Promise,MAX_MONEY:9999999999,MAX_INPUT_LEN:40,INVISIBLE_RE:/[\\uFEFF\\u200B]/,
   hasBadInput:e=>!!(e&&e.validity&&e.validity.badInput),trimAsciiWhitespace:s=>s.replace(/^[ \\t\\r\\n]+|[ \\t\\r\\n]+$/g,''),normalizeDigits:s=>s.replace(/[\\u06F0-\\u06F9]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x06f0+48)).replace(/[\\u0660-\\u0669]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x0660+48)),
-  notice:(m,t)=>{ctx.lastNotice={message:m,type:t};},api:(m,u,b)=>{ctx.request={method:m,url:u,body:b};return Promise.resolve({__status:200});},refreshAll(){},openInvoice(){},errMessage:r=>r.message||'error',loadServices:()=>Promise.resolve(),resetSvcForm(){},
+  payBtn:{disabled:false}, requests:[],
+  notice:(m,t)=>{ctx.lastNotice={message:m,type:t};},api:(m,u,b)=>{ctx.request={method:m,url:u,body:b};ctx.requests.push(ctx.request);return Promise.resolve({__status:200});},refreshAll(){},openInvoice(){},errMessage:r=>r.message||'error',loadServices:()=>Promise.resolve(),resetSvcForm(){},
   document:{getElementById:id=>ctx.elements[id]||{value:''}},
   elements:{'cpms-fin-svc-price':{value:'300000',validity:{badInput:false}},'cpms-fin-svc-id':{value:''},'cpms-fin-svc-code':{value:'S1'},'cpms-fin-svc-name':{value:'Test'},'cpms-fin-pay-amount':{value:'۳۰۰۰۰۰',validity:{badInput:false}},'cpms-fin-adj-amount':{value:'۳۰۰۰۰۰',validity:{badInput:false}},'cpms-fin-adj-reason':{value:'test reason'},'cpms-fin-adj-type':{value:'debit'},'cpms-fin-pay-method':{value:'cash'},'cpms-fin-pay-ref':{value:''}}
  });
  if (env && env.elements) ctx.elements=Object.assign(ctx.elements,env.elements);
- vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd); vm.runInContext(helper+'; var inv={id:77}; var window={crypto:{randomUUID:function(){return "test-key";}}}; var crypto=window.crypto; var handler='+code+'; handler();',ctx); await new Promise(r=>setImmediate(r)); return ctx;
+ vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd); vm.runInContext(helper+'; var inv={id:77}; var window={crypto:{randomUUID:function(){return "test-key";}}}; var crypto=window.crypto; var handler='+code+'; handler();',ctx);
+ if (doubleClick) {
+  assert(ctx.payBtn.disabled===true,'payment submit must lock before the response');
+  vm.runInContext('handler()',ctx);
+ }
+ await new Promise(r=>setImmediate(r)); return ctx;
 }
 (async function () { for (const [label,marker,inputId] of [['service price',"svcSave.addEventListener('click'",'cpms-fin-svc-price'],['payment amount',"payBtn.addEventListener('click'",'cpms-fin-pay-amount'],['adjustment amount',"adjBtn.addEventListener('click'",'cpms-fin-adj-amount']]) {
  const code=eventFunction(marker);
@@ -159,6 +165,11 @@ async function runHandler(code, env) {
   if (shouldRequest) assert(ctx.request.body.price===300000||ctx.request.body.amount===300000,label+' must normalize digits in request');
  }
 }
+// The payment callback closes over its submit button. Exercise the same button
+// twice before the pending response settles; keep the amount checks above.
+const rapidPay = await runHandler(eventFunction("payBtn.addEventListener('click'"), {}, true);
+assert(rapidPay.requests.length===1,'rapid submit must send one payment');
+assert(rapidPay.payBtn.disabled===false,'payment submit must unlock after settlement');
 // BEHAVIORAL: run the shipped submitIssue callback with stubbed row/DOM/request.
 const submitIssueFn=fn('submitIssue');
 function extractIfBlock(body, marker) { const at=body.indexOf(marker); assert(at>=0,'missing '+marker); return stripComments(balanced(body,at)); }

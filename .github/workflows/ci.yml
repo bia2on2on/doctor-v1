@@ -1212,6 +1212,31 @@ jobs:
           sys.exit(0)
           PYEOF
 
+      - name: Report skipped Integration tests
+        if: ${{ !cancelled() }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - /tmp/phpunit-int-junit.xml "$GITHUB_WORKSPACE/bin/integration_evidence.py" <<'PY'
+          import importlib.util
+          import sys
+          import xml.etree.ElementTree as ET
+
+          spec = importlib.util.spec_from_file_location('integration_evidence', sys.argv[2])
+          evidence = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(evidence)
+          root = ET.parse(sys.argv[1]).getroot()
+          identifiers = []
+          for case in root.findall('.//testcase'):
+              if case.find('skipped') is None:
+                  continue
+              ident = evidence.class_method_ident(case.get('class'), case.get('name'))
+              if ident is None:
+                  raise SystemExit('Skipped test identifier is not source-controlled')
+              if ident not in identifiers:
+                  identifiers.append(ident)
+          print('::notice title=Skipped Integration tests::' + ('; '.join(identifiers) if identifiers else 'none'))
+          PY
+
       # Focused, real-DB proof that the WpSqlFailureLedger publication boundary
       # was exercised against the Integration MySQL service — not skipped and
       # not wasm/mocked. Bounded counts only; exit code is the verdict.

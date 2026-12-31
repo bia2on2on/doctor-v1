@@ -171,6 +171,59 @@ final class BuildingFinanceConsent167Test extends WP_UnitTestCase {
 		self::assertSame( 1, $audit, 'grant writes one audit row' );
 	}
 
+	public function test_suspended_membership_is_not_an_eligible_consent(): void {
+		$f = $this->fixture();
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+		$member = App::membership_service()->active_membership_for( $f['clinic'], $f['doctor_a'] );
+		App::membership_service()->suspend_membership( (int) $member['id'] );
+		self::assertNotContains( $f['clinician_a'], $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+	}
+
+	public function test_previous_role_meta_does_not_override_active_clinic_consent(): void {
+		$f = $this->fixture();
+		update_user_meta( $f['doctor_a'], 'cpms_previous_role', RolesAndCapabilities::ROLE_SECRETARY );
+		$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+		self::assertContains( $f['clinician_a'], $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+	}
+
+	public function test_consent_requires_membership_in_the_target_clinic_not_another_clinic(): void {
+		global $wpdb;
+		$f = $this->fixture();
+		$this->consent->set_for_clinician( $f['doctor_b'], $f['clinician_b'], true );
+		self::assertSame( 1, $wpdb->delete(
+			$wpdb->prefix . 'cpms_clinic_memberships',
+			array( 'clinic_id' => $f['clinic'], 'wp_user_id' => $f['doctor_b'] )
+		) );
+		$other_clinic = $this->insertClinic( $f['org'] );
+		cpms_test_seed_membership( $f['doctor_b'], $other_clinic, RolesAndCapabilities::ROLE_DOCTOR );
+
+		self::assertSame( array(), $this->consent->consented_clinician_ids( $f['clinic'], $f['org'] ) );
+		self::assertSame( array( 'Doctor A' ), $this->consent->hidden_doctor_names( $f['clinic'], $f['org'] ) );
+	}
+
+	public function test_consent_write_requires_an_active_target_membership(): void {
+		$f = $this->fixture();
+		$member = App::membership_service()->active_membership_for( $f['clinic'], $f['doctor_a'] );
+		App::membership_service()->suspend_membership( (int) $member['id'] );
+		try {
+			$this->consent->set_for_clinician( $f['doctor_a'], $f['clinician_a'], true );
+			self::fail( 'A suspended target membership must not grant consent' );
+		} catch ( RuntimeException $error ) {
+			self::assertSame( 'CLINIC_SCOPE_UNAVAILABLE', $error->errorCode ?? '' );
+		}
+		self::assertNull( App::db()->fetchRow(
+			'SELECT clinician_id FROM ' . App::db()->table( 'cpms_building_finance_consents' ) . ' WHERE clinician_id=%d',
+			array( $f['clinician_a'] )
+		) );
+	}
+
+	public function test_suspended_membership_is_not_listed_as_hidden_doctor(): void {
+		$f = $this->fixture();
+		$member = App::membership_service()->active_membership_for( $f['clinic'], $f['doctor_a'] );
+		App::membership_service()->suspend_membership( (int) $member['id'] );
+		self::assertSame( array( 'Doctor B' ), $this->consent->hidden_doctor_names( $f['clinic'], $f['org'] ) );
+	}
+
 	public function testDeactivationAfterConsentRefusesBuildingTotalsAndOverview(): void {
 		global $wpdb;
 		$f = $this->fixture();

@@ -521,6 +521,80 @@ final class FinanceService
         );
     }
 
+    /**
+     * @return array<string, string>
+     */
+    private static function transaction_reference_digit_map(): array {
+        $map = array();
+        foreach ( array( '۰۱۲۳۴۵۶۷۸۹', '٠١٢٣٤٥٦٧٨٩' ) as $alphabet ) {
+            foreach ( mb_str_split( $alphabet ) as $digit => $letter ) {
+                $map[ $letter ] = (string) $digit;
+            }
+        }
+
+        return $map;
+    }
+
+    private function normalize_transaction_reference( ?string $reference ): ?string {
+        if ( null === $reference ) {
+            return null;
+        }
+        // Keep the published raw-input bound before canonicalizing the value.
+        $reference = mb_substr( $reference, 0, 128 );
+        $reference = trim( $reference );
+        if ( '' === $reference ) {
+            return null;
+        }
+
+        return strtr( $reference, self::transaction_reference_digit_map() );
+    }
+
+    private function transaction_reference_candidate_key( string $reference ): string {
+        // A coarse superset for SQL candidate selection. Internal whitespace is
+        // removed here only; the exact normalized PHP comparison below decides.
+        return str_replace( array( ' ', "\t", "\n", "\r", "\0", "\x0B" ), '', $reference );
+    }
+
+    private function check_payment_reference( int $actor, int $clinic, string $reference ): void {
+        // Build the candidate key with SQL text functions, not a regex. Removing
+        // the six PHP trim characters is a safe superset filter; exact matching
+        // and internal-whitespace preservation happen in PHP below. Hex keeps the
+        // bound candidate ASCII while preserving backslashes and NUL bytes.
+        $expr = 'LEFT(p.transaction_ref, 128)';
+        foreach ( array( 32, 9, 10, 13, 0, 11 ) as $code ) {
+            $expr = "REPLACE({$expr},CHAR({$code} USING utf8mb4),'')";
+        }
+        foreach ( self::transaction_reference_digit_map() as $letter => $digit ) {
+            $expr = "REPLACE({$expr},'{$letter}','{$digit}')";
+        }
+        $rows  = $this->db->fetch_all_strict(
+            'SELECT p.transaction_ref,p.amount,p.paid_at,i.invoice_number,v.clinician_id FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id AND i.patient_id=p.patient_id'
+            . ' LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=i.clinic_id AND v.patient_id=i.patient_id'
+            . " WHERE p.clinic_id=%d AND p.status<>'voided' AND HEX({$expr})= %s ORDER BY p.id DESC FOR UPDATE",
+            array( $clinic, strtoupper( bin2hex( $this->transaction_reference_candidate_key( $reference ) ) ) )
+        );
+        $prior = null;
+        foreach ( $rows as $row ) {
+            $stored = $this->normalize_transaction_reference( isset( $row['transaction_ref'] ) ? (string) $row['transaction_ref'] : null );
+            if ( null !== $stored && $stored === $reference ) {
+                $prior = $row;
+                break;
+            }
+        }
+        if ( null === $prior ) {
+            return;
+        }
+        $doctor  = (int) $prior['clinician_id'];
+        $own     = App::doctor_patient_scope()->clinician_limit( $actor, $clinic );
+        $message = 'این شماره پیگیری قبلاً ثبت شده است.';
+        if ( $doctor > 0 && ( null === $own || $doctor === $own ) && ( new BuildingFinanceConsentService() )->actor_may_read_doctor( $actor, $clinic, $doctor ) && App::authorization_service()->can( $actor, $clinic, RolesAndCapabilities::INVOICE_READ ) ) {
+            $date     = ( new \DateTimeImmutable( $prior['paid_at'], new \DateTimeZone( 'UTC' ) ) )->setTimezone( new \DateTimeZone( 'Asia/Tehran' ) );
+            $message .= sprintf( ' تاریخ: %s، مبلغ: %s ریال، فاکتور: %s.', Jalali::format_display_ymd( $date->format( 'Y-m-d' ) ), \ClinicCore\Domain\Time\PersianDigits::digits( (int) $prior['amount'] ), $prior['invoice_number'] );
+        }
+        throw FinanceException::of( 'CLINIC_REFERENCE_CONFIRMATION', $message . ' اگر این انتقال برای دو پرداخت است، ثبت را تأیید کنید.', 409 );
+    }
+
     // ================= D13 — ثبت پرداخت =================
 
     /**
@@ -529,46 +603,64 @@ final class FinanceService
      */
     public function recordPayment(int $actorUserId, int $invoiceId, array $input, string $idempotencyKey): array
     {
-        $this->requireCap($actorUserId, RolesAndCapabilities::PAYMENT_CREATE, 'payment.capture');
-        $clinicId = $this->requireTrustedClinicId();
-        $this->authorizeScoped($actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_CREATE, 'payment.capture');
-        if ($idempotencyKey === '') {
-            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'هدر Idempotency-Key (UUID) الزامی است', 400);
+        return $this->record_payment( ...func_get_args() );
+    }
+
+    private function record_payment( int $actor_user_id, int $invoice_id, array $input, string $idempotency_key ): array {
+        $this->requireCap( $actor_user_id, RolesAndCapabilities::PAYMENT_CREATE, 'payment.capture' );
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CREATE, 'payment.capture' );
+        if ( $idempotency_key === '' ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'هدر Idempotency-Key (UUID) الزامی است', 400 );
         }
 
-        $amount = $this->toMinor($input['amount'] ?? null);
-        $method = (string) ($input['method'] ?? '');
-        $ref = isset($input['transaction_ref']) && $input['transaction_ref'] !== '' && $input['transaction_ref'] !== null
-            ? mb_substr((string) $input['transaction_ref'], 0, 128) : null;
-        if ($amount === null || $amount <= 0) {
-            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ پرداخت باید عدد صحیح مثبت باشد', 422);
+        $amount = $this->toMinor( $input['amount'] ?? null );
+        $method = (string) ( $input['method'] ?? '' );
+        $ref    = isset( $input['transaction_ref'] )
+            ? $this->normalize_transaction_reference( (string) $input['transaction_ref'] ) : null;
+        if ( $amount === null || $amount <= 0 ) {
+            throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'مبلغ پرداخت باید عدد صحیح مثبت باشد', 422 );
         }
         if ( ! in_array( $method, self::PAYMENT_METHODS, true ) ) {
             throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'روش پرداخت نامعتبر است.', 422 );
         }
 
-        $this->assert_own_invoice( $actorUserId, $invoiceId ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
-        $existing = $this->payments->findByIdempotencyKey($invoiceId, $idempotencyKey);
-        if ($existing !== null) {
-            if (!$this->rowBelongsToTrustedClinic($existing)) {
-                throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
+        $this->assert_own_invoice( $actor_user_id, $invoice_id );
+        $existing = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key );
+        if ( $existing !== null ) {
+            if ( ! $this->rowBelongsToTrustedClinic( $existing ) ) {
+                throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
             }
 
-            return $this->paymentResult($existing, $this->invoiceView($invoiceId), true);
+            return $this->paymentResult( $existing, $this->invoiceView( $invoice_id ), true );
         }
 
-        $result = $this->db->transactional(
-            function () use ($actorUserId, $invoiceId, $amount, $method, $ref, $idempotencyKey): array {
-                $invoice = $this->requireOpenInvoiceForUpdate($invoiceId);
-                $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
-                $this->assert_building_write_gate( $actorUserId, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
+        $confirmed = true === ( $input['confirm_reference'] ?? false );
+        $result    = $this->db->transactional(
+            function () use ( $actor_user_id, $invoice_id, $amount, $method, $ref, $idempotency_key, $confirmed ): array {
+                $invoice           = $this->invoice_for_update( $invoice_id );
+                $invoice_visit     = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+                $invoice_clinic_id = (int) $invoice['clinic_id'];
+                $this->lockClinic( $invoice_clinic_id );
+                // Replay follows the established invoice/visit/clinic lock prefix
+                // and precedes status, authorization, license, and balance refusals.
+                $existing = $this->payments->find_by_idempotency_key_for_update( $invoice_id, $idempotency_key );
+                if ( null !== $existing ) {
+                    if ( ! $this->rowBelongsToTrustedClinic( $existing ) ) {
+                        throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+                    }
+
+                    return ['replay' => $existing];
+                }
+                $this->assert_invoice_open( $invoice );
+                $this->assert_building_write_gate( $actor_user_id, $invoice_clinic_id, (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' );
                 // Three-stage license (design §7.2 item 8): payment/settlement of a
                 // visit-linked invoice, revalidated under the visit row lock.
                 $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
 
-                $effectiveTotal = $this->effectiveTotalCents($invoice);
-                $balance = $effectiveTotal - ($this->toMinor((string) $invoice['paid_amount']) ?? 0);
-                if ($amount > $balance) {
+                $effective_total = $this->effectiveTotalCents( $invoice );
+                $balance         = $effective_total - ( $this->toMinor( (string) $invoice['paid_amount'] ) ?? 0 );
+                if ( $amount > $balance ) {
                     throw FinanceException::of(
                         'CLINIC_OVERPAYMENT',
                         'مبلغ پرداخت بیش از باقیمانده فاکتور است',
@@ -577,61 +669,65 @@ final class FinanceService
                     );
                 }
 
-                $invoiceClinicId = (int) $invoice['clinic_id'];
-                $this->lockClinic($invoiceClinicId);
-                $number = $this->payments->nextPaymentNumber($invoiceClinicId);
-                $ok = $this->payments->insert($invoiceClinicId, [
-                    'payment_number' => $number,
-                    'invoice_id' => $invoiceId,
-                    'patient_id' => (int) $invoice['patient_id'],
-                    'amount' => $this->minorToDb($amount),
-                    'method' => $method,
-                    'transaction_ref' => $ref,
-                    'idempotency_key' => $idempotencyKey,
-                    'paid_at' => $this->db->nowUtcSql(),
-                    'received_by_wp_user_id' => $actorUserId,
-                ]);
-                $paymentId = $this->db->wpdb_last_insert_id();
-                if (!$ok || $paymentId <= 0) {
-                    $raced = $this->payments->findByIdempotencyKey($invoiceId, $idempotencyKey);
-                    if ($raced !== null) {
+                if ( ! $confirmed && null !== $ref ) {
+                    $this->check_payment_reference( $actor_user_id, $invoice_clinic_id, $ref );
+                }
+                $number     = $this->payments->nextPaymentNumber( $invoice_clinic_id );
+                $ok         = $this->payments->insert(
+                    $invoice_clinic_id,
+                    [
+						'payment_number'         => $number,
+						'invoice_id'             => $invoice_id,
+						'patient_id'             => (int) $invoice['patient_id'],
+						'amount'                 => $this->minorToDb( $amount ),
+						'method'                 => $method,
+						'transaction_ref'        => $ref,
+						'idempotency_key'        => $idempotency_key,
+						'paid_at'                => $this->db->nowUtcSql(),
+						'received_by_wp_user_id' => $actor_user_id,
+					]
+                );
+                $payment_id = $this->db->wpdb_last_insert_id();
+                if ( ! $ok || $payment_id <= 0 ) {
+                    $raced = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key );
+                    if ( $raced !== null ) {
                         return ['replay' => $raced];
                     }
-                    throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'ثبت پرداخت انجام نشد', 500);
+                    throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'ثبت پرداخت انجام نشد', 500 );
                 }
 
-                $this->applyInvoicePaymentEffect($invoice, $amount, $actorUserId);
+                $this->applyInvoicePaymentEffect( $invoice, $amount, $actor_user_id );
 
                 $this->audit->log(
                     'PAYMENT_CAPTURE',
-                    $this->actor($actorUserId),
+                    $this->actor( $actor_user_id ),
                     'payment',
-                    $paymentId,
+                    $payment_id,
                     (int) $invoice['patient_id'],
                     [
                         'invoice.paid_amount' => (float) $invoice['paid_amount'],
-                        'invoice.balance' => (float) $invoice['balance'],
-                        'invoice.status' => (string) $invoice['status'],
+                        'invoice.balance'     => (float) $invoice['balance'],
+                        'invoice.status'      => (string) $invoice['status'],
                     ],
                     [
                         'invoice.paid_amount' => (float) $invoice['paid_amount'] + $amount,
-                        'invoice.balance' => (float) $invoice['balance'] - $amount,
-                        'payment_number' => $number,
+                        'invoice.balance'     => (float) $invoice['balance'] - $amount,
+                        'payment_number'      => $number,
                     ],
-                    ['method' => $method, 'amount' => $amount, 'invoice_id' => $invoiceId]
+                    ['method' => $method, 'amount' => $amount, 'invoice_id' => $invoice_id]
                 );
 
-                return ['payment_id' => $paymentId];
+                return ['payment_id' => $payment_id];
             }
         );
 
-        if (isset($result['replay'])) {
-            return $this->paymentResult($result['replay'], $this->invoiceView($invoiceId), true);
+        if ( isset( $result['replay'] ) ) {
+            return $this->paymentResult( $result['replay'], $this->invoiceView( $invoice_id ), true );
         }
 
         return $this->paymentResult(
-            $this->payments->find($result['payment_id']) ?? [],
-            $this->invoiceView($invoiceId),
+            $this->payments->find( $result['payment_id'] ) ?? [],
+            $this->invoiceView( $invoice_id ),
             false
         );
     }
@@ -1477,6 +1573,32 @@ final class FinanceService
         $invoice = $this->invoices->find( $invoice_id );
         if ( null !== $invoice ) {
             $this->assert_own_money( $actor_user_id, (int) $invoice['visit_id'] );
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function invoice_for_update( int $invoice_id ): array {
+        $invoice = $this->invoices->findForUpdate( $invoice_id );
+        if ( null === $invoice || ! $this->rowBelongsToTrustedClinic( $invoice ) ) {
+            throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+        }
+
+        return $invoice;
+    }
+
+    /**
+     * @param array<string, mixed> $invoice
+     */
+    private function assert_invoice_open( array $invoice ): void {
+        if ( ! in_array( (string) $invoice['status'], [ 'open', 'partial' ], true ) ) {
+            throw FinanceException::of(
+                'CLINIC_INVOICE_NOT_MODIFIABLE',
+                'این فاکتور (' . (string) $invoice['status'] . ') نهایی شده و قابل تغییر نیست',
+                409,
+                [ 'status' => (string) $invoice['status'] ]
+            );
         }
     }
 

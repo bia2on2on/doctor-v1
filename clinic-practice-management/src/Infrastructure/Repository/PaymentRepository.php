@@ -76,6 +76,19 @@ final class PaymentRepository
     }
 
     /**
+     * Locked idempotency lookup for replay handling.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function find_by_idempotency_key_for_update( int $invoice_id, string $key ): ?array {
+        return $this->db->fetchRowForUpdate(
+            'SELECT * FROM ' . $this->db->table( 'cpms_payments' ) .
+            ' WHERE invoice_id = %d AND idempotency_key = %s LIMIT 1',
+            [ $invoice_id, $key ]
+        );
+    }
+
+    /**
      * @param array<string, mixed> $data
      */
     public function update(int $id, array $data): void
