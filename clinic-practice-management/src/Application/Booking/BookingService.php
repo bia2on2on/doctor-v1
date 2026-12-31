@@ -812,6 +812,9 @@ final class BookingService
                 // keep their existing handling.
                 try {
                     $hold_inserted = $this->db->insert( 'cpms_slot_holds', $row );
+                    if ( ! $hold_inserted && ! $this->is_active_hold_duplicate( (string) $this->db->wpdb()->last_error ) ) {
+                        throw new \RuntimeException( 'hold insert failed without an active-hold duplicate' );
+                    }
                     if ( ! $hold_inserted && $this->is_active_hold_duplicate( (string) $this->db->wpdb()->last_error ) ) {
                         throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'این نوبت پیش‌تر گرفته شده', 409 );
                     }
@@ -1017,6 +1020,7 @@ final class BookingService
             throw BookingException::of('CLINIC_NOT_FOUND', 'جلسه رزرو یافت نشد', 404);
         }
         $idemClinicId = (int) $hold['clinic_id'];
+        $idem_context_id = (int) $hold['id'];
 
         // ==================================================================
         // Phase 8 Slice 2 — تصمیم مالک ۲: هویتِ حداقلیِ بیمارِ جدید.
@@ -1136,7 +1140,7 @@ final class BookingService
             }
         }
 
-        $check = $this->idem->check($idemKey, self::EP_CONFIRM, $wpUserId, null, $idemClinicId);
+        $check = $this->idem->check($idemKey, self::EP_CONFIRM, $wpUserId, $idem_context_id, $idemClinicId);
         if ($check['is_replay']) {
             return $this->replayOrInFlight($check, $wpUserId);
         }
@@ -1204,8 +1208,12 @@ final class BookingService
                     $locked_location_tz = $this->resolve_location_timezone_for_update( (int) $candidate_slot['location_id'], $hold_clinic_id );
                     // The final DST decision is made on the locked persisted Slot
                     // before a new Patient, link, audit, or capacity write.
-                    if ( BookingWindow::slotUtcInstant( (string) $slot['slot_date'], (string) $slot['slot_time'], $locked_location_tz ) === null ) {
+                    $slot_start_utc = BookingWindow::slotUtcInstant( (string) $slot['slot_date'], (string) $slot['slot_time'], $locked_location_tz );
+                    if ( $slot_start_utc === null ) {
                         throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت اسلات در تقویم Location معتبر نیست' );
+                    }
+                    if ( $slot_start_utc <= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) ) {
+                        throw BookingException::of( 'CLINIC_SLOT_TAKEN', 'زمان شروع این نوبت گذشته است — لطفاً اسلات دیگری انتخاب کنید', 409 );
                     }
 
                     // Re-authorize after lock acquisition, before any new patient side effect.
@@ -1374,7 +1382,7 @@ final class BookingService
                 }
             }
             // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase
-            $this->idem->release( $idemKey, self::EP_CONFIRM, $wpUserId, null, $idemClinicId );
+            $this->idem->release( $idemKey, self::EP_CONFIRM, $wpUserId, $idem_context_id, $idemClinicId );
             throw $denial;
         }
 
@@ -1382,7 +1390,7 @@ final class BookingService
         $appt_id    = (int) $confirmation['appointment_id'];
         $patient_id = (int) $confirmation['patient_id'];
         $view       = $this->appointmentView( $appt );
-        $this->idem->complete($idemKey, self::EP_CONFIRM, $wpUserId, null, 200, $view, $idemClinicId);
+        $this->idem->complete($idemKey, self::EP_CONFIRM, $wpUserId, $idem_context_id, 200, $view, $idemClinicId);
 
         // Mandatory PATIENT_CREATED/APPOINTMENT_CREATED audits now commit inside
         // the confirmation transaction above (D6 atomicity).
@@ -2023,7 +2031,7 @@ final class BookingService
 
                     $this->cancel_pending_recall( (int) $new_slot['clinic_id'], (int) $appt['patient_id'], (int) $new_clinician_id, (int) $new_appt_id );
 
-                    $this->appointments->updateStatus(
+                    $reschedule_source_changed = $this->appointments->updateStatus(
                         $appointment_id,
                         [
 							'status'         => $to_state,
@@ -2031,6 +2039,9 @@ final class BookingService
 							'updated_at'     => $now_sql,
 						]
                     );
+                    if ( $reschedule_source_changed < 1 ) {
+                        throw new \RuntimeException( 'reschedule appointment status update affected zero rows' );
+                    }
 
                     // D6 audit atomicity: old/new appointment writes, slot
                     // capacity moves and the mandatory audit share one boundary.
@@ -2354,12 +2365,15 @@ final class BookingService
             $this->assertNoActiveVisit($appointmentId);
 
             $nowSql = $this->db->nowUtcSql();
-            $this->appointments->updateStatus($appointmentId, [
+            $no_show_changed = $this->appointments->updateStatus($appointmentId, [
                 'status' => $toState,
                 'no_show_at' => $nowSql,
                 'active_visit_id' => null,
                 'updated_at' => $nowSql,
             ]);
+            if ($no_show_changed < 1) {
+                throw new \RuntimeException('no-show appointment status update affected zero rows');
+            }
 
             // D6 audit atomicity: the no-show status mutation and its mandatory
             // audit commit/roll back together; reason evidence stays audit-only.

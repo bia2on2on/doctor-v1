@@ -2267,7 +2267,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         $completedIdemRow = $db->fetchRow(
             'SELECT status, response_code FROM ' . $idemTable
             . ' WHERE `key` = %s AND endpoint = %s AND wp_user_id = %d AND context_id = %d AND clinic_id = %d LIMIT 1',
-            [ $sharedIdemKey, 'booking/confirm', $userId, 0, $this->clinicListed ]
+            [ $sharedIdemKey, 'booking/confirm', $userId, $originalHoldId, $this->clinicListed ]
         );
         self::assertIsArray( $completedIdemRow );
         self::assertArrayHasKey( 'status', $completedIdemRow );
@@ -3456,8 +3456,8 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
      * Round 2 T4 (no duplicates): after profile-incomplete denial (400) and successful
      * retry (200) on a capacity=2 slot, repeating confirm with the SAME Idempotency-Key
      * returns 200 for the same appointment and creates no second appointment (and stored
-     * Idempotency::check() replay at :936-939 returns the persisted 200 payload if the
-     * completed key is re-sent against an active hold).
+     * Idempotency::check() scope now includes the hold id, so the completed key re-sent
+     * against a second hold claims that hold's own appointment).
      *
      * Reachability note (BookingService.php:857-865, docs/api/api-contract.md:25):
      * while the appointment created from a 'converted' hold remains active ('pending'/'confirmed'),
@@ -3562,7 +3562,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         $storedIdem = $db->fetchRow(
             'SELECT status, response_code, response_json FROM ' . $idemTable
             . ' WHERE `key` = %s AND endpoint = %s AND wp_user_id = %d AND context_id = %d AND clinic_id = %d LIMIT 1',
-            [ $idemKey1, 'booking/confirm', $userA, 0, $this->clinicListed ]
+            [ $idemKey1, 'booking/confirm', $userA, $holdId1, $this->clinicListed ]
         );
         self::assertIsArray( $storedIdem );
         self::assertArrayHasKey( 'status', $storedIdem );
@@ -3595,8 +3595,8 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertSame( $apptId, (int) $sameKeyBody['data']['appointment_id'] );
         self::assertSame( $refCode, (string) $sameKeyBody['data']['reference_code'] );
 
-        // Stored Idempotency::check() replay (:936-939) when completed idemKey1 is sent on an active hold:
-        // returns stored 200 payload for apptId without converting hold2 or creating any second appointment.
+        // The completed idemKey1 is scoped to hold1; sending it on hold2 claims the key for hold2
+        // and converts that hold into its own appointment.
         $hold2          = $booking->hold( $userA, $this->clinicianListed, $date2, '10:00:00', $slotActive2, $patientA, $this->locationListed );
         $holdToken2     = (string) $hold2['hold_token'];
         $storedReplay   = $this->dispatchRestBooking(
@@ -3613,16 +3613,17 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
         self::assertIsArray( $storedRespBody );
         self::assertArrayHasKey( 'data', $storedRespBody );
         self::assertIsArray( $storedRespBody['data'] );
-        self::assertSame( $apptId, (int) $storedRespBody['data']['appointment_id'] );
+        self::assertArrayHasKey( 'appointment_id', $storedRespBody['data'] );
+        self::assertNotSame( $apptId, (int) $storedRespBody['data']['appointment_id'] );
 
         $hold2Row = $db->fetchRow(
             'SELECT status FROM ' . $holdsTable . ' WHERE token = %s LIMIT 1',
             [ $holdToken2 ]
         );
         self::assertIsArray( $hold2Row );
-        self::assertSame( 'active', (string) $hold2Row['status'] );
+        self::assertSame( 'converted', (string) $hold2Row['status'] );
         self::assertSame(
-            0,
+            1,
             (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE slot_id = %d', [ $slotActive2 ] )
         );
 
@@ -3660,7 +3661,7 @@ final class PatientRegistrationSlice2Test extends WP_UnitTestCase {
             (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE slot_id = %d', [ $slotPrimary ] )
         );
         self::assertSame(
-            1,
+            2,
             (int) $db->fetchValue( 'SELECT COUNT(*) FROM ' . $apptsTable . ' WHERE patient_id = %d', [ $patientA ] )
         );
         $hold1Final = $db->fetchRow(

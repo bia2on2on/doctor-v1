@@ -381,29 +381,30 @@ final class BookingAudit207Test extends WP_UnitTestCase
      */
     private function makeAppointment(array $slot): int
     {
-        global $wpdb;
         $now = App::db()->nowUtcSql();
-        $ok = $wpdb->query(
-            $wpdb->prepare(
-                'INSERT INTO ' . $wpdb->prefix . 'cpms_appointments
-                     (clinic_id, reference_code, clinician_id, patient_id, slot_id, slot_date, slot_time,
-                      wp_user_id, status, is_walkin_express, booked_at, confirmed_at, created_at, updated_at)
-                 VALUES (1, %s, %d, %d, %d, %s, %s, %d, "confirmed", 0, %s, %s, %s, %s)',
-                'AP-207-' . bin2hex(random_bytes(6)),
-                $this->clinicianId,
-                $this->patientId,
-                $slot['id'],
-                $slot['date'],
-                $slot['time'],
-                $this->patientUserId,
-                $now,
-                $now,
-                $now,
-                $now
-            )
-        );
-        self::assertNotFalse($ok, 'fixture appointment must persist: ' . $wpdb->last_error);
-        $id = (int) $wpdb->insert_id;
+        $endTime = (new \DateTimeImmutable($slot['date'] . ' ' . $slot['time'], new \DateTimeZone('UTC')))
+            ->add(new \DateInterval('PT20M'))->format('H:i:s');
+        $inserted = App::db()->insert('cpms_appointments', [
+            'clinic_id'         => 1,
+            'location_id'       => $this->locationId,
+            'reference_code'    => 'AP-207-' . bin2hex(random_bytes(6)),
+            'clinician_id'      => $this->clinicianId,
+            'patient_id'        => $this->patientId,
+            'slot_id'           => $slot['id'],
+            'slot_date'         => $slot['date'],
+            'slot_time'         => $slot['time'],
+            'duration_min'      => 20,
+            'slot_end_time'     => $endTime,
+            'wp_user_id'        => $this->patientUserId,
+            'status'            => 'confirmed',
+            'is_walkin_express' => 0,
+            'booked_at'         => $now,
+            'confirmed_at'      => $now,
+            'created_at'        => $now,
+            'updated_at'        => $now,
+        ]);
+        self::assertTrue($inserted, 'fixture appointment must persist: ' . App::db()->wpdb()->last_error);
+        $id = App::db()->wpdb_last_insert_id();
         self::assertGreaterThan(0, $id);
 
         return $id;
