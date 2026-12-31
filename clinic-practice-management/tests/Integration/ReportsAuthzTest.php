@@ -301,6 +301,57 @@ final class ReportsAuthzTest extends WP_UnitTestCase
         $this->assertSame(1, $fus['summary']['count']);
     }
 
+    public function testVoidPaymentKeepsHistoryOutsideMoneySummary(): void
+    {
+        global $wpdb;
+        wp_set_current_user($this->doctorAUserId);
+        $now = App::db()->nowUtcSql();
+        $invoiceId = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                'SELECT invoice_id FROM ' . $wpdb->prefix . 'cpms_payments
+                 WHERE clinic_id = 1 AND patient_id = %d AND status = %s
+                 ORDER BY id ASC LIMIT 1',
+                [$this->patientAId, 'captured']
+            )
+        );
+        $this->assertGreaterThan(0, $invoiceId);
+        $seq = random_int(1000, 999999);
+        $inserted = $wpdb->insert(
+            $wpdb->prefix . 'cpms_payments',
+            [
+                'clinic_id' => 1,
+                'payment_number' => 'PAY-RP-VOID-' . $seq,
+                'invoice_id' => $invoiceId,
+                'patient_id' => $this->patientAId,
+                'amount' => 40000,
+                'method' => 'cash',
+                'idempotency_key' => 'idem-rp-void-' . $seq,
+                'status' => 'voided',
+                'refunded_amount' => 0,
+                'paid_at' => $this->today . ' 13:00:00.000',
+                'received_by_wp_user_id' => $this->secretaryUserId,
+                'voided_at' => $now,
+                'voided_by_wp_user_id' => $this->secretaryUserId,
+                'void_reason' => 'integration regression void',
+                'created_at' => $now,
+            ]
+        );
+        $this->assertSame(1, $inserted);
+
+        $methods = $this->payload($this->dispatch('GET', self::NS . '/reports/payment_methods', ['from' => $this->today, 'to' => $this->today]));
+        $this->assertSame(100000, (int) $methods['summary']['gross']);
+        $voided = array_values(array_filter(
+            $methods['rows'],
+            static fn (array $row): bool => $row['status'] === 'voided' && $row['method'] === 'cash'
+        ));
+        $this->assertCount(1, $voided);
+        $this->assertSame(40000, (int) $voided[0]['amount']);
+
+        $csv = \ClinicCore\Application\Reports\ExportService::buildCsv($methods, $this->doctorAUserId);
+        $this->assertStringContainsString('gross,100000', $csv);
+        $this->assertStringContainsString('voided', $csv);
+    }
+
     public function testRangeValidationIsBounded(): void
     {
         wp_set_current_user($this->doctorAUserId);

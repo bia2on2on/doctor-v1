@@ -70,10 +70,11 @@ def note(kind, message):
 def check(label, condition, detail=""):
     ok = bool(condition)
     suffix = f" {detail}" if detail else ""
-    note("notice" if ok else "error", f"[browser-consent] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{suffix}")
+    print(f"[browser-consent] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{suffix}", flush=True)
     RESULTS.append({"width": CURRENT_WIDTH, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)})
     if not ok:
         FAILURES.append(f"w{CURRENT_WIDTH} {label}")
+        note("error", f"[browser-consent] FAIL w{CURRENT_WIDTH} {label}")
     return ok
 
 
@@ -81,7 +82,7 @@ def shot(page, name):
     try:
         page.screenshot(path=os.path.join(OUT, f"{name}-w{CURRENT_WIDTH}.png"), animations="disabled", timeout=60000)
     except Exception as exc:  # noqa: BLE001
-        note("error", f"[browser-consent] screenshot {name}: {exc}")
+        print(f"[browser-consent] screenshot {name}: {exc}", flush=True)
 
 
 def overflow(page, label):
@@ -206,7 +207,7 @@ def goto_finance(page):
         today = FIXTURE_TODAY or tehran_day()
         response, data = revenue_range(page, today, today)
         if response.status != 200:
-            note("error", f"[browser-consent] finance summary w{CURRENT_WIDTH}: status={response.status}")
+            print(f"[browser-consent] finance summary w{CURRENT_WIDTH}: status={response.status}", flush=True)
             return False
         wait_payment_rows(page, data)
         page.wait_for_function(
@@ -219,7 +220,7 @@ def goto_finance(page):
         )
         return True
     except Exception as exc:  # noqa: BLE001
-        note("error", f"[browser-consent] finance load w{CURRENT_WIDTH}: {exc}")
+        print(f"[browser-consent] finance load w{CURRENT_WIDTH}: {exc}", flush=True)
         shot(page, "finance-load-failed")
         return False
 
@@ -291,6 +292,15 @@ def invoice_matches(invoice, total=None, paid=None, balance=None):
         (total is None or money_int(invoice.get("total")) == total)
         and (paid is None or money_int(invoice.get("paid_amount")) == paid)
         and (balance is None or money_int(invoice.get("balance")) == balance)
+    )
+
+
+def live_payment_total(invoice, day):
+    return sum(
+        money_int(row.get("amount")) - money_int(row.get("refunded_amount"))
+        for row in invoice.get("payments", [])
+        if row.get("status") in ("captured", "refunded")
+        and str(row.get("paid_at", "")).startswith(day)
     )
 
 
@@ -405,7 +415,7 @@ def clear_debt_filters(page):
     page.fill("#debt-q", "")
     fill_date(page, "debt-start", "")
     fill_date(page, "debt-end", "")
-    summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
+    summary_action(page, lambda: page.locator("#debt-search > button.button").click(), summary_request_params(page))
 
 
 def open_invoice(page, key):
@@ -564,7 +574,7 @@ def debt_search(page, query, start="", end=""):
     page.fill("#debt-q", query)
     fill_date(page, "debt-start", start)
     fill_date(page, "debt-end", end)
-    return summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
+    return summary_action(page, lambda: page.locator("#debt-search > button.button").click(), summary_request_params(page))
 
 
 def revenue_range(page, start, end):
@@ -604,7 +614,6 @@ def item_a(page, width, mutate):
         expected_payments = [("PAY179-B2", 250)]
         if corrected_number:
             expected_payments.append((corrected_number, 650))
-    payments_text = page.locator("#cpms-fin-payments-tbody").inner_text()
     for number, amount in expected_payments:
         row = page.locator("#cpms-fin-payments-tbody tr").filter(has_text=number)
         rendered_amount = row.locator("td").nth(2).inner_text() if row.count() == 1 else ""
@@ -613,9 +622,6 @@ def item_a(page, width, mutate):
             row.count() == 1 and money_int(norm(rendered_amount)) == amount,
             f"rows={row.count()} amount_text={rendered_amount}",
         )
-    if not mutate:
-        check(f"{tag} voided Doctor A original absent from rendered range", "PAY179-A1" not in payments_text, payments_text[:500])
-        check(f"{tag} voided Doctor B payment absent from rendered range", "PAY179-B1" not in payments_text, payments_text[:500])
     if mutate:
         _result, invoice_a = invoice_state(page, "a")
         _result, invoice_b = invoice_state(page, "b")
@@ -649,6 +655,29 @@ def item_a(page, width, mutate):
     check(f"{tag} Doctor A original payment is voided", payment(invoice_a, "PAY179-A1").get("status") == "voided")
     check(f"{tag} invoice B final state", invoice_matches(invoice_b, 750, 250, 500), str(invoice_b)[:500])
     check(f"{tag} Doctor B payment 300 is voided", payment(invoice_b, "PAY179-B1").get("status") == "voided")
+    today = FIXTURE_TODAY or tehran_day()
+    _result, invoice_a = invoice_state(page, "a")
+    _result, invoice_b = invoice_state(page, "b")
+    expected_live_total = live_payment_total(invoice_a, today) + live_payment_total(invoice_b, today)
+    response, data = revenue_range(page, today, today)
+    check(f"{tag} post-change summary HTTP 200", response.status == 200, f"status={response.status}")
+    wait_payment_rows(page, data)
+    check(
+        f"{tag} voided originals excluded from revenue total",
+        money_int(data.get("revenue", {}).get("total")) == expected_live_total,
+        f"expected={expected_live_total} actual={data.get('revenue', {}).get('total')}",
+    )
+    for number, amount in (("PAY179-A1", 700), ("PAY179-B1", 300)):
+        row = page.locator("#cpms-fin-payments-tbody tr").filter(has_text=number)
+        rendered_amount = row.locator("td").nth(2).inner_text() if row.count() == 1 else ""
+        rendered_status = row.locator("td").nth(4).inner_text() if row.count() == 1 else ""
+        check(
+            f"{tag} voided original {number} visible with marker",
+            row.count() == 1
+            and money_int(norm(rendered_amount)) == amount
+            and norm(rendered_status) == "voided",
+            f"rows={row.count()} amount_text={rendered_amount} status_text={rendered_status}",
+        )
     shot(page, f"itemA-final-{width}")
 
 
@@ -725,7 +754,7 @@ def item_b(page, width, phase):
         check(f"{tag} Doctor A revenue visible", money_int(data.get("revenue", {}).get("total")) == 650, str(data.get("revenue")))
         check(
             f"{tag} only Doctor A payment rows visible",
-            bool(rows) and all(row.get("invoice_id") == INVOICE_IDS["a"] for row in rows),
+            bool(rows) and all(str(row.get("invoice_id") or "") == str(INVOICE_IDS["a"]) for row in rows),
             str(rows)[:800],
         )
         check(
@@ -733,8 +762,8 @@ def item_b(page, width, phase):
             any(row.get("status") == "captured" and money_int(row.get("amount")) == 650 for row in rows),
             str(rows)[:800],
         )
-        invoice_ids = [row.get("id") for row in data.get("open_balances", {}).get("invoices", [])]
-        check(f"{tag} only Doctor A debt visible", invoice_ids == [INVOICE_IDS["a"]], str(invoice_ids))
+        invoice_ids = [str(row.get("id") or "") for row in data.get("open_balances", {}).get("invoices", [])]
+        check(f"{tag} only Doctor A debt visible", invoice_ids == [str(INVOICE_IDS["a"])], str(invoice_ids))
     payments_text = page.locator("#cpms-fin-payments-tbody").inner_text()
     if phase == "off":
         check(f"{tag} rendered payment list empty of fixture payments", "PAY179-" not in payments_text, payments_text[:500])
@@ -803,14 +832,36 @@ def set_consent(page, width, want_on, mutate=True):
     shot(page, f"itemD-consent-{want_on}-{width}")
 
 
+def current_debt_expectations(page, tag):
+    invoices = {}
+    reads = []
+    for key in ("a", "b", "c", "d"):
+        result, invoice = invoice_state(page, key)
+        reads.append(result.status == 200 and bool(invoice))
+        invoices[key] = invoice
+    check(f"{tag} current invoice state read", all(reads), str(reads))
+    total = sum(
+        money_int(invoice.get("balance"))
+        for invoice in invoices.values()
+        if invoice.get("status") in ("open", "partial")
+    )
+    others = total - money_int(invoices["a"].get("balance"))
+    earlier = FIXTURE_EARLIER or tehran_day(3)
+    live_c = [
+        row
+        for row in invoices["c"].get("payments", [])
+        if row.get("status") == "captured"
+        and str(row.get("paid_at", "")).startswith(earlier)
+    ]
+    expected_c = money_int(live_c[0].get("amount")) if len(live_c) == 1 else -1
+    return total, others, expected_c
+
+
 def item_e(page, width):
     tag = f"e-w{width}"
     if not check(f"{tag} secretary finance loading", goto_finance(page)):
         return
-    final_state = width == 390
-    expected_total = 1660 if final_state else 1450
-    expected_others = 1110 if final_state else 900
-    expected_c = 110 if final_state else 140
+    expected_total, expected_others, expected_c = current_debt_expectations(page, tag)
     today = FIXTURE_TODAY or tehran_day()
     earlier = FIXTURE_EARLIER or tehran_day(3)
 
@@ -1021,6 +1072,21 @@ def item_h(page, width):
     shot(page, f"itemH-settings-{width}")
 
 
+def emit_width_summary(width):
+    rows = [row for row in RESULTS if row["width"] == width]
+    passed = [row for row in rows if row["status"] == "PASS"]
+    failed = [row for row in rows if row["status"] == "FAIL"]
+    note("notice", f"[browser-consent] w{width} PASSED: {len(passed)} checks")
+    if failed:
+        reasons = "; ".join(
+            f"{row['label']}: {(row['detail'] or 'assertion failed')[:140]}"
+            for row in failed
+        )
+        print(f"[browser-consent] w{width} FAILED: {len(failed)} checks; {reasons}", flush=True)
+    else:
+        note("notice", f"[browser-consent] w{width} FAILED: none")
+
+
 def run_step(label, function):
     try:
         function()
@@ -1042,6 +1108,7 @@ def main():
                 except Exception as exc:  # noqa: BLE001
                     check(f"w{width} session setup", False, f"{type(exc).__name__}: {exc}")
                     close_sessions(sessions)
+                    emit_width_summary(width)
                     continue
                 manager = sessions["manager"][1]
                 readonly = sessions["readonly"][1]
@@ -1079,15 +1146,18 @@ def main():
                 for label, function in steps:
                     run_step(label, function)
                 close_sessions(sessions)
+                emit_width_summary(width)
         finally:
             browser.close()
+    if PAGE_ERRORS:
+        check("browser page errors", False, "; ".join(" ".join(error.split()) for error in PAGE_ERRORS))
     summary = {"results": RESULTS, "failures": FAILURES, "pageerrors": PAGE_ERRORS}
     with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
     if FAILURES:
-        note("error", f"[browser-consent] FAILED checks: {', '.join(FAILURES)}")
+        print(f"[browser-consent] FAILED checks: {', '.join(FAILURES)}", flush=True)
         return 1
-    note("notice", "[browser-consent] PASSED checks")
+    print("[browser-consent] PASSED checks", flush=True)
     return 0
 
 
