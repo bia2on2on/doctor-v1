@@ -370,11 +370,41 @@ def close_invoice(page):
     )
 
 
+def fill_date(page, native_id, iso):
+    native = page.locator(f"#{native_id}")
+    entry = page.locator(f"#{native_id} + .cpms-jalali-entry")
+    page.wait_for_function(
+        """(id) => {
+            const input = document.getElementById(id);
+            if (!input) return false;
+            const entry = input.nextElementSibling;
+            return (entry && entry.classList.contains('cpms-jalali-entry'))
+                || input.getClientRects().length > 0;
+        }""",
+        arg=native_id,
+        timeout=90000,
+    )
+    if entry.count():
+        entry.wait_for(state="visible", timeout=90000)
+        jalali = page.evaluate("(iso) => window.CpmsJalali.isoToJalaliText(iso)", iso)
+        if not jalali and iso:
+            raise ValueError(f"date conversion failed for {native_id}: {iso}")
+        entry.fill(jalali, timeout=90000)
+        entry.press("Enter", timeout=90000)
+    else:
+        native.fill(iso, timeout=90000)
+    page.wait_for_function(
+        """({id, iso}) => document.getElementById(id)?.value === iso""",
+        arg={"id": native_id, "iso": iso},
+        timeout=90000,
+    )
+
+
 def clear_debt_filters(page):
     page.click('a[data-tab="balances"]')
     page.fill("#debt-q", "")
-    page.fill("#debt-start", "")
-    page.fill("#debt-end", "")
+    fill_date(page, "debt-start", "")
+    fill_date(page, "debt-end", "")
     summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
 
 
@@ -532,8 +562,8 @@ def wait_payment_rows(page, data):
 def debt_search(page, query, start="", end=""):
     page.click('a[data-tab="balances"]')
     page.fill("#debt-q", query)
-    page.fill("#debt-start", start)
-    page.fill("#debt-end", end)
+    fill_date(page, "debt-start", start)
+    fill_date(page, "debt-end", end)
     return summary_action(page, lambda: page.locator("#debt-search button").click(), summary_request_params(page))
 
 
@@ -542,10 +572,8 @@ def revenue_range(page, start, end):
     if not dashboard.is_visible():
         page.click('a[data-tab="dashboard"]')
     dashboard.wait_for(state="visible", timeout=90000)
-    page.locator("#cpms-fin-from").wait_for(state="visible", timeout=90000)
-    page.locator("#cpms-fin-to").wait_for(state="visible", timeout=90000)
-    page.locator("#cpms-fin-from").fill(start, timeout=90000)
-    page.locator("#cpms-fin-to").fill(end, timeout=90000)
+    fill_date(page, "cpms-fin-from", start)
+    fill_date(page, "cpms-fin-to", end)
     return summary_action(page, lambda: page.click("#cpms-fin-summary-btn"), summary_request_params(page))
 
 
