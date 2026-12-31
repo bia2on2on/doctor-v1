@@ -15,6 +15,13 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
 
+BIN_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "bin"))
+if BIN_DIR not in sys.path:
+    sys.path.insert(0, BIN_DIR)
+
+from cpms_page_error_watch import attach as attach_error_watch
+from cpms_page_error_watch import report as report_error_watch
+
 BASE = os.environ.get("BASE", "http://localhost:8080").rstrip("/")
 OUT = os.environ.get("OUT", "/tmp/acc/browser-consent")
 CMGR_USER = os.environ.get("FIN179_CMGR_USER", "fin179_clinic_manager")
@@ -114,7 +121,7 @@ def login(page, username, password, tag):
 def manager_session(browser, width, height):
     manager_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     manager_page = manager_ctx.new_page()
-    manager_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(manager_page, PAGE_ERRORS)
     ok, detail = login(manager_page, CMGR_USER, CMGR_PASS, "clinic-manager")
     check(f"clinic-manager login w{width}", ok, detail)
     return manager_ctx, manager_page
@@ -123,7 +130,7 @@ def manager_session(browser, width, height):
 def readonly_session(browser, width, height):
     readonly_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     readonly_page = readonly_ctx.new_page()
-    readonly_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(readonly_page, PAGE_ERRORS)
     ok, detail = login(readonly_page, READONLY_USER, READONLY_PASS, "readonly-manager")
     check(f"read-only manager login w{width}", ok, detail)
     return readonly_ctx, readonly_page
@@ -132,7 +139,7 @@ def readonly_session(browser, width, height):
 def building_session(browser, width, height):
     building_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     building_page = building_ctx.new_page()
-    building_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(building_page, PAGE_ERRORS)
     ok, detail = login(building_page, BMGR_USER, BMGR_PASS, "building-manager")
     check(f"building-manager login w{width}", ok, detail)
     return building_ctx, building_page
@@ -141,7 +148,7 @@ def building_session(browser, width, height):
 def dual_session(browser, width, height):
     dual_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     dual_page = dual_ctx.new_page()
-    dual_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(dual_page, PAGE_ERRORS)
     ok, detail = login(dual_page, DUAL_USER, DUAL_PASS, "dual-manager")
     check(f"dual-role manager login w{width}", ok, detail)
     return dual_ctx, dual_page
@@ -150,7 +157,7 @@ def dual_session(browser, width, height):
 def doctor_session(browser, width, height):
     doctor_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     doctor_page = doctor_ctx.new_page()
-    doctor_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(doctor_page, PAGE_ERRORS)
     ok, detail = login(doctor_page, DOCA_USER, DOCA_PASS, "doctor-a")
     check(f"doctor consent login w{width}", ok, detail)
     return doctor_ctx, doctor_page
@@ -159,7 +166,7 @@ def doctor_session(browser, width, height):
 def secretary_session(browser, width, height):
     secretary_ctx = browser.new_context(viewport={"width": width, "height": height}, locale="fa-IR")
     secretary_page = secretary_ctx.new_page()
-    secretary_page.on("pageerror", lambda exc: PAGE_ERRORS.append(str(exc)[:300]))
+    attach_error_watch(secretary_page, PAGE_ERRORS)
     ok, detail = login(secretary_page, SEC_USER, SEC_PASS, "secretary")
     check(f"secretary login w{width}", ok, detail)
     return secretary_ctx, secretary_page
@@ -843,7 +850,7 @@ def current_debt_expectations(page, tag):
     reads = []
     for key in ("a", "b", "c", "d"):
         result, invoice = invoice_state(page, key)
-        reads.append(result.status == 200 and bool(invoice))
+        reads.append(result.get("status") == 200 and bool(invoice))
         invoices[key] = invoice
     check(f"{tag} current invoice state read", all(reads), str(reads))
     total = sum(
@@ -1155,8 +1162,8 @@ def main():
                 emit_width_summary(width)
         finally:
             browser.close()
-    if PAGE_ERRORS:
-        check("browser page errors", False, "; ".join(" ".join(error.split()) for error in PAGE_ERRORS))
+    for failure in report_error_watch(PAGE_ERRORS, "browser-consent"):
+        check("browser page errors", False, failure)
     summary = {"results": RESULTS, "failures": FAILURES, "pageerrors": PAGE_ERRORS}
     with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
