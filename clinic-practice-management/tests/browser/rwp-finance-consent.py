@@ -20,7 +20,7 @@ if BIN_DIR not in sys.path:
     sys.path.insert(0, BIN_DIR)
 
 from cpms_page_error_watch import attach as attach_error_watch
-from cpms_page_error_watch import report as report_error_watch
+from cpms_page_error_watch import format_line as format_error_watch
 
 BASE = os.environ.get("BASE", "http://localhost:8080").rstrip("/")
 OUT = os.environ.get("OUT", "/tmp/acc/browser-consent")
@@ -1129,29 +1129,21 @@ def main():
                 dual = sessions["dual"][1]
                 doctor = sessions["doctor"][1]
                 secretary = sessions["secretary"][1]
-                # The 1280 pass owns the persistent fixture transitions:
-                # invoice corrections/voids, the settings rejection, and the
-                # doctor consent on/off transitions.  The 390 pass only reads
-                # the resulting state; it must not toggle consent or submit a
-                # write probe.  Consent-on UI checks therefore run at 1280,
-                # while 390 verifies the final consent-off state and stored
-                # invoice/request results after reload.
+                # Establish the consent state at each viewport before the
+                # off/on checks. The 1280 pass still owns invoice and settings
+                # mutations; the 390 pass also exercises consent ON explicitly.
                 steps = [
                     (f"w{width} clinic-manager item", lambda: item_a(manager, width, mutate=width == 1280)),
                     (f"w{width} read-only manager item", lambda: item_g(readonly, width)),
                     (f"w{width} settings item", lambda: item_h(manager, width)),
+                    (f"w{width} consent off before checks item", lambda: set_consent(doctor, width, False)),
                     (f"w{width} building totals off item", lambda: item_c_off(building, width)),
                     (f"w{width} dual-role off item", lambda: item_b(dual, width, "off")),
+                    (f"w{width} consent on item", lambda: set_consent(doctor, width, True)),
+                    (f"w{width} building totals on item", lambda: item_c_on(building, width)),
+                    (f"w{width} dual-role on item", lambda: item_b(dual, width, "on")),
+                    (f"w{width} consent off item", lambda: set_consent(doctor, width, False)),
                 ]
-                if width == 1280:
-                    steps.extend([
-                        (f"w{width} consent on item", lambda: set_consent(doctor, width, True)),
-                        (f"w{width} building totals on item", lambda: item_c_on(building, width)),
-                        (f"w{width} dual-role on item", lambda: item_b(dual, width, "on")),
-                        (f"w{width} consent off item", lambda: set_consent(doctor, width, False)),
-                    ])
-                else:
-                    steps.append((f"w{width} persisted consent-off item", lambda: set_consent(doctor, width, False, mutate=False)))
                 steps.extend([
                     (f"w{width} secretary debt item", lambda: item_e(secretary, width)),
                     (f"w{width} secretary mutations item", lambda: item_f(secretary, width, mutate=width == 1280)),
@@ -1162,8 +1154,8 @@ def main():
                 emit_width_summary(width)
         finally:
             browser.close()
-    for failure in report_error_watch(PAGE_ERRORS, "browser-consent"):
-        check("browser page errors", False, failure)
+    for error in PAGE_ERRORS:
+        check("browser page errors", False, format_error_watch(error))
     summary = {"results": RESULTS, "failures": FAILURES, "pageerrors": PAGE_ERRORS}
     with open(os.path.join(OUT, "browser-consent-results.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)

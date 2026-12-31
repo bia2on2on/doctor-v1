@@ -564,22 +564,25 @@ final class ReportService
             $w .= ' AND v.clinician_id = %d';
             $p[] = (int) $clinicianId;
         }
+        $w .= ' AND pay.status IN (%s, %s)';
+        $p[] = 'captured';
+        $p[] = 'refunded';
 
         $daily = $this->db->fetchAll(
             'SELECT DATE(pay.paid_at) AS day,
-                    SUM(CASE WHEN pay.status = %s THEN pay.amount ELSE 0 END) AS gross,
-                    SUM(CASE WHEN pay.status = %s THEN pay.refunded_amount ELSE 0 END) AS refunded,
-                    SUM(CASE WHEN pay.status = %s THEN 1 ELSE 0 END) AS payments' . $j . $w .
+                    SUM(pay.amount) AS gross,
+                    SUM(pay.refunded_amount) AS refunded,
+                    COUNT(*) AS payments' . $j . $w .
             ' GROUP BY DATE(pay.paid_at) ORDER BY day ASC LIMIT 400',
-            array_merge(['captured', 'refunded', 'captured'], $p)
+            $p
         );
 
         $byMethod = $this->db->fetchAll(
             'SELECT pay.method, COUNT(*) AS payments,
-                    SUM(CASE WHEN pay.status = %s THEN pay.amount ELSE 0 END) AS gross,
-                    SUM(CASE WHEN pay.status = %s THEN pay.refunded_amount ELSE 0 END) AS refunded' . $j . $w .
+                    SUM(pay.amount) AS gross,
+                    SUM(pay.refunded_amount) AS refunded' . $j . $w .
             ' GROUP BY pay.method ORDER BY gross DESC',
-            array_merge(['captured', 'refunded'], $p)
+            $p
         );
 
         $net = 0;
@@ -632,15 +635,17 @@ final class ReportService
 
         $rows = $this->db->fetchAll($sql, $params);
         $gross = 0.0;
+        $payments = 0;
         foreach ( $rows as $row ) {
             if ( in_array( (string) $row['status'], [ 'captured', 'refunded' ], true ) ) {
                 $gross += (float) $row['amount'];
+                $payments += (int) $row['payments'];
             }
         }
 
         return [
             'summary' => [
-                'payments' => (int) $this->sumColumn($rows, 'payments'),
+                'payments' => $payments,
                 'gross'    => $this->money( $gross ),
             ],
             'rows' => array_map(static fn (array $r): array => [
