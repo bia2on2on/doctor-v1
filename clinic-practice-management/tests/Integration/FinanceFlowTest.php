@@ -414,6 +414,91 @@ final class FinanceFlowTest extends WP_UnitTestCase
         self::assertSame( 400000.0, $result['invoice']['balance'] );
     }
 
+    public function test_reference_normalization_stores_one_canonical_value(): void {
+        $first  = $this->makeInvoice( 500000 );
+        $second = $this->makeInvoice( 500000 );
+        $input  = array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => "\t ۲۰٠۱ \n" );
+        $paid   = $this->finance()->recordPayment( $this->secretaryUserId, (int) $first['id'], $input, $this->uuid() );
+        self::assertSame( '2001', $paid['payment']['transaction_ref'] );
+
+        $input['transaction_ref'] = " \n2001\t ";
+        $key = $this->uuid();
+        try {
+            $this->finance()->recordPayment( $this->secretaryUserId, (int) $second['id'], $input, $key );
+            self::fail( 'Expected a reference confirmation for canonical whitespace variants' );
+        } catch ( FinanceException $error ) {
+            self::assertSame( 'CLINIC_REFERENCE_CONFIRMATION', $error->errorCode );
+        }
+        self::assertSame( 500000.0, $this->finance()->invoiceView( (int) $second['id'] )['balance'] );
+        self::assertSame( 0, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table( 'cpms_payments' ) . ' WHERE invoice_id=%d',
+            array( (int) $second['id'] )
+        ) );
+        $input['confirm_reference'] = true;
+        $confirmed = $this->finance()->recordPayment( $this->secretaryUserId, (int) $second['id'], $input, $key );
+        self::assertSame( '2001', $confirmed['payment']['transaction_ref'] );
+        self::assertSame( 400000.0, $confirmed['invoice']['balance'] );
+    }
+
+    public function test_reference_bound_is_applied_before_trimming(): void {
+        $invoice = $this->makeInvoice( 500000 );
+        $paid = $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $invoice['id'],
+            array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => ' ' . str_repeat( 'A', 128 ) . 'B' ),
+            $this->uuid()
+        );
+        self::assertSame( str_repeat( 'A', 127 ), $paid['payment']['transaction_ref'] );
+    }
+
+    public function test_reference_canonicalization_preserves_internal_whitespace(): void {
+        $first  = $this->makeInvoice( 500000 );
+        $second = $this->makeInvoice( 500000 );
+        $paid = $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $first['id'],
+            array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => "A\tB" ),
+            $this->uuid()
+        );
+        self::assertSame( "A\tB", $paid['payment']['transaction_ref'] );
+        $result = $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $second['id'],
+            array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => 'AB' ),
+            $this->uuid()
+        );
+        self::assertSame( 'AB', $result['payment']['transaction_ref'] );
+    }
+
+    public function test_reference_reuse_matches_legacy_surrounding_whitespace(): void {
+        $first  = $this->makeInvoice( 500000 );
+        $second = $this->makeInvoice( 500000 );
+        $paid   = $this->finance()->recordPayment(
+            $this->secretaryUserId,
+            (int) $first['id'],
+            array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => '2001' ),
+            $this->uuid()
+        );
+        self::assertSame( 1, App::db()->update(
+            'cpms_payments',
+            array( 'transaction_ref' => " \t۲۰٠۱\n " ),
+            array( 'id' => (int) $paid['payment_id'] ),
+            true
+        ) );
+
+        try {
+            $this->finance()->recordPayment(
+                $this->secretaryUserId,
+                (int) $second['id'],
+                array( 'amount' => 100000, 'method' => 'card_pos', 'transaction_ref' => '2001' ),
+                $this->uuid()
+            );
+            self::fail( 'Expected a reference confirmation for a legacy whitespace row' );
+        } catch ( FinanceException $error ) {
+            self::assertSame( 'CLINIC_REFERENCE_CONFIRMATION', $error->errorCode );
+        }
+    }
+
     public function testPartialThenFullPaymentSettlesVisit(): void
     {
         $visitId = $this->makeCompletedVisit();

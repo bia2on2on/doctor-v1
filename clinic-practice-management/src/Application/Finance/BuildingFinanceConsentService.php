@@ -71,7 +71,9 @@ final class BuildingFinanceConsentService {
 					->establish_for_doctor_portal( $actor_wp_user_id, $clinic_id, null );
 
 				$trusted_clinic_id = $scope->clinic_id();
-				if ( (int) $clinician['clinic_id'] !== $trusted_clinic_id || ! $memberships->clinician_participates_in( $clinician_id, $trusted_clinic_id ) ) {
+				// Reads and writes use active membership in the target clinic;
+				// the clinician profile remains restricted to its home clinic.
+				if ( (int) $clinician['clinic_id'] !== $trusted_clinic_id || null === $memberships->find_active( $trusted_clinic_id, $actor_wp_user_id ) ) {
 					throw new RuntimeException( 'clinician does not belong to the consent clinic' );
 				}
 				$clinic_id       = $trusted_clinic_id;
@@ -160,8 +162,9 @@ final class BuildingFinanceConsentService {
 	}
 
 	/**
-	 * Display names of active clinic doctors without an active consent.
-	 * Names feed the explanation note only; amounts stay hidden.
+	 * Display names of doctors with an active membership in this clinic and
+	 * without an active consent. Names feed the explanation note only; amounts
+	 * stay hidden.
 	 *
 	 * @return list<string>
 	 */
@@ -173,7 +176,8 @@ final class BuildingFinanceConsentService {
 			'SELECT c.full_name FROM ' . $this->db->table( 'cpms_clinicians' ) . ' c'
 			. ' LEFT JOIN ' . $this->db->table( 'cpms_building_finance_consents' ) . ' b'
 			. ' ON b.clinician_id=c.id AND b.clinic_id=c.clinic_id AND b.organization_id=%d AND b.revoked_at IS NULL'
-			. ' WHERE c.clinic_id=%d AND c.is_active=1 AND b.clinician_id IS NULL ORDER BY c.full_name',
+			. ' WHERE c.clinic_id=%d AND c.is_active=1 AND ' . self::active_clinician_membership_predicate( $this->db )
+			. ' AND b.clinician_id IS NULL ORDER BY c.full_name',
 			array( $organization_id, $clinic_id )
 		);
 		return array_map( static fn ( array $row ): string => (string) $row['full_name'], $rows );
@@ -237,13 +241,19 @@ final class BuildingFinanceConsentService {
 	}
 
 	/**
-	 * SQL fragment for a consent query aliased as b.
+	 * SQL fragment for a consent query aliased as b. Eligibility requires an
+	 * active membership in the consent clinic; account-wide role metadata is
+	 * not part of this decision.
 	 */
 	public static function active_clinician_consent_join( CpmsDb $db ): string {
 		return ' JOIN ' . $db->table( 'cpms_clinicians' ) . ' c'
 			. ' ON c.id=b.clinician_id AND c.clinic_id=b.clinic_id AND c.is_active=1'
-			. ' AND NOT EXISTS (SELECT 1 FROM ' . $db->table( 'cpms_clinic_memberships' ) . " m WHERE m.clinic_id=c.clinic_id AND m.wp_user_id=c.wp_user_id AND m.status<>'active')"
-			. ' AND NOT EXISTS (SELECT 1 FROM ' . $db->wpdb()->usermeta . " um WHERE um.user_id=c.wp_user_id AND um.meta_key='cpms_previous_role' AND um.meta_value<>'')";
+			. ' AND ' . self::active_clinician_membership_predicate( $db );
+	}
+
+	private static function active_clinician_membership_predicate( CpmsDb $db ): string {
+		return 'EXISTS (SELECT 1 FROM ' . $db->table( 'cpms_clinic_memberships' )
+			. " m WHERE m.clinic_id=c.clinic_id AND m.wp_user_id=c.wp_user_id AND m.status='active')";
 	}
 
 	private function is_active_building_manager( int $actor_wp_user_id, int $organization_id ): bool {

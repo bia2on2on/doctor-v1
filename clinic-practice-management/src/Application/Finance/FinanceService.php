@@ -521,26 +521,70 @@ final class FinanceService
         );
     }
 
-    private function check_payment_reference( int $actor, int $clinic, string $reference ): void {
-        $expr = 'TRIM(p.transaction_ref)';
-        $map  = array();
+    /**
+     * @return array<string, string>
+     */
+    private static function transaction_reference_digit_map(): array {
+        $map = array();
         foreach ( array( '۰۱۲۳۴۵۶۷۸۹', '٠١٢٣٤٥٦٧٨٩' ) as $alphabet ) {
             foreach ( mb_str_split( $alphabet ) as $digit => $letter ) {
                 $map[ $letter ] = (string) $digit;
-                $expr           = "REPLACE({$expr},'{$letter}','{$digit}')";
             }
         }
+
+        return $map;
+    }
+
+    private function normalize_transaction_reference( ?string $reference ): ?string {
+        if ( null === $reference ) {
+            return null;
+        }
+        // Keep the published raw-input bound before canonicalizing the value.
+        $reference = mb_substr( $reference, 0, 128 );
+        $reference = trim( $reference );
+        if ( '' === $reference ) {
+            return null;
+        }
+
+        return strtr( $reference, self::transaction_reference_digit_map() );
+    }
+
+    private function transaction_reference_candidate_key( string $reference ): string {
+        // A coarse superset for SQL candidate selection. Internal whitespace is
+        // removed here only; the exact normalized PHP comparison below decides.
+        return str_replace( array( ' ', "\t", "\n", "\r", "\0", "\x0B" ), '', $reference );
+    }
+
+    private function check_payment_reference( int $actor, int $clinic, string $reference ): void {
+        // Build the candidate key with SQL text functions, not a regex. Removing
+        // the six PHP trim characters is a safe superset filter; exact matching
+        // and internal-whitespace preservation happen in PHP below. Hex keeps the
+        // bound candidate ASCII while preserving backslashes and NUL bytes.
+        $expr = 'LEFT(p.transaction_ref, 128)';
+        foreach ( array( 32, 9, 10, 13, 0, 11 ) as $code ) {
+            $expr = "REPLACE({$expr},CHAR({$code} USING utf8mb4),'')";
+        }
+        foreach ( self::transaction_reference_digit_map() as $letter => $digit ) {
+            $expr = "REPLACE({$expr},'{$letter}','{$digit}')";
+        }
         $rows = $this->db->fetch_all_strict(
-            'SELECT p.amount,p.paid_at,i.invoice_number,v.clinician_id FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
+            'SELECT p.transaction_ref,p.amount,p.paid_at,i.invoice_number,v.clinician_id FROM ' . $this->db->table( 'cpms_payments' ) . ' p'
             . ' LEFT JOIN ' . $this->db->table( 'cpms_invoices' ) . ' i ON i.id=p.invoice_id AND i.clinic_id=p.clinic_id AND i.patient_id=p.patient_id'
             . ' LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id=i.visit_id AND v.clinic_id=i.clinic_id AND v.patient_id=i.patient_id'
-            . " WHERE p.clinic_id=%d AND p.status<>'voided' AND BINARY {$expr}=BINARY %s ORDER BY p.id DESC LIMIT 1 FOR UPDATE",
-            array( $clinic, strtr( trim( $reference ), $map ) )
+            . " WHERE p.clinic_id=%d AND p.status<>'voided' AND HEX({$expr})= %s ORDER BY p.id DESC FOR UPDATE",
+            array( $clinic, strtoupper( bin2hex( $this->transaction_reference_candidate_key( $reference ) ) ) )
         );
-        if ( ! $rows ) {
+        $prior = null;
+        foreach ( $rows as $row ) {
+            $stored = $this->normalize_transaction_reference( isset( $row['transaction_ref'] ) ? (string) $row['transaction_ref'] : null );
+            if ( null !== $stored && $stored === $reference ) {
+                $prior = $row;
+                break;
+            }
+        }
+        if ( null === $prior ) {
             return;
         }
-        $prior   = $rows[0];
         $doctor  = (int) $prior['clinician_id'];
         $own     = App::doctor_patient_scope()->clinician_limit( $actor, $clinic );
         $message = 'این شماره پیگیری قبلاً ثبت شده است.';
@@ -572,8 +616,8 @@ final class FinanceService
 
         $amount = $this->toMinor( $input['amount'] ?? null );
         $method = (string) ( $input['method'] ?? '' );
-        $ref    = isset( $input['transaction_ref'] ) && $input['transaction_ref'] !== '' && $input['transaction_ref'] !== null
-            ? mb_substr( (string) $input['transaction_ref'], 0, 128 ) : null;
+        $ref    = isset( $input['transaction_ref'] )
+            ? $this->normalize_transaction_reference( (string) $input['transaction_ref'] ) : null;
         if ( $amount === null || $amount <= 0 ) {
             throw FinanceException::of( 'CLINIC_VALIDATION_FAILED', 'مبلغ پرداخت باید عدد صحیح مثبت باشد', 422 );
         }
@@ -594,9 +638,22 @@ final class FinanceService
         $confirmed = true === ( $input['confirm_reference'] ?? false );
         $result    = $this->db->transactional(
             function () use ( $actor_user_id, $invoice_id, $amount, $method, $ref, $idempotency_key, $confirmed ): array {
-                $invoice       = $this->requireOpenInvoiceForUpdate( $invoice_id );
+                $invoice       = $this->invoiceForUpdate( $invoice_id );
                 $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
-                $this->assert_building_write_gate( $actor_user_id, (int) $invoice['clinic_id'], (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' );
+                $invoice_clinic_id = (int) $invoice['clinic_id'];
+                $this->lockClinic( $invoice_clinic_id );
+                // Replay follows the established invoice/visit/clinic lock prefix
+                // and precedes status, authorization, license, and balance refusals.
+                $existing = $this->payments->findByIdempotencyKey( $invoice_id, $idempotency_key, true );
+                if ( null !== $existing ) {
+                    if ( ! $this->rowBelongsToTrustedClinic( $existing ) ) {
+                        throw FinanceException::of( 'CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404 );
+                    }
+
+                    return ['replay' => $existing];
+                }
+                $this->assertInvoiceOpen( $invoice );
+                $this->assert_building_write_gate( $actor_user_id, $invoice_clinic_id, (int) ( $invoice_visit['clinician_id'] ?? 0 ), 'payment.record' );
                 // Three-stage license (design §7.2 item 8): payment/settlement of a
                 // visit-linked invoice, revalidated under the visit row lock.
                 $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -612,9 +669,7 @@ final class FinanceService
                     );
                 }
 
-                $invoice_clinic_id = (int) $invoice['clinic_id'];
-                $this->lockClinic( $invoice_clinic_id );
-                if ( ! $confirmed && null !== $ref && '' !== trim( $ref ) ) {
+                if ( ! $confirmed && null !== $ref ) {
                     $this->check_payment_reference( $actor_user_id, $invoice_clinic_id, $ref );
                 }
                 $number     = $this->payments->nextPaymentNumber( $invoice_clinic_id );
@@ -1524,12 +1579,21 @@ final class FinanceService
     /**
      * @return array<string, mixed>
      */
-    private function requireOpenInvoiceForUpdate(int $invoiceId): array
+    private function invoiceForUpdate(int $invoiceId): array
     {
         $invoice = $this->invoices->findForUpdate($invoiceId);
         if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
             throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
         }
+
+        return $invoice;
+    }
+
+    /**
+     * @param array<string, mixed> $invoice
+     */
+    private function assertInvoiceOpen(array $invoice): void
+    {
         if (!in_array((string) $invoice['status'], ['open', 'partial'], true)) {
             throw FinanceException::of(
                 'CLINIC_INVOICE_NOT_MODIFIABLE',
@@ -1538,6 +1602,15 @@ final class FinanceService
                 ['status' => (string) $invoice['status']]
             );
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function requireOpenInvoiceForUpdate(int $invoiceId): array
+    {
+        $invoice = $this->invoiceForUpdate($invoiceId);
+        $this->assertInvoiceOpen($invoice);
 
         return $invoice;
     }
