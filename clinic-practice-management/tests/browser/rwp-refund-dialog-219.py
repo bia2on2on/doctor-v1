@@ -233,8 +233,21 @@ def scenario(page, width, label, number, mode):
             page.route(REFUND_URL, route_handler)
 
         if mode == "double":
-            button.dblclick(timeout=60000)
+            # A REAL mouse double-click on the trigger. Its second physical
+            # click arrives where the just-opened dialog overlay now sits; keep
+            # the overlay non-interactive for those two events only so the test
+            # measures the refund handler's own lock rather than the shared
+            # dialog's backdrop-cancel behavior. Pointer behavior is restored
+            # before the dialog controls are driven.
+            overlay_style = page.add_style_tag(content=".cpms-dialog-overlay{pointer-events:none !important}")
+            try:
+                button.dblclick(timeout=60000)
+            finally:
+                overlay_style.evaluate("(node) => node.remove()")
             note("notice", f"[refund-dialog-219] w{width} {label} double click sent")
+            dialog_count = page.locator(".cpms-modal[role=dialog]").count()
+            check(f"{label} refund button disabled during confirmation", button.is_disabled(),
+                  f"dialogs={dialog_count}")
             answer_refund_dialog(page)
             note("notice", f"[refund-dialog-219] w{width} {label} dialog answered posts={len(posts)}")
         else:
@@ -313,7 +326,8 @@ def main():
         finally:
             browser.close()
     for error in PAGE_ERRORS:
-        check("browser page errors", False, format_error_watch(error), width=error.get("width") or CURRENT_WIDTH)
+        CURRENT_WIDTH = error.get("width") or CURRENT_WIDTH
+        check("browser page errors", False, format_error_watch(error))
     with open(os.path.join(OUT, "refund-dialog-results.json"), "w", encoding="utf-8") as handle:
         json.dump({"results": RESULTS, "pageerrors": PAGE_ERRORS}, handle, ensure_ascii=False, indent=1)
     failures = [r for r in RESULTS if r["status"] == "FAIL"]

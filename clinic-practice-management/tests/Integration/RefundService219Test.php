@@ -108,7 +108,7 @@ final class RefundService219Test extends WP_UnitTestCase {
 			remove_filter( 'query', $interposer );
 		}
 		self::assertTrue( $fired, 'precondition: the claim INSERT interleave fired' );
-		self::assertSame( 200, $response->get_status(), 'refund response: ' . wp_json_encode( $response->get_data() ) );
+		self::assertSame( 200, $response->get_status(), 'refund status=' . $response->get_status() . ' code=' . (string) ( $response->get_data()['code'] ?? '' ) );
 
 		$row = App::db()->fetchRow( 'SELECT amount, response_json FROM ' . $claimTable . ' WHERE idempotency_key = %s', [ $key ] );
 		self::assertNotNull( $row, 'refund claim must exist' );
