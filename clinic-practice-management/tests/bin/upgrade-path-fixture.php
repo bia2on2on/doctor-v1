@@ -19,7 +19,7 @@ $baselinePath = getenv('UPGRADE_FIXTURE_PATH');
 // Schema reached by the PINNED PREVIOUS source at seed time.
 $expectedPreviousVersion = '2026_09_26_0023';
 // Schema the CANDIDATE artifact must reach after migrating forward.
-$expectedCandidateVersion = '2026_12_26_0040';
+$expectedCandidateVersion = '2026_12_26_0041';
 /*
  * Reviewed additive schema evolution of the CANDIDATE over the pinned previous
  * release — the only shared-table drift this upgrade may introduce. Migration
@@ -72,6 +72,7 @@ $requiredColumns = [
     'cpms_invoices' => ['id', 'clinic_id', 'location_id', 'invoice_number', 'patient_id', 'visit_id', 'total', 'balance'],
     'cpms_invoice_items' => ['id', 'invoice_id', 'description', 'quantity', 'unit_price', 'amount'],
     'cpms_payments' => ['id', 'clinic_id', 'location_id', 'invoice_id', 'patient_id', 'amount', 'idempotency_key'],
+    'cpms_refunds' => ['id', 'clinic_id', 'payment_id', 'invoice_id', 'idempotency_key', 'request_fingerprint', 'spec_version', 'amount_intent', 'response_json', 'actor_wp_user_id', 'refunded_at', 'created_at'],
     'cpms_handwriting_pages' => ['id', 'background_template'],
 ];
 

@@ -10,6 +10,7 @@ use ClinicCore\Admin\RefusalNotice;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Finance\MoneyDisplay;
 use ClinicCore\Application\Scope\TrustedClinicEstablisher;
+use ClinicCore\Domain\Time\LocalFinanceDay;
 use ClinicCore\Bootstrap\App;
 
 /**
@@ -56,7 +57,7 @@ final class SecretaryFinancePage
         $config = [
             'rest_url'      => esc_url_raw( rest_url( 'clinic/v1/' ) ),
             'nonce'         => wp_create_nonce( 'wp_rest' ),
-            'today'         => gmdate( 'Y-m-d' ),
+            'today'         => LocalFinanceDay::today( LocalFinanceDay::zone( '' ) ),
             'can_invoice'   => current_user_can( RolesAndCapabilities::INVOICE_CREATE ),
             'can_payment'   => current_user_can( RolesAndCapabilities::PAYMENT_CREATE ),
             'can_void'      => current_user_can( RolesAndCapabilities::PAYMENT_VOID ),
@@ -100,6 +101,14 @@ final class SecretaryFinancePage
         }
         $config['money_unit']  = $money_unit;
         $config['money_label'] = MoneyDisplay::unit_label( $money_unit );
+        // F3 — the finance dialog's today is the Clinic's local day, not UTC.
+        if ( $money_clinic_id > 0 ) {
+            $clinic_tz       = (string) App::db()->fetchValue(
+                'SELECT timezone FROM ' . App::db()->table( 'cpms_clinics' ) . ' WHERE id = %d',
+                [ $money_clinic_id ]
+            );
+            $config['today'] = LocalFinanceDay::today( LocalFinanceDay::zone( $clinic_tz ) );
+        }
 
         // 067 — تنظیمات چاپِ رسیدِ همین مطب: کاغذ + سربرگ/پانوشتِ اضافه؛ خالی = بدونِ اضافه.
         $config['print_paper']     = 'A4';
@@ -1115,7 +1124,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                     notice('مبلغ پرداخت: ' + payAmountRes.error, 'warning');
                     return;
                 }
-                var headers = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
+                var headers = { 'Idempotency-Key': newIdempotencyKey() };
                 var paymentBody = {
                     amount: payAmountRes.value,
                     method: document.getElementById('cpms-fin-pay-method').value
@@ -1211,7 +1220,7 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                                 btn.disabled = false;
                                 return;
                             }
-                            var headers = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
+                            var headers = { 'Idempotency-Key': newIdempotencyKey() };
                             api('POST', 'payments/' + id + '/correct', { reason: cr, amount: amtRes.value }, headers).then(function (r) {
                                 if (r.__status !== 200) { notice(errMessage(r), 'error'); btn.disabled = false; return; }
                                 notice('مبلغ پرداخت اصلاح شد', 'success');
@@ -1221,29 +1230,36 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                         });
                     });
                 } else {
+                    if (btn.disabled) { return; }
+                    btn.disabled = true;
                     askPrompt('دلیل بازپرداخت (الزامی):', {
                         required: true,
                         requiredMessage: 'دلیل بازپرداخت الزامی است.'
                     }).then(function (rr) {
-                        if (rr === null) { return; }
+                        if (rr === null) { btn.disabled = false; return; }
                         // مبلغ بازپرداخت الزامی است؛ خالی یا نامعتبر خطا می‌دهد؛ لغو = انصرافِ کامل.
                         var amtMsg = 'مبلغ بازپرداخت به ' + MONEY_LABEL + ' (الزامی):';
                         return askPrompt(amtMsg, { inputMode: 'numeric', raw: true }).then(function (amt) {
-                            if (amt === null) { return; }
+                            if (amt === null) { btn.disabled = false; return; }
                             var refundRes = validateRefundAmount(amt);
                             if (!refundRes.ok) {
                                 notice(refundRes.error, 'error');
+                                btn.disabled = false;
                                 return;
                             }
                             var body2 = { reason: rr, amount: refundRes.value };
-                            api('POST', 'payments/' + id + '/refund', body2).then(function (r) {
-                                if (r.__status !== 200) { notice(errMessage(r), 'error'); return; }
+                            var headers2 = { 'Idempotency-Key': refundKeyFor(id, refundRes.value) };
+                            return api('POST', 'payments/' + id + '/refund', body2, headers2).then(function (r) {
+                                if (r.__status !== 200) { notice(refundRetryMessage(errMessage(r)), 'error'); return; }
+                                clearRefundIntent();
                                 notice('بازپرداخت ثبت شد', 'success');
                                 refreshAll();
                                 openInvoice(inv.id);
                             });
                         });
-                    });
+                    }).catch(function () {
+                        notice(refundRetryMessage('خطای شبکه'), 'error');
+                    }).finally(function () { btn.disabled = false; });
                 }
             });
         });
@@ -1255,11 +1271,41 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
         });
     }
 
+    // CPMS-20261224-219 — one refund intent = one payment plus one amount.
+    // A retry after a lost response reuses the key; a confirmed success,
+    // another payment or another amount starts a fresh intent.
+    var refundIntent = null;
+    function refundKeyFor(paymentId, amount) {
+        if (!refundIntent || refundIntent.paymentId !== paymentId || refundIntent.amount !== amount) {
+            refundIntent = { paymentId: paymentId, amount: amount, key: newIdempotencyKey() };
+        }
+        return refundIntent.key;
+    }
+    function clearRefundIntent() { refundIntent = null; }
+    function refundRetryMessage(detail) {
+        return detail + ' — پیش از تلاش دوباره، وضعیت پرداخت را بررسی کنید.';
+    }
+    function newIdempotencyKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return String(window.crypto.randomUUID()).toLowerCase();
+        }
+        return uidFallback();
+    }
+
     function uidFallback() {
-        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-            var r = Math.random() * 16 | 0;
-            return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-        });
+        // Plain HTTP has no crypto.randomUUID; getRandomValues is available in
+        // a non-secure context, so the key keeps 122 random bits there too.
+        var bytes = new Uint8Array(16);
+        if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+            window.crypto.getRandomValues(bytes);
+        } else {
+            for (var i = 0; i < 16; i++) { bytes[i] = Math.floor(Math.random() * 256); }
+        }
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        var hex = '';
+        for (var j = 0; j < 16; j++) { hex += ('0' + bytes[j].toString(16)).slice(-2); }
+        return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
     }
 
     // ---------- رسید (D17 — M-5 Deterministic) ----------

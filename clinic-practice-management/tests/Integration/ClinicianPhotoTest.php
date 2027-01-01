@@ -102,14 +102,16 @@ final class ClinicianPhotoTest extends WP_UnitTestCase
         self::assertSame( 'YES', strtoupper( (string) $column['Null'] ) );
         self::assertNull( $column['Default'] );
 
-        self::assertSame( '2026_12_26_0040', App::migrations()->currentVersion() );
+        self::assertSame( '2026_12_26_0041', App::migrations()->currentVersion() );
         self::assertSame( [], App::migrations()->migrate(), 'اجرای دوبارهٔ مهاجرت‌ها تغییری نمی‌دهد' );
 
         $tables = (int) $db->fetchValue(
             'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE %s AND table_name NOT IN (%s,%s,%s,%s)',
             [ $db->dbPrefix() . 'cpms\_%', $db->table( 'cpms_manager_requests' ), $db->table( 'cpms_building_totals_grants' ), $db->table( 'cpms_building_staff_requests' ), $db->table( 'cpms_building_finance_consents' ) ]
         );
-        self::assertSame( 64, $tables, 'شمارِ جدول‌های cpms نباید تغییر کند' );
+        // 0041 (F1) adds exactly one durable cpms_refunds table; the count
+        // excludes the same four non-schema tables as before.
+        self::assertSame( 65, $tables, 'شمارِ جدول‌های cpms نباید تغییر کند' );
     }
 
     public function test_repository_persists_and_clears_the_photo_key_within_the_clinic(): void

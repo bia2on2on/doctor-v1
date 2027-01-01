@@ -35,6 +35,9 @@ function stripComments(s) {
  return out;
 }
 function fn(name) { const i = source.indexOf('function ' + name + '('); assert(i >= 0, name + ' missing'); return balanced(source, i); }
+// 219 — the extracted callbacks call the shipped key helpers; load the real
+// functions into these sandboxes so the amount checks keep exercising shipped code.
+const keyHelpers = 'var refundIntent = null;' + fn('uidFallback') + fn('newIdempotencyKey') + fn('refundKeyFor') + fn('clearRefundIntent') + fn('refundRetryMessage');
 const helperStart = source.indexOf('var MAX_MONEY =');
 const helperEnd = source.indexOf('\n    function esc(', helperStart);
 assert(helperStart >= 0 && helperEnd > helperStart, 'validation helper region missing');
@@ -149,7 +152,7 @@ async function runHandler(code, env, doubleClick = false) {
   elements:{'cpms-fin-svc-price':{value:'300000',validity:{badInput:false}},'cpms-fin-svc-id':{value:''},'cpms-fin-svc-code':{value:'S1'},'cpms-fin-svc-name':{value:'Test'},'cpms-fin-pay-amount':{value:'۳۰۰۰۰۰',validity:{badInput:false}},'cpms-fin-adj-amount':{value:'۳۰۰۰۰۰',validity:{badInput:false}},'cpms-fin-adj-reason':{value:'test reason'},'cpms-fin-adj-type':{value:'debit'},'cpms-fin-pay-method':{value:'cash'},'cpms-fin-pay-ref':{value:''}}
  });
  if (env && env.elements) ctx.elements=Object.assign(ctx.elements,env.elements);
- vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd); vm.runInContext(helper+'; var inv={id:77}; var window={crypto:{randomUUID:function(){return "test-key";}}}; var crypto=window.crypto; var handler='+code+'; handler();',ctx);
+ vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd); vm.runInContext(helper+';'+keyHelpers+'; var inv={id:77}; var window={crypto:{randomUUID:function(){return "test-key";}}}; var crypto=window.crypto; var handler='+code+'; handler();',ctx);
  if (doubleClick) {
   assert(ctx.payBtn.disabled===true,'payment submit must lock before the response');
   vm.runInContext('handler()',ctx);
@@ -213,20 +216,24 @@ assert(overQuantity.lastNotice&&overQuantity.lastNotice.message.includes('تعد
 const pactAt=source.indexOf("body.querySelectorAll('button[data-pact]')");
 const pactCallback=eventFunction("btn.addEventListener('click'");
 async function runRefundClick(amount) {
+ const refundCrypto={randomUUID:()=> 'refund-test-key'};
  const ctx=Object.assign({Number,parseInt,Promise,MAX_MONEY:9999999999,MAX_INPUT_LEN:40,INVISIBLE_RE:/[\\uFEFF\\u200B]/,
   // 067 — pin updated old→new: the refund prompt labels the amount with the
   // per-clinic display unit; the extracted callback reads the module-level
   // unit vars, stubbed here as the rial default clinic.
   MONEY_UNIT:'rial',MONEY_LABEL:'ریال',
   hasBadInput:e=>!!(e&&e.validity&&e.validity.badInput),trimAsciiWhitespace:s=>s.replace(/^[ \\t\\r\\n]+|[ \\t\\r\\n]+$/g,''),normalizeDigits:s=>s.replace(/[\\u06F0-\\u06F9]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x06f0+48)).replace(/[\\u0660-\\u0669]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x0660+48)),
-  btn:{getAttribute:n=>n==='data-id'?'123':'refund'},askPrompt:(m,o)=>{ctx.promptOptions.push(o||{});return Promise.resolve(ctx.promptOptions.length===1?'test reason':amount);},promptOptions:[],api:(m,u,b)=>{ctx.request={method:m,url:u,body:b};return Promise.resolve({__status:200});},notice:(m,t)=>{ctx.lastNotice={message:m,type:t};},refreshAll(){},openInvoice(){},errMessage:r=>r.message||'error',inv:{id:44}
+  btn:{getAttribute:n=>n==='data-id'?'123':'refund'},askPrompt:(m,o)=>{ctx.promptOptions.push(o||{});return Promise.resolve(ctx.promptOptions.length===1?'test reason':amount);},promptOptions:[],window:{crypto:refundCrypto},crypto:refundCrypto,api:(m,u,b,h)=>{ctx.request={method:m,url:u,body:b,headers:h};return Promise.resolve({__status:200});},notice:(m,t)=>{ctx.lastNotice={message:m,type:t};},refreshAll(){},openInvoice(){},errMessage:r=>r.message||'error',inv:{id:44}
  },{});
- vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd);vm.runInContext(helper+'; var handler='+pactCallback+'; handler();',ctx);await new Promise(r=>setImmediate(r));return ctx;
+ vm.createContext(ctx); const helper=source.slice(helperStart,helperEnd);vm.runInContext(helper+';'+keyHelpers+'; var handler='+pactCallback+'; handler();',ctx);await new Promise(r=>setImmediate(r));return ctx;
 }
 for(const [amount,expected] of [['',false],['\uFEFF300000',false],['۳۰۰۰۰۰',true],['300,000',true],['1,5',false],['300.000',false]]){
  const ctx=await runRefundClick(amount);assert(Boolean(ctx.request)===expected,'refund click request mismatch '+JSON.stringify(amount));
  if(!expected)assert(ctx.lastNotice&&ctx.lastNotice.type==='error','invalid refund click must show error');
- else assert(ctx.request.body.amount===300000,'refund click must send normalized exact amount');
+ else {
+  assert(ctx.request.body.amount===300000,'refund click must send normalized exact amount');
+  assert(ctx.request.headers && ctx.request.headers['Idempotency-Key']==='refund-test-key','refund click must send the required idempotency key');
+ }
  assert(ctx.promptOptions.length===2,'refund click must request reason and amount');
  if(ctx.promptOptions.length===2)assert(ctx.promptOptions[1].raw===true,'refund amount prompt must preserve raw value');
 }

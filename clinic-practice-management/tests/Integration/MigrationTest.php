@@ -31,7 +31,7 @@ final class MigrationTest extends WP_UnitTestCase
     // because this combine delivers 0035 (building practices), 0037 (recall and
     // pattern SMS) and 0038 (clinic holidays), and 0038 is the last of them.
     // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
-    private const LATEST_VERSION = '2026_12_26_0040';
+    private const LATEST_VERSION = '2026_12_26_0041';
 
     private const EXPECTED_TABLES = [
         'cpms_clinics', 'cpms_clinicians', 'cpms_patients', 'cpms_patient_user_links',
@@ -49,7 +49,7 @@ final class MigrationTest extends WP_UnitTestCase
         'cpms_membership_capabilities', 'cpms_membership_locations',
         'cpms_clinician_locations', 'cpms_patient_identities', 'cpms_patient_identity_links',
         'cpms_custom_role_defs', 'cpms_custom_role_capabilities',
-        'cpms_patient_logins', 'cpms_building_finance_consents',
+        'cpms_patient_logins', 'cpms_building_finance_consents', 'cpms_refunds',
     ];
 
     protected function setUp(): void
@@ -118,6 +118,12 @@ final class MigrationTest extends WP_UnitTestCase
     {
         // K-3: UNIQUE (invoice_id, idempotency_key) — ضد Double Payment
         $this->assertTrue($this->hasUnique('cpms_payments', ['invoice_id', 'idempotency_key']));
+    }
+
+    public function testRefundIdempotencyUniquePerClinic(): void
+    {
+        $this->assertTrue($this->hasUnique('cpms_refunds', ['clinic_id', 'idempotency_key']));
+        $this->assertFalse($this->hasUnique('cpms_refunds', ['idempotency_key']));
     }
 
     public function testIdempotencyScopeUnique(): void
@@ -332,6 +338,111 @@ final class MigrationTest extends WP_UnitTestCase
 
         $applied = $this->withRealTables(static fn (): array => App::migrations()->migrate());
         $this->assertContains('2026_09_07_0007', $applied);
+    }
+
+    /**
+     * F1 — A refund claim is durable history. Rolling back 0041 must not drop
+     * the table or its migration marker while a claim exists.
+     *
+     * The fixture builds a fully valid financial parent chain with foreign key
+     * checks enabled, so the guard is exercised without disabling integrity.
+     * WP_UnitTestCase rolls the rows back at tear down; the explicit deletion
+     * below also covers the case where a DDL statement implicitly committed.
+     */
+    public function testRefundRollbackRefusesWhenClaimExists(): void
+    {
+        global $wpdb;
+
+        $db     = App::db();
+        $now    = $db->nowUtcSql();
+        $table  = $db->table('cpms_refunds');
+        $parent = [
+            'clinician' => $db->table('cpms_clinicians'),
+            'patient'   => $db->table('cpms_patients'),
+            'visit'     => $db->table('cpms_visits'),
+            'invoice'   => $db->table('cpms_invoices'),
+            'payment'   => $db->table('cpms_payments'),
+        ];
+        $ids    = [];
+        $suffix = bin2hex(random_bytes(5));
+        $this->withRealTables(function () use ($wpdb, $db, $table, $parent, $now, $suffix, &$ids): void {
+            try {
+                self::assertNotFalse($wpdb->insert($parent['clinician'], [
+                    'clinic_id' => 1, 'full_name' => 'Rollback Guard Clinician',
+                    'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture clinician');
+                $ids['clinician'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['patient'], [
+                    'clinic_id' => 1, 'mrn' => 'RBG-' . $suffix, 'first_name' => 'Guard',
+                    'last_name' => 'Fixture', 'mobile' => '09' . $suffix,
+                    'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture patient');
+                $ids['patient'] = (int) $wpdb->insert_id;
+
+                $location = (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT id FROM ' . $db->table('cpms_locations') . ' WHERE clinic_id = %d AND is_primary = 1 ORDER BY id LIMIT 1',
+                    1
+                ));
+                self::assertGreaterThan(0, $location, 'fixture: the primary Location exists');
+                self::assertNotFalse($wpdb->insert($parent['visit'], [
+                    'clinic_id' => 1, 'location_id' => $location, 'clinician_id' => $ids['clinician'],
+                    'patient_id' => $ids['patient'], 'visit_date' => substr($now, 0, 10),
+                    'check_in_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture visit');
+                $ids['visit'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['invoice'], [
+                    'clinic_id' => 1, 'invoice_number' => 'INV-' . $suffix,
+                    'patient_id' => $ids['patient'], 'visit_id' => $ids['visit'],
+                    'issued_by_wp_user_id' => 1, 'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture invoice');
+                $ids['invoice'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['payment'], [
+                    'clinic_id' => 1, 'payment_number' => 'PAY-' . $suffix,
+                    'invoice_id' => $ids['invoice'], 'patient_id' => $ids['patient'],
+                    'amount' => 0, 'method' => 'cash', 'idempotency_key' => 'rb-' . $suffix,
+                    'paid_at' => $now, 'received_by_wp_user_id' => 1, 'created_at' => $now,
+                ]), 'fixture payment');
+                $ids['payment'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($table, [
+                    'clinic_id' => 1, 'payment_id' => $ids['payment'],
+                    'invoice_id' => $ids['invoice'],
+                    'idempotency_key' => $suffix . '-0041',
+                    'request_fingerprint' => str_repeat('a', 64),
+                    'spec_version' => 1, 'amount_intent' => 'remaining',
+                    'reason' => 'rollback guard fixture', 'amount' => 0,
+                    'response_json' => null, 'actor_wp_user_id' => 1,
+                    'refunded_at' => null, 'created_at' => $now,
+                ]), 'the rollback fixture must be inserted');
+                $ids['refund'] = (int) $wpdb->insert_id;
+
+                try {
+                    App::migrations()->rollbackOne();
+                    self::fail('0041 rollback must refuse to discard durable refund history');
+                } catch (\RuntimeException $error) {
+                    self::assertStringContainsString('Refund history exists', $error->getMessage());
+                }
+
+                self::assertSame('2026_12_26_0041', App::migrations()->currentVersion());
+                self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE id = %d", $ids['refund'])));
+                self::assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)));
+            } finally {
+                $cleanup = [
+                    ['refund', $table], ['payment', $parent['payment']],
+                    ['invoice', $parent['invoice']], ['visit', $parent['visit']],
+                    ['patient', $parent['patient']], ['clinician', $parent['clinician']],
+                ];
+                foreach ($cleanup as [$key, $target]) {
+                    if (isset($ids[$key])) {
+                        $wpdb->query($wpdb->prepare("DELETE FROM {$target} WHERE id = %d", $ids[$key]));
+                    }
+                }
+                $this->withRealTables(static fn (): array => App::migrations()->migrate());
+            }
+        });
     }
 
     /**

@@ -174,7 +174,7 @@ final class DeleteTargets {
         'cpms_medical_attachments', 'cpms_membership_capabilities', 'cpms_membership_locations', 'cpms_message_participants', 'cpms_message_threads', 'cpms_messages',
         'cpms_notifications', 'cpms_ocr_jobs', 'cpms_operational_logs', 'cpms_organization_membership_capabilities', 'cpms_organization_memberships', 'cpms_organizations',
         'cpms_otp_tokens', 'cpms_patient_identities', 'cpms_patient_identity_links', 'cpms_patient_logins', 'cpms_patient_merges', 'cpms_patient_user_links',
-        'cpms_patients', 'cpms_payment_adjustments', 'cpms_payments', 'cpms_prescription_items', 'cpms_prescriptions', 'cpms_rate_limits',
+        'cpms_patients', 'cpms_payment_adjustments', 'cpms_payments', 'cpms_refunds', 'cpms_prescription_items', 'cpms_prescriptions', 'cpms_rate_limits',
         'cpms_recalls', 'cpms_recommendations', 'cpms_schedule', 'cpms_schedule_exceptions', 'cpms_schedule_slots', 'cpms_schema_migrations', 'cpms_services',
         'cpms_settings', 'cpms_slot_holds', 'cpms_sms_messages', 'cpms_visit_charge_items', 'cpms_visit_consultation_fees', 'cpms_visit_fee_snapshot_failures',
         'cpms_visit_status_history', 'cpms_visits',

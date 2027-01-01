@@ -446,6 +446,16 @@ also listed in `COMPOSITE_KEY_TABLES`.
 
 The updated inventory contains **68** known tables.
 
+## Addendum — refund idempotency ownership (schema 2026_12_26_0041)
+
+| Table | Actual ownership anchor(s) | Columns that name another entity | Scoped teardown rule |
+|---|---|---|---|
+| `cpms_refunds` | `C` (`clinic_id`) for candidate collection, plus positive attribution through `FK(payment_id)` to a proven `cpms_payments` row; `actor_wp_user_id` is dependency evidence only | `clinic_id`, `payment_id`, `invoice_id`, `actor_wp_user_id` | Delete only after the payment parent is proven fixture-owned. A clinic match alone does not authorize deletion; an unattributed refund blocks teardown. Remove it before `cpms_payments`, `cpms_invoices`, and `cpms_clinics`. |
+
+`cpms_refunds` is **operational** inventory and **deletable**. The tenant rule finds candidates; `PARENT_RULES` requires the proven payment parent before the row can be attributed and removed. The actor column is not an ownership anchor.
+
+The updated inventory contains **69** known tables.
+
 ## Addendum — recall, holiday and building-setup ownership (schema 2026_12_25_0038)
 
 Five tables entered production after the inventory above was reviewed. Each was

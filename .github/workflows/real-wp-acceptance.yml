@@ -443,7 +443,7 @@ jobs:
           <?php
           $v = \ClinicCore\Bootstrap\App::migrations()->currentVersion();
           echo "schema: $v\n";
-          exit($v === '2026_12_26_0040' ? 0 : 1);
+          exit($v === '2026_12_26_0041' ? 0 : 1);
           PHPEOF
           wp eval-file /tmp/acc/check-schema.php --path="$WP_DIR" --allow-root
           wp role list --path="$WP_DIR" --allow-root | grep -E 'cpms_(doctor|secretary|patient|accountant|manager)' || { echo 'ROLES MISSING'; exit 1; }
@@ -1328,8 +1328,11 @@ jobs:
       - name: Lint browser harness and seed
         run: |
           php -l clinic-practice-management/tests/browser/seed-finance-consent.php
+          php -l clinic-practice-management/tests/browser/seed-refund-dialog-219.php
           python3 -m py_compile clinic-practice-management/tests/browser/rwp-finance-consent.py
+          python3 -m py_compile clinic-practice-management/tests/browser/rwp-refund-dialog-219.py
           python3 clinic-practice-management/bin/acceptance-isolation-check.py clinic-practice-management/tests/browser/rwp-finance-consent.py
+          python3 clinic-practice-management/bin/acceptance-isolation-check.py clinic-practice-management/tests/browser/rwp-refund-dialog-219.py
 
       - name: Seed browser fixture
         run: |
@@ -1373,6 +1376,25 @@ jobs:
         env:
           BASE: ${{ env.WP_URL }}
         run: python3 clinic-practice-management/tests/browser/rwp-payment-warning.py
+
+      - name: Seed browser refund-dialog fixture (219)
+        run: |
+          set -Eeuo pipefail
+          wp eval-file clinic-practice-management/tests/browser/seed-refund-dialog-219.php --path="$WP_DIR" --allow-root 2>&1 | tee /tmp/acc/browser-refund-dialog-seed.log
+          grep -q 'SEED219 ' /tmp/acc/browser-refund-dialog-seed.log || { echo '::error::SEED219 marker missing'; exit 1; }
+
+      - name: Browser refund dialog idempotency (1280 + 390)
+        env:
+          BASE: ${{ env.WP_URL }}
+        run: |
+          set +e
+          OUT=/tmp/acc/browser-refund-dialog-219 \
+          BASE="$WP_URL" \
+          python3 clinic-practice-management/tests/browser/rwp-refund-dialog-219.py > /tmp/acc/browser-refund-dialog.log 2>&1
+          RC=$?
+          set -e
+          cat /tmp/acc/browser-refund-dialog.log
+          if [ "$RC" -ne 0 ]; then echo "::error::browser refund dialog checks failed (rc=$RC)"; exit "$RC"; fi
 
       - name: Upload screenshots and logs
         if: always()

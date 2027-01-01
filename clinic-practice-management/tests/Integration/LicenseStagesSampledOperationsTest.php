@@ -349,7 +349,7 @@ final class LicenseStagesSampledOperationsTest extends WP_UnitTestCase
 
         $denied = null;
         try {
-            App::financeService()->refundPayment($this->secretaryUserId, $paymentId, 'بازپرداخت پس از T1', ['amount' => 1000]);
+            App::financeService()->refundPayment($this->secretaryUserId, $paymentId, 'بازپرداخت پس از T1', ['amount' => 1000], $this->uuid());
         } catch (FinanceException $e) {
             $denied = $e;
         }

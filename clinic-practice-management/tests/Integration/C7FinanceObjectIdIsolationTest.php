@@ -310,6 +310,7 @@ final class C7FinanceObjectIdIsolationTest extends WP_UnitTestCase
             'reason' => 'c7 cross-clinic refund attempt',
         ], [
             'X-CPMS-Clinic-Id' => (string) self::CLINIC_B,
+            'Idempotency-Key' => $this->uuid(),
         ]);
 
         $status = $res->get_status();

@@ -67,9 +67,9 @@ class DerivedProductionFacts(unittest.TestCase):
         cls.surface = pf.load(PLUGIN)
 
     def test_schema_head_matches_the_pinned_contract(self) -> None:
-        self.assertEqual("2026_12_26_0040", self.schema.head)
-        self.assertEqual(39, len(self.schema.versions))
-        self.assertEqual(68, len(self.schema.live_tables()))
+        self.assertEqual("2026_12_26_0041", self.schema.head)
+        self.assertEqual(40, len(self.schema.versions))
+        self.assertEqual(69, len(self.schema.live_tables()))
 
     def test_schema_0030_tables_are_discovered(self) -> None:
         live = self.schema.live_tables()
@@ -128,17 +128,17 @@ class CompanionDeclaredState(unittest.TestCase):
         cls.manifest = load_manifest()
 
     def test_schema_pin_is_current(self) -> None:
-        self.assertEqual("2026_12_26_0040", self.state.schema_version)
-        self.assertEqual("2026_12_26_0040", self.manifest["compatibility"]["companion_schema_pin"])
+        self.assertEqual("2026_12_26_0041", self.state.schema_version)
+        self.assertEqual("2026_12_26_0041", self.manifest["compatibility"]["companion_schema_pin"])
 
     def test_inventory_is_the_manifest_inventory(self) -> None:
         self.assertEqual(sorted(self.manifest["tables"]), sorted(self.state.known_tables))
-        # 61 tables since schema 2026_10_31_0031 added cpms_audit_seq. The manifest
+        # Current head 0041: 58 operational + 11 system tables. The manifest
         # is the reviewed inventory of record; the companion partition must match.
-        self.assertEqual(68, len(self.manifest["tables"]))
-        self.assertEqual(57, len(self.state.operational_tables))
+        self.assertEqual(69, len(self.manifest["tables"]))
+        self.assertEqual(58, len(self.state.operational_tables))
         self.assertEqual(11, len(self.state.system_tables))
-        self.assertEqual(68, len(self.state.known_tables))
+        self.assertEqual(69, len(self.state.known_tables))
 
     def test_membership_id_sets_are_namespaced(self) -> None:
         self.assertNotIn("membership_id", self.state.scoped_column_map)
@@ -319,6 +319,38 @@ class GateBehaviour(unittest.TestCase):
             json.dumps(regenerated, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
             MANIFEST.read_text(encoding="utf-8"),
         )
+
+
+class RefundOwnership(unittest.TestCase):
+    """The financial claim table has an explicit, fail-closed teardown rule."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.state = cs.load(COMPANION)
+        cls.manifest = load_manifest()
+        cls.entry = cls.manifest["tables"]["cpms_refunds"]
+        cls.scoped_source = (COMPANION / "includes" / "class-cpms-demo-scoped-teardown.php").read_text(
+            encoding="utf-8"
+        )
+
+    def test_refund_inventory_and_ownership_are_reviewed(self) -> None:
+        self.assertEqual("2026_12_26_0041", self.entry["since"])
+        self.assertEqual("operational", self.entry["inventory"])
+        self.assertEqual("deletable", self.entry["teardown_class"])
+        self.assertEqual({"kind": "tenant", "column": "clinic_id"}, self.entry["ownership_rule"])
+        self.assertIn("cpms_refunds", self.state.operational_tables)
+        self.assertNotIn("actor_wp_user_id", self.entry["ownership_columns"])
+        self.assertIn("actor_wp_user_id", self.state.scoped_user_references)
+
+    def test_refund_requires_payment_attribution_and_precedes_its_parents(self) -> None:
+        self.assertRegex(
+            self.scoped_source,
+            r"'cpms_refunds'\s*=>\s*array\( 'cpms_payments', 'payment_id' \)",
+        )
+        order = self.state.delete_order
+        self.assertIn("cpms_refunds", order)
+        for parent in ("cpms_payments", "cpms_invoices", "cpms_clinics"):
+            self.assertLess(order.index("cpms_refunds"), order.index(parent), parent)
 
 
 class AuditGuardOwnership(unittest.TestCase):

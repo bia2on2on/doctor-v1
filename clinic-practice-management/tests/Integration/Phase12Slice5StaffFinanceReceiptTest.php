@@ -1039,9 +1039,15 @@ final class Phase12Slice5StaffFinanceReceiptTest extends WP_UnitTestCase
         self::assertIsArray($legacy, 'D17 keeps its `receipt` envelope');
         self::assertSame('INV-SLICE5-CONTROL', (string) $legacy['invoice_number']);
         self::assertSame((string) $patientRow['mrn'], (string) ($legacy['patient']['mrn'] ?? ''), 'D17 keeps printing the MRN (unchanged behaviour)');
-        self::assertSame(Jalali::format_display_ymd(substr(self::INVOICE_CREATED_AT, 0, 10)), (string) $legacy['jalali_date'], 'D17 keeps its existing UTC-derived date presentation (display digits only)');
-        self::assertSame(Jalali::format_display_ymd(substr(self::PAYMENT_ONE_AT, 0, 10)), (string) $legacy['payments'][0]['jalali_paid_at'], 'D17 keeps its existing UTC-derived payment date (display digits only)');
-        self::assertNotSame((string) $legacy['payments'][0]['jalali_paid_at'], Jalali::formatYmd('2026-06-16'), 'D17 is NOT silently corrected by this slice');
+        // F3 (CPMS-20261224-215): the D17 receipt now resolves both instants
+        // in the invoice Location timezone (Asia/Tehran) before Jalali display.
+        // The envelope, MRN and the board projections below stay unchanged.
+        $tehran = new \DateTimeZone('Asia/Tehran');
+        $invoice_local_date = (new \DateTimeImmutable(substr(self::INVOICE_CREATED_AT, 0, 19), new \DateTimeZone('UTC')))->setTimezone($tehran)->format('Y-m-d');
+        $payment_local_date = (new \DateTimeImmutable(substr(self::PAYMENT_ONE_AT, 0, 19), new \DateTimeZone('UTC')))->setTimezone($tehran)->format('Y-m-d');
+        self::assertSame(Jalali::format_display_ymd($invoice_local_date), (string) $legacy['jalali_date'], 'F3 receipt date uses the Location-local invoice date (display digits only)');
+        self::assertSame(Jalali::format_display_ymd($payment_local_date), (string) $legacy['payments'][0]['jalali_paid_at'], 'F3 receipt payment date uses the Location-local date (display digits only)');
+        self::assertNotSame((string) $legacy['payments'][0]['jalali_paid_at'], Jalali::format_display_ymd(substr(self::PAYMENT_ONE_AT, 0, 10)), 'the UTC date substring must never be the receipt date');
 
         // Slice 1 board projection unchanged.
         $board = $this->dispatch('GET', self::BOARD, [], $this->scopeHeaders($clinic, $location));

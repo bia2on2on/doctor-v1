@@ -699,7 +699,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     // ================= D14 — ابطال پرداخت =================
 
-    public function testVoidSameDayRestoresInvoiceButNotVisit(): void
+    public function testVoidSameDayRestoresInvoiceAndReopensVisit(): void
     {
         $visitId = $this->makeCompletedVisit();
         $invoice = $this->makeInvoice(500000, $visitId);
@@ -712,9 +712,9 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(500000.0, $voided['invoice']['balance']);
         $this->assertSame(0.0, $voided['invoice']['paid_amount']);
 
-        // Deviation مستند: V12 یک‌طرفه است — ویزیت paid ماند
+        // F2 — بازگرداندن بدهی، ویزیت paid را به awaiting_payment برمیگرداند.
         $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
-        $this->assertSame('paid', (string) $visit['status']);
+        $this->assertSame('awaiting_payment', (string) $visit['status']);
 
         // Audit PAYMENT_VOID
         $audit = App::db()->fetchRow(
@@ -728,9 +728,11 @@ final class FinanceFlowTest extends WP_UnitTestCase
             App::visitService()->checkout($this->secretaryUserId, $visitId, null);
             $this->fail('Expected CLINIC_NOT_SETTLED');
         } catch (\ClinicCore\Domain\Visits\VisitException $e) {
-            $this->assertSame('CLINIC_NOT_SETTLED', $e->errorCode);
+            // F2 unsettles the paid visit, so check-out now refuses on the
+            // visit state before the older V14 open-invoice guard is reached.
+            $this->assertSame('CLINIC_POLICY_VIOLATION', $e->errorCode);
             $this->assertSame(409, $e->httpStatus);
-            $this->assertSame(1, $e->data['open_invoices']);
+            $this->assertSame('awaiting_payment', $e->data['visit_status']);
         }
 
         // تسویه مجدد → خروج OK
@@ -997,7 +999,8 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     public function testRefundPartialThenFull(): void
     {
-        $invoice = $this->makeInvoice(500000);
+        $visitId = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visitId);
         $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'card_to_card'], $this->uuid());
 
         // جزئی — تراکنش captured می‌ماند
@@ -1006,6 +1009,8 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(150000.0, $r1['payment']['refunded_amount']);
         $this->assertSame('partial', $r1['invoice']['status']);
         $this->assertSame(150000.0, $r1['invoice']['balance']);
+        $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
+        $this->assertSame('awaiting_payment', (string) $visit['status'], 'F2: a partial refund reopens the settled visit');
 
         // بیش از سقف باقیمانده → 422
         try {
@@ -1289,6 +1294,251 @@ final class FinanceFlowTest extends WP_UnitTestCase
         App::visitService()->applyTransition($this->secretaryUserId, $visit, 'settled', [], 'system');
         $out = App::visitService()->checkout($this->secretaryUserId, $visitId2, null);
         $this->assertSame('checked_out', $out['status']);
+    }
+
+    // ================= CPMS-20261224-215 — test-first F1/F2/F3 =================
+
+    public function test215RefundRouteRequiresUuidIdempotencyKey(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        wp_set_current_user($this->secretaryUserId);
+
+        foreach ([null, 'not-a-uuid'] as $key) {
+            $headers = $key === null ? [] : ['Idempotency-Key' => $key];
+            $response = $this->dispatch('POST', self::NS . '/payments/' . $pay['payment_id'] . '/refund', [
+                'reason' => 'دلیل', 'amount' => 100000,
+            ], $headers);
+            $this->assertSame(400, $response->get_status());
+            $this->assertSame('CLINIC_VALIDATION_FAILED', $response->get_data()['code'] ?? null);
+        }
+
+        $this->assertSame(0.0, (float) App::db()->fetchValue(
+            'SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d',
+            [(int) $pay['payment_id']]
+        ));
+    }
+
+    public function test215RefundRouteSameKeyReplaysOneRefund(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+        wp_set_current_user($this->secretaryUserId);
+        $body = ['reason' => 'بازگشت بخشی', 'amount' => 100000];
+
+        $first = $this->dispatch('POST', self::NS . '/payments/' . $pay['payment_id'] . '/refund', $body, ['Idempotency-Key' => $key]);
+        $this->assertSame(200, $first->get_status());
+        $this->assertArrayNotHasKey('idempotent_replay', $first->get_data()['data']);
+
+        $replay = $this->dispatch('POST', self::NS . '/payments/' . $pay['payment_id'] . '/refund', $body, ['Idempotency-Key' => $key]);
+        $this->assertSame(200, $replay->get_status());
+        $this->assertTrue($replay->get_data()['data']['idempotent_replay']);
+        $this->assertSame('CLINIC_IDEMPOTENCY_REPLAY', $replay->get_data()['data']['code']);
+        $this->assertSame($first->get_data()['data']['payment'], $replay->get_data()['data']['payment']);
+        $this->assertSame($first->get_data()['data']['invoice'], $replay->get_data()['data']['invoice']);
+
+        $this->assertSame(100000.0, (float) App::db()->fetchValue(
+            'SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d',
+            [(int) $pay['payment_id']]
+        ));
+        $this->assertSame(1, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . " WHERE action = 'PAYMENT_REFUND'"
+        ));
+        $this->assertSame(1, (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_refunds')));
+    }
+
+    public function test215RefundKeyReuseWithDifferentAmountOrPaymentIsRefused(): void
+    {
+        $invoiceA = $this->makeInvoice(500000);
+        $invoiceB = $this->makeInvoice(500000);
+        $payA = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoiceA['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $payB = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoiceB['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+        wp_set_current_user($this->secretaryUserId);
+
+        $first = $this->dispatch('POST', self::NS . '/payments/' . $payA['payment_id'] . '/refund', [
+            'reason' => 'دلیل', 'amount' => 100000,
+        ], ['Idempotency-Key' => $key]);
+        $this->assertSame(200, $first->get_status());
+
+        foreach ([
+            [(int) $payA['payment_id'], 200000],
+            [(int) $payB['payment_id'], 100000],
+        ] as [$paymentId, $amount]) {
+            $response = $this->dispatch('POST', self::NS . '/payments/' . $paymentId . '/refund', [
+                'reason' => 'دلیل', 'amount' => $amount,
+            ], ['Idempotency-Key' => $key]);
+            $this->assertSame(422, $response->get_status());
+            $this->assertSame('CLINIC_IDEMPOTENCY_KEY_REUSED', $response->get_data()['code'] ?? null);
+        }
+
+        $this->assertSame(100000.0, (float) App::db()->fetchValue(
+            'SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d',
+            [(int) $payA['payment_id']]
+        ));
+        $this->assertSame(0.0, (float) App::db()->fetchValue(
+            'SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d',
+            [(int) $payB['payment_id']]
+        ));
+        $this->assertSame(1, (int) App::db()->fetchValue(
+            'SELECT COUNT(*) FROM ' . App::db()->table('cpms_audit_logs') . " WHERE action = 'PAYMENT_REFUND'"
+        ));
+    }
+
+    public function test215RefundReopensPaidVisitAndBalanceCanBeCollected(): void
+    {
+        $visitId = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visitId);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $this->assertSame('paid', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]
+        ));
+
+        $refunded = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000]);
+        $this->assertSame('partial', $refunded['invoice']['status']);
+        $this->assertSame(100000.0, $refunded['invoice']['balance']);
+        $this->assertSame('awaiting_payment', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]
+        ));
+
+        $collected = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 100000, 'method' => 'cash'], $this->uuid());
+        $this->assertSame('paid', $collected['invoice']['status']);
+        $this->assertSame('paid', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]
+        ));
+    }
+
+    public function test215VoidReopensPaidVisitAndRefundedPaymentCannotBeVoided(): void
+    {
+        $visitId = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visitId);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $voided = $this->finance()->voidPayment($this->secretaryUserId, (int) $pay['payment_id'], 'ثبت اشتباه مبلغ');
+        $this->assertSame('open', $voided['invoice']['status']);
+        $this->assertSame('awaiting_payment', (string) App::db()->fetchValue(
+            'SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]
+        ));
+
+        $otherInvoice = $this->makeInvoice(500000);
+        $otherPay = $this->finance()->recordPayment($this->secretaryUserId, (int) $otherInvoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $this->finance()->refundPayment($this->secretaryUserId, (int) $otherPay['payment_id'], 'بازگشت بخشی', ['amount' => 100000]);
+        try {
+            $this->finance()->voidPayment($this->secretaryUserId, (int) $otherPay['payment_id'], 'ابطال پس از بازپرداخت');
+            $this->fail('Expected CLINIC_PAYMENT_REFUNDED');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_PAYMENT_REFUNDED', $e->errorCode);
+            $this->assertSame(409, $e->httpStatus);
+            $this->assertStringContainsString('بازپرداخت', $e->getMessage());
+        }
+    }
+
+    public function test215VoidDeadlineUsesInvoiceLocationTimeZone(): void
+    {
+        global $wpdb;
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $this->prepare215LocationZone((int) $invoice['id']);
+
+        $stamp = $this->local215Stamp('+1 minute');
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_payments SET paid_at = %s WHERE id = %d',
+            $stamp, (int) $pay['payment_id']
+        ));
+
+        $voided = $this->finance()->voidPayment($this->secretaryUserId, (int) $pay['payment_id'], 'ثبت اشتباه مبلغ');
+        $this->assertSame('voided', $voided['payment']['status']);
+    }
+
+    public function test215ReceiptDateUsesInvoiceLocationTimeZone(): void
+    {
+        global $wpdb;
+        $invoice = $this->makeInvoice(500000);
+        $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $this->prepare215LocationZone((int) $invoice['id']);
+
+        $stamp = $this->local215Stamp('+90 minutes');
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_invoices SET created_at = %s WHERE id = %d',
+            $stamp, (int) $invoice['id']
+        ));
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_payments SET paid_at = %s WHERE invoice_id = %d',
+            $stamp, (int) $invoice['id']
+        ));
+
+        $receipt = $this->finance()->receipt($this->secretaryUserId, (int) $invoice['id'])['receipt'];
+        $expected = \ClinicCore\Domain\Time\Jalali::format_display_ymd(
+            (new \DateTimeImmutable(substr($stamp, 0, 19), new \DateTimeZone('UTC')))
+                ->setTimezone(new \DateTimeZone('Asia/Tehran'))->format('Y-m-d')
+        );
+        $this->assertSame($expected, $receipt['jalali_date']);
+        $this->assertSame($expected, $receipt['payments'][0]['jalali_paid_at']);
+    }
+
+    public function test215SummaryDefaultsUseClinicTimeZone(): void
+    {
+        global $wpdb;
+        $utcDate = gmdate('Y-m-d');
+        $zoneName = 'Pacific/Honolulu';
+        foreach (['Pacific/Honolulu', 'Etc/GMT+12', 'Pacific/Kiritimati', 'Asia/Tehran'] as $candidate) {
+            $date = (new \DateTimeImmutable('@' . time()))->setTimezone(new \DateTimeZone($candidate))->format('Y-m-d');
+            if ($date !== $utcDate) {
+                $zoneName = $candidate;
+                break;
+            }
+        }
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_clinics SET timezone = %s WHERE id = 1', $zoneName
+        ));
+        $expected = (new \DateTimeImmutable('@' . time()))->setTimezone(new \DateTimeZone($zoneName))->format('Y-m-d');
+
+        $s = $this->finance()->summary($this->secretaryUserId);
+        $this->assertSame($expected, $s['from']);
+        $this->assertSame($expected, $s['to']);
+    }
+
+    public function test215SummaryRangeUsesClinicTimeZone(): void
+    {
+        global $wpdb;
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_clinics SET timezone = %s WHERE id = 1', 'Asia/Tehran'
+        ));
+        // Fixed controlled instant: 2026-02-11 20:31 UTC = 2026-02-12 00:01 Tehran.
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_payments SET paid_at = %s WHERE id = %d',
+            '2026-02-11 20:31:00.000', (int) $pay['payment_id']
+        ));
+
+        $s = $this->finance()->summary($this->secretaryUserId, '2026-02-12', '2026-02-12');
+        $this->assertSame(500000, $s['revenue']['total']);
+        $this->assertSame(1, $s['revenue']['payment_count']);
+    }
+
+    private function prepare215LocationZone(int $invoiceId): void
+    {
+        global $wpdb;
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_clinics SET timezone = %s WHERE id = 1', 'UTC'
+        ));
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_locations SET timezone = %s WHERE id = 1', 'Asia/Tehran'
+        ));
+        $wpdb->query($wpdb->prepare(
+            'UPDATE ' . $wpdb->prefix . 'cpms_invoices SET location_id = 1 WHERE id = %d', $invoiceId
+        ));
+    }
+
+    /** A controlled UTC stamp inside 00:00-03:30 of the Tehran local day. */
+    private function local215Stamp(string $modify): string
+    {
+        $zone = new \DateTimeZone('Asia/Tehran');
+        $localDay = (new \DateTimeImmutable('@' . time()))->setTimezone($zone)->format('Y-m-d');
+        $startUtc = (new \DateTimeImmutable($localDay . ' 00:00:00', $zone))->setTimezone(new \DateTimeZone('UTC'));
+
+        return $startUtc->modify($modify)->format('Y-m-d H:i:s') . '.000';
     }
 
     // ================= Helpers =================

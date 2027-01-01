@@ -158,7 +158,7 @@ jobs:
           App::settings()->set('files.storage_path', $sto);
           ok('plugin-version', defined('CPMS_VERSION') && CPMS_VERSION === '1.0.1', defined('CPMS_VERSION') ? (string) CPMS_VERSION : '?');
           $schema = App::migrations()->currentVersion();
-          ok('schema-0032', $schema === '2026_12_26_0040', (string) $schema);
+          ok('schema-0032', $schema === '2026_12_26_0041', (string) $schema);
           $cpmsPrefixLike = addcslashes($wpdb->prefix . 'cpms_', '_%\\');
           $tables = (int) $wpdb->get_var("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE '{$cpmsPrefixLike}%'");
           ok('cpms-tables', $tables >= 30, 'tables=' . $tables);
@@ -1075,7 +1075,7 @@ jobs:
           [ -f "$STORAGE_OUT/$REL" ] || { echo "RESTORE: SENTINEL FILE NOT RESTORED at $REL"; exit 1; }
           [ "$(cat "$STORAGE_OUT/$REL")" = "ORIGINAL-SENTINEL-CONTENT" ] || { echo 'RESTORE: SENTINEL CONTENT WRONG'; exit 1; }
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" status 2>&1 | tee /tmp/status-a.log
-          grep -qE 'schema:  2026_12_26_0040' /tmp/status-a.log || { echo 'SCHEMA LEDGER NOT AT THE EXPECTED MIGRATION AFTER RESTORE'; exit 1; }
+          grep -qE 'schema:  2026_12_26_0041' /tmp/status-a.log || { echo 'SCHEMA LEDGER NOT AT THE EXPECTED MIGRATION AFTER RESTORE'; exit 1; }
           WP_HOME="$WP_DIR" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" audit verify 1000 > /tmp/audit-a.log 2>&1 || true
           set +e
           WP_HOME="$WP_DIR" STORAGE_OUT="$STORAGE_OUT" BACKUP_OUT="$BACKUP_OUT" php "$WP_DIR/wp-content/plugins/clinic-practice-management/bin/cpms" restore apply "$B0" --yes > /tmp/second-apply.log 2>&1
