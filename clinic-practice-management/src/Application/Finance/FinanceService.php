@@ -746,6 +746,7 @@ final class FinanceService
      */
     public function voidPayment(int $actorUserId, int $paymentId, string $reason): array
     {
+        $actor_user_id = (int) func_get_arg( 0 );
         $this->requireCap($actorUserId, RolesAndCapabilities::PAYMENT_VOID, 'payment.void');
         $clinicId = $this->requireTrustedClinicId();
         $this->authorizeScoped($actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_VOID, 'payment.void');
@@ -765,7 +766,7 @@ final class FinanceService
             if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
                 throw FinanceException::of(
                     'CLINIC_PAYMENT_REFUNDED',
-                    'پرداخت بازپرداختشده قابل ابطال نیست. ماندهٔ آن را با بازپرداخت جداگانه برگردانید',
+                    'پرداخت بازپرداخت‌شده قابل ابطال نیست. ماندهٔ آن را با بازپرداخت جداگانه برگردانید',
                     409,
                     [ 'status' => (string) $payment['status'], 'refunded_amount' => $already_refunded ]
                 );
@@ -1170,7 +1171,7 @@ final class FinanceService
                     return $this->refund_replay( $payment_id, $fingerprint, $existing );
                 }
 
-                $claim = [
+                $claim  = [
                     'clinic_id'           => $clinic_id,
                     'payment_id'          => $payment_id,
                     'invoice_id'          => (int) $payment['invoice_id'],
@@ -1186,7 +1187,7 @@ final class FinanceService
                     'created_at'          => $this->db->nowUtcSql(),
                 ];
                 $result = $this->db->transactional(
-                    function () use ( $actor_user_id, $payment_id, $reason, $input, $claim, $parsed, $fingerprint ): array {
+                    function () use ( $actor_user_id, $payment_id, $reason, $input, $claim, $parsed ): array {
                         $claim_id = $this->refunds->insert_claim( $claim );
                         if ( $claim_id === false ) {
                             return [ 'refund_claim_race' => true ];
