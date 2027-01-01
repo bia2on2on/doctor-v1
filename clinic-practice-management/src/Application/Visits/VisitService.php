@@ -2099,11 +2099,11 @@ final class VisitService
      */
     private function confirmAppointment(array $appt, string $now, int $actorUserId): void
     {
-        $to_status = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'confirm', 'secretary' );
+        $to_status      = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'confirm', 'secretary' );
         $confirmed_rows = (int) $this->appointments->updateStatus(
             (int) $appt['id'],
             [
-                'status' => $to_status,
+                'status'       => $to_status,
                 'confirmed_at' => $now,
             ]
         );
@@ -2151,12 +2151,12 @@ final class VisitService
     {
         // ماشین Appointment فقط CONFIRMED → no_show را مجاز می‌کند (T8)؛
         // نوبت‌های PENDING مسیر انقضای خودشان (Hold/Cron) را دارند.
-        $to_status = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'no_show', 'system' );
+        $to_status    = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'no_show', 'system' );
         $no_show_rows = (int) $this->appointments->updateStatus(
             (int) $appt['id'],
             [
-                'status' => $to_status,
-                'no_show_at' => $now,
+                'status'          => $to_status,
+                'no_show_at'      => $now,
                 'active_visit_id' => null,
             ]
         );
@@ -2181,8 +2181,11 @@ final class VisitService
         // phpcs:enable
     }
 
-    private function completeReferencedAppointment(int $appointment_id, int $actor_user_id): void
+    private function completeReferencedAppointment(int $appointmentId, int $actorUserId): void
     {
+        $appointment_id = (int) func_get_arg( 0 );
+        $actor_user_id  = (int) func_get_arg( 1 );
+
         $appt = $this->appointments->findForUpdate( $appointment_id );
         if ( $appt === null || (string) $appt['status'] === 'completed') { // phpcs:ignore WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- WPCS
             return;
@@ -2200,7 +2203,7 @@ final class VisitService
         $completed_rows = (int) $this->appointments->updateStatus(
             $appointment_id,
             [
-                'status' => $to_status,
+                'status'          => $to_status,
                 'active_visit_id' => null,
             ]
         );

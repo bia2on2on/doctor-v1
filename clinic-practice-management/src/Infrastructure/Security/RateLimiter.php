@@ -27,7 +27,7 @@ final class RateLimiter
     /**
      * @return array{allowed: bool, remaining: int, reset_at: int}
      */
-    public function hit(string $key, int $max_per_window, int $window_sec): array
+    public function hit( string $key, int $max_per_window, int $window_sec ): array
     {
         $max_per_window = max( 1, $max_per_window );
         $window_sec     = max( 1, $window_sec );
@@ -49,16 +49,16 @@ final class RateLimiter
         $hits = $written ? $this->read_hits( $key, $window_id ) : null;
         if ( null === $hits ) {
             return [
-                'allowed' => false,
+                'allowed'   => false,
                 'remaining' => 0,
-                'reset_at' => $reset_at,
+                'reset_at'  => $reset_at,
             ];
         }
 
         return [
-            'allowed' => $hits <= $max_per_window,
+            'allowed'   => $hits <= $max_per_window,
             'remaining' => max( 0, $max_per_window - $hits ),
-            'reset_at' => $reset_at,
+            'reset_at'  => $reset_at,
         ];
     }
 
@@ -69,7 +69,7 @@ final class RateLimiter
      * بررسی شوند لازم است؛ اگر با hit() بررسی کنیم، خودِ بررسی شمارنده را
      * بالا می‌برد و کاربر بی‌گناه هم قفل می‌شود.
      */
-    public function peek(string $key, int $window_sec): int
+    public function peek( string $key, int $window_sec ): int
     {
         $window_sec = max( 1, $window_sec );
         $window_id  = intdiv( time(), $window_sec );
@@ -83,8 +83,7 @@ final class RateLimiter
      * failed, zero means no row exists in the current window yet. The strict
      * reader distinguishes an empty result from a database error.
      */
-    private function read_hits( string $key, int $window_id ): ?int
-    {
+    private function read_hits( string $key, int $window_id ): ?int {
         try {
             $rows = $this->db->fetch_all_strict(
                 'SELECT hits FROM ' . $this->db->table( 'cpms_rate_limits' ) . ' WHERE window_key = %s AND window_id = %d',
