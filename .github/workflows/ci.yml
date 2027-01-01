@@ -1242,12 +1242,18 @@ jobs:
                   print('::notice::219 summary diagnostic: expected_actual=' + ','.join(dates[:2]))
           try:
               with open('/tmp/phpunit-int.log', encoding='utf-8', errors='ignore') as handle:
-                  for line in handle:
+                  lines = handle.readlines()[:20000]
+                  for line in lines:
                       if '[CPMS][FinanceController] unexpected:' not in line:
                           continue
                       cls = re.search(r'unexpected: ([A-Za-z_\\]+):', line)
                       markers = [m for m in ('row id', 'claim failed', 'snapshot', 'SQL error', 'insert', 'update', 'claim') if m in line][:3]
                       print('::notice::219 controller diagnostic: class=' + (cls.group(1) if cls else 'unknown') + ' markers=' + ('+'.join(markers) if markers else 'other'))
+                  for line in lines:
+                      if '[cpms-nid-db] failed guarded query' not in line:
+                          continue
+                      words = [w for w in ('foreign key', 'data too long', 'duplicate entry', 'default value', 'unknown column', 'lock wait', 'deadlock') if w in line.lower()][:3]
+                      print('::notice::219 guarded query diagnostic: words=' + ('+'.join(words) if words else 'other'))
           except OSError:
               pass
           PY
