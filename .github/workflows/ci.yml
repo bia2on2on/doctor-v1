@@ -1221,6 +1221,11 @@ jobs:
         continue-on-error: true
         working-directory: ${{ github.workspace }}
         run: |
+          for token in "claim failed" "row id" "SQL error" "foreign key" "data too long" "duplicate entry" "lock wait"; do
+            if grep -qi "$token" /tmp/phpunit-int.log; then
+              echo "::notice::219 integration diagnostic: token=$token"
+            fi
+          done
           python3 - <<'PY'
           import re
           import xml.etree.ElementTree as ET
@@ -1240,22 +1245,6 @@ jobs:
               elif 'test215SummaryDefaultsUseClinicTimeZone' in name:
                   dates = re.findall(r"[+-]'(20[0-9]{2}-[0-9]{2}-[0-9]{2})'", text)
                   print('::notice::219 summary diagnostic: expected_actual=' + ','.join(dates[:2]))
-          try:
-              with open('/tmp/phpunit-int.log', encoding='utf-8', errors='ignore') as handle:
-                  lines = handle.readlines()[:20000]
-                  for line in lines:
-                      if '[CPMS][FinanceController] unexpected:' not in line:
-                          continue
-                      cls = re.search(r'unexpected: ([A-Za-z_\\]+):', line)
-                      markers = [m for m in ('row id', 'claim failed', 'snapshot', 'SQL error', 'insert', 'update', 'claim') if m in line][:3]
-                      print('::notice::219 controller diagnostic: class=' + (cls.group(1) if cls else 'unknown') + ' markers=' + ('+'.join(markers) if markers else 'other'))
-                  for line in lines:
-                      if '[cpms-nid-db] failed guarded query' not in line:
-                          continue
-                      words = [w for w in ('foreign key', 'data too long', 'duplicate entry', 'default value', 'unknown column', 'lock wait', 'deadlock') if w in line.lower()][:3]
-                      print('::notice::219 guarded query diagnostic: words=' + ('+'.join(words) if words else 'other'))
-          except OSError:
-              pass
           PY
 
       - name: Report skipped Integration tests
