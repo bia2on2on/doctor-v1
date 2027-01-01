@@ -335,3 +335,7 @@ Option A: Release 1.0 uses a real license.
    offline. An issuer outage never locks patient data, and licensing sends no
    patient data. The private key never goes in the repository, logs, CI, plugin,
    or customer site. Private-key custody will be studied separately.
+
+## Approval pointers
+
+- `docs/decisions/2026-12-31-cpms-20261224-215-finance-license-approval.md` — owner approval relayed for CPMS-20261224-215 covering F1–F5, `cpms_refunds`, migration `0041`, and the required `Idempotency-Key` header. Commit, branch push, and one PR are approved; merge is not approved. This pointer is an index entry; §0.7 stays in force.

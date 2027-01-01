@@ -147,15 +147,22 @@ final class FinanceController extends RestBase
         register_rest_route(self::NS, '/payments/(?P<id>\d+)/refund', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => fn (WP_REST_Request $r) => $this->staff(
-                    $r,
-                    // مجوزِ این Route دو بار enforce می‌شود: در همین مرز (perm_clinic_cap،
-                    // Clinic-scoped) و در سرویس (requireCap + authorizeScoped). دروازهٔ
-                    // Capability سراسریِ این wrapper نمی‌تواند گرنت/واگذاریِ عضویت را ببیند،
-                    // پس اینجا حذف می‌شود؛ هیچ لایهٔ مجوزی بدون جانشین حذف نشده است.
-                    null,
-                    fn () => $this->finance->refundPayment($this->userId($r), (int) $r['id'], (string) $r->get_param('reason'), $this->body($r))
-                ),
+                'callback' => function (WP_REST_Request $r): WP_REST_Response|WP_Error {
+                    $key = $this->idempotencyKey($r);
+                    if ($key === null) {
+                        return $this->error('CLINIC_VALIDATION_FAILED', 400, 'هدر Idempotency-Key (UUID) برای بازپرداخت الزامی است');
+                    }
+
+                    return $this->staff(
+                        $r,
+                        // مجوزِ این Route دو بار enforce می‌شود: در همین مرز (perm_clinic_cap،
+                        // Clinic-scoped) و در سرویس (requireCap + authorizeScoped). دروازهٔ
+                        // Capability سراسریِ این wrapper نمی‌تواند گرنت/واگذاریِ عضویت را ببیند،
+                        // پس اینجا حذف می‌شود؛ هیچ لایهٔ مجوزی بدون جانشین حذف نشده است.
+                        null,
+                        fn () => $this->finance->refund_payment_with_key($this->userId($r), (int) $r['id'], (string) $r->get_param('reason'), $this->body($r), $key)
+                    );
+                },
                 'permission_callback' => fn ( WP_REST_Request $r ) => $this->perm_clinic_cap( $r, $refund_cap ),
                 'args' => [
                     'reason' => ['required' => true, 'type' => 'string'],

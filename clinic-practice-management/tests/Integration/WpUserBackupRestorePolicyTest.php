@@ -27,7 +27,7 @@ use WP_User;
  *
  * ACTOR / FLOW MATRIX:
  * - T1   | BackupService + WpUserSnapshotExporter | Referenced doctor & patient exported; unrelated subscriber excluded.
- * - T1b  | WpUserSnapshotExporter                 | `REFERENCE_COLUMNS` covers 31 tables and 38 WP-user-id columns plus `cpms_patient_logins.account_key` in the migrated DB.
+ * - T1b  | WpUserSnapshotExporter                 | `REFERENCE_COLUMNS` covers 32 tables and 39 WP-user-id columns plus `cpms_patient_logins.account_key` in the migrated DB.
  * - T2   | BackupService + WpUserSnapshotExporter | Planted secrets verified in DB before export; snapshot excludes them and retains allowlisted fields & CPMS roles.
  * - T3   | WpUserRestorePolicy                    | Missing target users created through the WordPress user API (new ids) with seeded orphan credential meta, `!` pass, zero sessions/app passwords, valid cpms_* roles.
  * - T4   | WpUserRestorePolicy                    | Matching existing user (`already_same_person`) succeeds without overwriting login, email, role, password, or display_name.
@@ -208,14 +208,14 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
         self::assertNotContains( $unrelated_id, $ids, 'unrelated WP user must NOT be exported' );
     }
 
-    /** T1b: Listed `WpUserSnapshotExporter::REFERENCE_COLUMNS` pairs (31 tables, 38 WP-user-id columns plus `cpms_patient_logins.account_key`) exist in the migrated DB. */
+    /** T1b: Listed `WpUserSnapshotExporter::REFERENCE_COLUMNS` pairs (32 tables, 39 WP-user-id columns plus `cpms_patient_logins.account_key`) exist in the migrated DB. */
     public function testT1bReferenceColumnsListedExistInMigratedDatabase(): void {
         $db               = App::db();
         $map              = WpUserSnapshotExporter::REFERENCE_COLUMNS;
         $wp_user_col_cnt  = 0;
         $has_account_key  = false;
 
-        self::assertCount( 31, $map, 'REFERENCE_COLUMNS must list 31 CPMS tables' );
+        self::assertCount( 32, $map, 'REFERENCE_COLUMNS must list 32 CPMS tables' );
 
         foreach ( $map as $short_table => $columns ) {
             $physical = $db->table( $short_table );
@@ -238,7 +238,7 @@ final class WpUserBackupRestorePolicyTest extends WP_UnitTestCase {
             }
         }
 
-        self::assertSame( 38, $wp_user_col_cnt, 'REFERENCE_COLUMNS must contain 38 WP-user-id columns excluding account_key' );
+        self::assertSame( 39, $wp_user_col_cnt, 'REFERENCE_COLUMNS must contain 39 WP-user-id columns excluding account_key' );
         self::assertTrue( $has_account_key, 'REFERENCE_COLUMNS must include cpms_patient_logins.account_key separately' );
     }
 

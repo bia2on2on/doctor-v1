@@ -1469,6 +1469,84 @@ require_once CPMS_DEMO_DIR . 'includes/class-cpms-demo-scoped-session.php';
 	Cpdd_Test::ok( ! str_contains( $launcher_source, '$session[\'redirect\'] = $' ), 'session: the redirect target never comes from the request' );
 
 
+	// Refund claims are financial children: a clinic boundary is only a candidate
+	// scan, and a real actor or an unproven payment must refuse attribution.
+	$refund_ctx = cpsd_full_demo( 'active', '', true );
+	$refund_teardown = new CpmsDemo\ScopedTeardown(
+		$refund_ctx['env'],
+		$refund_ctx['platform'],
+		$refund_ctx['manifest'],
+		new CpmsDemo\ScopedAuditGuard( $refund_ctx['platform'] ),
+		new CpmsDemo\ScopedBaseline( $refund_ctx['env'], $refund_ctx['platform'] )
+	);
+	$refund_attribute = new ReflectionMethod( CpmsDemo\ScopedTeardown::class, 'row_is_attributed' );
+	$refund_attribute->setAccessible( true );
+	$refund_row = array( 'id' => 9, 'clinic_id' => 2, 'payment_id' => 8, 'invoice_id' => 7, 'actor_wp_user_id' => 0 );
+	$refund_context = static fn ( array $parents, array $users = array(), int $actor = 0 ): array => array(
+		'registered' => array(),
+		'sealed'     => array(),
+		'users'      => $users,
+		'operators'  => array( 1 ),
+		'parents'    => array( 'cpms_payments' => $parents ),
+	);
+	$refund_row_with_actor = static fn ( int $actor ): array => array_merge( $refund_row, array( 'actor_wp_user_id' => $actor ) );
+	Cpdd_Test::ok(
+		$refund_attribute->invoke( $refund_teardown, 'cpms_refunds', $refund_row, $refund_context( array( 8 => true ) ) ),
+		'refund: a proven payment parent attributes the claim'
+	);
+	Cpdd_Test::ok(
+		! $refund_attribute->invoke( $refund_teardown, 'cpms_refunds', $refund_row, $refund_context( array( 99 => true ) ) ),
+		'refund: an unproven payment parent refuses attribution'
+	);
+	Cpdd_Test::ok(
+		! $refund_attribute->invoke( $refund_teardown, 'cpms_refunds', $refund_row_with_actor( 999 ), $refund_context( array( 8 => true ) ) ),
+		'refund: a real actor refuses attribution even with a proven payment'
+	);
+	Cpdd_Test::ok(
+		$refund_attribute->invoke( $refund_teardown, 'cpms_refunds', $refund_row_with_actor( 12 ), $refund_context( array( 8 => true ), array( 12 ) ) ),
+		'refund: a synthetic actor is dependency metadata, not a replacement for the parent rule'
+	);
+
+	// Exercise the complete candidate-attribution pipeline. The sealed payment
+	// is positive evidence; without that proven parent the refund must remain
+	// an unattributed candidate and block the teardown.
+	$refund_ctx['platform']->tables_data['cpms_refunds'][] = $refund_row;
+	$refund_attribution = new ReflectionMethod( CpmsDemo\ScopedTeardown::class, 'attribution_problems' );
+	$refund_attribution->setAccessible( true );
+	$refund_manifest = (array) $refund_ctx['manifest']->load();
+	$refund_ledger = array( 'row_keys' => array(), 'clinic_ids' => array( 2 ) );
+	$refund_scope = array(
+		'tables'     => array( 'cpms_payments' => array( 8 ), 'cpms_refunds' => array( 9 ) ),
+		'composite' => array(),
+	);
+	$refund_attributed = (array) $refund_attribution->invoke( $refund_teardown, $refund_scope, $refund_manifest, $refund_ledger );
+	Cpdd_Test::equals( array(), $refund_attributed['problems'], 'refund: the real attribution pipeline proves a sealed payment parent' );
+	$refund_scope['tables'] = array( 'cpms_refunds' => array( 9 ) );
+	$refund_unattributed = (array) $refund_attribution->invoke( $refund_teardown, $refund_scope, $refund_manifest, $refund_ledger );
+	Cpdd_Test::equals( 1, $refund_unattributed['counts']['cpms_refunds'] ?? 0, 'refund: an unproven parent leaves the candidate unattributed' );
+	Cpdd_Test::ok(
+		in_array( 'SCOPED_FOREIGN_TENANT_ROW:cpms_refunds:9', $refund_unattributed['problems'], true ),
+		'refund: the real pipeline refuses an unattributed refund'
+	);
+
+	// A foreign-tenant refund naming a synthetic actor is dependency evidence,
+	// not a reason to delete the actor or the foreign row.
+	$synthetic_actor = (int) array_values( $refund_ctx['ids']['user_ids'] )[0];
+	$refund_ctx['platform']->tables_data['cpms_refunds'][] = array(
+		'id' => 10, 'clinic_id' => 99, 'payment_id' => 99, 'invoice_id' => 99,
+		'actor_wp_user_id' => $synthetic_actor,
+	);
+	$refund_dependencies = new ReflectionMethod( CpmsDemo\ScopedTeardown::class, 'foreign_user_dependencies' );
+	$refund_dependencies->setAccessible( true );
+	$foreign = (array) $refund_dependencies->invoke(
+		$refund_teardown,
+		array( 'user_ids' => array( $synthetic_actor ), 'clinic_id' => 2, 'tables' => array(), 'composite' => array(), 'anchors' => array() )
+	);
+	Cpdd_Test::ok(
+		in_array( 'cpms_refunds.actor_wp_user_id=' . $synthetic_actor, $foreign, true ),
+		'refund: a foreign actor reference blocks teardown as SCOPED_FOREIGN_DEPENDENCY evidence'
+	);
+
 	// (h) The demo must never fork the production product.
 	//
 	// The standalone package carries the real CPMS core at build time and then

@@ -8,8 +8,8 @@ namespace ClinicCore\Domain\Licensing;
  * Trusted Ed25519 public keys for signed license documents (ADR-0023 §2).
  *
  * - Private signing keys never ship in CPMS; only public verification material is accepted here.
- * - PRODUCTION_PUBLIC_B64 is the existing legacy-key placeholder. It remains invalid until
- *   the official release key is supplied as a commercialization/release prerequisite.
+ * - PRODUCTION_PUBLIC_B64 holds the owner-supplied legacy release key (CPMS-20261224-215 F4).
+ *   It verifies legacy documents signed by tools/license-signing/sign.php.
  * - TRUSTED_PUBLIC_KEYS_B64 is the v2 key ring. It is intentionally empty until real public
  *   release keys are available; tests provide generated public keys via the trusted filter.
  * - The old cpms_license_public_key filter is retained only for explicitly legacy documents.
@@ -18,7 +18,7 @@ namespace ClinicCore\Domain\Licensing;
 final class LicenseKeys
 {
     /**
-     * Placeholder — base64-invalid on purpose until the official legacy release key is supplied.
+     * Owner-supplied legacy Ed25519 public key (32 bytes, base64).
      */
     public const PRODUCTION_PUBLIC_B64 = 'c1MQy/U55knKv+G8mMyrgfvE9W6xAkk4BolVZBNjKco=';
 

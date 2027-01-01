@@ -133,10 +133,10 @@ final class PaymentRepository
      *
      * @return array{total: float, by_method: array<string, float>, refunded: float, count: int}
      */
-    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+    public function revenueSummary( int $clinicId, string $fromDate, string $toDate, ?int $only_clinician_id = null, ?array $clinician_ids = null, ?string $utc_from = null, ?string $utc_to = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $own    = '';
-        $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        $params = [ $clinicId, $utc_from ?? ( $fromDate . ' 00:00:00' ), $utc_to ?? ( $toDate . ' 23:59:59.999' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
         if ( null !== $clinician_ids ) {
             if ( array() === $clinician_ids ) {
                 $own = ' AND 1=0';
@@ -212,10 +212,10 @@ final class PaymentRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function forRange( int $clinicId, string $fromDate, string $toDate, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+    public function forRange( int $clinicId, string $fromDate, string $toDate, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null, ?string $utc_from = null, ?string $utc_to = null ): array // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
     {
         $own    = '';
-        $params = [ $clinicId, $fromDate . ' 00:00:00', $toDate . ' 23:59:59.999' ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
+        $params = [ $clinicId, $utc_from ?? ( $fromDate . ' 00:00:00' ), $utc_to ?? ( $toDate . ' 23:59:59.999' ) ]; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- names of the existing published signature.
         if ( null !== $clinician_ids ) {
             if ( array() === $clinician_ids ) {
                 $own = ' AND 1=0';
@@ -247,7 +247,7 @@ final class PaymentRepository
      * @param list<int>|null $clinician_ids
      * @return list<array<string, mixed>>
      */
-    public function for_range( int $clinic_id, string $from_date, string $to_date, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null ): array {
-        return $this->forRange( $clinic_id, $from_date, $to_date, $limit, $only_clinician_id, $clinician_ids );
+    public function for_range( int $clinic_id, string $from_date, string $to_date, int $limit = 200, ?int $only_clinician_id = null, ?array $clinician_ids = null, ?string $utc_from = null, ?string $utc_to = null ): array {
+        return $this->forRange( $clinic_id, $from_date, $to_date, $limit, $only_clinician_id, $clinician_ids, $utc_from, $utc_to );
     }
 }

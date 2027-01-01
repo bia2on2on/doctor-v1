@@ -31,7 +31,7 @@ final class MigrationTest extends WP_UnitTestCase
     // because this combine delivers 0035 (building practices), 0037 (recall and
     // pattern SMS) and 0038 (clinic holidays), and 0038 is the last of them.
     // CPMS-20261224-086: OLD 0038; NEW 0039 after adding the payment method enum value.
-    private const LATEST_VERSION = '2026_12_26_0040';
+    private const LATEST_VERSION = '2026_12_26_0041';
 
     private const EXPECTED_TABLES = [
         'cpms_clinics', 'cpms_clinicians', 'cpms_patients', 'cpms_patient_user_links',
@@ -49,7 +49,7 @@ final class MigrationTest extends WP_UnitTestCase
         'cpms_membership_capabilities', 'cpms_membership_locations',
         'cpms_clinician_locations', 'cpms_patient_identities', 'cpms_patient_identity_links',
         'cpms_custom_role_defs', 'cpms_custom_role_capabilities',
-        'cpms_patient_logins', 'cpms_building_finance_consents',
+        'cpms_patient_logins', 'cpms_building_finance_consents', 'cpms_refunds',
     ];
 
     protected function setUp(): void
@@ -118,6 +118,12 @@ final class MigrationTest extends WP_UnitTestCase
     {
         // K-3: UNIQUE (invoice_id, idempotency_key) — ضد Double Payment
         $this->assertTrue($this->hasUnique('cpms_payments', ['invoice_id', 'idempotency_key']));
+    }
+
+    public function testRefundIdempotencyUniquePerClinic(): void
+    {
+        $this->assertTrue($this->hasUnique('cpms_refunds', ['clinic_id', 'idempotency_key']));
+        $this->assertFalse($this->hasUnique('cpms_refunds', ['idempotency_key']));
     }
 
     public function testIdempotencyScopeUnique(): void
@@ -332,6 +338,64 @@ final class MigrationTest extends WP_UnitTestCase
 
         $applied = $this->withRealTables(static fn (): array => App::migrations()->migrate());
         $this->assertContains('2026_09_07_0007', $applied);
+    }
+
+    /**
+     * F1 — A refund claim is durable history. Rolling back 0041 must not drop
+     * the table or its migration marker while a claim exists.
+     *
+     * The dummy parent ids are deliberate: this test only exercises the
+     * non-empty guard, not financial FK behavior. FK checks are restored and
+     * the row is removed in finally; the following migrate() restores 0041.
+     */
+    public function testRefundRollbackRefusesWhenClaimExists(): void
+    {
+        global $wpdb;
+
+        $table = App::db()->table('cpms_refunds');
+        $this->withRealTables(function () use ($table): void {
+            $id = 0;
+            $wpdb->query('SET FOREIGN_KEY_CHECKS=0');
+            try {
+                $inserted = $wpdb->query(
+                    $wpdb->prepare(
+                        "INSERT INTO {$table} (clinic_id, payment_id, invoice_id, idempotency_key, request_fingerprint, spec_version, amount_intent, reason, amount, response_json, actor_wp_user_id, refunded_at, created_at) VALUES (%d, %d, %d, %s, %s, %d, %s, %s, %d, NULL, %d, NULL, %s)",
+                        999999,
+                        999999,
+                        999999,
+                        '00000000-0000-4000-8000-000000000041',
+                        str_repeat('a', 64),
+                        1,
+                        'remaining',
+                        'rollback guard fixture',
+                        0,
+                        1,
+                        App::db()->nowUtcSql()
+                    )
+                );
+                self::assertNotFalse($inserted, 'the rollback fixture must be inserted');
+                $id = (int) $wpdb->insert_id;
+                $wpdb->query('COMMIT');
+
+                try {
+                    App::migrations()->rollbackOne();
+                    self::fail('0041 rollback must refuse to discard durable refund history');
+                } catch (\RuntimeException $error) {
+                    self::assertStringContainsString('Refund history exists', $error->getMessage());
+                }
+
+                self::assertSame('2026_12_26_0041', App::migrations()->currentVersion());
+                self::assertSame(1, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}"));
+                self::assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)));
+            } finally {
+                $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
+                if ($id > 0) {
+                    $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE id = %d", $id));
+                    $wpdb->query('COMMIT');
+                }
+                $this->withRealTables(static fn (): array => App::migrations()->migrate());
+            }
+        });
     }
 
     /**

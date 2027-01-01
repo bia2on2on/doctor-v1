@@ -10,6 +10,7 @@ use ClinicCore\Admin\RefusalNotice;
 use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Finance\MoneyDisplay;
 use ClinicCore\Application\Scope\TrustedClinicEstablisher;
+use ClinicCore\Domain\Time\LocalFinanceDay;
 use ClinicCore\Bootstrap\App;
 
 /**
@@ -56,7 +57,7 @@ final class SecretaryFinancePage
         $config = [
             'rest_url'      => esc_url_raw( rest_url( 'clinic/v1/' ) ),
             'nonce'         => wp_create_nonce( 'wp_rest' ),
-            'today'         => gmdate( 'Y-m-d' ),
+            'today'         => LocalFinanceDay::today( LocalFinanceDay::zone( '' ) ),
             'can_invoice'   => current_user_can( RolesAndCapabilities::INVOICE_CREATE ),
             'can_payment'   => current_user_can( RolesAndCapabilities::PAYMENT_CREATE ),
             'can_void'      => current_user_can( RolesAndCapabilities::PAYMENT_VOID ),
@@ -100,6 +101,14 @@ final class SecretaryFinancePage
         }
         $config['money_unit']  = $money_unit;
         $config['money_label'] = MoneyDisplay::unit_label( $money_unit );
+        // F3 — the finance dialog's today is the Clinic's local day, not UTC.
+        if ( $money_clinic_id > 0 ) {
+            $clinic_tz = (string) App::db()->fetchValue(
+                'SELECT timezone FROM ' . App::db()->table( 'cpms_clinics' ) . ' WHERE id = %d',
+                [ $money_clinic_id ]
+            );
+            $config['today'] = LocalFinanceDay::today( LocalFinanceDay::zone( $clinic_tz ) );
+        }
 
         // 067 — تنظیمات چاپِ رسیدِ همین مطب: کاغذ + سربرگ/پانوشتِ اضافه؛ خالی = بدونِ اضافه.
         $config['print_paper']     = 'A4';
@@ -1236,7 +1245,8 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                                 return;
                             }
                             var body2 = { reason: rr, amount: refundRes.value };
-                            api('POST', 'payments/' + id + '/refund', body2).then(function (r) {
+                            var headers2 = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
+                            api('POST', 'payments/' + id + '/refund', body2, headers2).then(function (r) {
                                 if (r.__status !== 200) { notice(errMessage(r), 'error'); return; }
                                 notice('بازپرداخت ثبت شد', 'success');
                                 refreshAll();

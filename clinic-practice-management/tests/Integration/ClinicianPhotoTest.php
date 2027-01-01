@@ -102,7 +102,7 @@ final class ClinicianPhotoTest extends WP_UnitTestCase
         self::assertSame( 'YES', strtoupper( (string) $column['Null'] ) );
         self::assertNull( $column['Default'] );
 
-        self::assertSame( '2026_12_26_0040', App::migrations()->currentVersion() );
+        self::assertSame( '2026_12_26_0041', App::migrations()->currentVersion() );
         self::assertSame( [], App::migrations()->migrate(), 'اجرای دوبارهٔ مهاجرت‌ها تغییری نمی‌دهد' );
 
         $tables = (int) $db->fetchValue(

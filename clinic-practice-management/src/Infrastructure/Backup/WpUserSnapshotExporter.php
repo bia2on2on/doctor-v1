@@ -11,7 +11,7 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
  * by CPMS tables (`wp-users.json`).
  *
  * Security invariants:
- *  - Collects ONLY WP user IDs referenced across the 31 CPMS tables (38 WP user
+ *  - Collects ONLY WP user IDs referenced across the 32 CPMS tables (39 WP user
  *    ID columns plus `cpms_patient_logins.account_key`). Unrelated WordPress
  *    users are not exported.
  *  - Uses explicit column and usermeta allowlists. Never reads or serializes
@@ -79,8 +79,9 @@ final class WpUserSnapshotExporter {
     ];
 
     /**
-     * Allowlist of CPMS table/column pairs from a manual inventory of migrations
-     * 0001-0032 (31 tables, 38 WP-user-ID columns + `cpms_patient_logins.account_key`).
+     * Allowlist of CPMS table/column pairs from a manual inventory through
+     * migration 0041 (32 tables, 39 WP-user-ID columns +
+     * `cpms_patient_logins.account_key`).
      * A test checks that each listed pair exists in the migrated schema (it does
      * not detect an unlisted pair).
      *
@@ -111,6 +112,7 @@ final class WpUserSnapshotExporter {
         'cpms_patient_user_links'                   => [ 'wp_user_id' ],
         'cpms_payment_adjustments'                  => [ 'approved_by_wp_user_id' ],
         'cpms_payments'                             => [ 'received_by_wp_user_id', 'voided_by_wp_user_id' ],
+        'cpms_refunds'                              => [ 'actor_wp_user_id' ],
         'cpms_schedule_exceptions'                  => [ 'created_by_wp_user_id' ],
         'cpms_settings'                             => [ 'updated_by_wp_user_id' ],
         'cpms_slot_holds'                           => [ 'holder_wp_user_id' ],

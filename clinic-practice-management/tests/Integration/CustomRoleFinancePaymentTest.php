@@ -118,7 +118,7 @@ final class CustomRoleFinancePaymentTest extends WP_UnitTestCase
         $void = $this->dispatch('POST', sprintf(self::PAY_VOID, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'denial probe']);
         self::assertSame(403, $void->get_status(), 'payment void must stay denied — ' . $this->errorCode($void));
 
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'denial probe']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic) + ['Idempotency-Key' => $this->uuid()], ['reason' => 'denial probe']);
         self::assertSame(403, $refund->get_status(), 'payment refund must stay denied — ' . $this->errorCode($refund));
 
         $adjust = $this->dispatch('POST', sprintf(self::INVOICE_ADJUST, $invoice), [], $this->scopeHeaders($clinic), ['type' => 'credit', 'amount' => 1000, 'reason' => 'denial probe']);

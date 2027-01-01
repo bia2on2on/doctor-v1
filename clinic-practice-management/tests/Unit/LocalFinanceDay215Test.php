@@ -23,17 +23,17 @@ final class LocalFinanceDay215Test extends TestCase
     {
         $this->assertSame(
             ['2026-12-31 20:30:00.000', '2027-01-01 20:30:00.000'],
-            LocalFinanceDay::utcBounds('2027-01-01', $this->zone())
+            LocalFinanceDay::utc_bounds('2027-01-01', $this->zone())
         );
     }
 
     public function testTehranEarlyHoursBelongToTheSameLocalDay(): void
     {
         $zone = $this->zone();
-        $this->assertSame('2026-12-31', LocalFinanceDay::localDate('2026-12-31 20:29:59.999', $zone));
-        $this->assertSame('2027-01-01', LocalFinanceDay::localDate('2026-12-31 20:30:00.000', $zone));
-        $this->assertSame('2027-01-01', LocalFinanceDay::localDate('2027-01-01 00:00:00.000', $zone));
-        $this->assertSame('2027-01-01', LocalFinanceDay::localDate('2027-01-01 00:00:00.001', $zone));
+        $this->assertSame('2026-12-31', LocalFinanceDay::local_date('2026-12-31 20:29:59.999', $zone));
+        $this->assertSame('2027-01-01', LocalFinanceDay::local_date('2026-12-31 20:30:00.000', $zone));
+        $this->assertSame('2027-01-01', LocalFinanceDay::local_date('2027-01-01 00:00:00.000', $zone));
+        $this->assertSame('2027-01-01', LocalFinanceDay::local_date('2027-01-01 00:00:00.001', $zone));
     }
 
     public function testTodayUsesControlledInstants(): void

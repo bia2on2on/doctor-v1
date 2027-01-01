@@ -8,6 +8,7 @@ use ClinicCore\Auth\RolesAndCapabilities;
 use ClinicCore\Application\Scope\ScopeContext;
 use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Time\Jalali;
+use ClinicCore\Domain\Time\LocalFinanceDay;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Settings\Settings;
@@ -556,7 +557,7 @@ final class ReportService
                   LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id';
         $where = ' WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                      AND pay.paid_at >= %s AND pay.paid_at < %s';
-        $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
+        $params = [$this->trustedClinicId(), $range['utc_from'], $range['utc_to']];
 
         // Scope: پرداخت از طریق فاکتور→ویزیت→پزشک (فیلتر سرور-side)
         [$j, $w, $p] = [$join, $where, $params];
@@ -629,7 +630,7 @@ final class ReportService
                 LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                   AND pay.paid_at >= %s AND pay.paid_at < %s';
-        $params = [$this->trustedClinicId(), $range['from'] . ' 00:00:00.000', $range['to'] . ' 23:59:59.999'];
+        $params = [$this->trustedClinicId(), $range['utc_from'], $range['utc_to']];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
         $sql .= ' GROUP BY pay.method, pay.status ORDER BY pay.method ASC, pay.status ASC LIMIT 100';
 
@@ -671,8 +672,8 @@ final class ReportService
                 FROM ' . $this->db->table('cpms_invoices') . ' inv
                 LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id AND (c.clinic_id = inv.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = inv.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
-                WHERE inv.clinic_id = %d AND inv.status IN (%s, %s) AND inv.created_at <= %s';
-        $params = [$this->trustedClinicId(), 'open', 'partial', $range['to'] . ' 23:59:59.999'];
+                WHERE inv.clinic_id = %d AND inv.status IN (%s, %s) AND inv.created_at < %s';
+        $params = [$this->trustedClinicId(), 'open', 'partial', $range['utc_to']];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
         $sql .= ' ORDER BY inv.created_at ASC LIMIT %d';
         $params[] = $limit + 1;
@@ -681,14 +682,14 @@ final class ReportService
 
         $totalBalance = 0.0;
         $aging = ['current' => 0, 'd30' => 0, 'd60' => 0, 'd90plus' => 0];
-        $cutoff = strtotime($range['to'] . ' 23:59:59');
+        $cutoff = LocalFinanceDay::utc_instant( $range['utc_to'] )->getTimestamp();
         foreach ($rows as $r) {
             $balance = (float) $r['balance'];
             if ($balance <= 0) {
                 continue;
             }
             $totalBalance += $balance;
-            $age = (int) floor(($cutoff - strtotime((string) $r['created_at'])) / 86400);
+            $age = (int) floor(($cutoff - LocalFinanceDay::utc_instant((string) $r['created_at'])->getTimestamp()) / 86400);
             if ($age <= 30) {
                 $aging['current']++;
             } elseif ($age <= 60) {
@@ -801,6 +802,15 @@ final class ReportService
      * Clinic فعالِ درخواست — از Scope صریح یا SystemClinicResolver (دقیقاً یک Clinic).
      * کلاینت به‌تنهایی منبع اعتماد نیست.
      */
+    private function clinic_zone(): \DateTimeZone {
+        $name = (string) $this->db->fetchValue(
+            'SELECT timezone FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d',
+            [ $this->trustedClinicId() ]
+        );
+
+        return LocalFinanceDay::zone( $name );
+    }
+
     private function trustedClinicId(): int
     {
         return App::scope()->clinicId;
@@ -910,8 +920,10 @@ final class ReportService
     private function resolveRange(string $type, ?string $from, ?string $to): array
     {
         $defaultDays = (int) (self::TYPES[$type]['default_days'] ?? 30);
-        $from = $from ?? gmdate('Y-m-d', strtotime('-' . $defaultDays . ' days'));
-        $to = $to ?? gmdate('Y-m-d');
+        $clinic_zone = $this->clinic_zone();
+        $to = $to ?? LocalFinanceDay::today( $clinic_zone );
+        $from = $from ?? ( new \DateTimeImmutable( $to . ' 00:00:00', $clinic_zone ) )
+            ->modify( '-' . $defaultDays . ' days' )->format( 'Y-m-d' );
 
         foreach (['from' => $from, 'to' => $to] as $label => $date) {
             $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);
@@ -935,7 +947,13 @@ final class ReportService
             );
         }
 
-        return ['from' => $from, 'to' => $to, 'days' => $days];
+        return [
+            'from'     => $from,
+            'to'       => $to,
+            'days'     => $days,
+            'utc_from' => LocalFinanceDay::utc_bounds( $from, $clinic_zone )[0],
+            'utc_to'   => LocalFinanceDay::utc_bounds( $to, $clinic_zone )[1],
+        ];
     }
 
     /**

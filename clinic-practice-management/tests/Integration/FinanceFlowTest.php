@@ -699,7 +699,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     // ================= D14 — ابطال پرداخت =================
 
-    public function testVoidSameDayRestoresInvoiceButNotVisit(): void
+    public function testVoidSameDayRestoresInvoiceAndReopensVisit(): void
     {
         $visitId = $this->makeCompletedVisit();
         $invoice = $this->makeInvoice(500000, $visitId);
@@ -712,9 +712,9 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(500000.0, $voided['invoice']['balance']);
         $this->assertSame(0.0, $voided['invoice']['paid_amount']);
 
-        // Deviation مستند: V12 یک‌طرفه است — ویزیت paid ماند
+        // F2 — بازگرداندن بدهی، ویزیت paid را به awaiting_payment برمیگرداند.
         $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
-        $this->assertSame('paid', (string) $visit['status']);
+        $this->assertSame('awaiting_payment', (string) $visit['status']);
 
         // Audit PAYMENT_VOID
         $audit = App::db()->fetchRow(
@@ -997,7 +997,8 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     public function testRefundPartialThenFull(): void
     {
-        $invoice = $this->makeInvoice(500000);
+        $visitId = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visitId);
         $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'card_to_card'], $this->uuid());
 
         // جزئی — تراکنش captured می‌ماند
@@ -1006,6 +1007,8 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(150000.0, $r1['payment']['refunded_amount']);
         $this->assertSame('partial', $r1['invoice']['status']);
         $this->assertSame(150000.0, $r1['invoice']['balance']);
+        $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
+        $this->assertSame('awaiting_payment', (string) $visit['status'], 'F2: a partial refund reopens the settled visit');
 
         // بیش از سقف باقیمانده → 422
         try {

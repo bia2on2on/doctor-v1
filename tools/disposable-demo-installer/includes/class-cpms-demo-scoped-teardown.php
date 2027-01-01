@@ -147,7 +147,10 @@ class ScopedTeardown {
 	 * through the demo Clinic's boundary before anything is written to it.
 	 *
 	 * Clinic-scoped tables come first (the demo Clinic is the boundary), then the
-	 * organization-scoped tables that have no clinic_id. The classification is
+	 * organization-scoped tables that have no clinic_id. `cpms_refunds` is a
+	 * financial child: its tenant rule selects candidates only, and PARENT_RULES
+	 * separately requires a proven payment before attribution or deletion.
+	 * The classification is
 	 * explicit and complete on purpose. A production table
 	 * that gains a tenant column without being listed here fails the teardown
 	 * closed (OWNERSHIP_RULE_MISSING) instead of being silently ignored.
@@ -185,6 +188,7 @@ class ScopedTeardown {
 		'cpms_payments' => 'clinic_id',
 		'cpms_prescriptions' => 'clinic_id',
 		'cpms_recommendations' => 'clinic_id',
+		'cpms_refunds' => 'clinic_id',
 		'cpms_recalls' => 'clinic_id',
 		'cpms_schedule' => 'clinic_id',
 		'cpms_schedule_exceptions' => 'clinic_id',
@@ -349,7 +353,7 @@ class ScopedTeardown {
 	/**
 	 * Child tables: attribute through an EXPLICIT proven parent row.
 	 *
-	 * These 17 tables previously fell through to the implicit `@tenant` default,
+	 * These 18 tables previously fell through to the implicit `@tenant` default,
 	 * which meant "it lives in the demo Clinic, therefore it is demo data". That
 	 * is transitive attribution: a financial or clinical row created by a real
 	 * process inside the demo tenant became deletable for no better reason than
@@ -361,6 +365,7 @@ class ScopedTeardown {
 	private const PARENT_RULES = array(
 		'cpms_invoice_items'                    => array( 'cpms_invoices', 'invoice_id' ),
 		'cpms_payment_adjustments'              => array( 'cpms_payments', 'payment_id' ),
+		'cpms_refunds'                          => array( 'cpms_payments', 'payment_id' ),
 		'cpms_prescription_items'               => array( 'cpms_prescriptions', 'prescription_id' ),
 		'cpms_message_participants'             => array( 'cpms_message_threads', 'thread_id' ),
 		'cpms_visit_status_history'             => array( 'cpms_visits', 'visit_id' ),

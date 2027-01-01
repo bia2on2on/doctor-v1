@@ -13,6 +13,7 @@ use ClinicCore\Bootstrap\App;
 use ClinicCore\Domain\Finance\InvoiceCalc;
 use ClinicCore\Domain\Machine\InvoiceMachine;
 use ClinicCore\Domain\Time\Jalali;
+use ClinicCore\Domain\Time\LocalFinanceDay;
 use ClinicCore\Domain\Validators\NationalIdValidator;
 use ClinicCore\Domain\Visits\VisitException;
 use ClinicCore\Infrastructure\Audit\AuditLogger;
@@ -20,6 +21,7 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Repository\InvoiceRepository;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
 use ClinicCore\Infrastructure\Repository\PaymentRepository;
+use ClinicCore\Infrastructure\Repository\RefundRepository;
 use ClinicCore\Infrastructure\Repository\ServiceRepository;
 use ClinicCore\Infrastructure\Repository\VisitRepository;
 use DomainException;
@@ -37,7 +39,11 @@ final class FinanceService
     /** Internal-only signal set by issue_invoice_from_pricing(). */
     private bool $issuing_pricing_invoice = false;
 
+    private readonly RefundRepository $refunds;
+
     private const PAYMENT_METHODS = ['cash', 'card_to_card', 'card_pos'];
+
+    private const REFUND_SPEC_VERSION = 1;
 
     public function __construct(
         private readonly CpmsDb $db,
@@ -50,6 +56,7 @@ final class FinanceService
         private readonly AuditLogger $audit,
         private readonly VisitPricingService $pricing
     ) {
+        $this->refunds = new RefundRepository( $db );
     }
 
     /**
@@ -754,6 +761,15 @@ final class FinanceService
             }
             $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_VOID, $paymentId, 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
             $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
+            $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
+            if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
+                throw FinanceException::of(
+                    'CLINIC_PAYMENT_REFUNDED',
+                    'پرداخت بازپرداخت‌شده قابل ابطال نیست. ماندهٔ آن را با بازپرداخت جداگانه برگردانید',
+                    409,
+                    [ 'status' => (string) $payment['status'], 'refunded_amount' => $already_refunded ]
+                );
+            }
             if ((string) $payment['status'] !== 'captured') {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -762,16 +778,6 @@ final class FinanceService
                     ['status' => (string) $payment['status']]
                 );
             }
-            $paidDay = substr((string) $payment['paid_at'], 0, 10);
-            if ($paidDay !== gmdate('Y-m-d')) {
-                throw FinanceException::of(
-                    'CLINIC_VOID_WINDOW_EXPIRED',
-                    'ابطال پرداخت فقط در همان روز ثبت ممکن است',
-                    409,
-                    ['paid_at' => (string) $payment['paid_at']]
-                );
-            }
-
             $invoice = $this->invoices->findForUpdate((int) $payment['invoice_id']);
             if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice)) {
                 throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
@@ -780,6 +786,17 @@ final class FinanceService
                 throw FinanceException::of('CLINIC_INVOICE_NOT_MODIFIABLE', 'فاکتور ابطال‌شده قابل تغییر نیست', 409);
             }
             $invoice_visit = $this->visits->findForUpdate( (int) $invoice['visit_id'] );
+            $invoice_zone = $this->invoice_zone( $invoice );
+            $paidDay = LocalFinanceDay::local_date( (string) $payment['paid_at'], $invoice_zone );
+            if ($paidDay !== LocalFinanceDay::today( $invoice_zone )) {
+                throw FinanceException::of(
+                    'CLINIC_VOID_WINDOW_EXPIRED',
+                    'ابطال پرداخت فقط در همان روز ثبت ممکن است',
+                    409,
+                    ['paid_at' => (string) $payment['paid_at']]
+                );
+            }
+
             // Three-stage license (design §7.2 item 8): voiding a captured payment is
             // a payment-lane write of a visit-linked invoice.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
@@ -792,6 +809,9 @@ final class FinanceService
                 'voided_by_wp_user_id' => $actorUserId,
             ]);
             $restored = $this->reverseInvoicePayment($invoice, $amount);
+            if ( $restored['balance'] > 0 ) {
+                $this->unsettleVisitIfPaid( (int) $invoice['visit_id'], $actorUserId );
+            }
 
             $this->audit->log(
                 'PAYMENT_VOID',
@@ -1109,6 +1129,125 @@ final class FinanceService
         } ); // phpcs:ignore PEAR.Functions.FunctionCallSignature.CloseBracketLine -- legacy closure closing style carried over from the pre-existing payment methods.
     }
 
+    /**
+     * F1 — REST refund lane with a required UUID Idempotency-Key.
+     *
+     * The claim, the money mutation and the response snapshot share one
+     * transaction. A key claimed in another request replays its stored
+     * response; a key reused with a different payment or parsed amount is
+     * refused. Stored timestamps stay UTC.
+     *
+     * @param array<string, mixed>|null $input
+     * @return array<string, mixed>
+     */
+    public function refund_payment_with_key(int $actor_user_id, int $payment_id, string $reason, ?array $input, string $idempotency_key): array
+    {
+        $this->requireCap($actor_user_id, RolesAndCapabilities::PAYMENT_REFUND, 'payment.refund');
+        $clinic_id = $this->requireTrustedClinicId();
+        $this->authorizeScoped($actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_REFUND, 'payment.refund');
+        $payment = $this->payments->find($payment_id);
+        if ($payment === null || !$this->rowBelongsToTrustedClinic($payment)) {
+            throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
+        }
+        $input = $input ?? [];
+        $paid_amount = $this->toMinor((string) $payment['amount']) ?? 0;
+        $already_refunded = $this->toMinor((string) $payment['refunded_amount']) ?? 0;
+        $amount_given = isset($input['amount']) && $input['amount'] !== null && $input['amount'] !== '';
+        $parsed = $amount_given ? $this->toMinor($input['amount']) : $paid_amount - $already_refunded;
+        if ($parsed === null) {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ بازپرداخت خارج از محدوده مجاز است', 422);
+        }
+        // Fingerprint uses the parsed amount from the shared money grammar;
+        // the implicit remaining balance keeps one stable intent on replay.
+        $amount_intent = $amount_given ? (string) $parsed : 'remaining';
+        $fingerprint = hash('sha256', $payment_id . '|' . $amount_intent);
+        $previous_strict = $this->db->is_strict();
+        $this->db->setStrict(true);
+        try {
+            for ($attempt = 0; $attempt < 3; ++$attempt) {
+                $existing = $this->refunds->find_by_clinic_and_key($clinic_id, $idempotency_key);
+                if ($existing !== null) {
+                    return $this->refund_replay($payment_id, $fingerprint, $existing);
+                }
+
+                $result = $this->db->transactional(function () use ($actor_user_id, $payment_id, $reason, $input, $idempotency_key, $parsed, $amount_intent, $fingerprint, $clinic_id, $payment): array {
+                    $claim_id = $this->refunds->insert_claim([
+                        'clinic_id' => $clinic_id,
+                        'payment_id' => $payment_id,
+                        'invoice_id' => (int) $payment['invoice_id'],
+                        'idempotency_key' => $idempotency_key,
+                        'request_fingerprint' => $fingerprint,
+                        'spec_version' => self::REFUND_SPEC_VERSION,
+                        'amount_intent' => $amount_intent,
+                        'reason' => mb_substr($reason, 0, 255),
+                        'amount' => 0,
+                        'response_json' => null,
+                        'actor_wp_user_id' => $actor_user_id,
+                        'refunded_at' => null,
+                        'created_at' => $this->db->nowUtcSql(),
+                    ]);
+                    if ($claim_id === false) {
+                        return ['refund_claim_race' => true];
+                    }
+
+                    $response = $this->refundPayment($actor_user_id, $payment_id, $reason, $input);
+                    $snapshot = json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+                    if (!is_string($snapshot)) {
+                        throw new \RuntimeException('Refund response snapshot could not be encoded.');
+                    }
+                    $this->refunds->complete_snapshot($claim_id, [
+                        'amount' => (float) $parsed,
+                        'response_json' => $snapshot,
+                        'refunded_at' => $this->db->nowUtcSql(),
+                    ]);
+
+                    return $response;
+                });
+                if (!isset($result['refund_claim_race'])) {
+                    return $result;
+                }
+
+                // The duplicate claim belongs to a concurrent request. A
+                // locking read waits for that transaction, then reads its
+                // committed snapshot rather than applying a second refund.
+                $locked = $this->db->transactional(
+                    fn (): ?array => $this->refunds->find_by_clinic_and_key($clinic_id, $idempotency_key, true)
+                );
+                if ($locked !== null && ($locked['response_json'] ?? null) !== null) {
+                    return $this->refund_replay($payment_id, $fingerprint, $locked);
+                }
+            }
+
+            throw FinanceException::of('CLINIC_REFUND_CLAIM_RACE', 'وضعیت بازپرداخت نامشخص است؛ همان کلید را دوباره ارسال کنید', 409);
+        } finally {
+            $this->db->setStrict($previous_strict);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @return array<string, mixed>
+     */
+    private function refund_replay(int $payment_id, string $fingerprint, array $record): array
+    {
+        if ((int) ($record['payment_id'] ?? 0) !== $payment_id
+            || !hash_equals((string) ($record['request_fingerprint'] ?? ''), $fingerprint)
+        ) {
+            throw FinanceException::of('CLINIC_IDEMPOTENCY_KEY_REUSED', 'این Idempotency-Key پیشتر با پرداخت یا مبلغ دیگری استفاده شده است', 422);
+        }
+        if ((int) ($record['spec_version'] ?? 0) !== self::REFUND_SPEC_VERSION) {
+            throw FinanceException::of('CLINIC_IDEMPOTENCY_SPEC_UNAVAILABLE', 'نسخه مشخصات این بازپرداخت در سرویس حاضر پشتیبانی نمی‌شود؛ کلید جدید نسازید', 500);
+        }
+        $response = json_decode((string) ($record['response_json'] ?? ''), true);
+        if (!is_array($response)) {
+            throw FinanceException::of('CLINIC_REFUND_CLAIM_RACE', 'پاسخ بازپرداخت همزمان هنوز کامل نشده است؛ همان کلید را دوباره ارسال کنید', 409);
+        }
+        $response['idempotent_replay'] = true;
+        $response['code'] = 'CLINIC_IDEMPOTENCY_REPLAY';
+
+        return $response;
+    }
+
     // ================= P3 — بازپرداخت =================
 
     /**
@@ -1197,6 +1336,9 @@ final class FinanceService
                 'status'          => $new_refunded >= $paid_amount ? 'refunded' : 'captured',
             ]);
             $restored = $this->reverseInvoicePayment($invoice, $refund);
+            if ( $restored['balance'] > 0 ) {
+                $this->unsettleVisitIfPaid( (int) $invoice['visit_id'], $actorUserId );
+            }
 
             $this->audit->log(
                 'PAYMENT_REFUND',
@@ -1355,13 +1497,14 @@ final class FinanceService
             $this->payments->forInvoice($invoiceId),
             static fn (array $p): bool => (string) $p['status'] === 'captured'
         ));
+        $invoice_zone = $this->invoice_zone( $invoice );
 
         return [
             'receipt' => [
                 'invoice_number' => (string) $invoice['invoice_number'],
                 'invoice_status' => (string) $invoice['status'],
                 'jalali_date'    => Jalali::format_display_ymd(
-                    substr( (string) $invoice['created_at'], 0, 10 )
+                    LocalFinanceDay::local_date( (string) $invoice['created_at'], $invoice_zone )
                 ),
                 'clinic' => [
                     'name' => (string) ($clinic['name'] ?? ''),
@@ -1392,7 +1535,7 @@ final class FinanceService
                     'method' => (string) $p['method'],
                     'amount' => (float) $p['amount'],
                     'jalali_paid_at' => Jalali::format_display_ymd(
-                        substr( (string) $p['paid_at'], 0, 10 )
+                        LocalFinanceDay::local_date( (string) $p['paid_at'], $invoice_zone )
                     ),
                 ], $payments),
             ],
@@ -1410,8 +1553,9 @@ final class FinanceService
         $this->requireCap( $actor_user_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
         $clinic_id = $this->requireTrustedClinicId();
         $this->authorizeScoped( $actor_user_id, $clinic_id, RolesAndCapabilities::FINANCE_READ, 'finance.summary' );
-        $from = $from ?? gmdate('Y-m-d');
-        $to = $to ?? gmdate('Y-m-d');
+        $clinic_zone = $this->clinic_zone();
+        $from = $from ?? LocalFinanceDay::today( $clinic_zone );
+        $to = $to ?? LocalFinanceDay::today( $clinic_zone );
         foreach (['from' => $from, 'to' => $to] as $label => $date) {
             $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);
             if ($dt === false || $dt->format('Y-m-d') !== $date) {
@@ -1419,9 +1563,12 @@ final class FinanceService
             }
         }
 
+        $range_start = LocalFinanceDay::utc_bounds( $from, $clinic_zone )[0];
+        $range_end   = LocalFinanceDay::utc_bounds( $to, $clinic_zone )[1];
+
         $visible   = ( new BuildingFinanceConsentService() )->restricted_clinician_ids( $actor_user_id, $clinic_id );
         $own_limit = App::doctor_patient_scope()->clinician_limit( $actor_user_id, $clinic_id );
-        $revenue   = $this->payments->revenueSummary( $clinic_id, $from, $to, null === $visible ? $own_limit : null, $visible );
+        $revenue   = $this->payments->revenueSummary( $clinic_id, $from, $to, null === $visible ? $own_limit : null, $visible, $range_start, $range_end );
         $debts     = $this->invoices->debts( $clinic_id, null === $visible ? $own_limit : null, $debt_filter, $visible );
 
         return [
@@ -1436,7 +1583,7 @@ final class FinanceService
             'open_balances' => $debts,
             'payments' => array_map(
                 fn (array $p): array => $this->presentPayment($p),
-                $this->payments->for_range( $clinic_id, $from, $to, 100, null === $visible ? $own_limit : null, $visible )
+                $this->payments->for_range( $clinic_id, $from, $to, 100, null === $visible ? $own_limit : null, $visible, $range_start, $range_end )
             ),
         ];
     }
@@ -1709,6 +1856,36 @@ final class FinanceService
                 '[CPMS][Finance] unsettle skipped: ' . NationalIdValidator::redact_digits( $e->getMessage() )
             );
         }
+    }
+
+    private function clinic_zone(): \DateTimeZone {
+        $name = (string) $this->db->fetchValue(
+            'SELECT timezone FROM ' . $this->db->table( 'cpms_clinics' ) . ' WHERE id = %d',
+            [ $this->requireTrustedClinicId() ]
+        );
+
+        return LocalFinanceDay::zone( $name );
+    }
+
+    /** @param array<string, mixed> $invoice */
+    private function invoice_zone( array $invoice ): \DateTimeZone {
+        $clinic_id   = (int) $invoice['clinic_id'];
+        $location_id = (int) ( $invoice['location_id'] ?? 0 );
+        if ( $location_id <= 0 ) {
+            $visit = $this->visits->find( (int) $invoice['visit_id'] );
+            $location_id = (int) ( $visit['location_id'] ?? 0 );
+        }
+        if ( $location_id > 0 ) {
+            $name = (string) $this->db->fetchValue(
+                'SELECT timezone FROM ' . $this->db->table( 'cpms_locations' ) . ' WHERE id = %d AND clinic_id = %d',
+                [ $location_id, $clinic_id ]
+            );
+            if ( $name !== '' ) {
+                return LocalFinanceDay::zone( $name );
+            }
+        }
+
+        return $this->clinic_zone();
     }
 
     private function lockClinic(int $clinicId): void
