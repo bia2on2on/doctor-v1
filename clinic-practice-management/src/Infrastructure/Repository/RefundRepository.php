@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace ClinicCore\Infrastructure\Repository;
 
+use ClinicCore\Application\Finance\FinanceException;
 use ClinicCore\Infrastructure\Db\CpmsDb;
 use RuntimeException;
 
@@ -56,7 +57,19 @@ final class RefundRepository {
         }
         $error = (string) $this->db->wpdb()->last_error;
         if ( ! $inserted || '' !== $error ) {
-            if ( false !== stripos( $error, 'duplicate entry' ) || 1 === preg_match( '/\b1062\b/', $error ) ) {
+            // Core wpdb 7.1.3 does not expose the mysqli code as a property;
+            // the driver error code is read from the protected handle, the same
+            // path CpmsDb::ensureNoSqlError uses. A lock-wait timeout on a
+            // blocked duplicate is a claim race, not a generic insert failure.
+            $errno = 0;
+            $dbh   = $this->db->wpdb()->__get( 'dbh' );
+            if ( $dbh instanceof \mysqli ) {
+                $errno = (int) $dbh->errno;
+            }
+            if ( 1205 === $errno ) {
+                throw FinanceException::of( 'CLINIC_REFUND_CLAIM_RACE', 'وضعیت بازپرداخت نامشخص است؛ همان کلید را دوباره ارسال کنید', 409 );
+            }
+            if ( 1062 === $errno || ( 0 === $errno && ( false !== stripos( $error, 'duplicate entry' ) || 1 === preg_match( '/\b1062\b/', $error ) ) ) ) {
                 return false;
             }
             throw new RuntimeException( 'Refund idempotency claim failed.' );

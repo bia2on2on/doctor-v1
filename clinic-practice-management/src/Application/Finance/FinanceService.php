@@ -1187,19 +1187,26 @@ final class FinanceService
                     'created_at'          => $this->db->nowUtcSql(),
                 ];
                 $result = $this->db->transactional(
-                    function () use ( $actor_user_id, $payment_id, $reason, $input, $claim, $parsed ): array {
+                    function () use ( $actor_user_id, $payment_id, $reason, $input, $claim ): array {
                         $claim_id = $this->refunds->insert_claim( $claim );
                         if ( $claim_id === false ) {
                             return [ 'refund_claim_race' => true ];
                         }
 
+                        // 219 — the snapshot amount is derived from the row locked in
+                        // this transaction, not from the unlocked read used for the
+                        // fingerprint. A concurrent refund can change the remaining
+                        // balance between those reads.
+                        $locked_before = $this->payments->findForUpdate( $payment_id );
                         $response = $this->refundPayment( $actor_user_id, $payment_id, $reason, $input );
+                        $before_refunded = $this->toMinor( (string) ( $locked_before['refunded_amount'] ?? 0 ) ) ?? 0;
+                        $after_refunded  = $this->toMinor( $response['payment']['refunded_amount'] ?? 0 ) ?? 0;
                         $snapshot = wp_json_encode( $response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION );
                         if ( ! is_string( $snapshot ) ) {
                             throw new \RuntimeException( 'Refund response snapshot could not be encoded.' );
                         }
                         $snapshot_row = [
-                            'amount'        => (float) $parsed,
+                            'amount'        => (float) ( $after_refunded - $before_refunded ),
                             'response_json' => $snapshot,
                             'refunded_at'   => $this->db->nowUtcSql(),
                         ];
@@ -1854,13 +1861,10 @@ final class FinanceService
         if ( $visit === null || (string) $visit['status'] !== 'paid' ) {
             return;
         }
-        try {
-            $this->visitService->applyTransition( $actor_user_id, $visit, 'unsettled', [], 'system' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name (mirrors settleVisitIfAwaitingPayment).
-        } catch ( VisitException $e ) {
-            error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational boundary log (mirrors settleVisitIfAwaitingPayment).
-                '[CPMS][Finance] unsettle skipped: ' . NationalIdValidator::redact_digits( $e->getMessage() )
-            );
-        }
+        // 219 — a refused reopen leaves the visit paid while the refund restored
+        // an invoice balance. Let the VisitException reach the caller so the
+        // enclosing refund/void transaction rolls back.
+        $this->visitService->applyTransition( $actor_user_id, $visit, 'unsettled', [], 'system' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name (mirrors settleVisitIfAwaitingPayment).
     }
 
     private function clinic_zone(): \DateTimeZone {
