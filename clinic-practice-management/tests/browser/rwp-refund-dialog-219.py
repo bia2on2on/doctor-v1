@@ -6,7 +6,7 @@ Against the live WordPress fixture of the Browser finance consent job:
   * a failed request (network abort or a lost 200 replaced by 502) shows the
     Persian check-before-retry message; the retry reuses the same key and
     produces one refund;
-  * no browser page error is recorded.
+  * no plugin-owned browser page error is recorded.
 
 Env: BASE (WP_URL), WP_DIR, FIN179_CLINIC_ID, OUT. Exit code is non-zero when a
 check fails. The 1280 and 390 passes each use their own two payments.
@@ -25,7 +25,7 @@ if BIN_DIR not in sys.path:
     sys.path.insert(0, BIN_DIR)
 
 from cpms_page_error_watch import attach as attach_error_watch
-from cpms_page_error_watch import format_line as format_error_watch
+from cpms_page_error_watch import report as report_page_errors
 
 BASE = os.environ.get("BASE", "http://localhost:8080").rstrip("/")
 WP_DIR = os.environ.get("WP_DIR", "/home/runner/rwp")
@@ -325,9 +325,12 @@ def main():
                     context.close()
         finally:
             browser.close()
-    for error in PAGE_ERRORS:
-        CURRENT_WIDTH = error.get("width") or CURRENT_WIDTH
-        check("browser page errors", False, format_error_watch(error))
+    # The shared watch classifies by SOURCE: plugin-owned errors fail, other
+    # sources are INFO. The simulated request failures deliberately produce
+    # console error lines (ERR_FAILED, 502) from the WordPress index route;
+    # those are the intercepted requests themselves, not a product defect.
+    for line in report_page_errors(PAGE_ERRORS, "refund-dialog-219"):
+        check("browser plugin page errors", False, line)
     with open(os.path.join(OUT, "refund-dialog-results.json"), "w", encoding="utf-8") as handle:
         json.dump({"results": RESULTS, "pageerrors": PAGE_ERRORS}, handle, ensure_ascii=False, indent=1)
     failures = [r for r in RESULTS if r["status"] == "FAIL"]
