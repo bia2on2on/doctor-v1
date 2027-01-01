@@ -728,9 +728,11 @@ final class FinanceFlowTest extends WP_UnitTestCase
             App::visitService()->checkout($this->secretaryUserId, $visitId, null);
             $this->fail('Expected CLINIC_NOT_SETTLED');
         } catch (\ClinicCore\Domain\Visits\VisitException $e) {
-            $this->assertSame('CLINIC_NOT_SETTLED', $e->errorCode);
+            // F2 unsettles the paid visit, so check-out now refuses on the
+            // visit state before the older V14 open-invoice guard is reached.
+            $this->assertSame('CLINIC_POLICY_VIOLATION', $e->errorCode);
             $this->assertSame(409, $e->httpStatus);
-            $this->assertSame(1, $e->data['open_invoices']);
+            $this->assertSame('awaiting_payment', $e->data['visit_status']);
         }
 
         // تسویه مجدد → خروج OK

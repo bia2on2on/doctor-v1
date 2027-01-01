@@ -103,7 +103,7 @@ final class SecretaryFinancePage
         $config['money_label'] = MoneyDisplay::unit_label( $money_unit );
         // F3 — the finance dialog's today is the Clinic's local day, not UTC.
         if ( $money_clinic_id > 0 ) {
-            $clinic_tz = (string) App::db()->fetchValue(
+            $clinic_tz       = (string) App::db()->fetchValue(
                 'SELECT timezone FROM ' . App::db()->table( 'cpms_clinics' ) . ' WHERE id = %d',
                 [ $money_clinic_id ]
             );

@@ -344,38 +344,74 @@ final class MigrationTest extends WP_UnitTestCase
      * F1 — A refund claim is durable history. Rolling back 0041 must not drop
      * the table or its migration marker while a claim exists.
      *
-     * The dummy parent ids are deliberate: this test only exercises the
-     * non-empty guard, not financial FK behavior. FK checks are restored and
-     * the row is removed in finally; the following migrate() restores 0041.
+     * The fixture builds a fully valid financial parent chain with foreign key
+     * checks enabled, so the guard is exercised without disabling integrity.
+     * WP_UnitTestCase rolls the rows back at tear down; the explicit deletion
+     * below also covers the case where a DDL statement implicitly committed.
      */
     public function testRefundRollbackRefusesWhenClaimExists(): void
     {
         global $wpdb;
 
-        $table = App::db()->table('cpms_refunds');
-        $this->withRealTables(function () use ($table): void {
-            $id = 0;
-            $wpdb->query('SET FOREIGN_KEY_CHECKS=0');
+        $db     = App::db();
+        $now    = $db->nowUtcSql();
+        $table  = $db->table('cpms_refunds');
+        $parent = [
+            'clinician' => $db->table('cpms_clinicians'),
+            'patient'   => $db->table('cpms_patients'),
+            'visit'     => $db->table('cpms_visits'),
+            'invoice'   => $db->table('cpms_invoices'),
+            'payment'   => $db->table('cpms_payments'),
+        ];
+        $ids    = [];
+        $this->withRealTables(function () use ($wpdb, $db, $table, $parent, $now, &$ids): void {
             try {
-                $inserted = $wpdb->query(
-                    $wpdb->prepare(
-                        "INSERT INTO {$table} (clinic_id, payment_id, invoice_id, idempotency_key, request_fingerprint, spec_version, amount_intent, reason, amount, response_json, actor_wp_user_id, refunded_at, created_at) VALUES (%d, %d, %d, %s, %s, %d, %s, %s, %d, NULL, %d, NULL, %s)",
-                        999999,
-                        999999,
-                        999999,
-                        '00000000-0000-4000-8000-000000000041',
-                        str_repeat('a', 64),
-                        1,
-                        'remaining',
-                        'rollback guard fixture',
-                        0,
-                        1,
-                        App::db()->nowUtcSql()
-                    )
-                );
-                self::assertNotFalse($inserted, 'the rollback fixture must be inserted');
-                $id = (int) $wpdb->insert_id;
-                $wpdb->query('COMMIT');
+                self::assertNotFalse($wpdb->insert($parent['clinician'], [
+                    'clinic_id' => 1, 'full_name' => 'Rollback Guard Clinician',
+                    'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture clinician');
+                $ids['clinician'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['patient'], [
+                    'clinic_id' => 1, 'mrn' => 'RBG-0041', 'first_name' => 'Guard',
+                    'last_name' => 'Fixture', 'mobile' => '09000000041',
+                    'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture patient');
+                $ids['patient'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['visit'], [
+                    'clinic_id' => 1, 'clinician_id' => $ids['clinician'],
+                    'patient_id' => $ids['patient'], 'visit_date' => substr($now, 0, 10),
+                    'check_in_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture visit');
+                $ids['visit'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['invoice'], [
+                    'clinic_id' => 1, 'invoice_number' => 'INV-RBG-0041',
+                    'patient_id' => $ids['patient'], 'visit_id' => $ids['visit'],
+                    'issued_by_wp_user_id' => 1, 'created_at' => $now, 'updated_at' => $now,
+                ]), 'fixture invoice');
+                $ids['invoice'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($parent['payment'], [
+                    'clinic_id' => 1, 'payment_number' => 'PAY-RBG-0041',
+                    'invoice_id' => $ids['invoice'], 'patient_id' => $ids['patient'],
+                    'amount' => 0, 'method' => 'cash', 'idempotency_key' => 'rb-0041',
+                    'paid_at' => $now, 'received_by_wp_user_id' => 1, 'created_at' => $now,
+                ]), 'fixture payment');
+                $ids['payment'] = (int) $wpdb->insert_id;
+
+                self::assertNotFalse($wpdb->insert($table, [
+                    'clinic_id' => 1, 'payment_id' => $ids['payment'],
+                    'invoice_id' => $ids['invoice'],
+                    'idempotency_key' => '00000000-0000-4000-8000-000000000041',
+                    'request_fingerprint' => str_repeat('a', 64),
+                    'spec_version' => 1, 'amount_intent' => 'remaining',
+                    'reason' => 'rollback guard fixture', 'amount' => 0,
+                    'response_json' => null, 'actor_wp_user_id' => 1,
+                    'refunded_at' => null, 'created_at' => $now,
+                ]), 'the rollback fixture must be inserted');
+                $ids['refund'] = (int) $wpdb->insert_id;
 
                 try {
                     App::migrations()->rollbackOne();
@@ -388,10 +424,15 @@ final class MigrationTest extends WP_UnitTestCase
                 self::assertSame(1, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}"));
                 self::assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)));
             } finally {
-                $wpdb->query('SET FOREIGN_KEY_CHECKS=1');
-                if ($id > 0) {
-                    $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE id = %d", $id));
-                    $wpdb->query('COMMIT');
+                $cleanup = [
+                    ['refund', $table], ['payment', $parent['payment']],
+                    ['invoice', $parent['invoice']], ['visit', $parent['visit']],
+                    ['patient', $parent['patient']], ['clinician', $parent['clinician']],
+                ];
+                foreach ($cleanup as [$key, $target]) {
+                    if (isset($ids[$key])) {
+                        $wpdb->query($wpdb->prepare("DELETE FROM {$target} WHERE id = %d", $ids[$key]));
+                    }
                 }
                 $this->withRealTables(static fn (): array => App::migrations()->migrate());
             }

@@ -630,7 +630,7 @@ final class ReportService
                 LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 WHERE pay.clinic_id = %d AND pay.paid_at IS NOT NULL
                   AND pay.paid_at >= %s AND pay.paid_at < %s';
-        $params = [$this->trustedClinicId(), $range['utc_from'], $range['utc_to']];
+        $params         = [ $this->trustedClinicId(), $range['utc_from'], $range['utc_to'] ];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
         $sql .= ' GROUP BY pay.method, pay.status ORDER BY pay.method ASC, pay.status ASC LIMIT 100';
 
@@ -673,7 +673,7 @@ final class ReportService
                 LEFT JOIN ' . $this->db->table( 'cpms_visits' ) . ' v ON v.id = inv.visit_id AND v.clinic_id = inv.clinic_id
                 LEFT JOIN ' . $this->db->table( 'cpms_clinicians' ) . ' c ON c.id = v.clinician_id AND (c.clinic_id = inv.clinic_id OR EXISTS (SELECT 1 FROM ' . $this->db->table( 'cpms_clinic_memberships' ) . ' m WHERE m.clinic_id = inv.clinic_id AND m.wp_user_id = c.wp_user_id AND m.status = \'active\'))
                 WHERE inv.clinic_id = %d AND inv.status IN (%s, %s) AND inv.created_at < %s';
-        $params = [$this->trustedClinicId(), 'open', 'partial', $range['utc_to']];
+        $params         = [ $this->trustedClinicId(), 'open', 'partial', $range['utc_to'] ];
         [$sql, $params] = $this->applyScope($sql, $params, 'v.clinician_id', $scopeMode, $clinicianId);
         $sql .= ' ORDER BY inv.created_at ASC LIMIT %d';
         $params[] = $limit + 1;
@@ -682,14 +682,14 @@ final class ReportService
 
         $totalBalance = 0.0;
         $aging = ['current' => 0, 'd30' => 0, 'd60' => 0, 'd90plus' => 0];
-        $cutoff = LocalFinanceDay::utc_instant( $range['utc_to'] )->getTimestamp();
+        $cutoff       = LocalFinanceDay::utc_instant( $range['utc_to'] )->getTimestamp();
         foreach ($rows as $r) {
             $balance = (float) $r['balance'];
             if ($balance <= 0) {
                 continue;
             }
             $totalBalance += $balance;
-            $age = (int) floor(($cutoff - LocalFinanceDay::utc_instant((string) $r['created_at'])->getTimestamp()) / 86400);
+            $age           = (int) floor( ( $cutoff - LocalFinanceDay::utc_instant( (string) $r['created_at'] )->getTimestamp() ) / 86400 );
             if ($age <= 30) {
                 $aging['current']++;
             } elseif ($age <= 60) {
@@ -921,9 +921,9 @@ final class ReportService
     {
         $defaultDays = (int) (self::TYPES[$type]['default_days'] ?? 30);
         $clinic_zone = $this->clinic_zone();
-        $to = $to ?? LocalFinanceDay::today( $clinic_zone );
-        $from = $from ?? ( new \DateTimeImmutable( $to . ' 00:00:00', $clinic_zone ) )
-            ->modify( '-' . $defaultDays . ' days' )->format( 'Y-m-d' );
+        $to          = $to ?? LocalFinanceDay::today( $clinic_zone );
+        $from        = $from ?? ( new \DateTimeImmutable( $to . ' 00:00:00', $clinic_zone ) )
+            ->modify( '-' . $defaultDays . ' days' )->format( 'Y-m-d' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy local name in resolveRange().
 
         foreach (['from' => $from, 'to' => $to] as $label => $date) {
             $dt = \DateTimeImmutable::createFromFormat('Y-m-d', $date);

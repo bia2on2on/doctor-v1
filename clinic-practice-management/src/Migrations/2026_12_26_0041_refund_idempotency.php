@@ -12,6 +12,8 @@ return [
         $clinics  = $db->table( 'cpms_clinics' );
         $payments = $db->table( 'cpms_payments' );
         $invoices = $db->table( 'cpms_invoices' );
+        // F1: a JSON column normalises key order and numeric forms, which
+        // breaks exact replay. The raw JSON text is stored unchanged.
         $db->query(
             "CREATE TABLE IF NOT EXISTS {$table} (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -24,7 +26,7 @@ return [
             `amount_intent` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             `reason` LONGTEXT NOT NULL,
             `amount` DECIMAL(12,2) NOT NULL DEFAULT 0,
-            `response_json` JSON NULL,
+            `response_json` LONGTEXT NULL,
             `actor_wp_user_id` BIGINT UNSIGNED NOT NULL,
             `refunded_at` DATETIME(3) NULL,
             `created_at` DATETIME(3) NOT NULL,
