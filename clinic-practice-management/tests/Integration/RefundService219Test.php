@@ -90,13 +90,21 @@ final class RefundService219Test extends WP_UnitTestCase {
 		// Same-connection interleave: a concurrent explicit refund commits 150000
 		// to the payment row just before the claim INSERT. The unlocked read in
 		// refund_payment_with_key still sees 0; the locked read sees 150000.
-		$interposer = static function ( string $query ) use ( &$fired, $paymentId, $claimTable, $paymentsTable ): string {
+		$interposer = null;
+		$interposer = static function ( string $query ) use ( &$interposer, &$fired, $paymentId, $claimTable, $paymentsTable ): string {
 			global $wpdb;
 			if ( $fired || strpos( $query, 'INSERT INTO `' . $claimTable . '`' ) === false ) {
 				return $query;
 			}
 			$fired = true;
-			$wpdb->query( $wpdb->prepare( 'UPDATE ' . $paymentsTable . ' SET refunded_amount = %f WHERE id = %d', 150000.0, $paymentId ) );
+			// Detach for the injected write so the interposer is not called
+			// recursively from inside the query filter it is servicing.
+			remove_filter( 'query', $interposer );
+			try {
+				$wpdb->query( $wpdb->prepare( 'UPDATE ' . $paymentsTable . ' SET refunded_amount = %f WHERE id = %d', 150000.0, $paymentId ) );
+			} finally {
+				add_filter( 'query', $interposer );
+			}
 			return $query;
 		};
 		add_filter( 'query', $interposer );

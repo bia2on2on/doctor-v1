@@ -1246,8 +1246,8 @@ jobs:
                       if '[CPMS][FinanceController] unexpected:' not in line:
                           continue
                       cls = re.search(r'unexpected: ([A-Za-z_\\]+):', line)
-                      marker = next((m for m in ('snapshot', 'claim', 'insert', 'update', 'SQL error') if m in line), 'other')
-                      print('::notice::219 controller diagnostic: class=' + (cls.group(1) if cls else 'unknown') + ' marker=' + marker)
+                      markers = [m for m in ('row id', 'claim failed', 'snapshot', 'SQL error', 'insert', 'update', 'claim') if m in line][:3]
+                      print('::notice::219 controller diagnostic: class=' + (cls.group(1) if cls else 'unknown') + ' markers=' + ('+'.join(markers) if markers else 'other'))
           except OSError:
               pass
           PY
