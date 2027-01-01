@@ -1240,7 +1240,7 @@ jobs:
               text = (node.text or '')[:4000]
               name = case.get('name', '')
               if 'test219SnapshotAmountIsTheRefundFromTheLockedRow' in name:
-                  match = re.search(r'refund status=[0-9]+ code=[A-Z_]+', text)
+                  match = re.search(r'refund status=[0-9]+ code=[A-Z_]+ errno=-?[0-9]+ err=[a-z_]+', text)
                   print('::notice::219 snapshot diagnostic: ' + (match.group(0) if match else 'unparsed'))
               elif 'test215SummaryDefaultsUseClinicTimeZone' in name:
                   dates = re.findall(r"[+-]'(20[0-9]{2}-[0-9]{2}-[0-9]{2})'", text)
