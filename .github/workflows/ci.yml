@@ -1212,41 +1212,6 @@ jobs:
           sys.exit(0)
           PYEOF
 
-      # CPMS-20261224-219: bounded, derived-only diagnostics for the two red
-      # integration lanes. Raw PHPUnit text is read but not echoed; only the
-      # REST code/status tokens and the two YYYY-MM-DD values from the diff are
-      # published as notices. Additive: no assertion, verdict or gate changes.
-      - name: Bounded 219 integration diagnostics
-        if: failure()
-        continue-on-error: true
-        working-directory: ${{ github.workspace }}
-        run: |
-          for token in "claim failed" "row id" "SQL error" "foreign key" "data too long" "duplicate entry" "lock wait"; do
-            if grep -qi "$token" /tmp/phpunit-int.log; then
-              echo "::notice::219 integration diagnostic: token=$token"
-            fi
-          done
-          python3 - <<'PY'
-          import re
-          import xml.etree.ElementTree as ET
-          try:
-              root = ET.parse('/tmp/phpunit-int-junit.xml').getroot()
-          except Exception:
-              raise SystemExit(0)
-          for case in root.iter('testcase'):
-              node = next((n for n in case if n.tag in ('failure', 'error')), None)
-              if node is None:
-                  continue
-              text = (node.text or '')[:4000]
-              name = case.get('name', '')
-              if 'test219SnapshotAmountIsTheRefundFromTheLockedRow' in name:
-                  match = re.search(r'refund status=[0-9]+ code=[A-Z_]+ errno=-?[0-9]+ err=[a-z_]+', text)
-                  print('::notice::219 snapshot diagnostic: ' + (match.group(0) if match else 'unparsed'))
-              elif 'test215SummaryDefaultsUseClinicTimeZone' in name:
-                  dates = re.findall(r"[+-]'(20[0-9]{2}-[0-9]{2}-[0-9]{2})'", text)
-                  print('::notice::219 summary diagnostic: expected_actual=' + ','.join(dates[:2]))
-          PY
-
       - name: Report skipped Integration tests
         if: ${{ !cancelled() }}
         working-directory: ${{ github.workspace }}

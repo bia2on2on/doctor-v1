@@ -114,15 +114,8 @@ final class RefundService219Test extends WP_UnitTestCase {
 			remove_filter( 'query', $interposer );
 		}
 		self::assertTrue( $fired, 'precondition: the claim INSERT interleave fired' );
-		$dbh     = App::db()->wpdb()->__get( 'dbh' );
-		$errno   = $dbh instanceof \mysqli ? (int) $dbh->errno : -1;
-		$errtext = strtolower( (string) App::db()->wpdb()->last_error );
-		$errkind = str_contains( $errtext, 'duplicate' ) ? 'duplicate'
-			: ( str_contains( $errtext, 'foreign' ) ? 'foreign'
-			: ( str_contains( $errtext, 'lock wait' ) ? 'lockwait' : ( '' !== $errtext ? 'other' : 'empty' ) ) );
 		self::assertSame( 200, $response->get_status(), 'refund status=' . $response->get_status()
-			. ' code=' . (string) ( $response->get_data()['code'] ?? '' )
-			. ' errno=' . $errno . ' err=' . $errkind );
+			. ' code=' . (string) ( $response->get_data()['code'] ?? '' ) );
 
 		$row = App::db()->fetchRow( 'SELECT amount, response_json FROM ' . $claimTable . ' WHERE idempotency_key = %s', [ $key ] );
 		self::assertNotNull( $row, 'refund claim must exist' );
