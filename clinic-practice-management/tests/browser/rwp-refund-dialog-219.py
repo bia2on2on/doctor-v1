@@ -205,6 +205,7 @@ def scenario(page, width, label, number, mode):
           f"refunded={refunded_before} claims={len(claims_before)}")
 
     open_invoice(page)
+    note("notice", f"[refund-dialog-219] w{width} {label} invoice opened")
     button = page.locator(f'#cpms-fin-inv-body button[data-pact="refund"][data-id="{pid}"]')
     check(f"{label} refund button", button.count() == 1, f"count={button.count()}")
     posts = []
@@ -233,10 +234,13 @@ def scenario(page, width, label, number, mode):
 
         if mode == "double":
             button.dblclick(timeout=60000)
+            note("notice", f"[refund-dialog-219] w{width} {label} double click sent")
             answer_refund_dialog(page)
+            note("notice", f"[refund-dialog-219] w{width} {label} dialog answered posts={len(posts)}")
         else:
             button.click(timeout=60000)
             answer_refund_dialog(page)
+            note("notice", f"[refund-dialog-219] w{width} {label} first dialog answered posts={len(posts)}")
             wait_notice(page, PERSIAN_HINT)
             notice_text = page.locator("#cpms-fin-notice").inner_text()
             check(f"{label} Persian check-before-retry notice", PERSIAN_HINT in notice_text, notice_text[:200])
@@ -248,6 +252,7 @@ def scenario(page, width, label, number, mode):
             answer_refund_dialog(page)
 
         wait_notice(page, SUCCESS)
+        note("notice", f"[refund-dialog-219] w{width} {label} success notice posts={len(posts)}")
         shot(page, f"{label}-success")
         expected_posts = 1 if mode == "double" else 2
         check(f"{label} POST count", len(posts) == expected_posts, f"posts={len(posts)} expected={expected_posts}")
@@ -291,7 +296,14 @@ def main():
                         try:
                             scenario(page, width, label, number, mode)
                         except Exception as exc:  # noqa: BLE001
-                            note("error", f"[refund-dialog-219] harness w{width} {label}: {type(exc).__name__}: {exc}")
+                            dialog_text = ""
+                            notice_text = ""
+                            try:
+                                dialog_text = page.locator("#cpms-dialog-message").inner_text(timeout=2000)
+                                notice_text = page.locator("#cpms-fin-notice").inner_text(timeout=2000)
+                            except Exception:  # noqa: BLE001
+                                pass
+                            note("error", f"[refund-dialog-219] harness w{width} {label}: {type(exc).__name__}: {exc} url={page.url} dialog={dialog_text[:120]} notice={notice_text[:120]}")
                             check(f"{label} harness", False, f"{type(exc).__name__}: {exc}")
                     if width == 390:
                         dims = page.evaluate("() => ({scroll: document.documentElement.scrollWidth, viewport: window.innerWidth})")
