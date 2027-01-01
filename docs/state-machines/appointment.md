@@ -12,7 +12,7 @@
 | `cancelled_by_staff` | لغو توسط منشی/سیستم | ✅ |
 | `rescheduled` | جابه‌جا شده → نوبت جدید (ارجاع به `rescheduled_to`) | ✅ |
 | `completed` | Visit مرتبط Checkout شده (چرخه کامل تمام) | ✅ |
-| `no_show` | بیمار نرسیده (دستی/خودکار) | ✅ |
+| `no_show` | بیمار نرسیده (R4 1.0: فقط دستی، از زمان شروع نوبت به وقت Location) | ✅ |
 
 > **Hold جداست:** Hold روی `cpms_slot_holds` (نه روی Appointment) است. Hold منقضی/لغو ≠ تغییر وضعیت Appointment (Appointment هنوز نساخته شده است).
 
@@ -27,7 +27,7 @@
 | T5 | `confirmed` | `cancelled_by_patient` | `cancel` | بیمار (خودش) | در Policy (≥ X ساعت قبل)؛ مالکیت؛ Visit فعال وجود ندارد | آزادسازی Slot؛ اعلان به مطب؛ Audit |
 | T6 | `confirmed` | `cancelled_by_staff` | `cancel` | منشی/پزشک | دلیل الزامی؛ Visit فعال ندارد | آزادسازی Slot؛ اعلان به بیمار (در صورت فعال بودن کانال)؛ Audit |
 | T7 | `confirmed` | `rescheduled` | `reschedule` | بیمار (Policy) / منشی | Slot جدید آزاد؛ در Policy | **اتوم:** ساخت نوبت جدید `confirmed` (Transfer Hold) + ارجاع دوطرفه + اعلان تغییر؛ Audit |
-| T8 | `confirmed` | `no_show` | `mark_no_show` | منشی (دستی) یا Job (خودکار ≥ Grace Period) | Visit فعال برای این نوبت **ندارد** | Audit؛ (آمار)؛ **هیچ شمارندهٔ اسلاتی تغییر نمی‌کند و ظرفیتی آزاد نمی‌شود** — وضعیتِ فعلیِ کد (یادداشت ۲۰۲۶-۱۱-۱۰ در §4) |
+| T8 | `confirmed` | `no_show` | `mark_no_show` | منشی (دستی؛ R4 1.0 — Job خودکار حذف شد) | **زمان شروع نوبت به وقت Location رسیده باشد** (تصمیم مالک CPMS-20261224-209)؛ دلیل الزامی؛ Visit فعال برای این نوبت **ندارد** | Audit؛ (آمار)؛ **هیچ شمارندهٔ اسلاتی تغییر نمی‌کند و ظرفیتی آزاد نمی‌شود** — وضعیتِ فعلیِ کد (یادداشت ۲۰۲۶-۱۱-۱۰ در §4) |
 | T9 | `confirmed` | `completed` | `visit_checked_out` | سیستم (در Transaction Checkout) | Visit مرتبط `checked_out` باشد | هیچ (Slot قبلاً آزاد/مربوط به گذشته)؛ Audit |
 
 ## 3. دیاگرام
@@ -41,7 +41,7 @@ stateDiagram-v2
     confirmed --> cancelled_by_patient : T5 (Policy)
     confirmed --> cancelled_by_staff : T6 (دلیل)
     confirmed --> rescheduled : T7 (نوبت جدید ساخته می‌شود)
-    confirmed --> no_show : T8 (دستی/خودکار)
+    confirmed --> no_show : T8 (دستی، از شروع نوبت به وقت Location)
     confirmed --> completed : T9 (Checkout Visit)
     cancelled_by_patient --> [*]
     cancelled_by_staff --> [*]
@@ -67,12 +67,14 @@ stateDiagram-v2
 >
 > **شکاف:** سازوکارِ آزادسازیِ مشروط در کد وجود ندارد؛ این سند فقط وضعیت را ثبت می‌کند (بدون تغییر کد). انطباقِ REST در `docs/api/api-contract.md` D11c و شرحِ کامل در `docs/srs/SRS.md` (یادداشتِ ER-07) آمده است.
 
+> **یادداشت (۲۰۲۶-۱۲-۳۱) — تغییر قرارداد R4: مرز زمان شروع T8 (CPMS-20261224-209):** تصمیمِ مالک در `docs/decisions/2026-12-31-manual-no-show-start-boundary.md` ثبت شده است. T8 همچنان **فقط دستی** است و Job/sweep خودکاری افزوده نشده است؛ `BookingService::markNoShowByStaff()` پیش از شروع نوبت، با لحظهٔ شروع محاسبه‌شده از `slot_date`/`slot_time` در **Timezone همان Location** و لحظهٔ تصمیمِ bounded، درخواست را با `CLINIC_POLICY_VIOLATION` (409) و پیام فارسی رد می‌کند. از لحظهٔ شروع به بعد، همان رفتار پیشین (دلیل، مجوز، ماشین، ویزیت فعال، `no_show_at` و Audit) برقرار است. I-1 و یادداشتِ آزادسازیِ ظرفیت در بالا بدون تغییر می‌مانند.
+
 ## 5. خطاها
 
 | Code | موقعیت |
 |---|---|
 | `CLINIC_INVALID_TRANSITION` | Transition خارج از جدول (شامل تکرار) |
-| `CLINIC_POLICY_VIOLATION` | لغو/جابه‌جا خارج از بازه Policy |
+| `CLINIC_POLICY_VIOLATION` | لغو/جابه‌جا خارج از بازه Policy؛ T8 پیش از زمان شروع نوبت به وقت Location (CPMS-20261224-209) |
 | `CLINIC_SLOT_TAKEN` | Slot جدید در T7 در لحظه غیرقابل‌claim است |
 | `HAS_ACTIVE_VISIT` | I-3 |
 | `NOT_OWNER` | بیمار روی نوبت خودش |

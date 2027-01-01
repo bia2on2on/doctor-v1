@@ -87,7 +87,13 @@ final class LoginRateLimiter
                 return $user;
             }
             $this->record( 'LOGIN_THROTTLED', $username, ClientIp::resolve() );
-        } catch ( \Throwable ) {
+        } catch ( \Throwable $e ) {
+            // Core wp-login.php shares this authenticate filter. A broken
+            // limiter table leaves core authentication untouched so site
+            // administrators keep access to WordPress.
+            if ( RateLimiter::UNAVAILABLE_MESSAGE === $e->getMessage() ) {
+                return $user;
+            }
             // Fail-closed: throttle housekeeping must never escape into the
             // `authenticate` chain (e.g. the HMAC key could not be read or
             // persisted). No cookie/session is issued and the response is
@@ -179,7 +185,12 @@ final class LoginRateLimiter
      */
     private function isOver(string $key, int $max): bool
     {
-        return $this->rate->peek($key, self::WINDOW_SEC) >= $max;
+        $hits = $this->rate->peek( $key, self::WINDOW_SEC );
+        if ( RateLimiter::READ_FAILED === $hits ) {
+            throw new \RuntimeException( RateLimiter::UNAVAILABLE_MESSAGE );
+        }
+
+        return $hits >= $max;
     }
 
     /**

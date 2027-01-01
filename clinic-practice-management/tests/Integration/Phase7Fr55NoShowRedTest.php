@@ -222,6 +222,7 @@ final class Phase7Fr55NoShowRedTest extends WP_UnitTestCase {
     }
 
     protected function tearDown(): void {
+        App::bookingService()->set_decision_clock_for_tests(null);
         $this->purgeFixture();
         Settings::flushCache();
         ScopeContext::clear();
@@ -1947,7 +1948,24 @@ final class Phase7Fr55NoShowRedTest extends WP_UnitTestCase {
         );
         $slotBefore = $this->slotRow($seed['slot_id']);
 
-        $result = App::bookingService()->markNoShowByStaff($this->secretaryA, $seed['id'], 'عدم حضور به تصمیم پذیرش');
+        // Order 2 needs the manual no-show to commit first. Its fixture is a
+        // future start, so the decision instant is bounded to a fixed later
+        // date derived from that same fixture; the losing check-in keeps its
+        // own pinned eligibility clock.
+        $slot_date = (string) App::db()->fetchValue(
+            'SELECT slot_date FROM ' . App::db()->table('cpms_appointments') . ' WHERE id = %d',
+            [$seed['id']]
+        );
+        $decision_now = (new DateTimeImmutable($slot_date . ' 00:00:00', new DateTimeZone('UTC')))
+            ->add(new DateInterval('P2D'));
+        App::bookingService()->set_decision_clock_for_tests(
+            static fn (): DateTimeImmutable => $decision_now
+        );
+        try {
+            $result = App::bookingService()->markNoShowByStaff($this->secretaryA, $seed['id'], 'عدم حضور به تصمیم پذیرش');
+        } finally {
+            App::bookingService()->set_decision_clock_for_tests(null);
+        }
         self::assertSame('no_show', (string) $result['status'], 'precondition: the manual no-show commits first');
 
         $refusal = null;
@@ -2409,6 +2427,15 @@ final class Phase7Fr55NoShowRedTest extends WP_UnitTestCase {
             null,
             new MembershipRepository($cpms)
         );
+        if ($role === 'no_show') {
+            // The race slot is a few minutes ahead of the race anchor, while
+            // the no-show worker needs its start to have passed. Bound this
+            // child's decision instant to a fixed later date; the barrier and
+            // the row-lock overlap still use real time.
+            $booking->set_decision_clock_for_tests(
+                static fn (): DateTimeImmutable => new DateTimeImmutable('2035-01-01 00:00:00', new DateTimeZone('UTC'))
+            );
+        }
 
         // Tell the parent this child is fully bootstrapped (services built, own
         // connection open) so the barrier is never released for a child still booting.

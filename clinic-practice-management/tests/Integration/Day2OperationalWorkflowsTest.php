@@ -234,7 +234,9 @@ final class Day2OperationalWorkflowsTest extends WP_UnitTestCase
         cpms_test_seed_membership($docUser, $clinicA, 'cpms_doctor');
         App::membership_service()->assign_clinician_locations($clinician, [$locA, $locB], $locA);
 
-        $today   = $this->localDate(self::TZ);
+        // The manual no-show is available from the appointment start; seed these
+        // rows on the previous Location-local day so their start is in the past.
+        $today   = $this->localDate(self::TZ, '-1 day');
         $patient = $this->insertPatient($clinicA, 'NS1');
         $slotA   = $this->insertSlot($clinicA, $locA, $clinician, $today, '10:00:00', 1, ['booked' => 1]);
         $slotB   = $this->insertSlot($clinicA, $locB, $clinician, $today, '11:00:00', 1, ['booked' => 1]);

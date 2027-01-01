@@ -105,6 +105,7 @@ final class BookingAuditAtomicityTest extends WP_UnitTestCase
     protected function tearDown(): void
     {
         $this->restoreAuditInserts();
+        App::bookingService()->set_decision_clock_for_tests(null);
         PatientTwoProofTestHelper::reset();
         App::resetScope();
         parent::tearDown();
@@ -212,6 +213,15 @@ final class BookingAuditAtomicityTest extends WP_UnitTestCase
     {
         $slot = $this->makeSlot(3, '15:00');
         $appt = $this->confirmOn($slot);
+
+        // The appointment is created through the public hold/confirm flow, so
+        // the no-show decision instant is bounded to a fixed later date. This
+        // places the fixture start in the past of the guard's decision clock.
+        $decision_now = (new \DateTimeImmutable($slot['date'], new \DateTimeZone('UTC')))
+            ->add(new \DateInterval('P2D'));
+        App::bookingService()->set_decision_clock_for_tests(
+            static fn (): \DateTimeImmutable => $decision_now
+        );
 
         $depth_before = $this->savepointDepth();
         $this->failAuditInserts();

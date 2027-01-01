@@ -78,6 +78,13 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
 
         VisitService::setTestNowUtc( new \DateTimeImmutable( self::PINNED_UTC, new \DateTimeZone( 'UTC' ) ) );
 
+        // The appointmentRow() fixture keeps its pinned 2026-03-10 operational
+        // day; this bounded booking decision instant places that day in the
+        // past for the manual no-show start boundary.
+        App::bookingService()->set_decision_clock_for_tests(
+            static fn (): \DateTimeImmutable => new \DateTimeImmutable( '2026-03-11 00:00:00', new \DateTimeZone( 'UTC' ) )
+        );
+
         // Stage 1 unless a cell installs a different real term.
         $this->installSignedExpiration( time() + 86400 );
 
@@ -114,6 +121,7 @@ final class VisitThankYouSmsTest extends WP_UnitTestCase
 
     protected function tearDown(): void
     {
+        App::bookingService()->set_decision_clock_for_tests( null );
         VisitService::setTestNowUtc( null );
         App::smsService()::setTestNowUtc( null );
         remove_all_filters( 'cpms_license_public_key' );

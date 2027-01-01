@@ -138,6 +138,7 @@ final class BookingResidualLockReadHonestyTest extends WP_UnitTestCase
     protected function tearDown(): void
     {
         $this->removeFault();
+        App::bookingService()->set_decision_clock_for_tests(null);
         PatientTwoProofTestHelper::reset();
         App::resetScope();
         parent::tearDown();
@@ -621,6 +622,20 @@ final class BookingResidualLockReadHonestyTest extends WP_UnitTestCase
     public function testNoShowCleanPathSucceedsWithNoDiagnostic(): void
     {
         $appt = $this->makeAppointment();
+
+        // The clean path is built by hold/confirm on a future slot; bound the
+        // no-show decision instant to a fixed later date so the fixture start
+        // is in the past of the guard's decision clock.
+        $slot_date = (string) App::db()->fetchValue(
+            'SELECT slot_date FROM ' . App::db()->table('cpms_appointments') . ' WHERE id = %d',
+            [$appt['id']]
+        );
+        $decision_now = (new \DateTimeImmutable($slot_date, new \DateTimeZone('UTC')))
+            ->add(new \DateInterval('P2D'));
+        $this->booking()->set_decision_clock_for_tests(
+            static fn (): \DateTimeImmutable => $decision_now
+        );
+
         $result = $this->booking()->markNoShowByStaff(
             $this->patientUserId,
             $appt['id'],
