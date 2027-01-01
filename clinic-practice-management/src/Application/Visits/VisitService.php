@@ -2099,12 +2099,32 @@ final class VisitService
      */
     private function confirmAppointment(array $appt, string $now, int $actorUserId): void
     {
-        $toStatus = AppointmentMachine::create()->machine()->assert((string) $appt['status'], 'confirm', 'secretary');
-        $this->appointments->updateStatus((int) $appt['id'], ['status' => $toStatus, 'confirmed_at' => $now]);
+        $to_status = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'confirm', 'secretary' );
+        $confirmed_rows = (int) $this->appointments->updateStatus(
+            (int) $appt['id'],
+            [
+                'status' => $to_status,
+                'confirmed_at' => $now,
+            ]
+        );
+        if ( $confirmed_rows < 1 ) {
+            throw new \RuntimeException( 'visit check-in appointment status update affected zero rows' );
+        }
         // phpcs:disable PEAR.Functions.FunctionCallSignature.MultipleArguments,PEAR.Functions.FunctionCallSignature.CloseBracketLine,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- PSR compact multi-line call, established file style; security, SQL, i18n and escaping sniffs stay active.
-        $this->audit('APPOINTMENT_CONFIRMED', $actorUserId, 'secretary', 'appointment', (int) $appt['id'], (int) $appt['patient_id'], ['status' => $appt['status']], ['status' => $toStatus], [
-            'via' => 'visit_check_in',
-        ], (int) $appt['clinic_id']);
+        $this->audit(
+            'APPOINTMENT_CONFIRMED',
+            $actorUserId,
+            'secretary',
+            'appointment',
+            (int) $appt['id'],
+            (int) $appt['patient_id'],
+            ['status' => $appt['status']],
+            ['status' => $to_status],
+            [
+                'via' => 'visit_check_in',
+            ],
+            (int) $appt['clinic_id']
+        );
         // phpcs:enable
     }
 
@@ -2131,22 +2151,39 @@ final class VisitService
     {
         // ماشین Appointment فقط CONFIRMED → no_show را مجاز می‌کند (T8)؛
         // نوبت‌های PENDING مسیر انقضای خودشان (Hold/Cron) را دارند.
-        $toStatus = AppointmentMachine::create()->machine()->assert((string) $appt['status'], 'no_show', 'system');
-        $this->appointments->updateStatus((int) $appt['id'], [
-            'status' => $toStatus,
-            'no_show_at' => $now,
-            'active_visit_id' => null,
-        ]);
+        $to_status = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'no_show', 'system' );
+        $no_show_rows = (int) $this->appointments->updateStatus(
+            (int) $appt['id'],
+            [
+                'status' => $to_status,
+                'no_show_at' => $now,
+                'active_visit_id' => null,
+            ]
+        );
+        if ( $no_show_rows < 1 ) {
+            throw new \RuntimeException( 'visit no-show appointment status update affected zero rows' );
+        }
         // phpcs:disable PEAR.Functions.FunctionCallSignature.MultipleArguments,PEAR.Functions.FunctionCallSignature.CloseBracketLine,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- PSR compact multi-line call, established file style; security, SQL, i18n and escaping sniffs stay active.
-        $this->audit('APPOINTMENT_NO_SHOW', $actorUserId, $actorUserId === null ? 'system' : 'secretary', 'appointment', (int) $appt['id'], (int) $appt['patient_id'], ['status' => $appt['status']], ['status' => $toStatus], [
-            'slot' => ($appt['slot_date'] ?? '') . ' ' . ($appt['slot_time'] ?? ''),
-        ], (int) $appt['clinic_id']);
+        $this->audit(
+            'APPOINTMENT_NO_SHOW',
+            $actorUserId,
+            $actorUserId === null ? 'system' : 'secretary',
+            'appointment',
+            (int) $appt['id'],
+            (int) $appt['patient_id'],
+            ['status' => $appt['status']],
+            ['status' => $to_status],
+            [
+                'slot' => ( $appt['slot_date'] ?? '' ) . ' ' . ( $appt['slot_time'] ?? '' ),
+            ],
+            (int) $appt['clinic_id']
+        );
         // phpcs:enable
     }
 
-    private function completeReferencedAppointment(int $appointmentId, int $actorUserId): void
+    private function completeReferencedAppointment(int $appointment_id, int $actor_user_id): void
     {
-        $appt = $this->appointments->findForUpdate($appointmentId);
+        $appt = $this->appointments->findForUpdate( $appointment_id );
         if ( $appt === null || (string) $appt['status'] === 'completed') { // phpcs:ignore WordPress.WhiteSpace.ControlStructureSpacing.NoSpaceBeforeCloseParenthesis -- WPCS
             return;
         }
@@ -2154,17 +2191,37 @@ final class VisitService
         // نوبت‌های Terminal دیگر (no_show/cancelled) فقط رابطه را آزاد می‌کنند —
         // ER-06: وضعیت نوبت دیرهنگام حفظ می‌شود (تاریخچه).
         try {
-            $toStatus = AppointmentMachine::create()->machine()->assert((string) $appt['status'], 'visit_checked_out', 'system');
+            $to_status = AppointmentMachine::create()->machine()->assert( (string) $appt['status'], 'visit_checked_out', 'system' );
         } catch ( InvalidTransitionException $e ) {
-            $this->appointments->updateStatus($appointmentId, ['active_visit_id' => null]);
+            $this->appointments->updateStatus( $appointment_id, [ 'active_visit_id' => null ] );
 
             return;
         }
-        $this->appointments->updateStatus($appointmentId, ['status' => $toStatus, 'active_visit_id' => null]);
+        $completed_rows = (int) $this->appointments->updateStatus(
+            $appointment_id,
+            [
+                'status' => $to_status,
+                'active_visit_id' => null,
+            ]
+        );
+        if ( $completed_rows < 1 ) {
+            throw new \RuntimeException( 'visit checkout appointment status update affected zero rows' );
+        }
         // phpcs:disable PEAR.Functions.FunctionCallSignature.MultipleArguments,PEAR.Functions.FunctionCallSignature.CloseBracketLine,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- PSR compact multi-line call, established file style; security, SQL, i18n and escaping sniffs stay active.
-        $this->audit('APPOINTMENT_COMPLETED', $actorUserId, 'system', 'appointment', $appointmentId, (int) $appt['patient_id'], ['status' => $appt['status']], ['status' => $toStatus], [
-            'via' => 'visit_check_out',
-        ], (int) $appt['clinic_id']);
+        $this->audit(
+            'APPOINTMENT_COMPLETED',
+            $actor_user_id,
+            'system',
+            'appointment',
+            $appointment_id,
+            (int) $appt['patient_id'],
+            ['status' => $appt['status']],
+            ['status' => $to_status],
+            [
+                'via' => 'visit_check_out',
+            ],
+            (int) $appt['clinic_id']
+        );
         // phpcs:enable
     }
 
