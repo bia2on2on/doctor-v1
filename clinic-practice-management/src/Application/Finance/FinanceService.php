@@ -1197,11 +1197,11 @@ final class FinanceService
                         // this transaction, not from the unlocked read used for the
                         // fingerprint. A concurrent refund can change the remaining
                         // balance between those reads.
-                        $locked_before = $this->payments->findForUpdate( $payment_id );
-                        $response = $this->refundPayment( $actor_user_id, $payment_id, $reason, $input );
+                        $locked_before   = $this->payments->findForUpdate( $payment_id );
+                        $response        = $this->refundPayment( $actor_user_id, $payment_id, $reason, $input );
                         $before_refunded = $this->toMinor( (string) ( $locked_before['refunded_amount'] ?? 0 ) ) ?? 0;
                         $after_refunded  = $this->toMinor( $response['payment']['refunded_amount'] ?? 0 ) ?? 0;
-                        $snapshot = wp_json_encode( $response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION );
+                        $snapshot        = wp_json_encode( $response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION );
                         if ( ! is_string( $snapshot ) ) {
                             throw new \RuntimeException( 'Refund response snapshot could not be encoded.' );
                         }
