@@ -45,10 +45,18 @@ CURRENT_STEP = "setup"
 REFUND_URL = re.compile(r"/refund(?:\?|$)")
 
 
+def note(kind, message):
+    text = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")[:1000]
+    print(f"::{kind}::{text}", flush=True)
+
+
 def check(label, condition, detail=""):
     ok = bool(condition)
-    print(f"[refund-dialog-219] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{(' :: ' + str(detail)[:300]) if detail else ''}", flush=True)
+    suffix = (" :: " + str(detail)[:300]) if detail else ""
+    print(f"[refund-dialog-219] {'PASS' if ok else 'FAIL'} w{CURRENT_WIDTH} {label}{suffix}", flush=True)
     RESULTS.append({"width": CURRENT_WIDTH, "label": label, "status": "PASS" if ok else "FAIL", "detail": str(detail)[:300]})
+    if not ok:
+        note("error", f"[refund-dialog-219] FAIL w{CURRENT_WIDTH} {label}{suffix}")
     return ok
 
 
@@ -283,6 +291,7 @@ def main():
                         try:
                             scenario(page, width, label, number, mode)
                         except Exception as exc:  # noqa: BLE001
+                            note("error", f"[refund-dialog-219] harness w{width} {label}: {type(exc).__name__}: {exc}")
                             check(f"{label} harness", False, f"{type(exc).__name__}: {exc}")
                     if width == 390:
                         dims = page.evaluate("() => ({scroll: document.documentElement.scrollWidth, viewport: window.innerWidth})")
