@@ -2367,6 +2367,19 @@ final class BookingService
             $toState = $this->machineCheck((string) $appt['status'], 'no_show', 'staff');
             $this->assertNoActiveVisit($appointmentId);
 
+            // Owner decision CPMS-20261224-209: the staff no-show is available
+            // from the appointment start instant, read in the appointment's own
+            // Location timezone. The decision instant comes from the bounded
+            // clock seam, so the boundary is testable with fixed timestamps.
+            $location_tz    = $this->resolve_location_timezone_for_update( (int) $appt['location_id'], (int) $appt['clinic_id'] );
+            $slot_start_utc = BookingWindow::slotUtcInstant( (string) $appt['slot_date'], (string) $appt['slot_time'], $location_tz );
+            if ( $slot_start_utc === null ) {
+                throw BookingException::of( 'CLINIC_VALIDATION_FAILED', 'تاریخ/ساعت نوبت در تقویم Location معتبر نیست' );
+            }
+            if ( $slot_start_utc > $this->now() ) {
+                throw BookingException::of( 'CLINIC_POLICY_VIOLATION', 'زمان شروع نوبت فرا نرسیده است؛ ثبت عدم حضور تنها از زمان شروع نوبت به وقت این موقعیت ممکن است', 409 );
+            }
+
             $nowSql = $this->db->nowUtcSql();
             $no_show_changed = $this->appointments->updateStatus(
                 (int) $appt['id'],

@@ -768,7 +768,7 @@ $cpms_reception_cfg = [
             var noshowRow = canNoShow
                 ? '<tr data-role="sr-row-noshow" data-appointment-id="' + escapeHtml(row.id) + '" hidden><td colspan="4">' +
                     '<div class="cpms-sr-cancel" data-role="sr-noshow-form" data-appointment-id="' + escapeHtml(row.id) + '">' +
-                        '<p class="cpms-sr-cancel-hint">ثبت عدم حضور وضعیت نوبت را به «عدم حضور» تغییر می‌دهد و از تختهٔ امروز خارج می‌کند. درج دلیل الزامی است.</p>' +
+                        '<p class="cpms-sr-cancel-hint">ثبت عدم حضور وضعیت نوبت را به «عدم حضور» تغییر می‌دهد و از تختهٔ امروز خارج می‌کند. درج دلیل الزامی است و پیش از زمان شروع نوبت به وقت این موقعیت امکان‌پذیر نیست.</p>' +
                         '<label class="cpms-sr-cancel-field">دلیل عدم حضور <span class="cpms-sr-create-req">*</span>' +
                             '<input type="text" data-role="sr-noshow-reason" maxlength="255" autocomplete="off" required placeholder="مثلاً: عدم مراجعهٔ بیمار در ساعت نوبت">' +
                         '</label>' +

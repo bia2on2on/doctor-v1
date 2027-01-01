@@ -188,7 +188,7 @@ final class BookingAudit207Test extends WP_UnitTestCase
 
     public function testNoShowZeroRowStatusWriteFailsAndKeepsConfirmedStatus(): void
     {
-        $slot = $this->makeSlot(3, '13:00:00', 1, 0, 1);
+        $slot = $this->makeSlot(-3, '13:00:00', 1, 0, 1);
         $apptId = $this->makeAppointment($slot);
 
         $this->failWrites('cpms_appointments', 'update');
@@ -254,16 +254,35 @@ final class BookingAudit207Test extends WP_UnitTestCase
     // ================= B4 =================
 
     /**
-     * Contract test for the B4 claim. The manual T8 transition is a staff
-     * decision guarded by role, reason, machine state, active-Visit and audit;
-     * no start-time gate exists by design (manual-only no-show, R4). A fixed
-     * decision instant and a future appointment make the observation
+     * Contract test for B4 after the 209 owner decision. The manual T8
+     * transition is a staff decision guarded by role, reason, machine state,
+     * active-Visit and audit, plus the Location-local start boundary. A fixed
+     * decision instant and fixed date strings keep the observations
      * independent of the wall-clock hour.
      */
-    public function testManualNoShowIsAHumanDecisionGuardedByStateReasonAndAudit(): void
+    public function testManualNoShowBeforeStartIsRefusedWhileDueDecisionStaysGuarded(): void
     {
         $this->pinClock();
-        $slot = $this->makeSlotAt('2030-06-03', '09:00:00', 1, 0, 1);
+        $futureSlot   = $this->makeSlotAt('2030-06-03', '09:00:00', 1, 0, 1);
+        $futureApptId = $this->makeAppointment($futureSlot);
+
+        $refusal = null;
+        try {
+            App::bookingService()->markNoShowByStaff($this->patientUserId, $futureApptId, 'عدم حضور به تصمیم پذیرش');
+        } catch (BookingException $e) {
+            $refusal = $e;
+        }
+        self::assertInstanceOf(BookingException::class, $refusal, 'a future appointment must be refused before its start');
+        self::assertSame('CLINIC_POLICY_VIOLATION', $refusal->errorCode, 'the established policy code');
+        self::assertSame(409, $refusal->httpStatus, 'the established HTTP status');
+        $futureRow = $this->appointmentRow($futureApptId);
+        self::assertSame('confirmed', (string) $futureRow['status'], 'the refusal keeps the status');
+        self::assertNull($futureRow['no_show_at'], 'the refusal writes no timestamp');
+        self::assertSame(0, $this->auditCount('APPOINTMENT_NO_SHOW'), 'the refusal writes no audit row');
+
+        // Fixture time moved into the past of the pinned decision instant, so
+        // the original B4 assertions keep their subjects and messages.
+        $slot   = $this->makeSlotAt('2030-05-31', '09:00:00', 1, 0, 1);
         $apptId = $this->makeAppointment($slot);
 
         $result = App::bookingService()->markNoShowByStaff($this->patientUserId, $apptId, 'عدم حضور به تصمیم پذیرش');
