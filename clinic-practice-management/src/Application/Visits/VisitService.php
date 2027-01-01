@@ -370,7 +370,8 @@ final class VisitService
         array $visit,
         string $event,
         array $meta = [],
-        ?string $forceRole = null ): array { // phpcs:ignore Squiz.Functions.MultiLineFunctionDeclaration.CloseBracketLine,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
+        ?string $forceRole = null,
+        bool $failClosed = false ): array { // phpcs:ignore Squiz.Functions.MultiLineFunctionDeclaration.CloseBracketLine,WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy PSR-style, established contract
         // Three-stage license (design §7.2 item 4/5): defense-in-depth at the service
         // boundary — every caller (controller, admin page, job, direct service call)
         // is subject to the same finish-lane rule. Context is the persisted, caller-
@@ -393,16 +394,23 @@ final class VisitService
 
         $toStatus = $this->machineCheck($fromStatus, $event, $actorRole);
         $row = $this->patchForEvent($visit, $event, $toStatus, $actorUserId, $meta);
-        $this->visits->updateById($visitId, $row);
-
-        $this->visits->insertHistory($visitId, [
+        $history = [
             'from_status' => $fromStatus,
             'to_status' => $toStatus,
             'actor_wp_user_id' => $actorUserId,
             'actor_role' => $actorRole,
             'note' => $this->historyNote($event, $meta),
             'request_id' => null,
-        ]);
+        ];
+        $updated = $this->visits->updateById($visitId, $row);
+        if ($failClosed && 1 !== $updated) {
+            throw new \RuntimeException('Visit transition update was not persisted.');
+        }
+        if ($failClosed) {
+            $this->visits->insertHistoryChecked($visitId, $history);
+        } else {
+            $this->visits->insertHistory($visitId, $history);
+        }
 
         $visit = array_merge($visit, $row, ['status' => $toStatus]);
 

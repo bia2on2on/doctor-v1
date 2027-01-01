@@ -56,6 +56,7 @@ class Teardown {
 		'cpms_visit_charge_items',
 		'cpms_visit_consultation_fees',
 		'cpms_visit_fee_snapshot_failures',
+		'cpms_refunds',
 		'cpms_payment_adjustments',
 		'cpms_payments',
 		'cpms_invoice_items',

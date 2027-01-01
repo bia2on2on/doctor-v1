@@ -150,6 +150,24 @@ final class VisitRepository
     }
 
     /**
+     * Append history without accepting a stale last-insert ID as success.
+     *
+     * @param array<string, mixed> $row
+     */
+    public function insertHistoryChecked(int $visitId, array $row): int
+    {
+        $row['visit_id'] = $visitId;
+        $row['changed_at'] = $this->db->nowUtc();
+        $inserted = $this->db->insert('cpms_visit_status_history', $row);
+        $historyId = $this->db->wpdb_last_insert_id();
+        if (!$inserted || $historyId <= 0) {
+            throw new \RuntimeException('Visit transition history was not persisted.');
+        }
+
+        return $historyId;
+    }
+
+    /**
      * کل تاریخچه یک ویزیت (مرتب بر اساس زمان).
      *
      * @return list<array<string, mixed>>

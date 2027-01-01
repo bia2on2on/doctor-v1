@@ -89,7 +89,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         $void = $this->dispatch('POST', sprintf(self::PAY_VOID, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'policy probe']);
         self::assertSame(403, $void->get_status(), 'secretary payment void must be denied by default — ' . $this->errorCode($void));
 
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'policy probe']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->refundHeaders($clinic), ['reason' => 'policy probe']);
         self::assertSame(403, $refund->get_status(), 'secretary payment refund must be denied by default — ' . $this->errorCode($refund));
 
         self::assertSame($before, $this->paymentRow($paymentId), 'a denied void/refund must not mutate the payment');
@@ -177,7 +177,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         // The refund must be attempted by the OWNER: the capture above was performed as the
         // secretary (ordinary capture is a secretary operation), so the actor has to switch back.
         wp_set_current_user($doctor);
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $payment2), [], $this->scopeHeaders($clinic), ['reason' => 'owned refund']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $payment2), [], $this->refundHeaders($clinic), ['reason' => 'owned refund']);
         self::assertSame(
             200,
             $refund->get_status(),
@@ -228,7 +228,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         $void = $this->dispatch('POST', sprintf(self::PAY_VOID, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'unrelated attempt']);
         self::assertSame(403, $void->get_status(), 'an unrelated doctor must not void the transaction — ' . $this->errorCode($void));
 
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'unrelated attempt']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->refundHeaders($clinic), ['reason' => 'unrelated attempt']);
         self::assertSame(403, $refund->get_status(), 'an unrelated doctor must not refund the transaction — ' . $this->errorCode($refund));
 
         self::assertSame('captured', (string) $this->paymentRow($paymentId)['status'], 'nothing may be written for an unrelated doctor');
@@ -282,7 +282,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         // (b) A doctor of another Clinic holding the capability in their own Clinic.
         $doctorB = $this->doctor($clinicB, $visitB, 'dr_clinic_b');
         wp_set_current_user($doctorB);
-        $foreignDoctor = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentA), [], $this->scopeHeaders($clinicB), ['reason' => 'cross clinic refund']);
+        $foreignDoctor = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentA), [], $this->refundHeaders($clinicB), ['reason' => 'cross clinic refund']);
         self::assertContains($foreignDoctor->get_status(), [400, 403, 404], 'a foreign-Clinic doctor must never refund this payment — ' . $this->errorCode($foreignDoctor));
 
         self::assertSame($before, $this->paymentRow($paymentA), 'no cross-Clinic write may reach the payment');
@@ -322,7 +322,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         self::assertSame(201, $capture2->get_status(), 'accountant capture 2 — ' . $this->errorCode($capture2));
         $payment2 = (int) ($this->payload($capture2)['payment']['id'] ?? 0);
 
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $payment2), [], $this->scopeHeaders($clinic), ['reason' => 'accountant refund']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $payment2), [], $this->refundHeaders($clinic), ['reason' => 'accountant refund']);
         self::assertSame(200, $refund->get_status(), 'the accountant refund authority must be preserved — ' . $this->errorCode($refund));
 
         // Established authority is preserved unchanged — the accountant needs no ownership and no
@@ -440,7 +440,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         self::assertSame(201, $capture->get_status(), 'ordinary capture is unaffected by revocation — ' . $this->errorCode($capture));
         $paymentId = (int) ($this->payload($capture)['payment']['id'] ?? 0);
 
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'after revoke']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->refundHeaders($clinic), ['reason' => 'after revoke']);
         self::assertSame(403, $refund->get_status(), 'after revocation the sensitive operation is denied again — ' . $this->errorCode($refund));
         self::assertSame('captured', (string) $this->paymentRow($paymentId)['status']);
 
@@ -702,7 +702,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         // CPMS-20261224-086: OLD '2026_12_25_0038_clinic_holidays.php' -> NEW
         // '2026_12_26_0039_payment_methods.php' after the additive method migration.
         // The grant and cross-Clinic isolation assertions below are unchanged.
-        self::assertSame('2026_12_26_0040_building_finance_consents.php', end($names), 'the latest schema version adds the building finance consent table'); // CPMS-20261224-167/168: tracking the newest migration file.
+        self::assertSame('2026_12_26_0041_refund_idempotency.php', end($names), 'the latest schema version adds the refund idempotency table'); // CPMS-20261224-167/168: tracking the newest migration file.
 
         // Cross-Clinic isolation is unchanged on an upgraded install.
         [$clinicB, $locationB, , $invoiceB, ] = $this->financeFixture();
@@ -778,7 +778,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
 
         // Delegation grants the CAPABILITY, never ownership of somebody else's transaction.
         wp_set_current_user($other);
-        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'delegated but unrelated']);
+        $refund = $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->refundHeaders($clinic), ['reason' => 'delegated but unrelated']);
         self::assertSame(403, $refund->get_status(), 'a delegated doctor must stay bounded by transaction ownership — ' . $this->errorCode($refund));
         self::assertSame('AUTH_OWNERSHIP_REQUIRED', (string) ($this->payload($refund)['reason'] ?? ''), 'the denial must be the ownership conjunct, not a capability gate');
         self::assertSame('captured', (string) $this->paymentRow($paymentId)['status']);
@@ -788,7 +788,7 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
         wp_set_current_user($owner);
         self::assertSame(
             200,
-            $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->scopeHeaders($clinic), ['reason' => 'owner refund'])->get_status()
+            $this->dispatch('POST', sprintf(self::PAY_REFUND, $paymentId), [], $this->refundHeaders($clinic), ['reason' => 'owner refund'])->get_status()
         );
         $this->delegation()->revoke($manager, $clinic, $otherMembership, RolesAndCapabilities::PAYMENT_REFUND);
         self::assertNull($this->delegation()->explicit_effect($otherMembership, RolesAndCapabilities::PAYMENT_REFUND), 'revocation must remove the delegation row');
@@ -1050,6 +1050,12 @@ final class FinanceAuthorizationPolicyRegressionTest extends WP_UnitTestCase
                 . ' WHERE action = %s AND (meta_json LIKE %s OR after_json LIKE %s)',
             [$action, '%' . $capability . '%', '%' . $capability . '%']
         );
+    }
+
+    /** @return array<string, string> */
+    private function refundHeaders(int $clinicId): array
+    {
+        return $this->scopeHeaders($clinicId) + ['Idempotency-Key' => $this->uuid()];
     }
 
     /** @return array<string, string> */

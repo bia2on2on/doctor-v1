@@ -1236,7 +1236,8 @@ window.CPMS_FIN = <?php echo wp_json_encode($config); ?>;
                                 return;
                             }
                             var body2 = { reason: rr, amount: refundRes.value };
-                            api('POST', 'payments/' + id + '/refund', body2).then(function (r) {
+                            var headers = { 'Idempotency-Key': (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : uidFallback() };
+                            api('POST', 'payments/' + id + '/refund', body2, headers).then(function (r) {
                                 if (r.__status !== 200) { notice(errMessage(r), 'error'); return; }
                                 notice('بازپرداخت ثبت شد', 'success');
                                 refreshAll();

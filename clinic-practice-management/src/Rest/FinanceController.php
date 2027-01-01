@@ -147,20 +147,32 @@ final class FinanceController extends RestBase
         register_rest_route(self::NS, '/payments/(?P<id>\d+)/refund', [
             [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => fn (WP_REST_Request $r) => $this->staff(
-                    $r,
-                    // مجوزِ این Route دو بار enforce می‌شود: در همین مرز (perm_clinic_cap،
-                    // Clinic-scoped) و در سرویس (requireCap + authorizeScoped). دروازهٔ
-                    // Capability سراسریِ این wrapper نمی‌تواند گرنت/واگذاریِ عضویت را ببیند،
-                    // پس اینجا حذف می‌شود؛ هیچ لایهٔ مجوزی بدون جانشین حذف نشده است.
-                    null,
-                    fn () => $this->finance->refundPayment($this->userId($r), (int) $r['id'], (string) $r->get_param('reason'), $this->body($r))
-                ),
+                'callback' => function (WP_REST_Request $r): WP_REST_Response|WP_Error {
+                    return $this->staff(
+                        $r,
+                        // مجوزِ این Route دو بار enforce می‌شود: در همین مرز (perm_clinic_cap،
+                        // Clinic-scoped) و در سرویس (requireCap + authorizeScoped). دروازهٔ
+                        // Capability سراسریِ این wrapper نمی‌تواند گرنت/واگذاریِ عضویت را ببیند،
+                        // پس اینجا حذف می‌شود؛ هیچ لایهٔ مجوزی بدون جانشین حذف نشده است.
+                        null,
+                        function () use ($r) {
+                            // Read wire input only after the route's nonce and
+                            // permission boundary. The service validates the key
+                            // after payment/ownership authorization, so a missing
+                            // key cannot mask a permission or tenancy denial.
+                            $key = $this->idempotencyKey($r);
+                            $body = $this->refundBody($r);
+                            $reason = array_key_exists('reason', $body) ? $body['reason'] : null;
+
+                            return $this->finance->refundPayment($this->userId($r), (int) $r['id'], $reason, $body, $key ?? '');
+                        }
+                    );
+                },
                 'permission_callback' => fn ( WP_REST_Request $r ) => $this->perm_clinic_cap( $r, $refund_cap ),
-                'args' => [
-                    'reason' => ['required' => true, 'type' => 'string'],
-                    'amount' => ['required' => false, 'type' => 'number'],
-                ],
+                // Refund reason/amount are versioned wire input. Do not let
+                // WordPress schema validation/coercion reject or rewrite a
+                // replayable value before the service reads the stored key row.
+                'args' => [],
             ],
         ]);
 
@@ -432,6 +444,33 @@ final class FinanceController extends RestBase
         $params = $r->get_params();
 
         return is_array($params) ? $params : [];
+    }
+
+    /**
+     * Refund fields must come from one coherent request source. In particular,
+     * WP_REST_Request merges body/query parameters and can otherwise pair a JSON
+     * reason with a query amount, which the versioned refund contract forbids.
+     */
+    private function refundBody(WP_REST_Request $r): array
+    {
+        $sources = [
+            $r->get_json_params(),
+            $r->get_body_params(),
+            $r->get_query_params(),
+            $r->get_url_params(),
+        ];
+        $matching = [];
+        foreach ($sources as $source) {
+            if (is_array($source) && (array_key_exists('reason', $source) || array_key_exists('amount', $source))) {
+                $matching[] = $source;
+            }
+        }
+
+        if (count($matching) > 1) {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ و دلیل بازپرداخت باید از یک منبع درخواست بیایند', 422);
+        }
+
+        return $matching[0] ?? [];
     }
 
     /**

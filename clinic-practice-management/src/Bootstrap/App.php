@@ -125,6 +125,7 @@ use ClinicCore\Infrastructure\Repository\MedicalFileRepository;
 use ClinicCore\Infrastructure\Repository\MessageRepository;
 use ClinicCore\Infrastructure\Repository\NotificationRepository;
 use ClinicCore\Infrastructure\Repository\PaymentRepository;
+use ClinicCore\Infrastructure\Repository\RefundRepository;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
 use ClinicCore\Infrastructure\Repository\PrescriptionRepository;
 use ClinicCore\Infrastructure\Repository\RecommendationRepository;
@@ -1925,7 +1926,8 @@ final class App
                 self::visitService(),
                 new PatientRepository( $db ),
                 self::audit(),
-                self::visit_pricing_service()
+                self::visit_pricing_service(),
+                new RefundRepository( $db )
             );
             $deps    = $current_deps;
         }

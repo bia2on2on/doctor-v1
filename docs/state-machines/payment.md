@@ -41,18 +41,20 @@ stateDiagram-v2
 |---|---|
 | `captured` | ثبت‌شده (Cash/POS/Online/Other) |
 | `voided` | ابطال (Terminal) |
-| `refunded` | بازنفسط (تمام/ناقص — Terminal روی این تراکنش) |
+| `refunded` | بازپرداخت کامل (Terminal روی این تراکنش)؛ بازپرداخت جزئی `captured` می‌ماند |
 
 ### Transitionها
 | # | From | To | Trigger | Actor | شرایط | Side-Effects |
 |---|---|---|---|---|---|---|
 | P1 | — | `captured` | `capture` | منشی (مجوز `cpms_payment_create`) | Invoice در `open`/`partial`؛ `amount ≤ balance`؛ **Idempotency-Key** یکتا | `paid_at`، `received_by`؛ Invoice: I2/I3؛ Receipt قابل‌صدور |
-| P2 | `captured` | `voided` | `void` | منشی (مجوز `cpms_payment_void` + دلیل) | بازه زمانی (پیش‌فرض همان روز) | Invoice: بازگردانی `paid_amount/balance` (Transaction)؛ Audit |
-| P3 | `captured` | `refunded` | `refund` | منشی (مجوز `cpms_payment_refund` + دلیل + تایید دوم اختیاری) | `refund_amount ≤ amount - refunded` | رکورد Refund؛ Invoice بازگردانی؛ Audit |
+| P2 | `captured` | `voided` | `void` | منشی (مجوز `cpms_payment_void` + دلیل) | بازه زمانی (پیش‌فرض همان روز)؛ `refunded_amount` باید صفر باشد و پرداخت قبلاً بازپرداخت نشده باشد | Invoice: بازگردانی مبلغ کامل پرداخت (Transaction)؛ Audit |
+| P3 | `captured` | `refunded` | `refund` | منشی (مجوز `cpms_payment_refund` + دلیل + تایید دوم اختیاری) | `refund_amount ≤ amount - refunded`؛ انتقال به `refunded` فقط پس از رسیدن مجموع به `amount` | رکورد `cpms_refunds`؛ Invoice بازگردانی؛ Audit؛ وضعیت جزئی `captured` می‌ماند |
 
 > **Correction (اصلاح مبلغ اشتباه):** Payment **ویرایش نمی‌شود**. دو مسیر:
 > - اگر اشتباه همان لحظه است: `void` (P2) + ثبت پرداخت صحیح (P1).
 > - اگر بعداً: **Adjustment** (جدول `cpms_payment_adjustments`): `credit` (کسر از بدهی) یا `debit` (افزایش بدهی) با `reason + approved_by`؛ روی `balance` فاکتور اثر می‌دهد و در Report دیده می‌شود.
+
+**ماتریس بازپرداخت/ابطال/اصلاح:** `correctPayment()`، `voidPayment()` و `voidPaymentByCorrection()` هر پرداخت با `refunded_amount > 0` یا وضعیت `refunded` را با `CLINIC_PAYMENT_REFUNDED` و پیام روشن فارسی رد می‌کنند. مقدار ذخیره‌شدهٔ بازپرداخت نامعتبر یا منفی نیز قبل از نوشت با `CLINIC_INVALID_TRANSITION` رد می‌شود و به صفر تفسیر نمی‌شود. ماندهٔ پرداخت فقط از مسیر بازپرداخت برگردانده می‌شود؛ ابطالِ ماندهٔ پرداخت پس از بازپرداخت مجاز نیست. پرداخت بدون بازپرداخت رفتار اصلاح/ابطال قبلی را حفظ می‌کند. پس از ابطال کامل، بازپرداخت کامل یا بازپرداخت جزئی که ماندهٔ فاکتور را مثبت کند، گذار سیستمی `paid → awaiting_payment` (V12R) اجرا می‌شود. رسید back-office با شواهد بازپرداخت یا مقدار بازپرداخت نامعتبر با `CLINIC_RECEIPT_NOT_ELIGIBLE` رد می‌شود تا مجموع‌های ناسازگار چاپ نشوند.
 
 ```mermaid
 stateDiagram-v2

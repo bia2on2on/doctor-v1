@@ -29,9 +29,9 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const MIDDLE_VERSION = '2026_09_26_0023';
-    // CPMS-20261224-177: the immediate predecessor of head 0040 is 0039.
-    private const PENULTIMATE_VERSION = '2026_12_26_0039';
-    private const LATEST_VERSION = '2026_12_26_0040';
+    // CPMS-20261224-205 F1: the immediate predecessor of head 0041 is 0040.
+    private const PENULTIMATE_VERSION = '2026_12_26_0040';
+    private const LATEST_VERSION = '2026_12_26_0041';
 
     private const EXPECTED_ROLES = [
         'administrator',
@@ -163,11 +163,12 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
                     '2026_11_20_0033',
                     '2026_11_20_0034',
                     '2026_12_24_0035',
-                    // After 0035, the combined sequence continues with 0037, 0038, 0039 and 0040.
+                    // After 0035, the combined sequence continues with 0037, 0038, 0039, 0040 and 0041.
                     '2026_12_24_0037',
                     '2026_12_25_0038',
                     '2026_12_26_0039',
                     '2026_12_26_0040',
+                    '2026_12_26_0041',
                 ],
                 $appliedFromMiddle
             );
@@ -189,7 +190,7 @@ final class UpgradeSafetyTest extends WP_UnitTestCase
             self::assertSame($beforeAppt, $this->fetchAppointmentRow($db, $appt));
             self::assertSame($beforeVisit, $this->fetchVisitRow($db, $visit));
 
-            // Phase from N-1 -> head. Roll back 0040 to its immediate predecessor 0039.
+            // Phase from N-1 -> head. Roll back 0041 to its immediate predecessor 0040.
             self::assertSame(self::LATEST_VERSION, App::migrations()->rollbackOne());
             self::assertSame(self::PENULTIMATE_VERSION, App::migrations()->currentVersion());
             self::assertSame($beforeCounts, $this->countSeededGraphRows($db, $clinic));

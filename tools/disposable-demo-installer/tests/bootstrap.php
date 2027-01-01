@@ -17,7 +17,7 @@ define( 'CPMS_DEMO_FILE', __DIR__ . '/../cpms-disposable-demo.php' );
 define( 'CPMS_DEMO_DIR', __DIR__ . '/../' );
 define( 'CPMS_DEMO_URL', 'https://example.test/wp-content/plugins/cpms-disposable-demo/' );
 define( 'CPMS_DEMO_CORE_PLUGIN', 'clinic-practice-management/clinic-practice-management.php' );
-define( 'CPMS_DEMO_SCHEMA_VERSION', '2026_12_26_0040' );
+define( 'CPMS_DEMO_SCHEMA_VERSION', '2026_12_26_0041' );
 
 // --- Minimal WordPress functions used by the tested code paths. -------------
 function add_action( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): bool {
@@ -682,7 +682,7 @@ class Cpdd_Fake_Platform extends CpmsDemo\Platform {
 	public array $tables_data = array();
 	public array $calls       = array();
 	public bool $available_flag = true;
-	public string $schema     = '2026_12_26_0040';
+	public string $schema     = '2026_12_26_0041';
 	public array $settings    = array();
 	/** Actor id => capability => allowed, for the production-engine stand-in. */
 	public array $clinical_authority = array();
@@ -808,6 +808,7 @@ class Cpdd_Fake_Platform extends CpmsDemo\Platform {
 			'cpms_organization_memberships'             => array( 'id', 'organization_id', 'wp_user_id' ),
 			'cpms_invoice_items'                        => array( 'id', 'invoice_id', 'service_id', 'amount' ),
 			'cpms_payment_adjustments'                  => array( 'id', 'invoice_id', 'payment_id', 'amount' ),
+			'cpms_refunds'                              => array( 'id', 'clinic_id', 'payment_id', 'invoice_id', 'actor_wp_user_id' ),
 			'cpms_prescription_items'                   => array( 'id', 'prescription_id', 'generic_name' ),
 			'cpms_visit_status_history'                 => array( 'id', 'visit_id', 'to_status' ),
 			'cpms_clinical_note_versions'               => array( 'id', 'note_id', 'version' ),

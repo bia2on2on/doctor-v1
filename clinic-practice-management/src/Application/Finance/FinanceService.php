@@ -20,6 +20,7 @@ use ClinicCore\Infrastructure\Db\CpmsDb;
 use ClinicCore\Infrastructure\Repository\InvoiceRepository;
 use ClinicCore\Infrastructure\Repository\PatientRepository;
 use ClinicCore\Infrastructure\Repository\PaymentRepository;
+use ClinicCore\Infrastructure\Repository\RefundRepository;
 use ClinicCore\Infrastructure\Repository\ServiceRepository;
 use ClinicCore\Infrastructure\Repository\VisitRepository;
 use DomainException;
@@ -39,6 +40,19 @@ final class FinanceService
 
     private const PAYMENT_METHODS = ['cash', 'card_to_card', 'card_pos'];
 
+    /** Internal claim-retry signal; never exposed as a successful refund. */
+    private const REFUND_CLAIM_RACE = 'CLINIC_REFUND_CLAIM_RACE';
+    private const REFUND_SPEC_VERSION = 1;
+
+    // V1 reason grammar. These expressions are deliberately kept as fixed
+    // Unicode sets: changing one requires a new spec_version, not a silent
+    // reinterpretation of an existing refund key.
+    private const REFUND_REASON_PROHIBITED = '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{2028}\x{2029}\x{200E}\x{200F}\x{061C}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{200B}\x{2060}\x{FEFF}\x{200D}]/u';
+    private const REFUND_REASON_TRIM = '\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}';
+    private const REFUND_REASON_INVISIBLE = '\x{0020}\x{00A0}\x{00AD}\x{034F}\x{115F}\x{1160}\x{1680}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{2000}-\x{200A}\x{200C}\x{202F}\x{205F}\x{2061}-\x{2064}\x{206A}-\x{206F}\x{2800}\x{3000}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{E0001}\x{E0020}-\x{E007F}\x{E0100}-\x{E01EF}';
+
+    private readonly RefundRepository $refunds;
+
     public function __construct(
         private readonly CpmsDb $db,
         private readonly ServiceRepository $services,
@@ -48,8 +62,10 @@ final class FinanceService
         private readonly VisitService $visitService,
         private readonly PatientRepository $patients,
         private readonly AuditLogger $audit,
-        private readonly VisitPricingService $pricing
+        private readonly VisitPricingService $pricing,
+        ?RefundRepository $refunds = null
     ) {
+        $this->refunds = $refunds ?? new RefundRepository( $db );
     }
 
     /**
@@ -732,6 +748,45 @@ final class FinanceService
         );
     }
 
+    /** Missing legacy columns default to zero; an explicit null stays malformed. */
+    private function stored_refunded_amount( array $payment ): ?int {
+        $raw = array_key_exists( 'refunded_amount', $payment ) ? $payment['refunded_amount'] : 0;
+        if ( ! is_int( $raw ) && ! is_float( $raw ) && ! is_string( $raw ) ) {
+            return null;
+        }
+
+        return $this->toMinor( $raw );
+    }
+
+    /**
+     * Refuse correction/void when a payment was refunded. A malformed or
+     * negative stored refund amount is not equivalent to zero: it must fail
+     * closed before either operation can rewrite finance or visit state.
+     */
+    private function assert_payment_not_refunded( array $payment, string $refunded_message ): void {
+        $status           = (string) ( $payment['status'] ?? '' );
+        $already_refunded = $this->stored_refunded_amount( $payment );
+        if ( 'refunded' === $status || ( null !== $already_refunded && $already_refunded > 0 ) ) {
+            throw FinanceException::of(
+                'CLINIC_PAYMENT_REFUNDED',
+                $refunded_message,
+                409,
+                [
+                    'status'          => $status,
+                    'refunded_amount' => $already_refunded ?? 0,
+                ]
+            );
+        }
+        if ( null === $already_refunded || $already_refunded < 0 ) {
+            throw FinanceException::of(
+                'CLINIC_INVALID_TRANSITION',
+                'مبلغ بازپرداخت ذخیره‌شده نامعتبر است',
+                409,
+                [ 'status' => $status ]
+            );
+        }
+    }
+
     // ================= D14 — ابطال پرداخت =================
 
     /**
@@ -754,6 +809,7 @@ final class FinanceService
             }
             $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_VOID, $paymentId, 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
             $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.void' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
+            $this->assert_payment_not_refunded( $payment, 'پرداخت بازپرداخت‌شده قابل ابطال نیست؛ ماندهٔ پرداخت از مسیر بازپرداخت برگردانده می‌شود' );
             if ((string) $payment['status'] !== 'captured') {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -784,7 +840,15 @@ final class FinanceService
             // a payment-lane write of a visit-linked invoice.
             $this->assert_finance_writable( \ClinicCore\Domain\Licensing\LicenseGate::OP_PAYMENT_RECORD, \ClinicCore\Domain\Licensing\VisitLicenseContext::from_row( $invoice_visit ) );
 
-            $amount = $this->toMinor((string) $payment['amount']) ?? 0;
+            $amount = $this->toMinor((string) $payment['amount']);
+            if ($amount === null || $amount <= 0) {
+                throw FinanceException::of(
+                    'CLINIC_INVALID_TRANSITION',
+                    'مبلغ پرداخت برای ابطال نامعتبر است',
+                    409,
+                    ['status' => (string) $payment['status']]
+                );
+            }
             $this->payments->update($paymentId, [
                 'status' => 'voided',
                 'void_reason' => mb_substr($reason, 0, 255),
@@ -792,6 +856,9 @@ final class FinanceService
                 'voided_by_wp_user_id' => $actorUserId,
             ]);
             $restored = $this->reverseInvoicePayment($invoice, $amount);
+            if (($this->toMinor((string) $restored['balance']) ?? 0) > 0) {
+                $this->unsettleVisitIfPaid((int) $invoice['visit_id'], $actorUserId);
+            }
 
             $this->audit->log(
                 'PAYMENT_VOID',
@@ -874,18 +941,7 @@ final class FinanceService
                 ];
             }
 
-            $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
-            if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
-                throw FinanceException::of(
-                    'CLINIC_PAYMENT_REFUNDED',
-                    'پرداخت بازپرداخت‌شده قابل اصلاح مبلغ نیست. مبلغ درست را با بازپرداخت جداگانه و ثبت پرداخت درست وارد کنید',
-                    409,
-                    [
-                        'status'          => (string) $payment['status'],
-                        'refunded_amount' => $already_refunded,
-                    ]
-                );
-            }
+            $this->assert_payment_not_refunded( $payment, 'پرداخت بازپرداخت‌شده قابل اصلاح مبلغ نیست؛ ماندهٔ پرداخت را از مسیر بازپرداخت برگردانید' );
             if ( (string) $payment['status'] !== 'captured' ) {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -1033,18 +1089,7 @@ final class FinanceService
             $this->authorize_payment_ownership( $actor_user_id, $clinic_id, RolesAndCapabilities::PAYMENT_CORRECT, $payment_id, 'payment.void_correction' );
             $this->assert_building_write_gate( $actor_user_id, $clinic_id, $this->clinician_id_for_payment( $payment_id ), 'payment.void_correction' ); // CPMS-20261224-168 dual-role building-manager write gate (read-only; own clinician row excepted).
 
-            $already_refunded = $this->toMinor( (string) ( $payment['refunded_amount'] ?? 0 ) ) ?? 0;
-            if ( $already_refunded > 0 || (string) $payment['status'] === 'refunded' ) {
-                throw FinanceException::of(
-                    'CLINIC_PAYMENT_REFUNDED',
-                    'پرداخت بازپرداخت‌شده قابل ابطال نیست. برای مبلغ درست، بازپرداخت جداگانه و ثبت پرداخت درست را به کار ببرید',
-                    409,
-                    [
-                        'status'          => (string) $payment['status'],
-                        'refunded_amount' => $already_refunded,
-                    ]
-                );
-            }
+            $this->assert_payment_not_refunded( $payment, 'پرداخت بازپرداخت‌شده قابل ابطال نیست؛ ماندهٔ پرداخت را از مسیر بازپرداخت برگردانید' );
             if ( (string) $payment['status'] !== 'captured' ) {
                 throw FinanceException::of(
                     'CLINIC_INVALID_TRANSITION',
@@ -1115,113 +1160,463 @@ final class FinanceService
      * @param array<string, mixed>|null $input
      * @return array<string, mixed>
      */
-    public function refundPayment(int $actorUserId, int $paymentId, string $reason, ?array $input = null): array
+    public function refundPayment(int $actorUserId, int $paymentId, mixed $reason, ?array $input = null, string $idempotencyKey = ''): array
+    {
+        $previousStrict = $this->db->is_strict();
+        $this->db->setStrict(true);
+        try {
+            return $this->refundPaymentStrict($actorUserId, $paymentId, $reason, $input, $idempotencyKey);
+        } finally {
+            $this->db->setStrict($previousStrict);
+        }
+    }
+
+    /** @param array<string, mixed>|null $input */
+    private function refundPaymentStrict(int $actorUserId, int $paymentId, mixed $reason, ?array $input, string $idempotencyKey): array
     {
         $this->requireCap($actorUserId, RolesAndCapabilities::PAYMENT_REFUND, 'payment.refund');
         $clinicId = $this->requireTrustedClinicId();
         $this->authorizeScoped($actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, 'payment.refund');
-        $reason = trim($reason);
-        if ($reason === '') {
-            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'دلیل بازپرداخت الزامی است', 422);
-        }
-        $input = $input ?? [];
+
         $payment = $this->payments->find($paymentId);
         if ($payment === null || !$this->rowBelongsToTrustedClinic($payment)) {
             throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
         }
-        $this->authorize_payment_ownership( $actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, $paymentId, 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase service API (published signature unchanged).
-        $this->assert_building_write_gate( $actorUserId, $clinicId, $this->clinician_id_for_payment( $paymentId ), 'payment.refund' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase API (published signature unchanged). CPMS-20261224-168 gate.
+        $this->authorize_payment_ownership($actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, $paymentId, 'payment.refund');
+        $this->assert_building_write_gate($actorUserId, $clinicId, $this->clinician_id_for_payment($paymentId), 'payment.refund');
+        $idempotencyKey = $this->normalize_refund_idempotency_key($idempotencyKey);
 
-        $paidAmount = $this->toMinor((string) $payment['amount']) ?? 0;
-        $alreadyRefunded = $this->toMinor((string) $payment['refunded_amount']) ?? 0;
-        $maxRefundable = $paidAmount - $alreadyRefunded;
-        $refund = isset($input['amount']) && $input['amount'] !== null && $input['amount'] !== ''
-            ? $this->toMinor($input['amount'])
-            : $maxRefundable;
-        if ($refund === null || $refund <= 0 || $refund > $maxRefundable) {
-            throw FinanceException::of(
-                'CLINIC_VALIDATION_FAILED',
-                'مبلغ بازپرداخت خارج از محدوده مجاز است',
-                422,
-                ['max_refundable' => $maxRefundable]
-            );
+        // A committed key is decided before current cap/status/license checks.
+        $existing = $this->refunds->find_by_clinic_and_key($clinicId, $idempotencyKey);
+        if ($existing !== null) {
+            return $this->refund_replay($actorUserId, $clinicId, $paymentId, $existing, $reason, $input);
         }
 
-        return $this->db->transactional(function () use ($actorUserId, $paymentId, $reason, $refund): array { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase, PEAR.Functions.FunctionCallSignature.ContentAfterOpenBracket, Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingAfterOpen, Squiz.Functions.FunctionDeclarationArgumentSpacing.SpacingBeforeClose -- legacy camelCase service API (published signature unchanged); closure style carried over unchanged from the pre-existing method.
-            $payment = $this->payments->findForUpdate($paymentId);
-            if (!$this->rowBelongsToTrustedClinic($payment)) {
-                throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
-            }
-            // Three-stage license (final Q4a(a)): every historical refund is denied
-            // at/after T1 — no exception, not even the safe-finish lane.
-            $this->assert_finance_writable(
-                \ClinicCore\Domain\Licensing\LicenseGate::OP_REFUND,
-                [
-                    'payment_id'            => $paymentId, // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- pre-existing camelCase parameter
-                    'original_payment_time' => $this->parse_utc_timestamp_to_int( (string) ( $payment['paid_at'] ?? '' ) ),
-                ]
-            );
-            if ((string) $payment['status'] !== 'captured') {
-                throw FinanceException::of(
-                    'CLINIC_INVALID_TRANSITION',
-                    'فقط پرداخت captured قابل بازپرداخت است',
-                    409,
-                    ['status' => (string) $payment['status']]
-                );
-            }
-            $invoice = $this->invoices->findForUpdate((int) $payment['invoice_id']);
-            if ($invoice === null
-                || !$this->rowBelongsToTrustedClinic($invoice)
-                || (string) $invoice['status'] === 'voided'
-            ) {
-                throw FinanceException::of('CLINIC_INVOICE_NOT_MODIFIABLE', 'فاکتور قابل تغییر نیست', 409);
-            }
+        $input = $input ?? [];
+        $reason = $this->refund_reason_for_new_claim($reason);
+        $amountIntent = $this->refund_amount_intent($input);
+        if ($amountIntent === 'invalid') {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ بازپرداخت خارج از محدوده مجاز است', 422);
+        }
+        $requestedRefund = $amountIntent === 'remaining' ? null : (int) $amountIntent;
+        $fingerprint = $this->refund_fingerprint($paymentId, $amountIntent, $reason);
 
-            // B1 — the pre-transaction read of refunded_amount is stale under
-            // concurrency; re-derive the guard from the row locked by findForUpdate
-            // so refunded_amount can never exceed captured and no update is lost.
-            $paid_amount      = $this->toMinor( (string) $payment['amount'] ) ?? 0;
-            $already_refunded = $this->toMinor( (string) $payment['refunded_amount'] ) ?? 0;
-            $max_refundable   = $paid_amount - $already_refunded;
-            if ( $refund > $max_refundable ) {
-                throw FinanceException::of(
-                    'CLINIC_VALIDATION_FAILED',
-                    'مبلغ بازپرداخت خارج از محدوده مجاز است',
-                    422,
-                    ['max_refundable' => $max_refundable]
-                );
-            }
-            $new_refunded = $already_refunded + $refund;
-            $this->payments->update($paymentId, [
-                'refunded_amount' => $this->minorToDb( $new_refunded ),
-                'status'          => $new_refunded >= $paid_amount ? 'refunded' : 'captured',
-            ]);
-            $restored = $this->reverseInvoicePayment($invoice, $refund);
+        if ($this->db->tx_depth() !== 0) {
+            throw new \RuntimeException('Refund idempotency requires an outermost transaction.');
+        }
 
+        // The unique key claim is the first lock. A duplicate is rolled back and
+        // re-read; every other insert failure is exceptional and never means apply.
+        for ($attempt = 0; $attempt < 3; ++$attempt) {
+            try {
+                $outcome = $this->db->transactional(function () use ($actorUserId, $clinicId, $paymentId, $reason, $idempotencyKey, $amountIntent, $requestedRefund, $fingerprint, $payment): array {
+                    $claimId = $this->refunds->insert_claim([
+                        'clinic_id' => $clinicId,
+                        'payment_id' => $paymentId,
+                        'invoice_id' => (int) $payment['invoice_id'],
+                        'idempotency_key' => $idempotencyKey,
+                        'request_fingerprint' => $fingerprint,
+                        'spec_version' => self::REFUND_SPEC_VERSION,
+                        'amount_intent' => $amountIntent,
+                        'reason' => $reason,
+                        'amount' => 0,
+                        'response_json' => null,
+                        'actor_wp_user_id' => $actorUserId,
+                        'refunded_at' => null,
+                        'created_at' => $this->db->nowUtcSql(),
+                    ]);
+                    if ($claimId === false) {
+                        throw FinanceException::of(self::REFUND_CLAIM_RACE, 'بازپرداخت هم‌زمان با کلید دیگری ثبت شد', 409);
+                    }
+
+                    $response = $this->apply_refund($actorUserId, $paymentId, $reason, $requestedRefund, $claimId);
+                    $responseJson = json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+                    if (!is_string($responseJson)) {
+                        throw new \RuntimeException('Refund response snapshot could not be encoded.');
+                    }
+                    $this->refunds->complete_snapshot($claimId, [
+                        'amount' => (float) $response['refund_amount'],
+                        'response_json' => $responseJson,
+                        'refunded_at' => $response['refunded_at'],
+                    ]);
+
+                    return ['response' => $response];
+                });
+
+                return $outcome['response'];
+            } catch (FinanceException $e) {
+                if ($e->errorCode !== self::REFUND_CLAIM_RACE) {
+                    throw $e;
+                }
+                // The failed transaction has rolled back. Never treat an unknown
+                // error as permission to apply a second refund.
+                $existing = $this->refunds->find_by_clinic_and_key($clinicId, $idempotencyKey);
+                if ($existing !== null) {
+                    return $this->refund_replay($actorUserId, $clinicId, $paymentId, $existing, $reason, $input);
+                }
+            }
+        }
+
+        throw FinanceException::of(self::REFUND_CLAIM_RACE, 'وضعیت بازپرداخت نامشخص است؛ همان کلید را دوباره ارسال کنید', 409);
+    }
+
+    /**
+     * Apply one refund while holding the payment and invoice locks in the
+     * caller's strict transaction, with checked writes and postconditions.
+     *
+     * @return array<string, mixed> durable response facts for the refund snapshot
+     */
+    private function apply_refund(int $actorUserId, int $paymentId, string $reason, ?int $requestedRefund, int $claimId): array
+    {
+        $payment = $this->payments->findForUpdate($paymentId);
+        if ($payment === null || !$this->rowBelongsToTrustedClinic($payment)) {
+            throw FinanceException::of('CLINIC_NOT_FOUND', 'پرداخت یافت نشد', 404);
+        }
+        $claim = $this->refunds->find_by_id_strict($claimId);
+        if ($claim === null || (int) $claim['payment_id'] !== $paymentId || (int) $claim['invoice_id'] !== (int) $payment['invoice_id']) {
+            throw new \RuntimeException('Refund claim does not match the locked payment.');
+        }
+
+        $this->assert_finance_writable(
+            \ClinicCore\Domain\Licensing\LicenseGate::OP_REFUND,
+            [
+                'payment_id' => $paymentId,
+                'original_payment_time' => $this->parse_utc_timestamp_to_int((string) ($payment['paid_at'] ?? '')),
+            ]
+        );
+        if ((string) $payment['status'] !== 'captured') {
+            throw FinanceException::of('CLINIC_INVALID_TRANSITION', 'فقط پرداخت captured قابل بازپرداخت است', 409, ['status' => (string) $payment['status']]);
+        }
+        $invoice = $this->invoices->findForUpdate((int) $payment['invoice_id']);
+        if ($invoice === null || !$this->rowBelongsToTrustedClinic($invoice) || (string) $invoice['status'] === 'voided') {
+            throw FinanceException::of('CLINIC_INVOICE_NOT_MODIFIABLE', 'فاکتور قابل تغییر نیست', 409);
+        }
+
+        $paidAmount = $this->toMinor((string) $payment['amount']);
+        $alreadyRefunded = $this->stored_refunded_amount($payment);
+        if ($paidAmount === null || $paidAmount <= 0 || $alreadyRefunded === null || $alreadyRefunded < 0 || $alreadyRefunded > $paidAmount) {
+            throw FinanceException::of('CLINIC_INVALID_TRANSITION', 'مبالغ پرداخت یا بازپرداخت ذخیره‌شده نامعتبر است', 409);
+        }
+        $maxRefundable = $paidAmount - $alreadyRefunded;
+        $refund = $requestedRefund ?? $maxRefundable;
+        if ($refund <= 0 || $refund > $maxRefundable) {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'مبلغ بازپرداخت خارج از محدوده مجاز است', 422, ['max_refundable' => $maxRefundable]);
+        }
+        $invoicePaid = $this->toMinor((string) $invoice['paid_amount']);
+        if ($invoicePaid === null || $invoicePaid < 0 || $refund > $invoicePaid) {
+            throw FinanceException::of('CLINIC_INVALID_TRANSITION', 'ماندهٔ پرداخت فاکتور برای بازپرداخت نامعتبر است', 409);
+        }
+        $newRefunded = $alreadyRefunded + $refund;
+        $paymentData = [
+            'refunded_amount' => $this->minorToDb($newRefunded),
+            'status' => $newRefunded >= $paidAmount ? 'refunded' : 'captured',
+        ];
+        $this->payments->update_checked($paymentId, $paymentData);
+        $restored = $this->reverseInvoicePayment($invoice, $refund);
+        if (($this->toMinor((string) $restored['balance']) ?? 0) > 0) {
+            $this->unsettleVisitIfPaid((int) $invoice['visit_id'], $actorUserId, true);
+        }
+
+        $refundedAt = $this->db->nowUtcSql();
+        $auditId = $this->audit->log(
+            'PAYMENT_REFUND',
+            $this->actor($actorUserId),
+            'payment',
+            $paymentId,
+            (int) $payment['patient_id'],
+            [
+                'payment.refunded_amount' => (float) $payment['refunded_amount'],
+                'invoice.balance' => (float) $invoice['balance'],
+                'invoice.status' => (string) $invoice['status'],
+            ],
+            [
+                'payment.refunded_amount' => $newRefunded,
+                'invoice.balance' => $restored['balance'],
+                'invoice.status' => $restored['status'],
+            ],
+            [
+                'reason' => mb_substr($reason, 0, 255),
+                'refund_amount' => $refund,
+                'payment_number' => (string) $payment['payment_number'],
+                'refund_id' => $claimId,
+                'spec_version' => self::REFUND_SPEC_VERSION,
+            ]
+        );
+        if ($auditId <= 0) {
+            throw new \RuntimeException('Refund audit event was not persisted.');
+        }
+
+        $paymentAfter = $this->payments->find($paymentId);
+        if ($paymentAfter === null
+            || ($this->toMinor((string) $paymentAfter['refunded_amount']) ?? null) !== $newRefunded
+            || (string) $paymentAfter['status'] !== $paymentData['status']
+        ) {
+            throw new \RuntimeException('Refund payment postcondition was not persisted.');
+        }
+        $invoiceAfter = $this->invoices->find((int) $payment['invoice_id']);
+        if ($invoiceAfter === null
+            || ($this->toMinor((string) $invoiceAfter['paid_amount']) ?? null) !== $restored['paid_amount']
+            || ($this->toMinor((string) $invoiceAfter['balance']) ?? null) !== $restored['balance']
+            || (string) $invoiceAfter['status'] !== $restored['status']
+        ) {
+            throw new \RuntimeException('Refund invoice postcondition was not persisted.');
+        }
+
+        return [
+            'payment' => $this->presentPayment($paymentAfter),
+            'invoice' => $this->invoiceView((int) $payment['invoice_id']),
+            'refund_id' => $claimId,
+            'refund_amount' => (float) $refund,
+            'reason' => $reason,
+            'refunded_at' => $refundedAt,
+            'actor_wp_user_id' => $actorUserId,
+            'audit_id' => $auditId,
+            'spec_version' => self::REFUND_SPEC_VERSION,
+        ];
+    }
+
+    private function normalize_refund_idempotency_key(string $key): string
+    {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $key) !== 1) {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'هدر Idempotency-Key (UUID) برای بازپرداخت الزامی است', 400);
+        }
+
+        return strtolower($key);
+    }
+
+    private function refund_reason_for_new_claim(mixed $reason): string
+    {
+        $normalized = $this->normalize_refund_reason($reason);
+        if ($normalized === null) {
+            throw FinanceException::of('CLINIC_VALIDATION_FAILED', 'دلیل بازپرداخت نامعتبر است', 422);
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * Normalize the V1 reason without Unicode normalization. Invalid UTF-8,
+     * prohibited controls/format characters, invisible-only text, and text over
+     * 255 code points are rejected before a fingerprint or database write.
+     */
+    private function normalize_refund_reason(mixed $reason): ?string
+    {
+        if (!is_string($reason) || preg_match('//u', $reason) !== 1) {
+            return null;
+        }
+        if (preg_match(self::REFUND_REASON_PROHIBITED, $reason) === 1) {
+            return null;
+        }
+
+        $trimPattern = '/\\A[' . self::REFUND_REASON_TRIM . ']+|[' . self::REFUND_REASON_TRIM . ']+\\z/u';
+        $reason = preg_replace($trimPattern, '', $reason);
+        if (!is_string($reason) || $reason === '') {
+            return null;
+        }
+
+        $visible = preg_replace('/[' . self::REFUND_REASON_INVISIBLE . ']/u', '', $reason);
+        if (!is_string($visible) || $visible === '') {
+            return null;
+        }
+        if (mb_strlen($reason, 'UTF-8') > 255) {
+            return null;
+        }
+
+        return $reason;
+    }
+
+    /** @param array<string, mixed>|null $input */
+    private function refund_amount_intent(?array $input): string
+    {
+        $input = $input ?? [];
+        if (!array_key_exists('amount', $input)) {
+            return 'remaining';
+        }
+        $amount = $this->refund_amount_value($input['amount']);
+
+        return $amount === null ? 'invalid' : (string) $amount;
+    }
+
+    /**
+     * OQ-16 keeps the existing money grammar deliberately: refunds use the
+     * same toMinor() parser and positive-integer rule as record-payment and
+     * /correct. A present invalid amount is distinct from an omitted amount
+     * ("remaining"); the locked payment cap remains the final money fence.
+     */
+    private function refund_amount_value(mixed $raw): ?int
+    {
+        // Keep the approved toMinor() grammar, but do not let its float-to-int
+        // cast wrap an out-of-range numeric value into a small positive refund.
+        // Integers are returned directly by toMinor(); floats and numeric
+        // strings need this overflow guard before that cast. The same money
+        // normalization is applied here only to inspect the numeric magnitude.
+        if (!is_int($raw)) {
+            $numeric = $raw;
+            if (is_string($raw)) {
+                if (preg_match('/[,\\x{066B}\\x{066C}]/u', $numeric) === 1
+                    || preg_match('/[\\x{0660}-\\x{0669}\\x{06F0}-\\x{06F9}]/u', $numeric) === 1
+                    || preg_match('/\\.[0-9]{3,}/', $numeric) === 1) {
+                    $numeric = $this->normalize_money_string($numeric);
+                }
+                if ($numeric === null || !is_numeric($numeric)) {
+                    return null;
+                }
+            } elseif (!is_float($raw)) {
+                return null;
+            }
+            $floating = (float) $numeric;
+            if (!is_finite($floating) || abs($floating) >= (float) PHP_INT_MAX) {
+                return null;
+            }
+        }
+
+        $amount = $this->toMinor($raw);
+        if ($amount === null || $amount <= 0) {
+            return null;
+        }
+
+        return $amount;
+    }
+
+    private function refund_fingerprint(int $paymentId, string $amountIntent, string $reason): string
+    {
+        $canonical = '';
+        foreach (['refund', (string) self::REFUND_SPEC_VERSION, (string) $paymentId, $amountIntent, $reason] as $part) {
+            $canonical .= strlen($part) . ':' . $part . '|';
+        }
+
+        return hash('sha256', $canonical);
+    }
+
+    private function refundStoredPaymentDenied(): FinanceException
+    {
+        // One shape for every unauthorized stored-payment outcome. In
+        // particular, do not echo the stored payment id, key, reason, or the
+        // reason for the authorization failure.
+        return FinanceException::of('CLINIC_PERMISSION_DENIED', 'دسترسی لازم را ندارید', 403);
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     * @param array<string, mixed>|null $input
+     * @return array<string, mixed>
+     */
+    private function refund_replay(int $actorUserId, int $clinicId, int $paymentId, array $record, mixed $reason, ?array $input): array
+    {
+        $storedPaymentId = (int) ($record['payment_id'] ?? 0);
+        if ($storedPaymentId <= 0 || (int) ($record['clinic_id'] ?? 0) !== $clinicId) {
+            throw $this->refundStoredPaymentDenied();
+        }
+
+        // A key row is not an authorization grant. Authorize the stored payment
+        // before revealing key-reuse, spec-version, or snapshot outcomes.
+        $storedPayment = $this->payments->find($storedPaymentId);
+        if ($storedPayment === null || !$this->rowBelongsToTrustedClinic($storedPayment)) {
+            throw $this->refundStoredPaymentDenied();
+        }
+        try {
+            $this->authorize_payment_ownership($actorUserId, $clinicId, RolesAndCapabilities::PAYMENT_REFUND, $storedPaymentId, 'payment.refund');
+            $this->assert_building_write_gate($actorUserId, $clinicId, $this->clinician_id_for_payment($storedPaymentId), 'payment.refund');
+        } catch (FinanceException) {
+            throw $this->refundStoredPaymentDenied();
+        }
+
+        $specVersion = (int) ($record['spec_version'] ?? 0);
+        if ($specVersion !== self::REFUND_SPEC_VERSION) {
+            throw FinanceException::of('CLINIC_IDEMPOTENCY_SPEC_UNAVAILABLE', 'نسخهٔ مشخصات این بازپرداخت در دسترس نیست', 500);
+        }
+
+        // Version 1 uses the same compatibility grammar for a hit as for a new
+        // claim. Invalid wire values cannot be silently coerced into a match.
+        $normalizedReason = $this->normalize_refund_reason($reason);
+        $amountIntent = $this->refund_amount_intent($input);
+        if ($normalizedReason === null || $amountIntent === 'invalid') {
+            throw FinanceException::of('CLINIC_IDEMPOTENCY_KEY_REUSED', 'این کلید قبلاً با مشخصات دیگری استفاده شده است', 422);
+        }
+
+        // Compare canonical fields persisted with the row as well as its
+        // fingerprint. Later grammar changes cannot reinterpret an old key.
+        $storedReason = $record['reason'] ?? null;
+        $storedAmountIntent = $record['amount_intent'] ?? null;
+        if (!is_string($storedReason) || !is_string($storedAmountIntent)
+            || $storedPaymentId !== $paymentId
+            || $amountIntent !== $storedAmountIntent
+            || !hash_equals($storedReason, $normalizedReason)
+            || !hash_equals((string) ($record['request_fingerprint'] ?? ''), $this->refund_fingerprint($storedPaymentId, $amountIntent, $normalizedReason))
+        ) {
+            throw FinanceException::of('CLINIC_IDEMPOTENCY_KEY_REUSED', 'این کلید قبلاً با مشخصات دیگری استفاده شده است', 422);
+        }
+
+        $response = json_decode((string) ($record['response_json'] ?? ''), true);
+        $requiredFacts = ['refund_id', 'refund_amount', 'reason', 'refunded_at', 'actor_wp_user_id', 'audit_id', 'spec_version'];
+        if (!is_array($response)
+            || !isset($response['payment'], $response['invoice'])
+            || !is_array($response['payment'])
+            || !is_array($response['invoice'])
+        ) {
+            throw new \RuntimeException('Stored refund response is unavailable.');
+        }
+        foreach ($requiredFacts as $fact) {
+            if (!array_key_exists($fact, $response)) {
+                throw new \RuntimeException('Stored refund response is incomplete.');
+            }
+        }
+        if (!is_numeric($response['refund_id'])
+            || !is_numeric($response['refund_amount'])
+            || !is_string($response['reason'])
+            || !is_string($response['refunded_at'])
+            || '' === $response['refunded_at']
+            || !is_numeric($response['actor_wp_user_id'])
+            || !is_numeric($response['audit_id'])
+            || !is_numeric($response['spec_version'])
+        ) {
+            throw new \RuntimeException('Stored refund response has invalid facts.');
+        }
+        if ((int) $response['refund_id'] !== (int) ($record['id'] ?? 0)
+            || (int) $response['actor_wp_user_id'] !== (int) ($record['actor_wp_user_id'] ?? 0)
+            || (int) $response['spec_version'] !== $specVersion
+            || (int) $response['audit_id'] <= 0
+            || (float) $response['refund_amount'] <= 0
+            || (float) $response['refund_amount'] !== (float) ($record['amount'] ?? 0)
+            || (string) $response['refunded_at'] !== (string) ($record['refunded_at'] ?? '')
+            || !hash_equals($storedReason, $response['reason'])
+        ) {
+            throw new \RuntimeException('Stored refund response does not match the claim.');
+        }
+        unset($response['idempotent_replay'], $response['code']);
+        $response['idempotent_replay'] = true;
+        $response['code'] = 'CLINIC_IDEMPOTENCY_REPLAY';
+
+        // D5: a replay is not a financial event and copies no amount or reason.
+        // Its minimal audit record is best-effort: an audit outage must not
+        // change either the durable refund or the stored replay result.
+        $this->audit_refund_replay($actorUserId, $clinicId, $storedPayment, (int) ($record['id'] ?? 0), $specVersion);
+
+        return $response;
+    }
+
+    /** @param array<string, mixed> $storedPayment */
+    private function audit_refund_replay(int $actorUserId, int $clinicId, array $storedPayment, int $refundId, int $specVersion): void
+    {
+        try {
             $this->audit->log(
-                'PAYMENT_REFUND',
+                'PAYMENT_REFUND_REPLAY',
                 $this->actor($actorUserId),
                 'payment',
-                $paymentId,
-                (int) $payment['patient_id'],
-                [
-                    'payment.refunded_amount' => (float) $payment['refunded_amount'],
-                    'invoice.balance' => (float) $invoice['balance'],
-                    'invoice.status' => (string) $invoice['status'],
-                ],
-                [
-                    'payment.refunded_amount' => $new_refunded,
-                    'invoice.balance' => $restored['balance'],
-                    'invoice.status' => $restored['status'],
-                ],
-                ['reason' => mb_substr($reason, 0, 255), 'refund_amount' => $refund, 'payment_number' => (string) $payment['payment_number']]
+                (int) $storedPayment['id'],
+                (int) ($storedPayment['patient_id'] ?? 0),
+                null,
+                null,
+                ['refund_id' => $refundId, 'spec_version' => $specVersion],
+                $clinicId
             );
-
-            return [
-                'payment' => $this->presentPayment($this->payments->find($paymentId) ?? []),
-                'invoice' => $this->invoiceView((int) $payment['invoice_id']),
-            ];
-        });
+        } catch (\Throwable $auditError) {
+            try {
+                App::op()->warning('refund.replay_audit_failed', ['refund_id' => $refundId]);
+            } catch (\Throwable) {
+                // The replay response is deliberately independent of audit I/O.
+            }
+        }
     }
 
     // ================= D15 — اصلاح =================
@@ -1346,13 +1741,30 @@ final class FinanceService
             throw FinanceException::of('CLINIC_NOT_FOUND', 'فاکتور یافت نشد', 404);
         }
         $this->assert_own_money( $actorUserId, (int) $invoice['visit_id'] ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- existing parameter name.
+        $payments = $this->payments->forInvoice($invoiceId);
+        foreach ($payments as $payment) {
+            $refunded = $this->stored_refunded_amount($payment);
+            if ((string) ($payment['status'] ?? '') === 'refunded'
+                || $refunded === null || $refunded < 0 || $refunded > 0
+            ) {
+                // Do not print original payment amounts beside a refund-reduced
+                // invoice total. The bounded portal receipt uses the same
+                // fail-closed rule; no new refund receipt accounting is invented.
+                throw FinanceException::of(
+                    'CLINIC_RECEIPT_NOT_ELIGIBLE',
+                    'رسید این فاکتور در دسترس نیست؛ مسیر تسویهٔ عادی و کامل آن قابل اثبات نیست.',
+                    409,
+                    ['reason' => 'correction_evidence']
+                );
+            }
+        }
         $patient = $this->patients->find((int) $invoice['patient_id']);
         $clinic = $this->db->fetchRow(
             'SELECT name, address, phone FROM ' . $this->db->table('cpms_clinics') . ' WHERE id = %d LIMIT 1',
             [(int) $invoice['clinic_id']]
         );
         $payments = array_values(array_filter(
-            $this->payments->forInvoice($invoiceId),
+            $payments,
             static fn (array $p): bool => (string) $p['status'] === 'captured'
         ));
 
@@ -1668,16 +2080,21 @@ final class FinanceService
      */
     private function reverseInvoicePayment(array $invoice, int $amount): array
     {
+        $checked = $this->db->is_strict();
         $paid = max(0, ($this->toMinor((string) $invoice['paid_amount']) ?? 0) - $amount);
         $effectiveTotal = $this->effectiveTotalCents($invoice);
         $balance = max(0, $effectiveTotal - $paid);
         $status = $balance <= 0 ? 'paid' : ($paid > 0 ? 'partial' : 'open');
-
-        $this->invoices->update((int) $invoice['id'], [
+        $data = [
             'paid_amount' => $this->minorToDb($paid),
             'balance' => $this->minorToDb($balance),
             'status' => $status,
-        ]);
+        ];
+        if ($checked) {
+            $this->invoices->update_checked((int) $invoice['id'], $data);
+        } else {
+            $this->invoices->update((int) $invoice['id'], $data);
+        }
 
         return ['paid_amount' => $paid, 'balance' => $balance, 'status' => $status];
     }
@@ -1695,19 +2112,43 @@ final class FinanceService
         }
     }
 
-    private function unsettleVisitIfPaid( int $visitId, int $actorUserId ): void { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase helper name (mirrors settleVisitIfAwaitingPayment).
+    private function unsettleVisitIfPaid( int $visitId, int $actorUserId, bool $failClosed = false ): void { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid, WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase helper name (mirrors settleVisitIfAwaitingPayment).
         $visit_id      = $visitId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
         $actor_user_id = $actorUserId; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- legacy camelCase parameter name.
-        $visit         = $this->visits->findForUpdate( $visit_id );
-        if ( $visit === null || (string) $visit['status'] !== 'paid' ) {
+        if ( $failClosed && $visit_id <= 0 ) {
+            throw new \RuntimeException( 'Invoice has no valid visit for financial unsettlement.' );
+        }
+        $visit = $this->visits->findForUpdate( $visit_id );
+        if ( $visit === null ) {
+            if ( $failClosed ) {
+                throw new \RuntimeException( 'Visit for financial unsettlement was not read.' );
+            }
             return;
         }
+        if ( (string) $visit['status'] !== 'paid' ) {
+            return;
+        }
+        if ( $failClosed && !$this->rowBelongsToTrustedClinic( $visit ) ) {
+            throw new \RuntimeException( 'Visit for financial unsettlement belongs to another clinic.' );
+        }
         try {
-            $this->visitService->applyTransition( $actor_user_id, $visit, 'unsettled', [], 'system' ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name (mirrors settleVisitIfAwaitingPayment).
+            // Only the refund's idempotency transaction opts into checked visit
+            // writes. Correction/void retain their established best-effort behavior.
+            $this->visitService->applyTransition( $actor_user_id, $visit, 'unsettled', [], 'system', $failClosed ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- legacy property name (mirrors settleVisitIfAwaitingPayment).
         } catch ( VisitException $e ) {
-            error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational boundary log (mirrors settleVisitIfAwaitingPayment).
+            if ( $failClosed ) {
+                throw $e;
+            }
+            error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- operational boundary log; exception text is NID-digit-masked and no request payload is logged.
                 '[CPMS][Finance] unsettle skipped: ' . NationalIdValidator::redact_digits( $e->getMessage() )
             );
+            return;
+        }
+        if ( $failClosed ) {
+            $after = $this->visits->find( $visit_id );
+            if ( $after === null || (string) $after['status'] !== 'awaiting_payment' ) {
+                throw new \RuntimeException( 'Visit unsettlement was not persisted.' );
+            }
         }
     }
 
@@ -1756,6 +2197,10 @@ final class FinanceService
             return $value;
         }
         if ( is_float( $value ) ) {
+            if ( ! is_finite( $value ) || abs( $value ) >= (float) PHP_INT_MAX ) {
+                return null;
+            }
+
             return $value === floor( $value ) ? (int) $value : null;
         }
         if ( is_string( $value ) ) {
@@ -1770,6 +2215,9 @@ final class FinanceService
             }
             if ( is_numeric( $candidate ) ) {
                 $f = (float) $candidate;
+                if ( ! is_finite( $f ) || abs( $f ) >= (float) PHP_INT_MAX ) {
+                    return null;
+                }
 
                 return $f === floor( $f ) ? (int) $f : null;
             }

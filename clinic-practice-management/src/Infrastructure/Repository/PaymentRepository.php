@@ -96,6 +96,15 @@ final class PaymentRepository
         $this->db->update('cpms_payments', $data, ['id' => $id]);
     }
 
+    /** @param array<string, mixed> $data */
+    public function update_checked(int $id, array $data): void
+    {
+        $updated = $this->db->update('cpms_payments', $data, ['id' => $id], true);
+        if (1 !== $updated) {
+            throw new \RuntimeException('Payment update was not persisted.');
+        }
+    }
+
     /**
      * @return list<array<string, mixed>>
      */

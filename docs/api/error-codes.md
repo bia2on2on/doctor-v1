@@ -71,6 +71,11 @@
 | `CLINIC_ITEM_DISCOUNT_INVALID` | 400 | تخفیف آیتم نامعتبر |
 | `CLINIC_INVOICE_ITEM_INVALID` | 400 | آیتم فاکتور نامعتبر |
 | `CLINIC_PAYMENT_AMOUNT_INVALID` | 400 | مبلغ پرداخت نامعتبر |
+| `CLINIC_PAYMENT_REFUNDED` | 409 | پرداخت قبلاً بازپرداخت شده است؛ اصلاح یا ابطال آن مجاز نیست و مانده باید از مسیر بازپرداخت برگردانده شود |
+| `CLINIC_RECEIPT_NOT_ELIGIBLE` | 409 | رسید در دسترس نیست؛ بازپرداخت یا شواهد اصلاح/تسویه نامنظم قابل چاپ ایمن نیست (data: `reason`) |
+| `CLINIC_REFUND_CLAIM_RACE` | 409 | کلید بازپرداخت هم‌زمان است یا نتیجه نامشخص است؛ همان کلید را دوباره ارسال کنید |
+| `CLINIC_IDEMPOTENCY_KEY_REUSED` | 422 | این Idempotency-Key قبلاً با پرداخت، مبلغ، دلیل یا نسخهٔ مشخصات دیگری استفاده شده است |
+| `CLINIC_IDEMPOTENCY_SPEC_UNAVAILABLE` | 500 | نسخهٔ مشخصات ذخیره‌شدهٔ این بازپرداخت در این سرویس در دسترس نیست؛ کلید جدید ایجاد نکنید |
 
 ## SMS (F2.5)
 

@@ -215,6 +215,9 @@ TENANT_OWNERSHIP = {
     "cpms_payments": "clinic_id",
     "cpms_prescriptions": "clinic_id",
     "cpms_recommendations": "clinic_id",
+    # Candidate scan only; scoped attribution additionally requires the proven
+    # payment parent in PARENT_RULES. actor_wp_user_id is dependency evidence.
+    "cpms_refunds": "clinic_id",
     "cpms_schedule": "clinic_id",
     "cpms_schedule_exceptions": "clinic_id",
     "cpms_schedule_slots": "clinic_id",

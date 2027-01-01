@@ -319,11 +319,14 @@ final class RoleManagementGTest extends WP_UnitTestCase
         return $userId;
     }
 
-    private function dispatch(string $method, string $route, array $body = []): \WP_REST_Response
+    private function dispatch(string $method, string $route, array $body = [], array $headers = []): \WP_REST_Response
     {
         $request = new WP_REST_Request($method, $route);
         foreach ($body as $key => $value) {
             $request->set_param($key, $value);
+        }
+        foreach ($headers as $key => $value) {
+            $request->set_header($key, $value);
         }
         $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
 

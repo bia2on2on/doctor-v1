@@ -44,9 +44,9 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
     private const UPGRADE_FROM_VERSION = '2026_10_31_0031';
     private const PATIENT_LOGINS_VERSION = '2026_11_20_0032';
     private const HOLD_GUARD_VERSION = '2026_11_20_0033';
-    // CPMS-20261224-177: the sequence ends at 0040; rollback continues
-    // through 0039, 0038, 0037 and 0035.
-    private const HEAD_VERSION = '2026_12_26_0040';
+    // CPMS-20261224-205: the sequence ends at 0041; rollback continues
+    // through 0040, 0039, 0038, 0037 and 0035.
+    private const HEAD_VERSION = '2026_12_26_0041';
 
     private bool $didDdl = false;
 
@@ -298,8 +298,9 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
 
             // CPMS-20261224-065 (combined tree) — migration-sequence expectation updated.
             // OLD: [PATIENT_LOGINS, HOLD_GUARD, '2026_11_20_0034', HEAD_VERSION(=0035)].
-            // NEW: the same three plus 0035, 0037, 0038 and 0039 in runner order, ending at the
-            // combined head. The seeded-row assertions around this line are unchanged.
+            // NEW: the same three plus 0035, 0037, 0038, 0039, 0040 and 0041 in
+            // runner order, ending at the combined head. The seeded-row assertions
+            // around this line are unchanged.
             self::assertSame(
                 [
                     self::PATIENT_LOGINS_VERSION,
@@ -309,6 +310,7 @@ final class UpgradeFromRelease100Test extends WP_UnitTestCase
                     '2026_12_24_0037',
                     '2026_12_25_0038',
                     '2026_12_26_0039',
+                    '2026_12_26_0040',
                     self::HEAD_VERSION,
                 ],
                 $applied

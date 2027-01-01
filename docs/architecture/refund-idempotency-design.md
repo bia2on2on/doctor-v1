@@ -747,3 +747,85 @@ Exhausted-balance retry returns 422, not 409 (§3.1). Clinic `DEFAULT 1` is no h
 
 ### B.1 Revision history (details: `docs/agent-log.md`, PR description)
 Rounds 2-9 each followed independent finance reads of the previous head; per-round change lists: `docs/agent-log.md` and the PR description.
+
+---
+
+## Implementation addendum — CPMS-20261224-205 (2026-12-26 UTC)
+
+> This is an append-only implementation record. The historical design above remains
+> **DESIGN ONLY** and is not rewritten. The existing approval record is
+> `docs/decisions/2027-01-01-cpms-20261224-205-refund-implementation-approval.md`;
+> it covers the previously approved F1–F5 implementation/migration artifacts, hosted-CI
+> migration, commit/push, and PR. It does not authorize merge, release, tag, deployment,
+> a real-site migration, or represent independent review/product acceptance. The later
+> defensive receipt, malformed-evidence, and invoice-reversal guards below are **not
+> inferred to be owner-accepted merely by that record**; their inclusion in the approved
+> scope still requires explicit reconciliation with the historical adjacent F1/F2/F5
+> findings. They are fail-closed safety fallbacks, not a new receipt-accounting or
+> remainder-void policy.
+
+### OQ-16 decision implemented
+
+Refunds deliberately retain the legacy `toMinor()` money grammar and positive-integer
+rule used by record-payment and correction. An omitted `amount` means `remaining`; a
+present invalid, null, boolean, array, non-finite, or out-of-range amount is rejected.
+Options (a), (b), and (c) were not adopted. The shared parser now rejects non-finite
+and out-of-range numeric values before a PHP float-to-integer cast; this is a safety
+fence, not a new money grammar. The locked payment cap remains the final payment-level
+money fence. A refund is also refused when the invoice's persisted paid amount cannot
+cover the reversal, rather than flooring an inconsistent reversal at zero.
+
+### Implementation record
+
+- `src/Migrations/2026_12_26_0041_refund_idempotency.php` creates `cpms_refunds` with
+  a surrogate id, unique `(clinic_id, idempotency_key)`, canonical request fields,
+  applied amount, actor, timestamp, and JSON response snapshot. Foreign keys to clinic,
+  payment, and invoice use `RESTRICT`; rollback refuses to drop a table containing claims.
+- `RefundRepository` and `FinanceService` use a required UUID key, per-clinic lookup,
+  duplicate-key classification, strict transactions, locked payment/invoice reads,
+  checked finance/visit writes, post-update reads, and a durable response snapshot.
+  Replay authorizes the stored payment before exposing key reuse or snapshot outcomes.
+- **Defensive review fallback; scope reconciliation pending:** correction, same-day void,
+  and correction-authorized void refuse `refunded_amount > 0` or status `refunded` with
+  `CLINIC_PAYMENT_REFUNDED` (409). Malformed, negative, null, boolean, array, or otherwise
+  invalid stored refund evidence fails closed with `CLINIC_INVALID_TRANSITION`; it is
+  never treated as zero. No remainder-void policy was introduced. A full void/refund or
+  balance-reopening partial refund uses the system-only `paid → awaiting_payment`
+  transition and aborts the financial transaction if that transition cannot be persisted.
+- **Defensive review fallback; scope reconciliation pending:** the back-office receipt
+  refuses refund or malformed-refund evidence with the existing bounded
+  `CLINIC_RECEIPT_NOT_ELIGIBLE` (409) response instead of printing original payment
+  amounts beside refund-reduced totals. Ordinary void/replacement receipts are not given
+  a new refund-accounting policy. The invoice-paid-amount check similarly refuses an
+  inconsistent reversal rather than flooring it at zero.
+- The REST route reads body/key input only after its permission boundary and leaves
+  versioned reason/amount wire values to the service. Recognized refund `reason`/`amount`
+  fields must come from one coherent JSON, form, query, or URL-parameter source; mixed
+  sources are rejected with `CLINIC_VALIDATION_FAILED` (422) instead of pairing values
+  through WordPress's merged parameter bag. The admin dialog sends a UUID
+  `Idempotency-Key`; its existing strict amount parser is retained. No new OQ-20 durable
+  UI intent fence or new confirmation workflow is claimed.
+- Companion reconciliation records the new operational table, its clinic candidate
+  boundary, and payment-parent attribution for scoped teardown. The inventory is pinned
+  at schema `2026_12_26_0041` with 40 migrations and 69 tables.
+
+### Deliberate limits and remaining gates
+
+The optional design confirm-mode/mixed-version race protocol (including real T7/T27
+schedule), OQ-19/OQ-20 recovery and UI intent fence, payment replay contract OQ-2(b),
+production signing material, and legal retention policy are not implemented or claimed
+by this patch. Replay audit is best-effort and cannot change the durable refund or its
+stored replay result. Historical refunds are not backfilled; `payments.refunded_amount`
+remains the cap authority for them. The migration currently declares `amount_intent`
+as `DECIMAL(12,2)` while the service parser produces minor units; this unit mismatch and
+the open missing-visit/invoice-transition edge cases remain unaccepted implementation
+issues, not verified behavior.
+
+Local evidence is PHP-WASM/in-memory-fake and static tooling only: focused refund tests
+**73 tests/407 assertions**, refund request-source tests **5 tests/9 assertions**, money
+parser tests **9 tests/56 assertions**, scoped PHP **353/353**, JavaScript **26/26 specs**, scoped-demo Python **176 tests**, workflow
+contracts **191 tests**, workflow YAML **18 files**, and compatibility **69 tables /
+0 blockers / 0 gaps**. Real WordPress/MySQL routing, locking, migration `0041` and its
+rollback, hosted CI, independent finance reviews, and product acceptance remain separate
+unexecuted gates. The full PHPUnit Unit suite is not claimed because its process workers
+are unsupported by the available PHP-WASM runner.

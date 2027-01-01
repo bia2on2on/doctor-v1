@@ -169,7 +169,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
         }
         // Final Q4a(a) (2026-11-17): at/after T1 every historical refund is denied — no exception.
         try {
-            $this->finance()->refundPayment($this->secretaryUserId, (int) $paid['payment_id'], 'Historical refund after T1', ['amount' => 10000]);
+            $this->finance()->refundPayment($this->secretaryUserId, (int) $paid['payment_id'], 'Historical refund after T1', ['amount' => 10000], $this->uuid());
             $this->fail('Final Q4a(a): historical refunds are denied at/after T1');
         } catch (FinanceException $e) {
             $this->assertSame('CLINIC_LICENSE_BLOCKED', $e->errorCode);
@@ -699,7 +699,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     // ================= D14 — ابطال پرداخت =================
 
-    public function testVoidSameDayRestoresInvoiceButNotVisit(): void
+    public function testVoidSameDayRestoresInvoiceAndReopensVisit(): void
     {
         $visitId = $this->makeCompletedVisit();
         $invoice = $this->makeInvoice(500000, $visitId);
@@ -712,9 +712,9 @@ final class FinanceFlowTest extends WP_UnitTestCase
         $this->assertSame(500000.0, $voided['invoice']['balance']);
         $this->assertSame(0.0, $voided['invoice']['paid_amount']);
 
-        // Deviation مستند: V12 یک‌طرفه است — ویزیت paid ماند
+        // F3: بازگرداندن بدهی، ویزیت paid را به awaiting_payment برمی‌گرداند.
         $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
-        $this->assertSame('paid', (string) $visit['status']);
+        $this->assertSame('awaiting_payment', (string) $visit['status']);
 
         // Audit PAYMENT_VOID
         $audit = App::db()->fetchRow(
@@ -893,7 +893,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
     {
         $invoice = $this->makeInvoice(500000);
         $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
-        $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000]);
+        $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000], $this->uuid());
 
         try {
             $this->finance()->correctPayment($this->secretaryUserId, (int) $pay['payment_id'], ['amount' => 400000, 'reason' => 'اصلاح'], $this->uuid());
@@ -997,19 +997,22 @@ final class FinanceFlowTest extends WP_UnitTestCase
 
     public function testRefundPartialThenFull(): void
     {
-        $invoice = $this->makeInvoice(500000);
+        $visitId = $this->makeCompletedVisit();
+        $invoice = $this->makeInvoice(500000, $visitId);
         $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'card_to_card'], $this->uuid());
 
         // جزئی — تراکنش captured می‌ماند
-        $r1 = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 150000]);
+        $r1 = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 150000], $this->uuid());
         $this->assertSame('captured', $r1['payment']['status']);
         $this->assertSame(150000.0, $r1['payment']['refunded_amount']);
         $this->assertSame('partial', $r1['invoice']['status']);
         $this->assertSame(150000.0, $r1['invoice']['balance']);
+        $visit = App::db()->fetchRow('SELECT status FROM ' . App::db()->table('cpms_visits') . ' WHERE id = %d', [$visitId]);
+        $this->assertSame('awaiting_payment', (string) $visit['status'], 'F3: a partial refund reopens the settled visit');
 
         // بیش از سقف باقیمانده → 422
         try {
-            $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'x', ['amount' => 350001]);
+            $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'x', ['amount' => 350001], $this->uuid());
             $this->fail('Expected CLINIC_VALIDATION_FAILED (over-refund)');
         } catch (FinanceException $e) {
             $this->assertSame('CLINIC_VALIDATION_FAILED', $e->errorCode);
@@ -1017,11 +1020,99 @@ final class FinanceFlowTest extends WP_UnitTestCase
         }
 
         // کامل (پیش‌فرض بدون amount) — تراکنش refunded + بازگردانی فاکتور
-        $r2 = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'لغو کل');
+        $r2 = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'لغو کل', null, $this->uuid());
         $this->assertSame('refunded', $r2['payment']['status']);
         $this->assertSame(500000.0, $r2['payment']['refunded_amount']);
         $this->assertSame('open', $r2['invoice']['status']);
         $this->assertSame(500000.0, $r2['invoice']['balance']);
+    }
+
+    public function testRefundIdempotencyReplayReturnsStoredResponseWithoutReapplying(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+
+        $first = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000], $key);
+        $this->assertArrayNotHasKey('idempotent_replay', $first);
+        $replay = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'بازگشت بخشی', ['amount' => 100000], $key);
+
+        $this->assertTrue($replay['idempotent_replay']);
+        $this->assertSame('CLINIC_IDEMPOTENCY_REPLAY', $replay['code']);
+        $this->assertSame($first['payment'], $replay['payment']);
+        $this->assertSame($first['invoice'], $replay['invoice']);
+        $this->assertSame(100000.0, (float) App::db()->fetchValue('SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $pay['payment_id']]));
+        $this->assertSame(1, (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_refunds')));
+    }
+
+    public function testRefundIdempotencyReplayWorksAfterRemainingAmountIsExhausted(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+
+        $first = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'لغو کل', null, $key);
+        $replay = $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'لغو کل', null, $key);
+
+        $this->assertSame('refunded', $first['payment']['status']);
+        $this->assertTrue($replay['idempotent_replay']);
+        $this->assertSame($first['payment'], $replay['payment']);
+        $this->assertSame($first['invoice'], $replay['invoice']);
+        $this->assertSame(500000.0, (float) App::db()->fetchValue('SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $pay['payment_id']]));
+    }
+
+    public function testRefundIdempotencyKeyReuseWithDifferentDetailsIsRejectedWithoutStateChange(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        $key = $this->uuid();
+        $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'دلیل اول', ['amount' => 100000], $key);
+
+        try {
+            $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'دلیل دوم', ['amount' => 100000], $key);
+            $this->fail('Expected CLINIC_IDEMPOTENCY_KEY_REUSED');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_IDEMPOTENCY_KEY_REUSED', $e->errorCode);
+            $this->assertSame(422, $e->httpStatus);
+        }
+
+        $this->assertSame(100000.0, (float) App::db()->fetchValue('SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $pay['payment_id']]));
+        $this->assertSame(1, (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_refunds')));
+        $this->assertSame(1, (int) App::db()->fetchValue("SELECT COUNT(*) FROM " . App::db()->table('cpms_audit_logs') . " WHERE action = 'PAYMENT_REFUND'"));
+    }
+
+    public function testRefundIdempotencyKeyMustBeUuid(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+
+        try {
+            $this->finance()->refundPayment($this->secretaryUserId, (int) $pay['payment_id'], 'دلیل', ['amount' => 100000], 'not-a-uuid');
+            $this->fail('Expected invalid UUID rejection');
+        } catch (FinanceException $e) {
+            $this->assertSame('CLINIC_VALIDATION_FAILED', $e->errorCode);
+            $this->assertSame(400, $e->httpStatus);
+        }
+        $this->assertSame(0.0, (float) App::db()->fetchValue('SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $pay['payment_id']]));
+        $this->assertSame(0, (int) App::db()->fetchValue('SELECT COUNT(*) FROM ' . App::db()->table('cpms_refunds')));
+    }
+
+    public function testRestRefundRequiresUuidIdempotencyHeader(): void
+    {
+        $invoice = $this->makeInvoice(500000);
+        $pay = $this->finance()->recordPayment($this->secretaryUserId, (int) $invoice['id'], ['amount' => 500000, 'method' => 'cash'], $this->uuid());
+        wp_set_current_user($this->secretaryUserId);
+
+        foreach ([null, 'not-a-uuid'] as $key) {
+            $headers = $key === null ? [] : ['Idempotency-Key' => $key];
+            $response = $this->dispatch('POST', self::NS . '/payments/' . $pay['payment_id'] . '/refund', [
+                'reason' => 'دلیل',
+                'amount' => 100000,
+            ], $headers);
+            $this->assertSame(400, $response->get_status());
+            $this->assertSame('CLINIC_VALIDATION_FAILED', $response->get_data()['code'] ?? null);
+        }
+        $this->assertSame(0.0, (float) App::db()->fetchValue('SELECT refunded_amount FROM ' . App::db()->table('cpms_payments') . ' WHERE id = %d', [(int) $pay['payment_id']]));
     }
 
     // ================= D15 — اصلاح =================
@@ -1202,7 +1293,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
             ['issueInvoice', [$this->patientUserId, ['visit_id' => $visitId, 'items' => [['description' => 'x', 'unit_price' => 1]]]]],
             ['recordPayment', [$this->patientUserId, (int) $invoice['id'], ['amount' => 1, 'method' => 'cash'], $this->uuid()]],
             ['voidPayment', [$this->patientUserId, (int) $pay['payment_id'], 'دلیل']],
-            ['refundPayment', [$this->patientUserId, (int) $pay['payment_id'], 'دلیل']],
+            ['refundPayment', [$this->patientUserId, (int) $pay['payment_id'], 'دلیل', null, $this->uuid()]],
             ['correctPayment', [$this->patientUserId, (int) $pay['payment_id'], ['amount' => 1, 'reason' => 'دلیل'], $this->uuid()]],
             ['addAdjustment', [$this->patientUserId, (int) $invoice['id'], 'credit', ['amount' => 1, 'reason' => 'r']]],
             ['summary', [$this->patientUserId]],
@@ -1240,7 +1331,7 @@ final class FinanceFlowTest extends WP_UnitTestCase
         // پزشک مجاز به void/refund است (ماتریس §3) — تست روی فاکتور مستقل
         $this->finance()->voidPayment($this->doctorUserId, (int) $docPay['payment_id'], 'ابطال توسط پزشک');
         try {
-            $this->finance()->refundPayment($this->doctorUserId, (int) $docPay['payment_id'], 'روی voided');
+            $this->finance()->refundPayment($this->doctorUserId, (int) $docPay['payment_id'], 'روی voided', null, $this->uuid());
             $this->fail('Expected CLINIC_INVALID_TRANSITION (refund on voided payment)');
         } catch (FinanceException $e) {
             $this->assertSame('CLINIC_INVALID_TRANSITION', $e->errorCode);

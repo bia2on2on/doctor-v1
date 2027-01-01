@@ -21,9 +21,9 @@ final class StaffMessagingPricingMigrationTest extends WP_UnitTestCase
     use RealTableMigrations;
 
     private const VERSION = '2026_10_27_0030';
-    // CPMS-20261224-177: the sequence ends at 0040; rollback continues
-    // through 0039, 0038, 0037 and 0035.
-    private const HEAD_VERSION = '2026_12_26_0040';
+    // CPMS-20261224-205: the sequence ends at 0041; rollback continues
+    // through 0040, 0039, 0038, 0037 and 0035.
+    private const HEAD_VERSION = '2026_12_26_0041';
 
     private const TABLES = [
         'cpms_message_threads',
@@ -165,8 +165,10 @@ final class StaffMessagingPricingMigrationTest extends WP_UnitTestCase
             // Roll back later independent migrations before simulating the exact 0029
             // baseline. This test only drops disposable later schemas, not history.
             // CPMS-20261224-065 (combined tree) — migration-sequence expectation updated.
-            // The rollback chain includes payment methods 0039 ahead of 0038, 0037 and 0035. No assertion removed, none weakened.
+            // The rollback chain includes refunds 0041, building consents 0040,
+            // payment methods 0039 ahead of 0038, 0037 and 0035.
             self::assertSame(self::HEAD_VERSION, App::migrations()->rollbackOne());
+            self::assertSame('2026_12_26_0040', App::migrations()->rollbackOne());
             self::assertSame('2026_12_26_0039', App::migrations()->rollbackOne());
             self::assertSame('2026_12_25_0038', App::migrations()->rollbackOne());
             self::assertSame('2026_12_24_0037', App::migrations()->rollbackOne());

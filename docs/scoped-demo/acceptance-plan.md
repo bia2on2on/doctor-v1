@@ -38,7 +38,7 @@ Minimum seed:
 
 Before installing/activating the companion in the acceptance run, take a non-secret baseline:
 
-For each WordPress core table (`users`, `usermeta`, `posts`, `postmeta`, `comments`, `commentmeta`, `terms`, `term_taxonomy`, `term_relationships`, `options`, and any custom WP prefix equivalents) and each of the 61 `cpms_*` tables:
+For each WordPress core table (`users`, `usermeta`, `posts`, `postmeta`, `comments`, `commentmeta`, `terms`, `term_taxonomy`, `term_relationships`, `options`, and any custom WP prefix equivalents) and each of the 69 `cpms_*` tables:
 
 - row count;
 - stable primary/composite key list, in deterministic order;
@@ -138,4 +138,4 @@ Screenshot pixels must actually be opened before any `INSPECTED` claim; artifact
 
 ## Addendum — inventory update
 
-The plan covers each of the 68 tables in the companion inventory, including `cpms_patient_logins` under its `clinic_id` tenant rule and the five tables added by schemas 2026_12_24_0035, 2026_12_24_0037 and 2026_12_25_0038 (`cpms_building_staff_requests`, `cpms_building_totals_grants`, `cpms_clinic_holidays`, `cpms_manager_requests`, `cpms_recalls`), each under its `clinic_id` tenant rule, plus `cpms_building_finance_consents` (schema 2026_12_26_0040) under the same tenant rule. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection (DOC-DEBT: a kind-discriminated teardown rule may be decided later).
+The plan covers each of the 69 tables in the companion inventory, including `cpms_patient_logins` under its `clinic_id` tenant rule and the five tables added by schemas 2026_12_24_0035, 2026_12_24_0037 and 2026_12_25_0038 (`cpms_building_staff_requests`, `cpms_building_totals_grants`, `cpms_clinic_holidays`, `cpms_manager_requests`, `cpms_recalls`), each under its `clinic_id` tenant rule, plus `cpms_building_finance_consents` (schema 2026_12_26_0040) under the same tenant rule. `cpms_refunds` (schema 2026_12_26_0041) uses the `clinic_id` candidate boundary and requires attribution through its proven payment parent before deletion. Account-kind rows with NULL `clinic_id` are shared across clinics and remain outside scoped selection (DOC-DEBT: a kind-discriminated teardown rule may be decided later).

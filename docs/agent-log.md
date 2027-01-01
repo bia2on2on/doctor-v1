@@ -10165,3 +10165,40 @@ The WooCommerce redirect result comes from code review and the registry decision
 
 - Added a public booking national-ID step for proof-gated hold and clinic preparation, using the existing link-record route. Added a focused JavaScript source regression spec.
 - Checks: standalone JavaScript specs, JS syntax, PHP syntax.
+
+### [2026-12-26 UTC] — Refund draft validation checkpoint (arena/1faaac25-doctor-v1)
+
+- Continued the existing uncommitted refund/report drafts. No commit, push, migration execution, PR or merge was performed in this continuation.
+- `OperationalTime` now fails closed when a persisted clinic/location timezone is missing or invalid instead of silently selecting UTC. Present `null` or empty-string refund amounts are rejected rather than treated as an omitted/remaining amount.
+- Finance settle/unsettle helpers no longer swallow `VisitException`; a refused visit transition now aborts the enclosing financial transaction. The in-memory regression verifies that payment, invoice, refund-claim and audit state are restored after refusal.
+- Direct PHP-WASM 8.3.38 focused results: `RefundLostUpdateTest` 11 tests/72 assertions, `OperationalTimeTest` 4 tests/10 assertions, `FinanceServiceMoneyStringTest` 3 tests/26 assertions; all passed without warnings. `php-parser` 3.7.0 parsed 38/38 changed PHP files and `git diff --check` passed.
+- Limitations: these are direct-WASM/in-memory-fake results, not WordPress or MySQL validation. Real Integration, `PaymentVoidCorrectionTest`, migration `0041`, route dispatch, real locking and migration rollback remain NOT RUN. Migration `0041` is unapplied.
+- Governance gate remains open: the refund design and ledger still require explicit owner approval for implementation/feature migration and two independent finance reviews. No later approval was found in the ledger. Route original-wire replay, stored-payment replay authorization, invalid-amount canonicalization and the other recorded F1/F2/D6/report/export findings remain open in the draft review.
+
+### [2026-12-26 UTC] — CPMS-20261224-205 refund implementation checkpoint
+
+- Implemented durable per-clinic refund claims and response snapshots with required UUID
+  idempotency keys, strict transactions, checked payment/invoice/visit writes, replay
+  authorization, and migration `0041` plus companion teardown/backup reconciliation.
+- Preserved the owner-approved legacy money grammar through an append-only implementation
+  and OQ-16 addendum in `docs/architecture/refund-idempotency-design.md`; the historical
+  design text was not rewritten. The approval record is
+  `docs/decisions/2027-01-01-cpms-20261224-205-refund-implementation-approval.md`.
+- Added fail-closed handling for malformed, negative, null, and overflowing stored refund
+  amounts across refund/correction/void paths. Refunded payments return
+  `CLINIC_PAYMENT_REFUNDED`; malformed stored money returns `CLINIC_INVALID_TRANSITION`.
+  Added invoice-reversal and back-office receipt refusals instead of printing or writing
+  inconsistent money state. Refund REST input now rejects mixed JSON/form/query/URL
+  sources with `CLINIC_VALIDATION_FAILED` (422), without changing other finance routes.
+- Verification in this checkpoint: focused PHP-WASM/fake-`wpdb` refund suite
+  **62 tests, 359 assertions**; refund request-source tests **5 tests, 10 assertions**;
+  focused money tests **9 tests, 56 assertions**; scoped PHP
+  **353/353**; JavaScript **26/26 specs**; scoped-demo Python **176 tests**; workflow
+  contracts **191 tests**; workflow YAML **18 files**; compatibility gate **69 tables,
+  0 blockers, 0 gaps**; PHP parser **48/48**; `git diff --check` passed.
+- Not executed: real WordPress/MySQL route dispatch or locking, migration `0041` and
+  rollback, hosted CI, full PHPUnit Unit discovery (process workers unsupported by the
+  available PHP-WASM runner), independent finance reviews, deployment, merge, or product
+  acceptance. No commit, push, PR, migration execution, or real-site migration occurred in
+  this checkpoint. The optional mixed-version confirm-mode protocol and OQ-19/OQ-20 UI
+  intent fence remain outside this patch.

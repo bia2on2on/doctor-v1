@@ -53,6 +53,16 @@ final class InvoiceRepository
         $this->db->update('cpms_invoices', $data, ['id' => $id]);
     }
 
+    /** @param array<string, mixed> $data */
+    public function update_checked(int $id, array $data): void
+    {
+        $data['updated_at'] = $this->db->nowUtcSql();
+        $updated = $this->db->update('cpms_invoices', $data, ['id' => $id], true);
+        if (1 !== $updated) {
+            throw new \RuntimeException('Invoice update was not persisted.');
+        }
+    }
+
     /**
      * @return array<string, mixed>|null
      */

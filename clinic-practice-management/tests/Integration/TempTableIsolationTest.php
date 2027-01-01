@@ -75,7 +75,7 @@ final class TempTableIsolationTest extends WP_UnitTestCase
         // OLD: '2026_12_24_0035'. NEW: '2026_12_25_0038'. No assertion removed, and the
         // real-InnoDB and foreign-key checks below are unchanged.
         // CPMS-20261224-086: schema head 0038 → 0039 for the payment method enum.
-        self::assertSame('2026_12_26_0040', App::migrations()->currentVersion());
+        self::assertSame('2026_12_26_0041', App::migrations()->currentVersion());
 
         // ...و جداول دارای FK، جدولِ واقعی‌اند — نه سایهٔ موقتِ حاصل از فیلتر WP
         foreach (['cpms_locations', 'cpms_schedule_slots'] as $short) {
