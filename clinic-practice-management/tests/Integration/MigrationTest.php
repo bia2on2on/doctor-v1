@@ -364,7 +364,8 @@ final class MigrationTest extends WP_UnitTestCase
             'payment'   => $db->table('cpms_payments'),
         ];
         $ids    = [];
-        $this->withRealTables(function () use ($wpdb, $db, $table, $parent, $now, &$ids): void {
+        $suffix = bin2hex(random_bytes(5));
+        $this->withRealTables(function () use ($wpdb, $db, $table, $parent, $now, $suffix, &$ids): void {
             try {
                 self::assertNotFalse($wpdb->insert($parent['clinician'], [
                     'clinic_id' => 1, 'full_name' => 'Rollback Guard Clinician',
@@ -373,30 +374,35 @@ final class MigrationTest extends WP_UnitTestCase
                 $ids['clinician'] = (int) $wpdb->insert_id;
 
                 self::assertNotFalse($wpdb->insert($parent['patient'], [
-                    'clinic_id' => 1, 'mrn' => 'RBG-0041', 'first_name' => 'Guard',
-                    'last_name' => 'Fixture', 'mobile' => '09000000041',
+                    'clinic_id' => 1, 'mrn' => 'RBG-' . $suffix, 'first_name' => 'Guard',
+                    'last_name' => 'Fixture', 'mobile' => '09' . $suffix,
                     'created_at' => $now, 'updated_at' => $now,
                 ]), 'fixture patient');
                 $ids['patient'] = (int) $wpdb->insert_id;
 
+                $location = (int) $wpdb->get_var($wpdb->prepare(
+                    'SELECT id FROM ' . $db->table('cpms_locations') . ' WHERE clinic_id = %d AND is_primary = 1 ORDER BY id LIMIT 1',
+                    1
+                ));
+                self::assertGreaterThan(0, $location, 'fixture: the primary Location exists');
                 self::assertNotFalse($wpdb->insert($parent['visit'], [
-                    'clinic_id' => 1, 'clinician_id' => $ids['clinician'],
+                    'clinic_id' => 1, 'location_id' => $location, 'clinician_id' => $ids['clinician'],
                     'patient_id' => $ids['patient'], 'visit_date' => substr($now, 0, 10),
                     'check_in_at' => $now, 'created_at' => $now, 'updated_at' => $now,
                 ]), 'fixture visit');
                 $ids['visit'] = (int) $wpdb->insert_id;
 
                 self::assertNotFalse($wpdb->insert($parent['invoice'], [
-                    'clinic_id' => 1, 'invoice_number' => 'INV-RBG-0041',
+                    'clinic_id' => 1, 'invoice_number' => 'INV-' . $suffix,
                     'patient_id' => $ids['patient'], 'visit_id' => $ids['visit'],
                     'issued_by_wp_user_id' => 1, 'created_at' => $now, 'updated_at' => $now,
                 ]), 'fixture invoice');
                 $ids['invoice'] = (int) $wpdb->insert_id;
 
                 self::assertNotFalse($wpdb->insert($parent['payment'], [
-                    'clinic_id' => 1, 'payment_number' => 'PAY-RBG-0041',
+                    'clinic_id' => 1, 'payment_number' => 'PAY-' . $suffix,
                     'invoice_id' => $ids['invoice'], 'patient_id' => $ids['patient'],
-                    'amount' => 0, 'method' => 'cash', 'idempotency_key' => 'rb-0041',
+                    'amount' => 0, 'method' => 'cash', 'idempotency_key' => 'rb-' . $suffix,
                     'paid_at' => $now, 'received_by_wp_user_id' => 1, 'created_at' => $now,
                 ]), 'fixture payment');
                 $ids['payment'] = (int) $wpdb->insert_id;
@@ -404,7 +410,7 @@ final class MigrationTest extends WP_UnitTestCase
                 self::assertNotFalse($wpdb->insert($table, [
                     'clinic_id' => 1, 'payment_id' => $ids['payment'],
                     'invoice_id' => $ids['invoice'],
-                    'idempotency_key' => '00000000-0000-4000-8000-000000000041',
+                    'idempotency_key' => $suffix . '-0041',
                     'request_fingerprint' => str_repeat('a', 64),
                     'spec_version' => 1, 'amount_intent' => 'remaining',
                     'reason' => 'rollback guard fixture', 'amount' => 0,
@@ -421,7 +427,7 @@ final class MigrationTest extends WP_UnitTestCase
                 }
 
                 self::assertSame('2026_12_26_0041', App::migrations()->currentVersion());
-                self::assertSame(1, (int) $wpdb->get_var("SELECT COUNT(*) FROM {$table}"));
+                self::assertSame(1, (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$table} WHERE id = %d", $ids['refund'])));
                 self::assertSame($table, $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table)));
             } finally {
                 $cleanup = [
